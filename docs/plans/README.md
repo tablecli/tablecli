@@ -27,6 +27,11 @@ Feedback round — terminal-safe keys, mouse in results, scrollbars, resizable
 panes, form dropdowns, smarter autocomplete, headless Linux secrets, memory
 caps: see [milestone-3.md](milestone-3.md).
 
+## Milestone 4
+
+Distribution: release binaries, installers, Homebrew tap, crates.io: see
+[milestone-4.md](milestone-4.md).
+
 ## Backlog (not scheduled)
 
 - **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,

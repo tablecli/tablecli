@@ -41,6 +41,23 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
 
 ## Install
 
+> Prebuilt releases start with v0.1.0 (see
+> [milestone 4](docs/plans/milestone-4.md)); until then, build from source.
+
+```sh
+# Homebrew (macOS, Linux)
+brew install tgdn/tap/tablecli
+
+# macOS / Linux installer
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.sh | sh
+
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
+```
+
+Archives for macOS (Apple silicon, Intel), Linux (x86_64, arm64, glibc 2.35+)
+and Windows are attached to each [release](https://github.com/tgdn/tablecli/releases).
+
 From source (Rust 1.88+):
 
 ```sh

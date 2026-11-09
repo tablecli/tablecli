@@ -7,6 +7,20 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Release pipeline (milestone 4.1–4.2)
+
+- **Releases are built by [`dist`](https://opensource.axo.dev/cargo-dist/)**
+  (`dist-workspace.toml` → `.github/workflows/release.yml`): pushing a `v*`
+  tag builds macOS (arm64, x86_64), Linux (x86_64, arm64) and Windows
+  binaries on native runners, with checksums, a shell and a PowerShell
+  installer and a Homebrew formula for `tgdn/homebrew-tap`. Release notes
+  come from this file. *Why:* standard Rust release tooling. It generates
+  CI, installers and the formula from one config, so there's no hand-written
+  release YAML. Linux x86_64 builds on Ubuntu 22.04 so the binary runs on
+  glibc 2.35+. glibc rather than musl because bundled DuckDB (C++) doesn't
+  build well against musl. See [milestone 4](docs/plans/milestone-4.md).
+- `[profile.dist]` inherits `release`; `homepage` added to the package metadata.
+
 ### 2026-11-09 — Close tabs with a click
 
 - **Each tab has a `×` button; middle-click a tab also closes it** (as in

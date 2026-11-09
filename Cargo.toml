@@ -8,6 +8,7 @@ edition = "2024"
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tgdn/tablecli"
+homepage = "https://github.com/tgdn/tablecli"
 authors = ["Thomas Gak-Deluen and tablecli contributors"]
 
 [workspace.dependencies]
@@ -78,3 +79,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Profile used by `dist` for release artifacts (same as release).
+[profile.dist]
+inherits = "release"
