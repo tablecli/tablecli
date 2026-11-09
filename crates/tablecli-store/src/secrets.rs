@@ -1,4 +1,5 @@
-//! Secret storage (ADR 0005).
+//! Secret storage (ADR 0005): the OS credential store on macOS, Windows and
+//! Linux, or memory.
 //!
 //! Secrets are addressed by `(profile id, option key)`. Calls may block (the
 //! OS can show a permission prompt), so callers should run them off the UI
@@ -88,42 +89,57 @@ impl SecretStore for MemoryStore {
     }
 }
 
-/// The macOS login Keychain, via `keyring-core` + `apple-native-keyring-store`.
-/// Items appear in Keychain Access as service `tablecli`, account
+/// The OS credential store: the macOS login Keychain, Windows Credential
+/// Manager, or the Linux Secret Service (GNOME Keyring, KWallet, …), all via
+/// `keyring-core`. Items are named service `tablecli`, account
 /// `<profile id>/<option key>`.
-#[cfg(target_os = "macos")]
-pub struct KeychainStore {
-    store: std::sync::Arc<apple_native_keyring_store::keychain::Store>,
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub struct OsKeyringStore {
+    store: std::sync::Arc<keyring_core::CredentialStore>,
+    name: &'static str,
 }
 
-#[cfg(target_os = "macos")]
-impl std::fmt::Debug for KeychainStore {
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl std::fmt::Debug for OsKeyringStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("KeychainStore")
+        f.write_str(self.name)
     }
 }
 
-#[cfg(target_os = "macos")]
-impl KeychainStore {
-    /// Opens the user's login keychain.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl OsKeyringStore {
+    /// Opens this platform's store.
     pub fn new() -> Result<Self> {
-        let store = apple_native_keyring_store::keychain::Store::new()
-            .map_err(|e| StoreError::Secret(e.to_string()))?;
-        Ok(Self { store })
+        let err = |e: keyring_core::Error| StoreError::Secret(e.to_string());
+        #[cfg(target_os = "macos")]
+        let (store, name): (std::sync::Arc<keyring_core::CredentialStore>, _) = (
+            apple_native_keyring_store::keychain::Store::new().map_err(err)?,
+            "macOS Keychain",
+        );
+        #[cfg(target_os = "windows")]
+        let (store, name): (std::sync::Arc<keyring_core::CredentialStore>, _) = (
+            windows_native_keyring_store::Store::new().map_err(err)?,
+            "Windows Credential Manager",
+        );
+        #[cfg(target_os = "linux")]
+        let (store, name): (std::sync::Arc<keyring_core::CredentialStore>, _) = (
+            zbus_secret_service_keyring_store::Store::new().map_err(err)?,
+            "Secret Service",
+        );
+        Ok(Self { store, name })
     }
 
     fn entry(&self, profile_id: &str, key: &str) -> Result<keyring_core::Entry> {
-        use keyring_core::api::CredentialStoreApi;
         self.store
             .build(SERVICE, &account(profile_id, key), None)
             .map_err(|e| StoreError::Secret(e.to_string()))
     }
 }
 
-#[cfg(target_os = "macos")]
-impl SecretStore for KeychainStore {
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl SecretStore for OsKeyringStore {
     fn name(&self) -> &'static str {
-        "macOS Keychain"
+        self.name
     }
 
     fn is_persistent(&self) -> bool {
@@ -152,11 +168,12 @@ impl SecretStore for KeychainStore {
     }
 }
 
-/// The best store for this platform: the Keychain on macOS, memory elsewhere
-/// (Windows Credential Manager and Linux Secret Service are planned).
+/// The best store for this platform: the OS store on macOS, Windows and
+/// Linux, falling back to memory when it is unavailable (e.g. a headless
+/// Linux box without a Secret Service).
 pub fn default_secret_store() -> Box<dyn SecretStore> {
-    #[cfg(target_os = "macos")]
-    if let Ok(store) = KeychainStore::new() {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if let Ok(store) = OsKeyringStore::new() {
         return Box::new(store);
     }
     Box::new(MemoryStore::default())
@@ -191,12 +208,12 @@ mod tests {
         exercise(&MemoryStore::default());
     }
 
-    /// Touches the real login keychain (may prompt). Run locally with
+    /// Touches the real OS store (may prompt). Run locally with
     /// `cargo test -p tablecli-store -- --ignored`.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     #[test]
-    #[ignore = "uses the real macOS Keychain"]
-    fn keychain_round_trip() {
-        exercise(&KeychainStore::new().expect("keychain"));
+    #[ignore = "uses the real OS credential store"]
+    fn os_store_round_trip() {
+        exercise(&OsKeyringStore::new().expect("OS store"));
     }
 }

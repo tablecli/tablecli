@@ -31,7 +31,7 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
   JSON, dates, arrays…), cell viewer, copy cell/row (OSC 52, works over SSH).
 - **Cancel** running queries (Esc).
 - **Saved connections** in `~/.config/tablecli/connections.toml`;
-  **passwords in the macOS Keychain**, never in files.
+  **passwords in the OS keychain** (macOS, Windows, Linux), never in files.
 - **Tabs**: each with its own query and results; queries keep running in
   background tabs; tabs are saved per connection and restored when you
   reopen it.
@@ -92,7 +92,7 @@ WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
 | What | Where |
 |---|---|
 | Saved connections (no secrets) | `$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else `~/.config/tablecli/connections.toml` |
-| Passwords | macOS Keychain, service `tablecli` (other platforms: memory only, for now) |
+| Passwords | OS credential store, service `tablecli`: macOS Keychain, Windows Credential Manager, Linux Secret Service (memory-only fallback when none is available) |
 | Query history and other state | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/state.db` (SQLite) |
 
 ## Adding a database

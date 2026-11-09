@@ -2,8 +2,9 @@
 //!
 //! - [`Profiles`]: `connections.toml` in the config directory (ADR 0006).
 //!   Never contains secrets; written atomically with `0600` permissions.
-//! - [`SecretStore`]: where secret option values live (ADR 0005). On macOS the
-//!   login Keychain ([`KeychainStore`]); elsewhere, for now, memory only.
+//! - [`SecretStore`]: where secret option values live (ADR 0005): the OS store
+//!   ([`OsKeyringStore`]: macOS Keychain, Windows Credential Manager, Linux
+//!   Secret Service), or memory when none is available.
 //! - [`StateDb`]: `state.db` (SQLite) in the state directory for data that is
 //!   not configuration: query history now, caches and session state later
 //!   (ADR 0008).
@@ -18,8 +19,8 @@ pub use profiles::{Profile, Profiles, new_profile_id};
 pub use secrets::{MemoryStore, SecretStore, default_secret_store};
 pub use state::{HistoryEntry, RecentConnection, SavedTab, StateDb, connection_key};
 
-#[cfg(target_os = "macos")]
-pub use secrets::KeychainStore;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub use secrets::OsKeyringStore;
 
 /// Errors from the store.
 #[derive(Debug, thiserror::Error)]

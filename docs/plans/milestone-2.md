@@ -24,8 +24,8 @@ own commit(s). Status is updated here as tasks land.
 | 2.9 | Rename tabs | Done |
 | 2.10 | Persist tabs per connection in `state.db` and restore them | Done |
 | 2.11 | Editor autocomplete (keywords + catalog) | Done |
-| 2.12 | Windows Credential Manager secret store | Planned |
-| 2.13 | Linux Secret Service secret store | Planned |
+| 2.12 | Windows Credential Manager secret store | Done (verified in CI) |
+| 2.13 | Linux Secret Service secret store | Done (verified in CI) |
 | 2.14 | DynamoDB adapter | Planned |
 | 2.15 | Verify the MySQL adapter against a live server | Planned |
 

@@ -7,6 +7,21 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Windows and Linux secret stores (milestone 2.12, 2.13)
+
+- **`KeychainStore` became `OsKeyringStore`**, one implementation over
+  `keyring-core`'s common API with a per-OS backend: macOS login Keychain,
+  **Windows Credential Manager** (`windows-native-keyring-store`, without its
+  regex search feature), **Linux Secret Service** — GNOME Keyring, KWallet —
+  via `zbus-secret-service-keyring-store` with `rt-async-io-crypto-rust`.
+  *Why zbus + rust crypto:* pure Rust, no libdbus or OpenSSL to install, so
+  the binary stays portable. Requested by the user.
+- Falls back to the in-memory store when the OS store can't be opened (e.g. a
+  headless Linux machine without a Secret Service); the UI already says so.
+- Dependencies are target-gated; macOS behaviour is unchanged (real Keychain
+  test still passes). Windows/Linux are verified by CI (next entry) rather
+  than locally: cross-checking from macOS fails on bundled SQLite's C build.
+
 ### 2026-11-09 — Editor autocomplete (milestone 2.11)
 
 - **A suggestion popup appears while typing in INSERT mode** — after two

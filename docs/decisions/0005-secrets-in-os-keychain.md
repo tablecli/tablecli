@@ -31,4 +31,5 @@ in a dotfile. other tools uses the Python `keyring` library with account
 
 ## Consequences
 - macOS may prompt the user to allow keychain access the first time.
-- Windows and Linux support is a matter of adding a `SecretStore` impl.
+- Windows (Credential Manager) and Linux (Secret Service via zbus) were added
+  later behind the same `OsKeyringStore`, each target-gated.
