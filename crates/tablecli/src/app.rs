@@ -1178,9 +1178,17 @@ impl App {
     pub(crate) fn view_cell(&mut self) {
         let r = &self.tabs[self.tab].results;
         if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
+            // JSON (typed, or stored as text) is shown indented.
+            let raw = v.to_string();
+            let text = match v {
+                tablecli_core::Value::Json(_) | tablecli_core::Value::Text(_) => {
+                    crate::ui::json::pretty(&raw).unwrap_or(raw)
+                }
+                _ => raw,
+            };
             self.overlay = Some(Overlay::Cell {
                 title: c.name.clone(),
-                text: v.to_string(),
+                text,
                 scroll: 0,
             });
         }

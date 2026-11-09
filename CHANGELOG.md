@@ -27,6 +27,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Fixes found while recording the demo
+
+The VHS recording (milestone 5.5) surfaced these:
+
+- **Autocomplete after `FROM`/`JOIN`/`INTO`/`UPDATE`/`TABLE` ranks tables and
+  views first.** Columns of tables already in the statement used to win, so
+  `from ord` + Tab inserted the column `ordered_at`.
+- **The cell viewer pretty-prints JSON**, including JSON stored as text (as
+  in SQLite). `ui::json::pretty` is a single re-indenting pass with no JSON
+  library. Text that isn't a well-formed object or array is shown unchanged.
+- **The `?` menu's key column fits its widest entry**, so
+  `T, double-click tab` is no longer cut into the description.
+- **The status message and hints share the bottom bar.** The message keeps
+  up to about 55% of the width, and pane hints that don't fit are dropped,
+  keeping Keys (?) and Quit (q). The message used to be overwritten
+  (`Co…`).
+- The selected row in the connections list shows `▸` in its own column, so
+  a connected row no longer reads `●▸name`.
+
 ### 2026-11-09 — Demo recording, `--locked` (milestone 5.5)
 
 - **`docs/demo/`**: a VHS tape (`demo.tape`, Catppuccin Mocha, 1200×720,

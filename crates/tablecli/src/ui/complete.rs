@@ -42,6 +42,9 @@ pub(crate) struct Context<'a> {
     pub(crate) prefix: &'a str,
     /// `users` in `users.na|`.
     pub(crate) qualifier: Option<String>,
+    /// Right after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`: a table or
+    /// view name is expected, so relations rank above columns.
+    pub(crate) wants_relation: bool,
 }
 
 fn is_ident(c: char) -> bool {
@@ -85,7 +88,25 @@ pub(crate) fn context(text: &str, offset: usize, dialect: Dialect) -> Option<Con
             .collect();
         (!name.is_empty()).then_some(name)
     });
-    Some(Context { prefix, qualifier })
+    let previous_word: String = before[..start]
+        .trim_end()
+        .chars()
+        .rev()
+        .take_while(|c| is_ident(*c))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let wants_relation = qualifier.is_none()
+        && matches!(
+            previous_word.to_ascii_lowercase().as_str(),
+            "from" | "join" | "into" | "update" | "table"
+        );
+    Some(Context {
+        prefix,
+        qualifier,
+        wants_relation,
+    })
 }
 
 fn label(kind: ObjectKind) -> &'static str {
@@ -224,8 +245,14 @@ pub(crate) fn suggest(
             in_scope && matches(name)
         })
         .map(|(kind, name, parent)| {
-            // Columns of tables used in this statement come first.
-            let r = if *kind == ObjectKind::Column && in_statement(*parent) {
+            // After FROM/JOIN…: relations first, columns last. Elsewhere,
+            // columns of tables used in this statement come first.
+            let r = if ctx.wants_relation {
+                match kind {
+                    ObjectKind::Column => 9,
+                    k => rank(*k),
+                }
+            } else if *kind == ObjectKind::Column && in_statement(*parent) {
                 0
             } else {
                 rank(*kind) + 1
@@ -427,6 +454,20 @@ mod tests {
         // Unqualified: columns of tables in the statement rank first.
         let t = texts("select * from users where us");
         assert_eq!(t[0], "username", "{t:?}");
+    }
+
+    #[test]
+    fn after_from_tables_beat_statement_columns() {
+        // `username` is a column of `users`, which is in the statement; after
+        // JOIN a table is expected, so `users` must come first.
+        let t = texts("select username from users join us");
+        assert_eq!(t[0], "users", "{t:?}");
+        assert!(
+            t.iter().position(|x| x == "username") > t.iter().position(|x| x == "users"),
+            "{t:?}"
+        );
+        let c = context("select * from users where u", 27, Dialect::Ansi).expect("ctx");
+        assert!(!c.wants_relation, "after WHERE a column is expected");
     }
 
     #[test]

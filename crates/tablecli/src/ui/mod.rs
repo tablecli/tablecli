@@ -5,6 +5,7 @@ pub(crate) mod catalog;
 pub(crate) mod complete;
 pub(crate) mod editor;
 pub(crate) mod form;
+pub(crate) mod json;
 pub(crate) mod results;
 #[cfg(test)]
 mod tests;
@@ -339,7 +340,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
 
     // Hints: (keys, label, action to run on click).
-    let hints: Vec<(&str, &str, Option<crate::actions::Action>)> =
+    let mut hints: Vec<(&str, &str, Option<crate::actions::Action>)> =
         if app.overlay.is_some() || app.form.is_some() {
             // A modal is open: its own buttons say what to do.
             vec![("Esc", "Close", None)]
@@ -357,11 +358,19 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 })
                 .collect()
         };
-    let width: u16 = hints
-        .iter()
-        .map(|(k, l, _)| hint_width(l, k) + 2)
-        .sum::<u16>()
-        + 1;
+    // The status message keeps up to ~55% of the bar; hints that don't fit
+    // in the rest are dropped from the pane's end, keeping the last two
+    // (Keys, Quit) so help stays one key away.
+    let status_w = (Line::from(left.clone()).width() as u16).min(area.width * 55 / 100);
+    let budget = area.width.saturating_sub(status_w + 1);
+    let total = |h: &[(&str, &str, Option<crate::actions::Action>)]| {
+        h.iter().map(|(k, l, _)| hint_width(l, k) + 2).sum::<u16>() + 1
+    };
+    while total(&hints) > budget && hints.len() > 1 {
+        let drop = if hints.len() > 2 { hints.len() - 3 } else { 0 };
+        hints.remove(drop);
+    }
+    let width = total(&hints).min(area.width);
     let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas(area);
     frame.render_widget(Paragraph::new(Line::from(left)), l);
     let buf = frame.buffer_mut();
@@ -482,7 +491,14 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
     let theme = app.theme.clone();
     let entries = app.keys_entries(filter);
     let selected = selected.min(entries.len().saturating_sub(1));
-    let area = centered(frame.area(), 70, entries.len() as u16 + 8);
+    // Key column as wide as the widest key text (e.g. "T, double-click tab").
+    let keys_w = entries
+        .iter()
+        .map(|e| unicode_width::UnicodeWidthStr::width(e.keys))
+        .max()
+        .unwrap_or(8)
+        .clamp(8, 24) as u16;
+    let area = centered(frame.area(), keys_w + 50, entries.len() as u16 + 8);
     frame.render_widget(Clear, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -528,12 +544,12 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
         if i == selected {
             buf.set_style(row, theme.list_selected);
         }
-        buf.set_stringn(inner.x + 3, y, format!("{:<14}", e.keys), 14, theme.key);
+        buf.set_stringn(inner.x + 3, y, e.keys, keys_w as usize, theme.key);
         buf.set_stringn(
-            inner.x + 18,
+            inner.x + 5 + keys_w,
             y,
             e.label,
-            inner.width.saturating_sub(19) as usize,
+            inner.width.saturating_sub(6 + keys_w) as usize,
             Style::default(),
         );
         app.areas.menu_rows.push((row, i));
@@ -806,13 +822,7 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         if i == selected {
             // After the text, so the dim columns take the highlight colours.
             buf.set_style(rect, theme.list_selected);
-            buf.set_stringn(
-                inner.x + 1,
-                y,
-                if row.connected { "●▸" } else { " ▸" },
-                2,
-                theme.list_selected,
-            );
+            buf.set_stringn(inner.x, y, "▸", 1, theme.list_selected);
         }
         app.areas.menu_rows.push((rect, i));
         y += 1;
