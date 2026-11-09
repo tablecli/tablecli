@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — One Connections button (milestone 3.4)
+
+- **The top bar's `+ New` button is gone;** new connections are created from
+  the Connections modal (its "+ New connection" button or `n`), and `n` still
+  opens the form directly from anywhere in NORMAL mode. *Why:* two buttons
+  for one concept was redundant (user feedback).
+
 ### 2026-11-09 — Readable badges and tabs (milestone 3.3)
 
 - **Mode badge, tabs, top bar, buttons and popup use fixed 256-colour palette

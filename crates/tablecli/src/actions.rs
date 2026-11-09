@@ -198,7 +198,6 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
 /// Buttons in the top bar: action, label, index of the underlined character.
 pub(crate) static TOP_BAR: &[(Action, &str, usize)] = &[
     (A::Connections, "Connections", 0),
-    (A::NewConnection, "+ New", 2),
     (A::History, "History", 0),
     (A::Run, "▶ Run", 2),
     (A::Keys, "? Keys", 0),
