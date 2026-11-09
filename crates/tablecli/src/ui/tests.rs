@@ -1,0 +1,387 @@
+//! Rendering tests: the whole app drawn into ratatui's `TestBackend`, then
+//! driven with key and mouse events as a terminal would send them. They
+//! cover the essentials (modes, top bar, tabs, modals, mouse hit areas) so a
+//! layout or key change can't silently break them.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
+use tablecli_core::OptionValues;
+
+use crate::app::{App, ConfirmAction, Focus, Overlay, Session};
+
+struct Harness {
+    term: Terminal<TestBackend>,
+    app: App,
+}
+
+impl Harness {
+    fn new(width: u16, height: u16) -> Self {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = App::new(
+            tx,
+            None,
+            None,
+            Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        let mut h = Self {
+            term: Terminal::new(TestBackend::new(width, height)).expect("test terminal"),
+            app,
+        };
+        h.draw();
+        h
+    }
+
+    /// Adds saved connections `names` and a recent file, as on a real setup.
+    fn with_connections(mut self, names: &[&str]) -> Self {
+        let state = tablecli_store::StateDb::in_memory().expect("db");
+        let mut options = OptionValues::new();
+        options.insert("path".into(), "/tmp/recent.db".into());
+        state
+            .record_opened(&tablecli_store::RecentConnection {
+                profile_id: None,
+                adapter: "sqlite".into(),
+                label: "recent.db".into(),
+                options,
+                opened_at: 1,
+            })
+            .expect("recent");
+        self.app.state = Some(state);
+        for name in names {
+            let mut values = OptionValues::new();
+            values.insert("path".into(), format!("/tmp/{name}.db"));
+            self.app.sessions.push(Session {
+                adapter: crate::registry::by_id("sqlite").expect("sqlite adapter"),
+                label: (*name).into(),
+                profile_id: Some(format!("id-{name}")),
+                values,
+                adhoc_secrets: BTreeMap::new(),
+                conn: None,
+                connecting: false,
+                removed: false,
+                tabs_restored: false,
+                prefetched: 0,
+                password_command: None,
+            });
+        }
+        self.draw();
+        self
+    }
+
+    fn draw(&mut self) {
+        self.term
+            .draw(|f| super::draw(f, &mut self.app))
+            .expect("draw");
+    }
+
+    fn buf(&self) -> &Buffer {
+        self.term.backend().buffer()
+    }
+
+    fn key(&mut self, code: KeyCode) {
+        self.key_mod(code, KeyModifiers::NONE);
+    }
+
+    fn key_mod(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        self.app
+            .on_event(Event::Key(KeyEvent::new(code, modifiers)));
+        self.draw();
+    }
+
+    fn keys(&mut self, text: &str) {
+        for c in text.chars() {
+            self.key(KeyCode::Char(c));
+        }
+    }
+
+    fn click_at(&mut self, x: u16, y: u16, button: MouseButton) {
+        for kind in [MouseEventKind::Down(button), MouseEventKind::Up(button)] {
+            self.app.on_event(Event::Mouse(MouseEvent {
+                kind,
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            }));
+        }
+        self.draw();
+    }
+
+    /// Clicks the first occurrence of `text` on screen (its first cell).
+    fn click(&mut self, text: &str) {
+        let (x, y) = self
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} not on screen:\n{}", self.screen()));
+        self.click_at(x, y, MouseButton::Left);
+    }
+
+    fn row(&self, y: u16) -> String {
+        let b = self.buf();
+        (0..b.area.width)
+            .map(|x| b[(x, y)].symbol())
+            .collect::<String>()
+    }
+
+    fn screen(&self) -> String {
+        (0..self.buf().area.height)
+            .map(|y| self.row(y).trim_end().to_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn contains(&self, text: &str) -> bool {
+        self.find(text).is_some()
+    }
+
+    /// Position of `text` on screen (searching row by row, by cell).
+    fn find(&self, text: &str) -> Option<(u16, u16)> {
+        let b = self.buf();
+        let want: Vec<char> = text.chars().collect();
+        for y in 0..b.area.height {
+            let cells: Vec<String> = (0..b.area.width)
+                .map(|x| b[(x, y)].symbol().to_owned())
+                .collect();
+            for x in 0..cells.len() {
+                let mut i = 0;
+                let mut cx = x;
+                while i < want.len() && cx < cells.len() {
+                    let sym = &cells[cx];
+                    if sym.is_empty() {
+                        cx += 1; // continuation of a wide character
+                        continue;
+                    }
+                    if !sym.starts_with(want[i]) {
+                        break;
+                    }
+                    i += 1;
+                    cx += 1;
+                }
+                if i == want.len() {
+                    return Some((x as u16, y));
+                }
+            }
+        }
+        None
+    }
+
+    fn badge(&self) -> &'static str {
+        let last = self.row(self.buf().area.height - 1);
+        if last.trim_start().starts_with("INSERT") {
+            "INSERT"
+        } else if last.trim_start().starts_with("NORMAL") {
+            "NORMAL"
+        } else {
+            "?"
+        }
+    }
+
+    fn connections_selected(&self) -> usize {
+        match &self.app.overlay {
+            Some(Overlay::Connections { selected, .. }) => *selected,
+            _ => panic!("connections list not open:\n{}", self.screen()),
+        }
+    }
+}
+
+// ----- modes -------------------------------------------------------------------
+
+#[test]
+fn starts_typing_and_esc_switches_to_normal() {
+    let mut h = Harness::new(100, 30);
+    assert_eq!(h.badge(), "INSERT", "{}", h.screen());
+    assert!(h.contains("normal mode"), "INSERT hints: Esc → normal mode");
+    h.keys("q");
+    assert_eq!(h.app.tabs[0].editor.text(), "q", "q is text in INSERT");
+    h.key(KeyCode::Esc);
+    assert_eq!(h.badge(), "NORMAL");
+    assert!(h.contains("q quit"), "NORMAL hints offer quit");
+    h.keys("q");
+    assert!(h.contains("Quit tablecli?"), "q asks before quitting");
+    h.key(KeyCode::Esc);
+    assert!(!h.app.should_quit, "Esc cancels");
+    h.keys("i");
+    assert_eq!(h.badge(), "INSERT", "i types again");
+}
+
+#[test]
+fn readline_ctrl_keys_stay_text_editing() {
+    let mut h = Harness::new(100, 30);
+    h.keys("select foo");
+    h.key_mod(KeyCode::Char('w'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.tabs.len(), 1, "Ctrl+W must not close a tab");
+    assert_eq!(
+        h.app.tabs[0].editor.text(),
+        "select ",
+        "Ctrl+W deletes a word"
+    );
+}
+
+// ----- top bar and tabs ----------------------------------------------------------
+
+#[test]
+fn top_bar_buttons_in_order_and_visible_at_80_columns() {
+    for width in [80, 120] {
+        let h = Harness::new(width, 24);
+        let top = h.row(0);
+        let pos = |label: &str| {
+            top.find(label)
+                .unwrap_or_else(|| panic!("{label:?} missing at {width} cols: {top:?}"))
+        };
+        assert!(pos("tablecli") < pos("Connections"));
+        assert!(pos("Connections") < pos("History"));
+        assert!(pos("History") < pos("Run"));
+        assert!(pos("Run") < pos("Keys"));
+    }
+}
+
+#[test]
+fn tab_bar_has_close_buttons_and_new_tab() {
+    let mut h = Harness::new(100, 30);
+    assert!(h.contains("1:Query 1 ×"), "{}", h.row(1));
+    h.click("+");
+    assert_eq!(h.app.tabs.len(), 2, "+ opens a tab");
+    assert!(h.contains("2:Query 2 ×"));
+    // Close the second tab with its ×.
+    let (x, y) = h.find("2:Query 2 ×").expect("tab 2");
+    let close_x = x + "2:Query 2 ".chars().count() as u16;
+    h.click_at(close_x, y, MouseButton::Left);
+    assert_eq!(h.app.tabs.len(), 1, "× closes an empty tab");
+}
+
+#[test]
+fn closing_a_tab_with_text_asks_first() {
+    let mut h = Harness::new(100, 30);
+    h.click("+");
+    h.keys("select 1");
+    let (x, y) = h.find("2:Query 2 ×").expect("tab 2");
+    h.click_at(x, y, MouseButton::Middle);
+    assert!(matches!(
+        h.app.overlay,
+        Some(Overlay::Confirm {
+            action: ConfirmAction::CloseTab(_),
+            ..
+        })
+    ));
+    h.key(KeyCode::Char('y'));
+    assert_eq!(h.app.tabs.len(), 1);
+}
+
+// ----- connections modal (picker) -------------------------------------------------
+
+#[test]
+fn connections_picker_keys_and_highlight() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha", "beta"]);
+    h.key(KeyCode::Esc);
+    h.keys("c");
+    assert!(h.contains(" Connections "), "{}", h.screen());
+    for label in [
+        "⏎ Open",
+        "e Edit",
+        "d Delete",
+        "n New",
+        "/ Filter",
+        "Esc Close",
+    ] {
+        assert!(
+            h.contains(label),
+            "button {label:?} missing:\n{}",
+            h.screen()
+        );
+    }
+    // Down past the end stays on the last row; one Up moves back.
+    for _ in 0..10 {
+        h.key(KeyCode::Down);
+    }
+    assert_eq!(h.connections_selected(), 2);
+    h.key(KeyCode::Up);
+    assert_eq!(h.connections_selected(), 1);
+    // The selected row carries the highlight.
+    let (_, y) = h.find("beta").expect("beta row");
+    let (x, _) = h.find("beta").expect("beta row");
+    assert_eq!(
+        h.buf()[(x, y)].bg,
+        h.app.theme.list_selected.bg.expect("highlight bg"),
+        "selected row highlighted"
+    );
+    // A recent entry is saved/removed rather than edited/deleted.
+    h.key(KeyCode::Char('G'));
+    assert!(
+        h.contains("e Save…") && h.contains("d Remove"),
+        "{}",
+        h.screen()
+    );
+    // Filter narrows the list; Esc leaves the filter, then the modal.
+    h.keys("/alp");
+    assert!(h.contains("alpha") && !h.contains("beta"));
+    h.key(KeyCode::Esc);
+    h.key(KeyCode::Esc);
+    assert!(h.app.overlay.is_none());
+}
+
+#[test]
+fn edit_form_and_delete_confirm_stack_on_the_picker() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha"]);
+    h.key(KeyCode::Esc);
+    h.keys("c");
+    h.keys("e");
+    assert!(h.contains("Edit connection"), "{}", h.screen());
+    assert!(h.contains("Connections"), "picker still drawn underneath");
+    h.key(KeyCode::Esc);
+    assert!(h.app.form.is_none());
+    assert_eq!(h.connections_selected(), 0, "back on the picker");
+
+    h.keys("d");
+    assert!(h.contains("Delete the saved connection \"alpha\"?"));
+    h.click("Esc Cancel");
+    assert_eq!(h.connections_selected(), 0, "Cancel returns to the picker");
+    assert_eq!(h.app.connection_rows(None).len(), 2, "nothing deleted");
+}
+
+// ----- mouse hit areas ----------------------------------------------------------------
+
+#[test]
+fn top_bar_and_modal_buttons_are_clickable() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha", "beta"]);
+    h.click("Connections");
+    assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
+    h.click("beta");
+    assert_eq!(h.connections_selected(), 1, "a click selects the row");
+    h.click("e Edit");
+    assert!(h.contains("Edit connection"));
+    h.click("Cancel");
+    assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
+    h.click("Esc Close");
+    assert!(h.app.overlay.is_none());
+
+    h.click("? Keys");
+    assert!(matches!(h.app.overlay, Some(Overlay::Keys { .. })));
+}
+
+#[test]
+fn clicks_outside_a_modal_do_not_reach_the_panes() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha"]);
+    h.key(KeyCode::Esc);
+    let focus = h.app.focus;
+    h.keys("c");
+    // Bottom-left corner: inside the catalog pane, outside the modal.
+    h.click_at(1, 27, MouseButton::Left);
+    assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
+    assert_eq!(h.app.focus, focus, "focus unchanged behind the modal");
+}
+
+#[test]
+fn clicking_panes_moves_focus() {
+    let mut h = Harness::new(110, 30);
+    let results = h.app.areas.results;
+    h.click_at(results.x + 5, results.y + 3, MouseButton::Left);
+    assert_eq!(h.app.focus, Focus::Results);
+    let editor = h.app.areas.editor;
+    h.click_at(editor.x + 5, editor.y + 2, MouseButton::Left);
+    assert_eq!(h.app.focus, Focus::Editor);
+    assert_eq!(h.badge(), "INSERT", "clicking the editor starts typing");
+}

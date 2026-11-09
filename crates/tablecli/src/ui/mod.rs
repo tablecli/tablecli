@@ -7,6 +7,8 @@ pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod results;
 pub(crate) mod theme;
+#[cfg(test)]
+mod tests;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;

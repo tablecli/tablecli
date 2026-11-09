@@ -7,6 +7,21 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Rendering tests with ratatui's TestBackend
+
+- **`ui/tests.rs` draws the whole app into `TestBackend`** and drives it with
+  real key and mouse events. It covers:
+  - modes (INSERT/NORMAL badge and hints, `q` confirm, readline `Ctrl+W`);
+  - top bar order at 80 and 120 columns;
+  - tab `×`, `+` and middle-click;
+  - the connections list (keys, end stops, highlight, filter, Save…/Remove
+    labels, form and confirm stacking);
+  - mouse hit areas (top bar, list rows, modal buttons, pane focus, clicks
+    outside a modal).
+
+  *Why:* layout and key changes could break these silently. Reintroducing the
+  old list-cursor bug now fails two tests.
+
 ### 2026-11-09 — Modal fixes: stacked dialogs, buttons, list cursor
 
 - **Dialogs stack.** Edit/New from the connections list opens the form *above*
