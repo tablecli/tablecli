@@ -59,7 +59,13 @@ pub(crate) struct Session {
     pub(crate) removed: bool,
     /// Its saved tabs were restored this run (and are now kept in sync).
     pub(crate) tabs_restored: bool,
+    /// Catalog nodes loaded in the background for autocomplete.
+    pub(crate) prefetched: usize,
 }
+
+/// Background catalog loads per session for autocomplete (databases and
+/// schemas whose tables we fetch without expanding them).
+const PREFETCH_BUDGET: usize = 64;
 
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -365,6 +371,15 @@ impl App {
             } => {
                 for request in self.catalog.loaded(session, &path, result) {
                     self.spawn_load(request);
+                }
+                // Know tables for autocomplete without expanding the tree.
+                if let Some(s) = self.sessions.get_mut(session) {
+                    let budget = PREFETCH_BUDGET.saturating_sub(s.prefetched);
+                    let requests = self.catalog.prefetch(session, budget);
+                    s.prefetched += requests.len();
+                    for request in requests {
+                        self.spawn_load(request);
+                    }
                 }
                 // Columns requested by `table.` completion may just have arrived.
                 if self.is_inserting() {
@@ -958,13 +973,37 @@ impl App {
         if ctx.qualifier.is_none() && ctx.prefix.chars().count() < 2 {
             return;
         }
-        if let (Some(q), Some(s)) = (&ctx.qualifier, session)
-            && let Some(request) = self.catalog.ensure_children(s, q)
-        {
+        let names = session.map(|s| self.catalog.names(s)).unwrap_or_default();
+        let refs = crate::ui::complete::tables_in(&text, dialect, |n| {
+            names
+                .iter()
+                .any(|(k, name, _)| k.is_relation() && name.eq_ignore_ascii_case(n))
+        });
+        // Load columns of the tables in the statement (and of `x.` targets).
+        let mut wanted: Vec<String> = refs.iter().map(|r| r.table.clone()).collect();
+        if let Some(q) = &ctx.qualifier {
+            wanted.push(
+                refs.iter()
+                    .find(|r| {
+                        r.alias
+                            .as_deref()
+                            .is_some_and(|a| a.eq_ignore_ascii_case(q))
+                    })
+                    .map_or_else(|| q.clone(), |r| r.table.clone()),
+            );
+        }
+        let items = crate::ui::complete::suggest(&ctx, &names, dialect, &refs);
+        drop(names);
+        let requests: Vec<_> = match session {
+            Some(s) => wanted
+                .iter()
+                .filter_map(|t| self.catalog.ensure_children(s, t))
+                .collect(),
+            None => Vec::new(),
+        };
+        for request in requests {
             self.spawn_load(request);
         }
-        let names = session.map(|s| self.catalog.names(s)).unwrap_or_default();
-        let items = crate::ui::complete::suggest(&ctx, &names, dialect);
         if !items.is_empty() {
             self.completion = Some(crate::ui::complete::Completion {
                 items,
@@ -1815,6 +1854,7 @@ mod tests {
                 connecting: false,
                 removed: false,
                 tabs_restored: false,
+                prefetched: 0,
             }
         };
         {

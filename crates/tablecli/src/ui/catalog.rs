@@ -450,6 +450,31 @@ impl Catalog {
             .collect()
     }
 
+    /// Loads (without expanding) databases and schemas of `session` that are
+    /// not loaded yet, so their tables are known to autocomplete. System
+    /// schemas are skipped; at most `budget` requests.
+    pub(crate) fn prefetch(&mut self, session: SessionId, budget: usize) -> Vec<LoadRequest> {
+        let mut out = Vec::new();
+        for node in self.nodes.iter_mut().filter(|n| n.session == session) {
+            if out.len() >= budget {
+                break;
+            }
+            let Some(e) = &node.entry else {
+                continue;
+            };
+            let container = matches!(e.kind, ObjectKind::Database | ObjectKind::Schema);
+            let system = e.detail.as_deref() == Some("system");
+            if container && !system && node.load == Load::NotLoaded {
+                node.load = Load::Loading;
+                out.push(LoadRequest {
+                    session,
+                    path: node.path.clone(),
+                });
+            }
+        }
+        out
+    }
+
     /// Loads the children of the first relation or schema of `session`
     /// named `name` (case-insensitive) if not loaded yet — so `users.`
     /// can complete columns.

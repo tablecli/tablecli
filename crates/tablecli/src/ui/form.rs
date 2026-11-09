@@ -712,7 +712,10 @@ mod tests {
         form.on_key(key(KeyCode::Enter));
         assert!(form.dropdown.is_some());
         form.on_key(key(KeyCode::Esc));
-        assert!(form.dropdown.is_none(), "Esc closes the dropdown, not the form");
+        assert!(
+            form.dropdown.is_none(),
+            "Esc closes the dropdown, not the form"
+        );
         let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
         assert_eq!(form.on_key(save), FormAction::Save);
     }
@@ -726,7 +729,10 @@ mod tests {
         let mut form = ConnectionForm::new(adapters);
         form.focus = 0;
         form.on_key(key(KeyCode::Enter));
-        assert_eq!(form.dropdown.as_ref().map(|d| d.labels.len()), Some(adapters.len()));
+        assert_eq!(
+            form.dropdown.as_ref().map(|d| d.labels.len()),
+            Some(adapters.len())
+        );
         form.on_key(key(KeyCode::Down));
         form.on_key(key(KeyCode::Enter));
         assert_eq!(form.adapter().info().id, adapters[1].info().id);

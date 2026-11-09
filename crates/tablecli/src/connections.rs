@@ -76,6 +76,7 @@ impl App {
                     connecting: false,
                     removed: false,
                     tabs_restored: false,
+                    prefetched: 0,
                 },
                 wanted,
             );
@@ -97,6 +98,7 @@ impl App {
                         connecting: false,
                         removed: false,
                         tabs_restored: false,
+                        prefetched: 0,
                     },
                     true,
                 );
@@ -454,6 +456,7 @@ impl App {
                         connecting: false,
                         removed: false,
                         tabs_restored: false,
+                        prefetched: 0,
                     },
                     false,
                 );
@@ -714,6 +717,7 @@ impl App {
                             connecting: false,
                             removed: false,
                             tabs_restored: false,
+                            prefetched: 0,
                         },
                         false,
                     ),

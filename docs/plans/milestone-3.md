@@ -13,7 +13,7 @@ with tests, a CHANGELOG entry and its own commit(s).
 | 3.6 | Scrollbars on results, catalog and editor | Done |
 | 3.7 | Resizable panes (mouse drag + keys), persisted in `state.db` | Done |
 | 3.8 | Connection form: dropdowns for database type and choices, full mouse support | Done |
-| 3.9 | Autocomplete tables, schemas and columns without expanding the catalog | Planned |
+| 3.9 | Autocomplete tables, schemas and columns without expanding the catalog | Done |
 | 3.10 | Secrets on headless Linux: kernel keyring fallback + `password_command` | Planned |
 | 3.11 | Memory: measure it and cap result memory (avoid another terminal SQL IDE-style OOM) | Planned |
 

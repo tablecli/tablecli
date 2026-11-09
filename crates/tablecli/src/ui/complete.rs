@@ -118,14 +118,90 @@ fn is_plain(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// A table referenced in the statement, with its alias.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TableRef {
+    pub(crate) table: String,
+    pub(crate) alias: Option<String>,
+}
+
+/// Tables named in `sql` (identifiers that are known relations), with the
+/// alias that follows them (`users u`, `users AS u`).
+pub(crate) fn tables_in(
+    sql: &str,
+    dialect: Dialect,
+    is_relation: impl Fn(&str) -> bool,
+) -> Vec<TableRef> {
+    let tokens: Vec<_> = tokenize(sql, dialect)
+        .into_iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+        .collect();
+    let unquote = |s: &str| s.trim_matches(['"', '`', '[', ']']).to_owned();
+    let mut out: Vec<TableRef> = Vec::new();
+    for (i, t) in tokens.iter().enumerate() {
+        if !matches!(t.kind, TokenKind::Identifier | TokenKind::QuotedIdentifier) {
+            continue;
+        }
+        let name = unquote(&sql[t.range.clone()]);
+        // Skip `schema.` prefixes and `x.col` column references.
+        if tokens
+            .get(i + 1)
+            .is_some_and(|n| &sql[n.range.clone()] == ".")
+        {
+            continue;
+        }
+        if tokens
+            .get(i.wrapping_sub(1))
+            .is_some_and(|p| &sql[p.range.clone()] == ".")
+            && !is_relation(&name)
+        {
+            continue;
+        }
+        if !is_relation(&name) {
+            continue;
+        }
+        let mut j = i + 1;
+        if tokens
+            .get(j)
+            .is_some_and(|n| sql[n.range.clone()].eq_ignore_ascii_case("as"))
+        {
+            j += 1;
+        }
+        let alias = tokens
+            .get(j)
+            .filter(|n| n.kind == TokenKind::Identifier)
+            .map(|n| sql[n.range.clone()].to_owned());
+        if !out.iter().any(|r| r.table.eq_ignore_ascii_case(&name)) {
+            out.push(TableRef { table: name, alias });
+        }
+    }
+    out
+}
+
 /// Suggestions for `ctx`, given loaded catalog `names` as
-/// `(kind, name, parent)`.
+/// `(kind, name, parent)` and the tables referenced in the statement (their
+/// columns rank first; aliases resolve qualifiers).
 pub(crate) fn suggest(
     ctx: &Context<'_>,
     names: &[(ObjectKind, &str, Option<&str>)],
     dialect: Dialect,
+    referenced: &[TableRef],
 ) -> Vec<Candidate> {
     let prefix = ctx.prefix.to_lowercase();
+    // `u.` where `u` aliases `users` → columns of `users`.
+    let qualifier = ctx.qualifier.as_deref().map(|q| {
+        referenced
+            .iter()
+            .find(|r| {
+                r.alias
+                    .as_deref()
+                    .is_some_and(|a| a.eq_ignore_ascii_case(q))
+            })
+            .map_or(q, |r| r.table.as_str())
+    });
+    let in_statement = |parent: Option<&str>| {
+        parent.is_some_and(|p| referenced.iter().any(|r| r.table.eq_ignore_ascii_case(p)))
+    };
     let matches = |s: &str| s.to_lowercase().starts_with(&prefix);
     let quote = |n: &str| {
         if is_plain(n) {
@@ -138,7 +214,7 @@ pub(crate) fn suggest(
     let mut objects: Vec<(u8, Candidate)> = names
         .iter()
         .filter(|(kind, name, parent)| {
-            let in_scope = match &ctx.qualifier {
+            let in_scope = match qualifier {
                 Some(q) => parent.is_some_and(|p| p.eq_ignore_ascii_case(q)),
                 None => !matches!(
                     kind,
@@ -147,9 +223,15 @@ pub(crate) fn suggest(
             };
             in_scope && matches(name)
         })
-        .map(|(kind, name, _)| {
+        .map(|(kind, name, parent)| {
+            // Columns of tables used in this statement come first.
+            let r = if *kind == ObjectKind::Column && in_statement(*parent) {
+                0
+            } else {
+                rank(*kind) + 1
+            };
             (
-                rank(*kind),
+                r,
                 Candidate {
                     text: quote(name),
                     label: label(*kind),
@@ -271,7 +353,12 @@ mod tests {
 
     fn texts(sql: &str) -> Vec<String> {
         let ctx = context(sql, sql.len(), Dialect::Postgres).expect("context");
-        suggest(&ctx, NAMES, Dialect::Postgres)
+        let refs = tables_in(sql, Dialect::Postgres, |n| {
+            NAMES
+                .iter()
+                .any(|(k, name, _)| k.is_relation() && name.eq_ignore_ascii_case(n))
+        });
+        suggest(&ctx, NAMES, Dialect::Postgres, &refs)
             .into_iter()
             .map(|c| c.text)
             .collect()
@@ -313,6 +400,33 @@ mod tests {
         assert_eq!(texts("select users."), vec!["id", "email", "username"]);
         assert_eq!(texts("select users.us"), vec!["username"]);
         assert_eq!(texts("select public.u"), vec!["users", "\"UserStats\""]);
+    }
+
+    #[test]
+    fn statement_tables_and_aliases() {
+        let refs = tables_in(
+            "select * from users u join public.\"UserStats\" as s on",
+            Dialect::Postgres,
+            |n| n == "users" || n == "UserStats",
+        );
+        assert_eq!(
+            refs,
+            vec![
+                TableRef {
+                    table: "users".into(),
+                    alias: Some("u".into())
+                },
+                TableRef {
+                    table: "UserStats".into(),
+                    alias: Some("s".into())
+                },
+            ]
+        );
+        // Alias qualifier resolves to the table's columns.
+        assert_eq!(texts("select * from users u where u.em"), vec!["email"]);
+        // Unqualified: columns of tables in the statement rank first.
+        let t = texts("select * from users where us");
+        assert_eq!(t[0], "username", "{t:?}");
     }
 
     #[test]

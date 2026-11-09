@@ -7,6 +7,18 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Autocomplete knows tables and columns up front (milestone 3.9)
+
+- **Schemas and their tables are prefetched in the background after
+  connecting**, without expanding the tree (non-system databases/schemas, at
+  most 64 loads per connection), so `from prod…` completes `products` right
+  away. Requested by the user.
+- **Columns of the tables in the statement are loaded on demand and
+  suggested unqualified, ranked first** (`select na from products where na`
+  → `name`).
+- **Aliases resolve:** `from products p … p.pr` completes `products`'
+  columns (`p AS x` too).
+
 ### 2026-11-09 — Connection form dropdowns and mouse (milestone 3.8)
 
 - **Choice fields are dropdowns:** the database type and every select option
