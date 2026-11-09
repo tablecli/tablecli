@@ -120,7 +120,7 @@ impl Profiles {
             path: self.path.clone(),
             source,
         };
-        let dir = self.path.parent().ok_or_else(|| StoreError::NoConfigDir)?;
+        let dir = self.path.parent().ok_or(StoreError::NoConfigDir)?;
         fs::create_dir_all(dir).map_err(io)?;
         let text = toml::to_string_pretty(&File {
             version: VERSION,
@@ -231,7 +231,7 @@ mod tests {
         profiles.save().expect("save");
 
         let loaded = Profiles::load(&dir).expect("load");
-        assert_eq!(loaded.list(), &[p.clone()]);
+        assert_eq!(loaded.list(), std::slice::from_ref(&p));
         assert_eq!(loaded.find_by_name("LOCAL").map(|x| &x.id), Some(&p.id));
         let text = fs::read_to_string(dir.join(FILE_NAME)).expect("read");
         assert!(text.contains("[[connection]]"), "{text}");
