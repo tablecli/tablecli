@@ -87,26 +87,29 @@ impl Default for Theme {
             success: Style::new().fg(Color::Green),
             accent: Style::new().fg(Color::Yellow),
             key: Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            top_bar: Style::new().bg(Color::Indexed(235)).fg(Color::Gray),
+            // Chrome uses fixed 256-colour entries (16–255 look the same in
+            // every terminal theme) with WCAG contrast ≥ 6:1, so badges, tabs
+            // and buttons stay readable on light and dark themes.
+            top_bar: Style::new().bg(Color::Indexed(236)).fg(Color::Indexed(252)),
             top_bar_title: Style::new()
-                .bg(Color::Indexed(235))
-                .fg(Color::Cyan)
+                .bg(Color::Indexed(236))
+                .fg(Color::Indexed(117))
                 .add_modifier(Modifier::BOLD),
-            top_bar_connected: Style::new().bg(Color::Indexed(235)).fg(Color::Green),
-            tab: Style::new().fg(Color::Gray).bg(Color::Indexed(236)),
+            top_bar_connected: Style::new().bg(Color::Indexed(236)).fg(Color::Indexed(114)),
+            tab: Style::new().fg(Color::Indexed(252)).bg(Color::Indexed(238)),
             tab_active: Style::new()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(Color::Indexed(16))
+                .bg(Color::Indexed(117))
                 .add_modifier(Modifier::BOLD),
-            popup: Style::new().bg(Color::Indexed(237)).fg(Color::White),
-            button: Style::new().bg(Color::Indexed(238)).fg(Color::White),
+            popup: Style::new().bg(Color::Indexed(237)).fg(Color::Indexed(231)),
+            button: Style::new().bg(Color::Indexed(239)).fg(Color::Indexed(231)),
             badge_normal: Style::new()
-                .fg(Color::White)
-                .bg(Color::Blue)
+                .fg(Color::Indexed(16))
+                .bg(Color::Indexed(39))
                 .add_modifier(Modifier::BOLD),
             badge_insert: Style::new()
-                .fg(Color::Black)
-                .bg(Color::Green)
+                .fg(Color::Indexed(16))
+                .bg(Color::Indexed(114))
                 .add_modifier(Modifier::BOLD),
             syntax: Syntax::default(),
         }

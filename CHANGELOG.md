@@ -7,6 +7,16 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Readable badges and tabs (milestone 3.3)
+
+- **Mode badge, tabs, top bar, buttons and popup use fixed 256-colour palette
+  entries** chosen for WCAG contrast (badges 8.6:1 and 12.1:1, active tab
+  13.2:1, inactive tabs 6.3:1, buttons 8.3:1). *Why:* named ANSI colours
+  change with the terminal theme, so "white on blue" could become light grey
+  on mid-blue; entries 16–255 are identical everywhere (user feedback:
+  INSERT/NORMAL and tab names were hard to read). Text colours inside panes
+  still follow the terminal palette.
+
 ### 2026-11-09 — Tree navigation is just arrows (milestone 3.2)
 
 - **The catalog moves with `↑↓←→`, and their vim equivalents `j k h l`** —
