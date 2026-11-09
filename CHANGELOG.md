@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Nix: provide SQLite to the build
+
+- **`flake.nix` adds `sqlite` and `pkg-config`.** The first CI run of the
+  flake built everything, then failed at the final link with `cannot find
+  -lsqlite3`: in the Nix build, libsqlite3-sys links SQLite dynamically
+  instead of using the bundled copy, unlike every other build. Providing
+  Nix's SQLite makes the link succeed either way, and Nix pins the version.
+
 ### 2026-11-09 — ODBC adapter and plugin (milestone 6.6)
 
 - **`tablecli-odbc`** adapter crate on `odbc-api` (MIT), with no default

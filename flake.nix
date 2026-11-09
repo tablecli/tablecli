@@ -26,9 +26,13 @@
             "--package"
             "tablecli"
           ];
-          # Drivers are pure Rust or bundled C/C++ (SQLite, DuckDB, ring):
-          # only a C/C++ compiler is needed, which stdenv provides. On macOS
-          # stdenv also brings the SDK (Security framework for the Keychain).
+          # Drivers are pure Rust or bundled C/C++ (SQLite, DuckDB, ring), so
+          # a C/C++ compiler (stdenv) is enough; on macOS stdenv also brings
+          # the SDK (Security framework for the Keychain). In the Nix build
+          # libsqlite3-sys links SQLite dynamically (the first CI run failed
+          # with `cannot find -lsqlite3`), so provide it.
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.sqlite ];
           #
           # The test suite runs in CI (`cargo test`); here it would build
           # everything a second time in the test profile.
