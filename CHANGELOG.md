@@ -7,6 +7,12 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Dev builds without dependency debug info
+
+- **`[profile.dev.package."*"] debug = false`.** *Why:* the bundled DuckDB
+  C++ build with debug info grew `target/` to 35 GB and filled the disk; our
+  own crates keep full debug info. Clean dev build: ~1.5 min, `target/` 2.5 GB.
+
 ### 2026-11-09 — Store: saved profiles and the macOS Keychain (plan 08, part 1)
 
 - **New `tablecli-store` crate** (UI-free) for `connections.toml` and secrets.

@@ -57,6 +57,11 @@ dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
 
+# Dependencies (notably bundled DuckDB C++) without debug info in dev builds:
+# a debug DuckDB build otherwise takes tens of GB in target/.
+[profile.dev.package."*"]
+debug = false
+
 # Size- and speed-optimised release builds (see CHANGELOG / plan 09).
 [profile.release]
 lto = "fat"
