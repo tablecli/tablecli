@@ -11,6 +11,8 @@ pub(crate) static ADAPTERS: &[&dyn Adapter] = &[
     &tablecli_sqlite::SqliteAdapter,
     #[cfg(feature = "postgres")]
     &tablecli_postgres::PostgresAdapter,
+    #[cfg(feature = "duckdb")]
+    &tablecli_duckdb::DuckDbAdapter,
 ];
 
 /// Finds the adapter that understands a command-line target (URL or path).

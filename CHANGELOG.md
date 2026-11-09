@@ -7,6 +7,39 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — DuckDB adapter (plan 06)
+
+- **`duckdb` crate pinned to `=1.20000.1` with `bundled`, `parquet` and
+  `json`.** *Why:* DuckDB compiled in (no system library); Parquet/JSON are
+  why people reach for DuckDB in a terminal (`select * from 'x.parquet'`).
+  Cost: the bundled C++ build adds ~2.5 min to a clean build and pulls in
+  Arrow; it stays a default feature but `--no-default-features` removes it.
+- **Streaming execution through public APIs:** `Statement::stream_arrow`
+  starts DuckDB's streaming execution; we drop the Arrow iterator and read
+  through `raw_query`, which steps that streaming result chunk by chunk with
+  the crate's typed value conversion. *Why:* `Statement::query` materialises
+  the entire result first — fatal for `SELECT * FROM 'huge.parquet'`. A test
+  pulls 100 rows from a 10-billion-row `range()` in well under 5 s. Relies on
+  crate internals' behaviour, hence the exact version pin.
+- **DML detection by result shape:** INSERT/UPDATE/DELETE without RETURNING
+  return a single BIGINT column named `Count`; we report it as rows affected.
+  *Why:* duckdb-rs keeps the statement type private. Edge case: a query whose
+  only column is a BIGINT aliased exactly `Count` is shown as an affected-row
+  count. Statements with zero result columns (DDL) use `raw_execute`.
+- **Column types from DuckDB logical type ids** (not Arrow types), so
+  `timestamptz`, `uuid`, `enum`, `hugeint` are labelled and converted
+  correctly.
+- **Values via duckdb's owned `Value`**: hugeint/uhugeint fall back to
+  `Decimal` text when outside 64 bits; lists/arrays → `List`; structs and maps
+  rendered as `{a: 1}` / `{k=1}`; unions unwrap; unknown future variants
+  (the enum is `#[non_exhaustive]`) render via `Debug` instead of failing.
+- **Catalog:** databases (`duckdb_databases()`, attached files included) →
+  schemas → tables/views → columns with pk / not null from
+  `duckdb_constraints()`. DDL from `duckdb_tables().sql` / `duckdb_views().sql`.
+- **Default path `:memory:`**, so `tablecli duckdb:` opens a scratch engine for
+  querying files. Read-only option for sharing a file between processes.
+- **Cancellation via `InterruptHandle`.**
+
 ### 2026-11-09 — Core: shared date/time formatting
 
 - **`tablecli_core::temporal`** (`format_date`, `format_time`,

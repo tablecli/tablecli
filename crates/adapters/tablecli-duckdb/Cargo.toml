@@ -1,0 +1,21 @@
+[package]
+name = "tablecli-duckdb"
+description = "DuckDB adapter for tablecli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+# `bundled` compiles DuckDB into the binary; parquet + json are the extensions
+# people use to query data files directly.
+duckdb = { workspace = true, features = ["bundled", "parquet", "json"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

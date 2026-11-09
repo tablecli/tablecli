@@ -11,8 +11,8 @@ outside the current plan goes into the backlog below, not into the code.
 | [03](03-tui-shell.md) | TUI shell: layout, focus, editor, results grid | Done |
 | [04](04-catalog.md) | Data catalog: lazy tree, preview, DDL | Done |
 | [05](05-postgres-adapter.md) | Postgres adapter | Done |
-| [06](06-duckdb-adapter.md) | DuckDB adapter | In progress |
-| [07](07-mysql-adapter.md) | MySQL / MariaDB adapter | Planned |
+| [06](06-duckdb-adapter.md) | DuckDB adapter | Done |
+| [07](07-mysql-adapter.md) | MySQL / MariaDB adapter | In progress |
 | [08](08-saved-connections.md) | Saved connections, connection form, macOS Keychain | Planned |
 | [09](09-execution-polish.md) | Cancellation, multiple statements, history, release build | Planned |
 
