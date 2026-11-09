@@ -1,0 +1,19 @@
+# Decision records
+
+Short records of decisions with real trade-offs. Each one states the context, the
+decision, the alternatives we rejected and the consequences. Smaller decisions are
+logged directly in [`CHANGELOG.md`](../../CHANGELOG.md).
+
+New record: copy the format of an existing one, take the next number, link it from
+the changelog entry that introduces it. Records are never rewritten after the fact;
+a reversed decision gets a new record that supersedes the old one.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-rust-ratatui-crossterm.md) | Rust + ratatui + crossterm | Accepted |
+| [0002](0002-workspace-and-adapter-registry.md) | Cargo workspace, one crate per adapter, compile-time registry | Accepted |
+| [0003](0003-async-streaming-execution.md) | Tokio + streaming `RowSink`; sync drivers on dedicated threads | Accepted |
+| [0004](0004-value-representation.md) | Typed `Value` enum without date/decimal crates | Accepted |
+| [0005](0005-secrets-in-os-keychain.md) | Secrets only in the OS keychain, keyed by profile id | Accepted |
+| [0006](0006-config-location-and-format.md) | TOML profiles in an XDG-style config dir, also on macOS | Accepted |
+| [0007](0007-licensing.md) | Dual MIT / Apache-2.0 | Accepted |
