@@ -476,6 +476,16 @@ impl Catalog {
         })
     }
 
+    /// Scroll state: (visible rows in the tree, first shown, shown).
+    pub(crate) fn scroll(&self) -> (usize, usize, usize) {
+        (self.visible.len(), self.offset, self.page)
+    }
+
+    /// Selects row `index` of the visible tree (scrollbar click).
+    pub(crate) fn jump(&mut self, index: usize) {
+        self.selected = index.min(self.visible.len().saturating_sub(1));
+    }
+
     /// Selects the row under screen position `(x, y)`; returns whether a row
     /// was hit.
     pub(crate) fn click(&mut self, x: u16, y: u16) -> bool {

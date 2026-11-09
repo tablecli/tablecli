@@ -227,6 +227,27 @@ impl Results {
         }
     }
 
+    /// Vertical scroll state: (total rows, first visible row, visible rows).
+    pub(crate) fn row_scroll(&self) -> (usize, usize, usize) {
+        (self.rows.len(), self.row_offset, self.page)
+    }
+
+    /// Horizontal scroll state: (total columns, first visible column,
+    /// visible columns).
+    pub(crate) fn col_scroll(&self) -> (usize, usize, usize) {
+        (self.columns.len(), self.col_offset, self.last_columns.len())
+    }
+
+    /// Jumps the selection to row `row` (scrollbar click).
+    pub(crate) fn jump_row(&mut self, row: usize) {
+        self.row = row.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Jumps the selection to column `col` (scrollbar click).
+    pub(crate) fn jump_col(&mut self, col: usize) {
+        self.col = col.min(self.columns.len().saturating_sub(1));
+    }
+
     /// Selects what is under screen position `(x, y)`.
     pub(crate) fn click(&mut self, x: u16, y: u16) -> Option<Hit> {
         let area = self.last_area;

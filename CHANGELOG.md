@@ -7,6 +7,15 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Scrollbars (milestone 3.6)
+
+- **Thin scrollbars on the pane borders** — results (rows on the right,
+  columns along the bottom), catalog and editor — drawn only when content
+  overflows, with ratatui's `Scrollbar` (no arrow caps, so no space is lost).
+  Clicking the track jumps there. *Why:* another terminal SQL IDE (Textual) shows scrollbars
+  on every scrollable widget; position in a 5000-row result was otherwise
+  invisible (user request).
+
 ### 2026-11-09 — Mouse in the results grid (milestone 3.5)
 
 - **Click a cell to select it, click a header to select its column,

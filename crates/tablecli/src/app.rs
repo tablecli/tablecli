@@ -173,6 +173,15 @@ pub(crate) enum Outcome {
     Error(String),
 }
 
+/// Which content a scrollbar scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScrollTarget {
+    ResultsRows,
+    ResultsCols,
+    Catalog,
+    Editor,
+}
+
 /// Screen areas from the last render, for mouse hit-testing.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Areas {
@@ -183,6 +192,8 @@ pub(crate) struct Areas {
     pub(crate) editor_inner: Rect,
     /// Buttons and hints drawn this frame.
     pub(crate) clickable: Vec<(Rect, crate::actions::Action)>,
+    /// Scrollbars drawn this frame, for clicks on their tracks.
+    pub(crate) scrollbars: Vec<(Rect, ScrollTarget, usize)>,
     /// Rows of the `?` menu drawn this frame (index into its entries).
     pub(crate) menu_rows: Vec<(Rect, usize)>,
 }
@@ -502,6 +513,14 @@ impl App {
                 }
                 return;
             }
+            if self.overlay.is_none()
+                && self.form.is_none()
+                && let Some(&(rect, target, total)) =
+                    self.areas.scrollbars.iter().find(|(r, ..)| r.contains(pos))
+            {
+                self.scroll_to(rect, target, total, mouse.column, mouse.row);
+                return;
+            }
             if matches!(self.overlay, Some(Overlay::Connections { .. })) {
                 if let Some(&(_, i)) = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos)) {
                     self.open_connection_row(Some(i));
@@ -727,6 +746,29 @@ impl App {
             KeyCode::Char('n') => self.open_new_form(),
             KeyCode::Esc if self.tabs[self.tab].running.is_some() => self.cancel(),
             _ => {}
+        }
+    }
+
+    /// Jumps to the position of a click on a scrollbar track.
+    fn scroll_to(&mut self, rect: Rect, target: ScrollTarget, total: usize, x: u16, y: u16) {
+        let fraction = match target {
+            ScrollTarget::ResultsCols => {
+                f64::from(x - rect.x) / f64::from(rect.width.saturating_sub(1).max(1))
+            }
+            _ => f64::from(y - rect.y) / f64::from(rect.height.saturating_sub(1).max(1)),
+        };
+        let index = ((total.saturating_sub(1)) as f64 * fraction).round() as usize;
+        match target {
+            ScrollTarget::ResultsRows => self.tabs[self.tab].results.jump_row(index),
+            ScrollTarget::ResultsCols => self.tabs[self.tab].results.jump_col(index),
+            ScrollTarget::Catalog => self.catalog.jump(index),
+            ScrollTarget::Editor => {
+                let t = &mut self.tabs[self.tab].editor.textarea;
+                t.move_cursor(ratatui_textarea::CursorMove::Jump(
+                    u16::try_from(index).unwrap_or(u16::MAX),
+                    0,
+                ));
+            }
         }
     }
 

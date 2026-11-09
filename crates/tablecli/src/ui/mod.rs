@@ -14,7 +14,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
-use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, fmt_duration};
+use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, ScrollTarget, fmt_duration};
 
 /// How the run shortcut is shown: ⌘ on macOS, Ctrl elsewhere.
 const RUN_KEY: &str = if cfg!(target_os = "macos") {
@@ -35,6 +35,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     .areas(frame.area());
     app.areas.clickable.clear();
     app.areas.menu_rows.clear();
+    app.areas.scrollbars.clear();
     draw_top_bar(frame, app, top);
 
     let (catalog_area, center) = if app.show_catalog {
@@ -129,6 +130,8 @@ fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         let theme = app.theme.clone();
         app.catalog
             .render(inner, frame.buffer_mut(), &theme, focused);
+        let scroll = app.catalog.scroll();
+        scrollbar(frame, app, area, ScrollTarget::Catalog, scroll);
     }
     if let Some(label) = app.connecting() {
         let y = inner.y + inner.height.saturating_sub(1);
@@ -170,6 +173,13 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .editor
         .highlight(inner, frame.buffer_mut(), dialect, &app.theme.syntax);
     app.areas.editor_inner = inner;
+    let t = &app.tabs[app.tab].editor.textarea;
+    let scroll = (
+        t.lines().len(),
+        t.scroll_offset().0 as usize,
+        inner.height as usize,
+    );
+    scrollbar(frame, app, area, ScrollTarget::Editor, scroll);
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
@@ -211,6 +221,10 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         app.tabs[app.tab]
             .results
             .render(inner, frame.buffer_mut(), &theme);
+        let rows = app.tabs[app.tab].results.row_scroll();
+        let cols = app.tabs[app.tab].results.col_scroll();
+        scrollbar(frame, app, area, ScrollTarget::ResultsRows, rows);
+        scrollbar(frame, app, area, ScrollTarget::ResultsCols, cols);
         return;
     }
     let message = match (&app.tabs[app.tab].outcome, &app.tabs[app.tab].running) {
@@ -737,4 +751,60 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
         ),
         area,
     );
+}
+
+/// Draws a scrollbar on a pane border when `total > visible`, and records
+/// its track for clicks.
+fn scrollbar(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    pane: Rect,
+    target: ScrollTarget,
+    (total, position, visible): (usize, usize, usize),
+) {
+    use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
+    if total <= visible || visible == 0 || pane.width < 3 || pane.height < 3 {
+        return;
+    }
+    let horizontal = target == ScrollTarget::ResultsCols;
+    let orientation = if horizontal {
+        ScrollbarOrientation::HorizontalBottom
+    } else {
+        ScrollbarOrientation::VerticalRight
+    };
+    // Thin track on the border; begin/end arrows would eat space.
+    let bar = Scrollbar::new(orientation)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(Some(if horizontal { "─" } else { "│" }))
+        .thumb_symbol(if horizontal { "━" } else { "┃" })
+        .track_style(app.theme.border)
+        .thumb_style(app.theme.border_focused);
+    // Positions range over [0, total - visible] so the thumb reaches the end.
+    let mut state = ScrollbarState::new(total.saturating_sub(visible))
+        .viewport_content_length(visible)
+        .position(position.min(total.saturating_sub(visible)));
+    let inner = Rect::new(
+        pane.x,
+        pane.y + 1,
+        pane.width,
+        pane.height.saturating_sub(2),
+    );
+    let area = if horizontal {
+        Rect::new(
+            pane.x + 1,
+            pane.y,
+            pane.width.saturating_sub(2),
+            pane.height,
+        )
+    } else {
+        inner
+    };
+    frame.render_stateful_widget(bar, area, &mut state);
+    let track = if horizontal {
+        Rect::new(area.x, pane.bottom() - 1, area.width, 1)
+    } else {
+        Rect::new(pane.right() - 1, area.y, 1, area.height)
+    };
+    app.areas.scrollbars.push((track, target, total));
 }
