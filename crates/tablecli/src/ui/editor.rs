@@ -53,6 +53,31 @@ impl Editor {
         self.textarea.insert_str(text);
     }
 
+    /// Byte offset of the cursor in [`Editor::text`].
+    pub(crate) fn cursor_offset(&self) -> usize {
+        let ratatui_textarea::DataCursor(row, col) = self.textarea.cursor();
+        byte_offset(&self.text(), row, col)
+    }
+
+    /// Screen position of the cursor inside `inner` (the text area within the
+    /// border), if visible.
+    pub(crate) fn cursor_screen(&self, inner: Rect) -> Option<(u16, u16)> {
+        use unicode_width::UnicodeWidthStr;
+        let ratatui_textarea::DataCursor(row, col) = self.textarea.cursor();
+        let (top, left) = self.textarea.scroll_offset();
+        let line = self.textarea.lines().get(row)?;
+        let before: String = line.chars().take(col).collect();
+        let x = before.width() as i64 - i64::from(left);
+        let y = row as i64 - i64::from(top);
+        if x < 0 || y < 0 || y >= i64::from(inner.height) {
+            return None;
+        }
+        Some((
+            inner.x + self.textarea.line_number_width() + x as u16,
+            inner.y + y as u16,
+        ))
+    }
+
     /// The statements to run: every statement in the selection, or the one
     /// under the cursor.
     pub(crate) fn statements_to_run(&self, dialect: Dialect) -> Vec<String> {

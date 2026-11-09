@@ -426,6 +426,56 @@ impl Catalog {
         self.selected = self.visible.len().saturating_sub(1);
     }
 
+    /// Names loaded for `session`, for autocomplete: `(kind, name, parent
+    /// name)`. Only what has been loaded — the tree stays lazy.
+    pub(crate) fn names(&self, session: SessionId) -> Vec<(ObjectKind, &str, Option<&str>)> {
+        self.nodes
+            .iter()
+            .filter(|n| n.session == session)
+            .filter_map(|n| {
+                let e = n.entry.as_ref()?;
+                if e.kind == ObjectKind::Folder {
+                    return None;
+                }
+                let parent = n
+                    .path
+                    .segments()
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .filter(|p| p.kind != ObjectKind::Folder)
+                    .map(|p| p.name.as_str());
+                Some((e.kind, e.name.as_str(), parent))
+            })
+            .collect()
+    }
+
+    /// Loads the children of the first relation or schema of `session`
+    /// named `name` (case-insensitive) if not loaded yet — so `users.`
+    /// can complete columns.
+    pub(crate) fn ensure_children(
+        &mut self,
+        session: SessionId,
+        name: &str,
+    ) -> Option<LoadRequest> {
+        let idx = self.nodes.iter().position(|n| {
+            n.session == session
+                && n.entry.as_ref().is_some_and(|e| {
+                    (e.kind.is_relation() || e.kind == ObjectKind::Schema)
+                        && e.name.eq_ignore_ascii_case(name)
+                })
+        })?;
+        let node = &mut self.nodes[idx];
+        if node.load != Load::NotLoaded {
+            return None;
+        }
+        node.load = Load::Loading;
+        Some(LoadRequest {
+            session,
+            path: node.path.clone(),
+        })
+    }
+
     /// Selects the row under screen position `(x, y)`; returns whether a row
     /// was hit.
     pub(crate) fn click(&mut self, x: u16, y: u16) -> bool {

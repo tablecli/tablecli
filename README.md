@@ -23,7 +23,8 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
   Parquet/CSV/JSON files directly (`select * from 'events.parquet'`).
 - **Data catalog** — lazily loaded tree of databases, schemas, tables, views,
   columns, indexes, functions; preview rows, show DDL, insert names.
-- **Query editor** with SQL syntax highlighting; runs the statement under the
+- **Query editor** with SQL syntax highlighting and autocomplete (keywords,
+  tables, `table.` columns); runs the statement under the
   cursor, the selection, or the whole buffer.
 - **Streaming results** in a virtualised grid: the first rows appear
   immediately and only visible rows are drawn. Typed values (NULLs, numbers,
@@ -76,6 +77,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 |---|---|
 | Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab · `T` rename tab · `[` `]` switch tabs · `Esc` cancel running query |
 | Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` / `Ctrl+J` / `Ctrl+R` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `Ctrl+B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
+| Editor (INSERT) | `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
 | Catalog | `j k` move · `Enter`/`o`/double-click open table in a new tab · `l`/`Space` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
 | Results | `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |

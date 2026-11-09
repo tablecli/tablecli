@@ -2,6 +2,7 @@
 //! scroll positions and the hit-test areas.
 
 pub(crate) mod catalog;
+pub(crate) mod complete;
 pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod results;
@@ -59,6 +60,17 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_editor(frame, app, editor_area);
     draw_results(frame, app, results_area);
     draw_status(frame, app, status);
+
+    // The completion popup goes on top of every pane.
+    if app.is_inserting()
+        && let Some(c) = &app.completion
+        && let Some((x, y)) = app.tabs[app.tab]
+            .editor
+            .cursor_screen(app.areas.editor_inner)
+    {
+        let screen = frame.area();
+        c.render(x, y, screen, frame.buffer_mut(), &app.theme);
+    }
 
     match &app.overlay {
         Some(Overlay::RenameTab { text, .. }) => {
@@ -157,6 +169,7 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     app.tabs[app.tab]
         .editor
         .highlight(inner, frame.buffer_mut(), dialect, &app.theme.syntax);
+    app.areas.editor_inner = inner;
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {

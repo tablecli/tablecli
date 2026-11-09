@@ -7,6 +7,24 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Editor autocomplete (milestone 2.11)
+
+- **A suggestion popup appears while typing in INSERT mode** — after two
+  identifier characters, or right after `name.` — and closes inside strings,
+  comments and quoted identifiers. `Tab`/`Enter` accept, `↑↓` (or
+  `Ctrl+P`/`Ctrl+N`) move, `Esc` closes it (a second `Esc` leaves INSERT).
+- **Sources:** SQL keywords and type names (now exported by core from the
+  tokenizer's lists) and catalog names already loaded. Tables/views rank
+  first, then columns, schemas, keywords; non-plain names are inserted
+  quoted; keywords follow the case you type (`sel` → `select`, `SEL` →
+  `SELECT`).
+- **`table.` completes that table's columns** (`schema.` its relations); if
+  they aren't loaded yet the catalog loads them in the background and the
+  popup refreshes when they arrive. *Why lazy:* loading every column of a big
+  database up front would be slow and wasteful.
+- The popup is drawn above all panes (found while testing: the results pane
+  was painting over its lower rows).
+
 ### 2026-11-09 — Tabs survive restarts (milestone 2.10)
 
 - **`state.db` schema v3: `tabs`** (connection key, position, name, SQL,

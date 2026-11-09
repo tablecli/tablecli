@@ -179,6 +179,8 @@ pub(crate) struct Areas {
     pub(crate) catalog: Rect,
     pub(crate) editor: Rect,
     pub(crate) results: Rect,
+    /// Text area of the editor (inside its border), for the completion popup.
+    pub(crate) editor_inner: Rect,
     /// Buttons and hints drawn this frame.
     pub(crate) clickable: Vec<(Rect, crate::actions::Action)>,
     /// Rows of the `?` menu drawn this frame (index into its entries).
@@ -203,6 +205,8 @@ pub(crate) struct App {
     pub(crate) profiles: Option<Profiles>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) form: Option<ConnectionForm>,
+    /// Open autocomplete popup (INSERT mode only).
+    pub(crate) completion: Option<crate::ui::complete::Completion>,
     /// `state.db`; `None` if it could not be opened (history is then off).
     pub(crate) state: Option<tablecli_store::StateDb>,
     /// Open tabs (never empty) and the active one.
@@ -242,6 +246,7 @@ impl App {
             profiles,
             secrets,
             form: None,
+            completion: None,
             state: None,
             tabs: Vec::new(),
             tab: 0,
@@ -306,6 +311,10 @@ impl App {
             } => {
                 for request in self.catalog.loaded(session, &path, result) {
                     self.spawn_load(request);
+                }
+                // Columns requested by `table.` completion may just have arrived.
+                if self.is_inserting() {
+                    self.update_completion();
                 }
             }
             Msg::Ddl { title, result } => match result {
@@ -618,6 +627,20 @@ impl App {
 
         // INSERT mode: the editor gets the keys; Esc returns to NORMAL.
         if self.is_inserting() {
+            if let Some(c) = &mut self.completion {
+                match key.code {
+                    KeyCode::Tab | KeyCode::Enter => return self.accept_completion(),
+                    KeyCode::Esc => {
+                        self.completion = None;
+                        return;
+                    }
+                    KeyCode::Up => return c.move_by(-1),
+                    KeyCode::Down => return c.move_by(1),
+                    KeyCode::Char('p') if ctrl => return c.move_by(-1),
+                    KeyCode::Char('n') if ctrl => return c.move_by(1),
+                    _ => {}
+                }
+            }
             if key.code == KeyCode::Esc {
                 self.insert = false;
             } else {
@@ -627,6 +650,12 @@ impl App {
                 }
                 if !crate::keys::mac_edit(&mut self.tabs[self.tab].editor.textarea, &key) {
                     self.tabs[self.tab].editor.input(key);
+                }
+                let typed = matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace) && !ctrl;
+                if typed {
+                    self.update_completion();
+                } else {
+                    self.completion = None;
                 }
             }
             return;
@@ -687,6 +716,54 @@ impl App {
                 text: t.name.clone(),
             });
         }
+    }
+
+    /// Recomputes autocomplete suggestions for the cursor position.
+    fn update_completion(&mut self) {
+        self.completion = None;
+        let tab = &self.tabs[self.tab];
+        let session = tab.session.or(self.active);
+        let dialect = session
+            .and_then(|s| self.sessions.get(s))
+            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+        let text = tab.editor.text();
+        let offset = tab.editor.cursor_offset();
+        let Some(ctx) = crate::ui::complete::context(&text, offset, dialect) else {
+            return;
+        };
+        // Without a qualifier, wait for two characters to avoid noise.
+        if ctx.qualifier.is_none() && ctx.prefix.chars().count() < 2 {
+            return;
+        }
+        if let (Some(q), Some(s)) = (&ctx.qualifier, session)
+            && let Some(request) = self.catalog.ensure_children(s, q)
+        {
+            self.spawn_load(request);
+        }
+        let names = session.map(|s| self.catalog.names(s)).unwrap_or_default();
+        let items = crate::ui::complete::suggest(&ctx, &names, dialect);
+        if !items.is_empty() {
+            self.completion = Some(crate::ui::complete::Completion {
+                items,
+                selected: 0,
+                prefix_chars: ctx.prefix.chars().count(),
+            });
+        }
+    }
+
+    /// Replaces the typed prefix with the selected suggestion.
+    fn accept_completion(&mut self) {
+        let Some(c) = self.completion.take() else {
+            return;
+        };
+        let Some(candidate) = c.selected().cloned() else {
+            return;
+        };
+        let t = &mut self.tabs[self.tab].editor.textarea;
+        for _ in 0..c.prefix_chars {
+            t.delete_char();
+        }
+        t.insert_str(&candidate.text);
     }
 
     /// Whether keys currently go to the editor as text.
@@ -842,6 +919,7 @@ impl App {
         }
         self.insert = focus == Focus::Editor;
         self.focus = focus;
+        self.completion = None;
     }
 
     /// History entries matching `filter`, newest first.
@@ -1541,11 +1619,36 @@ mod tests {
         a.state = Some(tablecli_store::StateDb::open(&dir).expect("db"));
         a.sessions.push(session());
         a.restore_tabs(0);
-        let names: Vec<_> = a.tabs.iter().map(|t| (t.name.clone(), t.editor.text())).collect();
+        let names: Vec<_> = a
+            .tabs
+            .iter()
+            .map(|t| (t.name.clone(), t.editor.text()))
+            .collect();
         assert_eq!(names.len(), 2, "placeholder replaced by the two saved tabs");
         assert_eq!(names[1], ("second".to_owned(), "select 2;".to_owned()));
         assert_eq!(a.tab, 1, "the active tab is restored");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn autocomplete_suggests_and_accepts_keywords() {
+        let mut a = app();
+        for c in "sel".chars() {
+            press(&mut a, KeyCode::Char(c));
+        }
+        let first = a.completion.as_ref().and_then(|c| c.selected().cloned());
+        assert_eq!(first.map(|c| c.text).as_deref(), Some("select"));
+        press(&mut a, KeyCode::Tab);
+        assert_eq!(a.tabs[0].editor.text(), "select");
+        assert!(a.completion.is_none());
+        // Esc closes the popup but stays in INSERT.
+        for c in " fr".chars() {
+            press(&mut a, KeyCode::Char(c));
+        }
+        assert!(a.completion.is_some());
+        press(&mut a, KeyCode::Esc);
+        assert!(a.completion.is_none());
+        assert!(a.is_inserting());
     }
 
     #[test]

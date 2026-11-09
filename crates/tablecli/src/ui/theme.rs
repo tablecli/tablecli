@@ -26,6 +26,7 @@ pub(crate) struct Theme {
     pub(crate) top_bar_title: Style,
     pub(crate) top_bar_connected: Style,
     pub(crate) button: Style,
+    pub(crate) popup: Style,
     pub(crate) tab: Style,
     pub(crate) tab_active: Style,
     pub(crate) badge_normal: Style,
@@ -97,6 +98,7 @@ impl Default for Theme {
                 .fg(Color::Black)
                 .bg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
+            popup: Style::new().bg(Color::Indexed(237)).fg(Color::White),
             button: Style::new().bg(Color::Indexed(238)).fg(Color::White),
             badge_normal: Style::new()
                 .fg(Color::White)

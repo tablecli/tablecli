@@ -38,7 +38,7 @@ pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,
     RowSink,
 };
-pub use tokens::{Token, TokenKind, tokenize};
+pub use tokens::{Token, TokenKind, keywords, tokenize, type_names};
 pub use url::ServerUrl;
 pub use value::{Column, Row, Value};
 

@@ -255,6 +255,17 @@ const TYPES: &[&str] = &[
     "ZONE",
 ];
 
+/// SQL keywords known to the tokenizer (uppercase, sorted), e.g. for
+/// autocomplete.
+pub fn keywords() -> &'static [&'static str] {
+    KEYWORDS
+}
+
+/// Built-in type names known to the tokenizer (uppercase, sorted).
+pub fn type_names() -> &'static [&'static str] {
+    TYPES
+}
+
 fn is_word(list: &[&str], word: &str) -> bool {
     word.len() <= 20
         && list
