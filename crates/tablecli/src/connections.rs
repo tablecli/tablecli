@@ -227,6 +227,7 @@ impl App {
         }
         match result {
             Ok(conn) => {
+                tracing::info!(adapter = s.adapter.info().id, label = %s.label, "connected");
                 s.conn = Some(conn);
                 if let Some(state) = &self.state {
                     let recent = tablecli_store::RecentConnection {
@@ -252,6 +253,7 @@ impl App {
                 });
             }
             Err(e) => {
+                tracing::warn!(adapter = s.adapter.info().id, label = %s.label, "connection failed: {e}");
                 self.status = Some(Outcome::Error(format!("{}: {e}", s.label)));
                 self.catalog.loaded(id, &ObjectPath::root(), Err(e));
             }
@@ -277,6 +279,7 @@ impl App {
         };
         let was_connected = s.conn.take().is_some();
         let label = s.label.clone();
+        tracing::info!(adapter = s.adapter.info().id, %label, was_connected, "disconnected");
         if s.profile_id.is_none() {
             s.removed = true;
             self.catalog.remove_session(id);

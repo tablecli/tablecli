@@ -123,6 +123,11 @@ WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
 | Saved connections (no secrets) | `$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else `~/.config/tablecli/connections.toml` |
 | Passwords | OS credential store, service `tablecli`: macOS Keychain, Windows Credential Manager, Linux Secret Service — or the Linux kernel keyring on headless servers (cleared on reboot). Or set a **password command** on the connection (`pass show db/prod`, `op read …`) and nothing is stored |
 | Query history and other state | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/state.db` (SQLite) |
+| Debug log (only with `--log debug` or `TABLECLI_LOG=debug`) | `tablecli.log` in the state directory. It holds timings, row counts and errors, never secrets, connection settings or cell values |
+| Crash reports | `crash-<time>.txt` in the state directory; the message after a crash says which file |
+
+`tablecli --paths` prints these locations; `tablecli --version` adds the
+version and compiled adapters.
 
 ## Adding a database
 

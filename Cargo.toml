@@ -52,6 +52,10 @@ rusqlite = { version = "0.41", default-features = false }
 secrecy = "0.10.3"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.17"
+# Logging to a file (off by default). No `env-filter`: it pulls a regex
+# engine; `Targets` parses the same `info,crate=debug` syntax.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
 toml = "1"
 tokio = { version = "1.48", default-features = false }
 tokio-postgres = { version = "0.7.18", default-features = false, features = ["runtime"] }

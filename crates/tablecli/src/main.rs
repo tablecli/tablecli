@@ -3,7 +3,9 @@
 mod actions;
 mod app;
 mod connections;
+mod crash;
 mod keys;
+mod logging;
 mod registry;
 mod tabs;
 mod terminal;
@@ -12,7 +14,7 @@ mod ui;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use crossterm::event::EventStream;
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
@@ -42,10 +44,58 @@ struct Cli {
     /// List compiled-in adapters and exit.
     #[arg(long)]
     adapters: bool,
+
+    /// Print where tablecli keeps its files (config, state, log) and exit.
+    #[arg(long)]
+    paths: bool,
+
+    /// Write a debug log: a level (`debug`, `info`, …) for tablecli, or a
+    /// full filter (`info,tokio_postgres=debug`). Also `TABLECLI_LOG`.
+    /// The log goes to the state directory (see `tablecli paths`).
+    #[arg(long, value_name = "FILTER")]
+    log: Option<String>,
+
+    /// Panic right after the UI starts (tests the crash report and the
+    /// terminal restore).
+    #[arg(long, hide = true)]
+    crash: bool,
+}
+
+/// `--version` (long form): the version, compiled adapters and file
+/// locations (`-V` prints just the version).
+fn long_version() -> String {
+    let adapters: Vec<_> = registry::ADAPTERS.iter().map(|a| a.info().id).collect();
+    format!(
+        "{}\nadapters: {}\n{}",
+        env!("CARGO_PKG_VERSION"),
+        adapters.join(", "),
+        paths_text()
+    )
+}
+
+/// The config, state and log locations, one per line.
+fn paths_text() -> String {
+    let show = |p: Option<std::path::PathBuf>| {
+        p.map_or_else(|| "(unavailable)".to_owned(), |p| p.display().to_string())
+    };
+    format!(
+        "config: {}\nstate:  {}\nlog:    {}",
+        show(tablecli_store::config_dir()),
+        show(tablecli_store::state_dir()),
+        show(logging::log_path()),
+    )
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // Leaked once: clap wants a 'static long version.
+    let long: &'static str = Box::leak(long_version().into_boxed_str());
+    let cli = Cli::from_arg_matches(&Cli::command().long_version(long).get_matches())
+        .unwrap_or_else(|e| e.exit());
+
+    if cli.paths {
+        println!("{}", paths_text());
+        return ExitCode::SUCCESS;
+    }
 
     if cli.adapters {
         for a in registry::ADAPTERS {
@@ -54,6 +104,9 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+
+    // Logging problems are shown in the app, never fatal.
+    let log_error = logging::init(cli.log.as_deref()).err();
 
     // Saved connections. A broken file disables saving rather than being
     // overwritten; the reason is shown in the status bar.
@@ -112,8 +165,13 @@ fn main() -> ExitCode {
     let max_result_bytes = (cli.max_result_mb > 0).then(|| {
         usize::try_from(cli.max_result_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX)
     });
+    let crash = cli.crash;
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
+        if crash {
+            tui.draw(|f| f.render_widget("tablecli is about to crash (--crash)", f.area()))?;
+            panic!("crash requested with --crash");
+        }
         let res = run(
             &mut tui,
             limit,
@@ -121,6 +179,7 @@ fn main() -> ExitCode {
             target,
             profiles,
             load_error,
+            log_error,
         )
         .await;
         terminal::restore();
@@ -145,10 +204,12 @@ async fn run(
     target: Option<StartTarget>,
     profiles: Option<tablecli_store::Profiles>,
     load_error: Option<String>,
+    log_error: Option<String>,
 ) -> std::io::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let secrets: Arc<dyn tablecli_store::SecretStore> =
         Arc::from(tablecli_store::default_secret_store());
+    tracing::info!(store = ?secrets, "secret store");
     let mut app = App::new(tx, limit, profiles, secrets);
     app.max_result_bytes = max_result_bytes;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
@@ -163,9 +224,13 @@ async fn run(
     }
     app.init_connections(target);
     if let Some(e) = load_error {
+        tracing::warn!("saved connections unavailable: {e}");
         app.status = Some(app::Outcome::Error(format!(
             "Saved connections unavailable: {e}"
         )));
+    }
+    if let Some(e) = log_error {
+        app.status = Some(app::Outcome::Error(format!("Logging disabled: {e}")));
     }
 
     let mut events = EventStream::new();
@@ -180,7 +245,12 @@ async fn run(
     persist.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     while !app.should_quit {
+        let started = std::time::Instant::now();
         tui.draw(|frame| ui::draw(frame, &mut app))?;
+        let took = started.elapsed();
+        if took > Duration::from_millis(50) {
+            tracing::debug!(ms = took.as_millis() as u64, "slow redraw");
+        }
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => app.on_event(event),

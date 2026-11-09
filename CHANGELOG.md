@@ -27,6 +27,38 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Crash reports, file logging, paths (milestone 5.1–5.3)
+
+- **Crash reports.** The panic hook still restores the terminal first. It
+  then calls `crash::report`:
+  - Debug builds print the full backtrace.
+  - Release builds print a short apology and save
+    `<state dir>/crash-<time>.txt` (version, platform, adapters, message,
+    location, backtrace) for attaching to an issue.
+
+  This works like `human-panic`/`better-panic` in about 60 lines, without
+  their dependencies (rule 8). Release backtraces are symbol-less because
+  binaries are stripped; the panic location is still exact. A hidden
+  `--crash` flag tests the path end to end. *Why:* ratatui's panic recipes.
+  A crash should leave a usable shell and something to report.
+- **Logging with `tracing`**, to `<state dir>/tablecli.log`, off unless
+  `--log <filter>`, `TABLECLI_LOG` or `RUST_LOG` is set. A bare level
+  (`debug`) applies to tablecli's crates, with drivers at `warn`.
+  - It logs startup, the secret store in use, connections opened, failed and
+    closed (adapter and label), statement timings and row counts, slow
+    redraws (>50 ms) and panics.
+  - It never logs secrets, connection options, SQL text or values. Database
+    error messages are logged as-is.
+  - `tracing-subscriber` comes without `env-filter`, so no regex engine; its
+    `Targets` filter reads the same syntax.
+
+  *Why:* ratatui's tracing recipe. A full-screen app can't print diagnostics,
+  and the upcoming VPS testing needs a way to see inside.
+- **`tablecli --version`** shows the version, adapters and the config, state
+  and log paths. `--paths` prints only the paths. *Why:* ratatui's
+  config-directories recipe suggests showing them. The directories
+  themselves stay as decided in ADR 0006.
+
 ### 2026-11-09 — Version 0.1.0-rc.1
 
 - **Workspace version `0.1.0-rc.1`** for a test pre-release. *Why:* `dist`

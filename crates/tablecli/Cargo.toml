@@ -39,6 +39,8 @@ futures-util.workspace = true
 memory-stats.workspace = true
 ratatui.workspace = true
 ratatui-textarea.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 unicode-width.workspace = true
 

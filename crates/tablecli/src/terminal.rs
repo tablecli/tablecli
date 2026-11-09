@@ -65,13 +65,13 @@ pub(crate) fn restore() {
     let _ = err.flush();
 }
 
-/// Restores the terminal before the default panic message is printed, so the
-/// message is readable and the shell is usable.
+/// Restores the terminal before the panic is reported, so the message is
+/// readable and the shell usable, then writes a crash report
+/// ([`crate::crash`]). Installed before the terminal enters TUI mode.
 fn install_panic_hook() {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
+    std::panic::set_hook(Box::new(|info| {
         restore();
-        previous(info);
+        crate::crash::report(info);
     }));
 }
 

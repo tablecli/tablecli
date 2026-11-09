@@ -5,9 +5,9 @@ tracing, config directories, releasing) and the light-terminal question.
 
 | # | Task | Status |
 |---|---|---|
-| 5.1 | Crash reports: friendly message + report file on panic (release), full backtrace (debug) | Pending |
-| 5.2 | Logging with `tracing` to a file in the state dir, off unless asked (`TABLECLI_LOG`) | Pending |
-| 5.3 | `tablecli --version` / `tablecli paths` show the config, state and log locations | Pending |
+| 5.1 | Crash reports: friendly message + report file on panic (release), full backtrace (debug) | Done |
+| 5.2 | Logging with `tracing` to a file in the state dir, off unless asked (`TABLECLI_LOG`) | Done |
+| 5.3 | `tablecli --version` / `tablecli paths` show the config, state and log locations | Done |
 | 5.4 | Light terminals: a light theme, auto-detected from the terminal background, overridable | Pending |
 | 5.5 | Release checklist: `cargo install --locked`, a VHS demo tape for the README GIF | Pending |
 
@@ -41,8 +41,9 @@ gains a small dependency (`tracing` has no UI or driver baggage).
 ## 5.3 Paths
 
 `tablecli --version` prints the version, compiled adapters and the resolved
-config/state/log paths (the recipe suggests this); `tablecli paths` prints just
-the paths for scripts. Directories stay as decided in ADR 0006 (XDG layout on
+config/state/log paths (the recipe suggests this); `tablecli --paths` prints just
+the paths for scripts (a flag, not a subcommand: `paths` could be a file or
+connection name). Directories stay as decided in ADR 0006 (XDG layout on
 macOS too, `TABLECLI_CONFIG_DIR`/`TABLECLI_STATE_DIR` overrides) rather than
 the `directories` crate's `~/Library/Application Support`, which CLI users
 find surprising.

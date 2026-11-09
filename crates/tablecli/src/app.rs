@@ -544,6 +544,22 @@ impl App {
                 result,
                 elapsed,
             } => {
+                match &result {
+                    Ok(s) => tracing::debug!(
+                        statement = index + 1,
+                        ms = elapsed.as_millis() as u64,
+                        rows = s.rows,
+                        rows_affected = s.rows_affected,
+                        truncated = s.truncated,
+                        memory_capped = s.memory_capped,
+                        "statement done"
+                    ),
+                    Err(e) => tracing::info!(
+                        statement = index + 1,
+                        ms = elapsed.as_millis() as u64,
+                        "statement failed: {e}"
+                    ),
+                }
                 self.record_history(ti, index, result.is_ok(), elapsed);
                 self.on_statement_done(ti, index, result, elapsed);
             }
