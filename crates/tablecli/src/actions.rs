@@ -55,6 +55,7 @@ pub(crate) enum Action {
     CloseTab,
     NextTab,
     PrevTab,
+    RenameTab,
     /// Switch to tab N (from a tab bar click).
     SelectTab(usize),
     // Catalog
@@ -181,6 +182,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     ),
     a(A::NewTab, S::Global, "t ⌘T", "New tab", false),
     a(A::CloseTab, S::Global, "W ⌘W", "Close tab", false),
+    a(
+        A::RenameTab,
+        S::Global,
+        "T, double-click tab",
+        "Rename tab",
+        false,
+    ),
     a(A::NextTab, S::Global, "]", "Next tab", false),
     a(A::PrevTab, S::Global, "[", "Previous tab", false),
     a(A::Keys, S::Global, "?", "Keys", true),
@@ -244,6 +252,7 @@ impl App {
                 self.new_tab(None);
             }
             A::CloseTab => self.request_close_tab(self.tab),
+            A::RenameTab => self.rename_tab(self.tab),
             A::NextTab => self.next_tab(),
             A::PrevTab => self.prev_tab(),
             A::SelectTab(i) => self.select_tab(i),

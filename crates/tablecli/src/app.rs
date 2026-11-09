@@ -123,6 +123,8 @@ pub(crate) enum Overlay {
         message: String,
         action: ConfirmAction,
     },
+    /// Renaming a tab.
+    RenameTab { tab: u64, text: String },
     /// Saved and recent connections (TablePlus-style).
     Connections {
         /// `Some` while filtering with `/`.
@@ -502,6 +504,13 @@ impl App {
                 && let Some(&(_, action)) =
                     self.areas.clickable.iter().find(|(r, _)| r.contains(pos))
             {
+                if let crate::actions::Action::SelectTab(i) = action
+                    && self.is_double_click(mouse.column, mouse.row)
+                {
+                    self.select_tab(i);
+                    self.rename_tab(i);
+                    return;
+                }
                 self.perform(action);
                 return;
             }
@@ -525,14 +534,7 @@ impl App {
                         self.active = Some(sel.session);
                     }
                     // Double-click: open relations in a tab, toggle others.
-                    let now = Instant::now();
-                    let double = self.last_click.is_some_and(|(t, x, y)| {
-                        now.duration_since(t) < Duration::from_millis(400)
-                            && (x, y) == (mouse.column, mouse.row)
-                    });
-                    self.last_click = Some((now, mouse.column, mouse.row));
-                    if double {
-                        self.last_click = None;
+                    if self.is_double_click(mouse.column, mouse.row) {
                         let relation = self
                             .catalog
                             .selection()
@@ -645,12 +647,34 @@ impl App {
             }
             // `W`, not `w`: the editor's NORMAL mode uses `w` for "next word".
             KeyCode::Char('W') => self.request_close_tab(self.tab),
+            KeyCode::Char('T') => self.rename_tab(self.tab),
             KeyCode::Char(']') => self.next_tab(),
             KeyCode::Char('[') => self.prev_tab(),
             KeyCode::Char('c') => self.open_connections(),
             KeyCode::Char('n') => self.open_new_form(),
             KeyCode::Esc if self.tabs[self.tab].running.is_some() => self.cancel(),
             _ => {}
+        }
+    }
+
+    /// Records a click and reports whether it completes a double-click
+    /// (same cell within 400 ms). crossterm has no double-click event.
+    fn is_double_click(&mut self, x: u16, y: u16) -> bool {
+        let now = Instant::now();
+        let double = self.last_click.is_some_and(|(t, lx, ly)| {
+            now.duration_since(t) < Duration::from_millis(400) && (lx, ly) == (x, y)
+        });
+        self.last_click = if double { None } else { Some((now, x, y)) };
+        double
+    }
+
+    /// Opens the rename box for tab `index`.
+    pub(crate) fn rename_tab(&mut self, index: usize) {
+        if let Some(t) = self.tabs.get(index) {
+            self.overlay = Some(Overlay::RenameTab {
+                tab: t.id,
+                text: t.name.clone(),
+            });
         }
     }
 
@@ -886,6 +910,25 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::Connections { .. })) {
             self.on_connections_key(key);
+            return;
+        }
+        if let Some(Overlay::RenameTab { tab, text }) = &mut self.overlay {
+            match key.code {
+                KeyCode::Esc => self.overlay = None,
+                KeyCode::Enter => {
+                    let (id, name) = (*tab, text.trim().to_owned());
+                    self.overlay = None;
+                    if let (Some(i), false) = (self.tab_index(id), name.is_empty()) {
+                        self.tabs[i].name = name;
+                    }
+                }
+                KeyCode::Backspace => {
+                    text.pop();
+                }
+                KeyCode::Char('u') if crate::keys::cmd(&key) => text.clear(),
+                KeyCode::Char(c) if !crate::keys::cmd(&key) => text.push(c),
+                _ => {}
+            }
             return;
         }
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
@@ -1396,6 +1439,15 @@ mod tests {
         press(&mut a, KeyCode::Esc);
         press(&mut a, KeyCode::Char('['));
         assert_eq!(a.tab, 0);
+        press(&mut a, KeyCode::Char('T'));
+        for _ in 0..10 {
+            press(&mut a, KeyCode::Backspace);
+        }
+        for c in "orders".chars() {
+            press(&mut a, KeyCode::Char(c));
+        }
+        press(&mut a, KeyCode::Enter);
+        assert_eq!(a.tabs[0].name, "orders");
         assert_eq!(a.tabs[0].editor.text(), "x");
         // Closing a tab with text asks first.
         press(&mut a, KeyCode::Char('W'));

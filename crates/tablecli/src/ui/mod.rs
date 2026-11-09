@@ -61,6 +61,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_status(frame, app, status);
 
     match &app.overlay {
+        Some(Overlay::RenameTab { text, .. }) => {
+            let text = text.clone();
+            draw_rename(frame, app, &text);
+        }
         Some(Overlay::Connections { filter, selected }) => {
             let (filter, selected) = (filter.clone(), *selected);
             draw_connections(frame, app, filter.as_deref(), selected);
@@ -702,4 +706,22 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             .clickable
             .push((Rect::new(x, area.y, 3, 1), crate::actions::Action::NewTab));
     }
+}
+
+fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
+    let area = centered(frame.area(), 50, 3);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::raw(format!(" {text}")),
+            Span::styled("▏", app.theme.key),
+        ]))
+        .block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(app.theme.border_focused)
+                .title(" Rename tab · ⏎ save · Esc cancel "),
+        ),
+        area,
+    );
 }

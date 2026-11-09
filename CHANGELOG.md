@@ -7,6 +7,12 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Rename tabs (milestone 2.9)
+
+- **`T` or double-clicking a tab opens a rename box** (`Enter` saves, `Esc`
+  cancels, `Ctrl/⌘+U` clears). *Why `T`:* `R` already means "run all" in the
+  editor's NORMAL mode. Requested by the user.
+
 ### 2026-11-09 — Open a table in a new tab (milestone 2.8)
 
 - **Double-click a table or view in the catalog — or `Enter`/`o` on it —
