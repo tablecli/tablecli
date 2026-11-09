@@ -2,6 +2,7 @@
 //! hook. Draws to **stderr** so stdout stays free for piping (simple browsers idea).
 
 use std::io::{self, Stderr, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -17,6 +18,9 @@ use ratatui::backend::CrosstermBackend;
 
 pub(crate) type Tui = Terminal<CrosstermBackend<Stderr>>;
 
+/// Whether keyboard enhancement flags were pushed (and must be popped).
+static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
+
 /// Puts the terminal into TUI mode. Pair with [`restore`].
 pub(crate) fn init() -> io::Result<Tui> {
     install_panic_hook();
@@ -29,7 +33,11 @@ pub(crate) fn init() -> io::Result<Tui> {
         EnableBracketedPaste
     )?;
     // Lets kitty/wezterm/ghostty/iTerm2 (CSI u) report Ctrl+Enter distinctly.
-    if supports_keyboard_enhancement().unwrap_or(false) {
+    // Query once and remember: querying again on exit makes the terminal's
+    // reply arrive after raw mode is off, printing garbage in the shell.
+    let enhanced = supports_keyboard_enhancement().unwrap_or(false);
+    KEYBOARD_ENHANCED.store(enhanced, Ordering::SeqCst);
+    if enhanced {
         execute!(
             err,
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
@@ -43,7 +51,7 @@ pub(crate) fn init() -> io::Result<Tui> {
 /// Restores the terminal. Safe to call more than once.
 pub(crate) fn restore() {
     let mut err = io::stderr();
-    if supports_keyboard_enhancement().unwrap_or(false) {
+    if KEYBOARD_ENHANCED.swap(false, Ordering::SeqCst) {
         let _ = execute!(err, PopKeyboardEnhancementFlags);
     }
     let _ = execute!(

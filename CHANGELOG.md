@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Fix: stray `1u62;22c` printed in the shell after quitting
+
+- **Keyboard-enhancement support is queried once at startup and remembered.**
+  *Why:* `restore()` queried the terminal again on exit; its replies
+  (`ESC[?1u`, `ESC[?62;22c`) arrived after raw mode was off and were echoed
+  into the user's shell. Reported by the user.
+
 ### 2026-11-09 — Dev builds without dependency debug info
 
 - **`[profile.dev.package."*"] debug = false`.** *Why:* the bundled DuckDB
