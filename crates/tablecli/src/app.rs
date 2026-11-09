@@ -667,6 +667,15 @@ impl App {
                 }
                 return;
             }
+            if let MouseEventKind::Down(crossterm::event::MouseButton::Middle) = mouse.kind
+                && self.overlay.is_none()
+                && let Some(&(_, crate::actions::Action::SelectTab(i))) =
+                    self.areas.clickable.iter().find(|(r, _)| r.contains(pos))
+            {
+                // Middle-click closes a tab, as in browsers.
+                self.request_close_tab(i);
+                return;
+            }
             if self.overlay.is_none()
                 && self.form.is_none()
                 && let Some(&(_, action)) =

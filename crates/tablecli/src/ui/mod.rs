@@ -722,7 +722,7 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         let running = if tab.running.is_some() { " ⏳" } else { "" };
         let label = format!(" {}:{}{running} ", i + 1, tab.name);
         let w = unicode_width::UnicodeWidthStr::width(label.as_str()) as u16;
-        if x + w + 4 > area.right() {
+        if x + w + 6 > area.right() {
             buf.set_stringn(x, area.y, "…", 1, theme.dim);
             x += 2;
             break;
@@ -737,7 +737,17 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             Rect::new(x, area.y, w, 1),
             crate::actions::Action::SelectTab(i),
         ));
-        x += w + 1;
+        // A close button right after the label (clicks on it close the tab;
+        // listed first so it wins over the label's hit area).
+        buf.set_stringn(x + w, area.y, "× ", 2, style);
+        app.areas.clickable.insert(
+            0,
+            (
+                Rect::new(x + w, area.y, 2, 1),
+                crate::actions::Action::CloseTabAt(i),
+            ),
+        );
+        x += w + 3;
     }
     if x + 3 <= area.right() {
         buf.set_stringn(x, area.y, " + ", 3, theme.button);

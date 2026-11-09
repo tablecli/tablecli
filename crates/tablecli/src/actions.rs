@@ -58,6 +58,8 @@ pub(crate) enum Action {
     RenameTab,
     /// Switch to tab N (from a tab bar click).
     SelectTab(usize),
+    /// Close tab N (its × button or a middle-click).
+    CloseTabAt(usize),
     // Catalog
     Toggle,
     OpenInTab,
@@ -181,7 +183,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         false,
     ),
     a(A::NewTab, S::Global, "t ⌘T", "New tab", false),
-    a(A::CloseTab, S::Global, "W ⌘W", "Close tab", false),
+    a(A::CloseTab, S::Global, "W ⌘W, ×", "Close tab", false),
     a(
         A::RenameTab,
         S::Global,
@@ -255,6 +257,7 @@ impl App {
             A::NextTab => self.next_tab(),
             A::PrevTab => self.prev_tab(),
             A::SelectTab(i) => self.select_tab(i),
+            A::CloseTabAt(i) => self.request_close_tab(i),
             A::Toggle => {
                 if let Some(request) = self.catalog.toggle() {
                     self.spawn_load(request);

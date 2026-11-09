@@ -7,6 +7,12 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Close tabs with a click
+
+- **Each tab has a `×` button; middle-click a tab also closes it** (as in
+  browsers). Tabs holding text still ask before closing. `W`/`⌘W` keep
+  working. *Why:* user feedback — closing a tab wasn't discoverable.
+
 ### 2026-11-09 — Memory: measured and capped (milestone 3.11)
 
 - **The top bar shows the process' resident memory** (`75 MB · ● conn`),
