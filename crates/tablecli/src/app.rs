@@ -541,6 +541,17 @@ impl App {
 
     fn on_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
         let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+        if let Some(form) = &mut self.form {
+            if let MouseEventKind::Down(_) = mouse.kind {
+                match form.on_click(mouse.column, mouse.row) {
+                    FormAction::Save => self.save_form(),
+                    FormAction::Test => self.test_form(),
+                    FormAction::Cancel => self.form = None,
+                    FormAction::None => {}
+                }
+            }
+            return;
+        }
         // Resizing: drag the editor's left border (catalog width) or the
         // editor/results border (split), like Herdr's split handles.
         match mouse.kind {

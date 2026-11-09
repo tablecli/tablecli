@@ -105,8 +105,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         }) => draw_history(frame, app, filter, *selected, items),
         None => {}
     }
-    if let Some(form) = &app.form {
-        form.render(frame, &app.theme);
+    let theme = app.theme.clone();
+    if let Some(form) = &mut app.form {
+        form.render(frame, &theme);
     }
 }
 

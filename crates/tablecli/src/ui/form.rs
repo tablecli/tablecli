@@ -49,6 +49,27 @@ pub(crate) struct ConnectionForm {
     pub(crate) profile_id: Option<String>,
     /// Message shown under the fields (errors, test results).
     pub(crate) message: Option<(bool, String)>,
+    /// Open dropdown for the focused choice row.
+    dropdown: Option<Dropdown>,
+    /// Where things were drawn, for mouse clicks.
+    geometry: Geometry,
+}
+
+/// A dropdown list for a choice row.
+#[derive(Debug, Clone)]
+struct Dropdown {
+    labels: Vec<String>,
+    selected: usize,
+}
+
+#[derive(Debug, Default, Clone)]
+struct Geometry {
+    /// Form rows: (rect, row index).
+    rows: Vec<(Rect, usize)>,
+    /// Dropdown items: (rect, option index).
+    items: Vec<(Rect, usize)>,
+    buttons: Vec<(Rect, FormAction)>,
+    form: Rect,
 }
 
 impl ConnectionForm {
@@ -63,6 +84,8 @@ impl ConnectionForm {
             editing: None,
             profile_id: None,
             message: None,
+            dropdown: None,
+            geometry: Geometry::default(),
         };
         form.rebuild_fields(&OptionValues::new(), &[]);
         form
@@ -171,6 +194,21 @@ impl ConnectionForm {
         // Ctrl+S is safe (raw mode disables flow control); test is ⌘T only,
         // since Ctrl+T is readline's transpose.
         let ctrl = crate::keys::cmd(&key);
+        if let Some(d) = &mut self.dropdown {
+            match key.code {
+                KeyCode::Esc => self.dropdown = None,
+                KeyCode::Up | KeyCode::Char('k') => d.selected = d.selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Char('j') => {
+                    d.selected = (d.selected + 1).min(d.labels.len().saturating_sub(1));
+                }
+                KeyCode::Enter | KeyCode::Char(' ') => {
+                    let i = d.selected;
+                    self.choose(i);
+                }
+                _ => {}
+            }
+            return FormAction::None;
+        }
         match key.code {
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('s') if ctrl => return FormAction::Save,
@@ -179,6 +217,7 @@ impl ConnectionForm {
             KeyCode::Up | KeyCode::BackTab => {
                 self.focus = (self.focus + self.rows() - 1) % self.rows();
             }
+            KeyCode::Enter if self.is_choice() => self.open_dropdown(),
             KeyCode::Enter => {
                 if self.focus + 1 == self.rows() {
                     return FormAction::Save;
@@ -189,7 +228,7 @@ impl ConnectionForm {
                 let forward = key.code == KeyCode::Right;
                 self.cycle(forward);
             }
-            KeyCode::Char(' ') if self.is_choice() => self.cycle(true),
+            KeyCode::Char(' ') if self.is_choice() => self.open_dropdown(),
             _ => {
                 if let Some(text) = self.text_mut() {
                     crate::keys::edit_line(text, &key);
@@ -198,6 +237,98 @@ impl ConnectionForm {
         }
         self.message = None;
         FormAction::None
+    }
+
+    /// Opens the dropdown for the focused choice row (flags just toggle).
+    fn open_dropdown(&mut self) {
+        let (labels, selected): (Vec<String>, usize) = match self.focus {
+            0 if self.editing.is_none() => (
+                self.adapters
+                    .iter()
+                    .map(|a| a.info().name.to_owned())
+                    .collect(),
+                self.adapter,
+            ),
+            0 | 1 => return,
+            i => match self.fields[i - 2].spec.kind {
+                OptionKind::Bool => return self.cycle(true),
+                OptionKind::Select(choices) => (
+                    choices.iter().map(|(_, l)| (*l).to_owned()).collect(),
+                    choices
+                        .iter()
+                        .position(|(v, _)| *v == self.fields[i - 2].value)
+                        .unwrap_or(0),
+                ),
+                _ => return,
+            },
+        };
+        self.dropdown = Some(Dropdown { labels, selected });
+    }
+
+    /// Applies option `index` of the open dropdown.
+    fn choose(&mut self, index: usize) {
+        self.dropdown = None;
+        match self.focus {
+            0 if self.editing.is_none() => {
+                if index < self.adapters.len() && index != self.adapter {
+                    let values = self.values();
+                    self.adapter = index;
+                    self.rebuild_fields(&values, &[]);
+                }
+            }
+            0 | 1 => {}
+            i => {
+                let field = &mut self.fields[i - 2];
+                if let OptionKind::Select(choices) = field.spec.kind
+                    && let Some((v, _)) = choices.get(index)
+                {
+                    field.value = (*v).to_owned();
+                }
+            }
+        }
+    }
+
+    /// Handles a mouse click at `(x, y)`.
+    pub(crate) fn on_click(&mut self, x: u16, y: u16) -> FormAction {
+        let pos = ratatui::layout::Position::new(x, y);
+        if self.dropdown.is_some() {
+            let hit = self
+                .geometry
+                .items
+                .iter()
+                .find(|(r, _)| r.contains(pos))
+                .map(|&(_, i)| i);
+            match hit {
+                Some(i) => self.choose(i),
+                None => self.dropdown = None,
+            }
+            return FormAction::None;
+        }
+        if let Some(&(_, action)) = self.geometry.buttons.iter().find(|(r, _)| r.contains(pos)) {
+            return action;
+        }
+        if let Some(&(_, row)) = self.geometry.rows.iter().find(|(r, _)| r.contains(pos)) {
+            let again = self.focus == row;
+            self.focus = row;
+            self.message = None;
+            // A click on a choice opens its dropdown (or toggles a flag).
+            if self.is_choice() && (again || row == 0 || self.is_select_row(row)) {
+                self.open_dropdown();
+            }
+            return FormAction::None;
+        }
+        if !self.geometry.form.contains(pos) {
+            return FormAction::Cancel;
+        }
+        FormAction::None
+    }
+
+    fn is_select_row(&self, row: usize) -> bool {
+        row >= 2
+            && self
+                .fields
+                .get(row - 2)
+                .is_some_and(|f| matches!(f.spec.kind, OptionKind::Select(_) | OptionKind::Bool))
     }
 
     /// Pastes text into the focused text field (first line only).
@@ -267,10 +398,10 @@ impl ConnectionForm {
         }
     }
 
-    pub(crate) fn render(&self, frame: &mut Frame<'_>, theme: &Theme) {
+    pub(crate) fn render(&mut self, frame: &mut Frame<'_>, theme: &Theme) {
         let area = frame.area();
         let label_w = 18usize;
-        let height = (self.rows() as u16 + 7).min(area.height.saturating_sub(2));
+        let height = (self.rows() as u16 + 9).min(area.height.saturating_sub(2));
         let width = 72.min(area.width.saturating_sub(4));
         let rect = Rect::new(
             area.x + (area.width - width) / 2,
@@ -295,9 +426,9 @@ impl ConnectionForm {
             vec![Span::raw(self.adapter().info().name)]
         } else {
             vec![
-                Span::styled("◂ ", theme.dim),
+                Span::styled("[ ", theme.dim),
                 Span::raw(self.adapter().info().name),
-                Span::styled(" ▸", theme.dim),
+                Span::styled(" ▾ ]", theme.dim),
             ]
         };
         lines.push(row(self.focus == 0, "Database", adapter_value));
@@ -328,9 +459,9 @@ impl ConnectionForm {
                         .find(|(v, _)| *v == f.value)
                         .map_or(f.value.as_str(), |(_, l)| *l);
                     vec![
-                        Span::styled("◂ ", theme.dim),
+                        Span::styled("[ ", theme.dim),
                         Span::raw(label.to_owned()),
-                        Span::styled(" ▸", theme.dim),
+                        Span::styled(" ▾ ]", theme.dim),
                     ]
                 }
                 OptionKind::Secret => {
@@ -353,6 +484,16 @@ impl ConnectionForm {
             lines.push(row(focused, &label, value));
         }
         lines.push(Line::raw(""));
+        let buttons_line = lines.len();
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(" Test ⌘T ", theme.button),
+            Span::raw("  "),
+            Span::styled(" Save ^S ", theme.button),
+            Span::raw("  "),
+            Span::styled(" Cancel Esc ", theme.button),
+        ]));
+        lines.push(Line::raw(""));
         if let Some(help) = self.focused_help() {
             lines.push(Line::styled(format!("  {help}"), theme.dim));
         } else {
@@ -368,6 +509,36 @@ impl ConnectionForm {
         } else {
             " New connection "
         };
+        // Geometry for clicks: rows start right inside the border.
+        let inner = Rect::new(
+            rect.x + 1,
+            rect.y + 1,
+            rect.width.saturating_sub(2),
+            rect.height.saturating_sub(2),
+        );
+        self.geometry = Geometry {
+            rows: (0..self.rows())
+                .filter(|&i| (i as u16) < inner.height)
+                .map(|i| (Rect::new(inner.x, inner.y + i as u16, inner.width, 1), i))
+                .collect(),
+            items: Vec::new(),
+            buttons: {
+                let y = inner.y + buttons_line as u16;
+                let mut x = inner.x + 2;
+                let mut v = Vec::new();
+                for (label, action) in [
+                    (" Test ⌘T ", FormAction::Test),
+                    (" Save ^S ", FormAction::Save),
+                    (" Cancel Esc ", FormAction::Cancel),
+                ] {
+                    let w = unicode_width::UnicodeWidthStr::width(label) as u16;
+                    v.push((Rect::new(x, y, w, 1), action));
+                    x += w + 2;
+                }
+                v
+            },
+            form: rect,
+        };
         frame.render_widget(Clear, rect);
         frame.render_widget(
             Paragraph::new(lines).block(
@@ -376,18 +547,67 @@ impl ConnectionForm {
                     .border_style(theme.border_focused)
                     .title(title)
                     .title_bottom(Line::from(vec![
-                        Span::styled(" ⌘/^S", theme.key),
-                        Span::styled(" save  ", theme.dim),
-                        Span::styled("⌘T", theme.key),
-                        Span::styled(" test  ", theme.dim),
+                        Span::styled(" ↑↓", theme.key),
+                        Span::styled(" field  ", theme.dim),
+                        Span::styled("⏎/space", theme.key),
+                        Span::styled(" open list  ", theme.dim),
                         Span::styled("←→", theme.key),
-                        Span::styled(" choose  ", theme.dim),
-                        Span::styled("Esc", theme.key),
-                        Span::styled(" cancel ", theme.dim),
+                        Span::styled(" cycle ", theme.dim),
                     ])),
             ),
             rect,
         );
+        self.render_dropdown(frame, theme, inner, label_w as u16);
+    }
+
+    /// Draws the open dropdown under its row.
+    fn render_dropdown(&mut self, frame: &mut Frame<'_>, theme: &Theme, inner: Rect, label_w: u16) {
+        let Some(d) = &self.dropdown else {
+            return;
+        };
+        let screen = frame.area();
+        let x = inner.x + 2 + label_w;
+        let row_y = inner.y + self.focus as u16;
+        let width = d
+            .labels
+            .iter()
+            .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()))
+            .max()
+            .unwrap_or(10) as u16
+            + 4;
+        let height = d.labels.len() as u16 + 2;
+        let y = if row_y + 1 + height <= screen.bottom() {
+            row_y + 1
+        } else {
+            row_y.saturating_sub(height)
+        };
+        let rect = Rect::new(
+            x.min(screen.right().saturating_sub(width)),
+            y,
+            width,
+            height,
+        );
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused),
+            rect,
+        );
+        let buf = frame.buffer_mut();
+        let mut items = Vec::new();
+        for (i, label) in d.labels.iter().enumerate() {
+            let r = Rect::new(rect.x + 1, rect.y + 1 + i as u16, rect.width - 2, 1);
+            let style = if i == d.selected {
+                theme.cursor_cell
+            } else {
+                theme.popup
+            };
+            buf.set_style(r, style);
+            buf.set_stringn(r.x + 1, r.y, label, r.width as usize - 1, style);
+            items.push((r, i));
+        }
+        self.geometry.items = items;
     }
 
     fn focused_help(&self) -> Option<&'static str> {
@@ -395,7 +615,7 @@ impl ConnectionForm {
             0 if self.editing.is_some() => {
                 Some("The database type of a saved connection can't be changed")
             }
-            0 => Some("Choose the database type with ← →"),
+            0 => Some("Choose the database type: Enter or click opens the list"),
             1 => Some("Shown in the catalog; also usable as `tablecli <name>`"),
             i => self
                 .fields
@@ -488,7 +708,29 @@ mod tests {
         assert_eq!(values.get("sslmode").map(String::as_str), Some("require"));
         assert!(!values.contains_key("password"), "secret never in values");
         assert!(form.new_secrets().contains_key("password"));
-        assert_eq!(form.on_key(key(KeyCode::Enter)), FormAction::Save);
+        // Enter on a choice row opens its dropdown; Ctrl+S saves.
+        form.on_key(key(KeyCode::Enter));
+        assert!(form.dropdown.is_some());
+        form.on_key(key(KeyCode::Esc));
+        assert!(form.dropdown.is_none(), "Esc closes the dropdown, not the form");
+        let save = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        assert_eq!(form.on_key(save), FormAction::Save);
+    }
+
+    #[test]
+    fn dropdown_changes_the_database_type() {
+        let adapters = crate::registry::ADAPTERS;
+        if adapters.len() < 2 {
+            return;
+        }
+        let mut form = ConnectionForm::new(adapters);
+        form.focus = 0;
+        form.on_key(key(KeyCode::Enter));
+        assert_eq!(form.dropdown.as_ref().map(|d| d.labels.len()), Some(adapters.len()));
+        form.on_key(key(KeyCode::Down));
+        form.on_key(key(KeyCode::Enter));
+        assert_eq!(form.adapter().info().id, adapters[1].info().id);
+        assert!(form.dropdown.is_none());
     }
 
     #[test]

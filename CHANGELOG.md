@@ -7,6 +7,18 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Connection form dropdowns and mouse (milestone 3.8)
+
+- **Choice fields are dropdowns:** the database type and every select option
+  (SSL mode, TLS…) show as `[ value ▾ ]`; `Enter`, `Space` or a click opens a
+  list, `↑↓`/click choose, `Esc` closes the list without closing the form.
+  `← →` still cycle without opening it. Flags toggle on click/Space.
+  Requested by the user.
+- **Full mouse support in the form:** click a field to focus it, click
+  outside to cancel, and **Test / Save / Cancel are clickable buttons**
+  (also `⌘T`, `Ctrl+S`/`⌘S`, `Esc`). The form records where it drew rows,
+  buttons and list items to map clicks.
+
 ### 2026-11-09 — Resizable panes (milestone 3.7)
 
 - **Drag the editor's left border to resize the catalog, and the editor's
