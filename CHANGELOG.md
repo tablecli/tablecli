@@ -7,6 +7,21 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Release binary sizes (plan 09)
+
+- **Measured on macOS arm64** with the release profile (fat LTO, one codegen
+  unit, `panic = "abort"`, stripped):
+
+  | Features | Size |
+  |---|---|
+  | `sqlite` | 2.9 MB |
+  | `sqlite,postgres,mysql` | 5.8 MB |
+  | default (`sqlite,postgres,duckdb,mysql`) | 52.5 MB |
+
+  *Why it matters:* DuckDB (C++ engine + Arrow) is ~47 MB of the default
+  binary. It stays a default feature because querying Parquet/CSV from the
+  terminal is a headline use case; the README documents the slim build.
+
 ### 2026-11-09 — Query history (plan 09)
 
 - **Every executed statement is appended to `history.toml`** in the state dir
