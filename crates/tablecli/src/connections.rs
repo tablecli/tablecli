@@ -75,6 +75,7 @@ impl App {
                     conn: None,
                     connecting: false,
                     removed: false,
+                    tabs_restored: false,
                 },
                 wanted,
             );
@@ -95,6 +96,7 @@ impl App {
                         conn: None,
                         connecting: false,
                         removed: false,
+                        tabs_restored: false,
                     },
                     true,
                 );
@@ -204,6 +206,7 @@ impl App {
                     s.adapter.info().name
                 )));
                 self.active = Some(id);
+                self.restore_tabs(id);
                 self.spawn_load(crate::ui::catalog::LoadRequest {
                     session: id,
                     path: ObjectPath::root(),
@@ -450,6 +453,7 @@ impl App {
                         conn: None,
                         connecting: false,
                         removed: false,
+                        tabs_restored: false,
                     },
                     false,
                 );
@@ -713,6 +717,7 @@ impl App {
                             conn: None,
                             connecting: false,
                             removed: false,
+                            tabs_restored: false,
                         },
                         false,
                     ),

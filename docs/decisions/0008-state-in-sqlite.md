@@ -22,6 +22,8 @@ and history needs filtering and search.
   refused rather than modified.
 - **History** table with indexes on time and profile; pruned to 10,000 rows on
   open; searched with `instr(lower(..))` (no LIKE escaping issues).
+- Later schema versions added `recent_connections` (v2) and `tabs` (v3),
+  keyed by `profile:<id>` or the ad-hoc target's non-secret options.
 
 ## Alternatives
 - **Append-only TOML/JSON lines:** simple but unsafe with concurrent

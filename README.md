@@ -31,7 +31,9 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
 - **Cancel** running queries (Esc).
 - **Saved connections** in `~/.config/tablecli/connections.toml`;
   **passwords in the macOS Keychain**, never in files.
-- **Tabs**: each with its own query and results; queries keep running in background tabs.
+- **Tabs**: each with its own query and results; queries keep running in
+  background tabs; tabs are saved per connection and restored when you
+  reopen it.
 - **Query history** (`H`).
 
 ## Install

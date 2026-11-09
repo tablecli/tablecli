@@ -22,7 +22,7 @@ own commit(s). Status is updated here as tasks land.
 | 2.7 | Tabs: each tab owns an editor + results | Done |
 | 2.8 | Double-click / Enter on a table opens it in a new tab | Done |
 | 2.9 | Rename tabs | Done |
-| 2.10 | Persist tabs per connection in `state.db` and restore them | Planned |
+| 2.10 | Persist tabs per connection in `state.db` and restore them | Done |
 | 2.11 | Editor autocomplete (keywords + catalog) | Planned |
 | 2.12 | Windows Credential Manager secret store | Planned |
 | 2.13 | Linux Secret Service secret store | Planned |

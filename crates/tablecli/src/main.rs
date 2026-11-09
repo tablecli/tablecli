@@ -154,6 +154,10 @@ async fn run(
 
     // Every loop iteration is caused by an input, so redraw each time; ratatui
     // only writes the cells that changed.
+    // Saves tabs at most every 2 s (only connections whose tabs changed).
+    let mut persist = tokio::time::interval(Duration::from_secs(2));
+    persist.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
     while !app.should_quit {
         tui.draw(|frame| ui::draw(frame, &mut app))?;
         tokio::select! {
@@ -170,7 +174,9 @@ async fn run(
                 }
             }
             _ = tick.tick(), if app.is_busy() => {}
+            _ = persist.tick() => app.persist_tabs(),
         }
     }
+    app.persist_tabs();
     Ok(())
 }

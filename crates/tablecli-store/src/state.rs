@@ -49,6 +49,20 @@ const MIGRATIONS: &[&str] = &[
         opened_at  INTEGER NOT NULL
     );
 ",
+    "
+    -- Open editor tabs per connection, restored when it reopens.
+    CREATE TABLE tabs (
+        id             INTEGER PRIMARY KEY,
+        connection_key TEXT NOT NULL,       -- same keys as recent_connections
+        position       INTEGER NOT NULL,
+        name           TEXT NOT NULL,
+        sql            TEXT NOT NULL,
+        cursor_row     INTEGER NOT NULL,
+        cursor_col     INTEGER NOT NULL,
+        active         INTEGER NOT NULL
+    );
+    CREATE INDEX tabs_connection ON tabs (connection_key, position);
+",
 ];
 
 /// One executed statement.
@@ -87,21 +101,38 @@ pub struct RecentConnection {
 
 impl RecentConnection {
     fn key(&self) -> String {
-        match &self.profile_id {
-            Some(id) => format!("profile:{id}"),
-            // By the full option values: two `app.db` files in different
-            // folders share a label but not a path.
-            None => format!(
-                "adhoc:{}:{}",
-                self.adapter,
-                self.options
-                    .iter()
-                    .map(|(k, v)| format!("{k}={v}"))
-                    .collect::<Vec<_>>()
-                    .join("&")
-            ),
-        }
+        connection_key(self.profile_id.as_deref(), &self.adapter, &self.options)
     }
+}
+
+/// Stable key for a connection in `state.db`: `profile:<id>` for saved
+/// connections, else `adhoc:<adapter>:<k=v&…>` from the non-secret options
+/// (two `app.db` files in different folders share a label but not a path).
+pub fn connection_key(profile_id: Option<&str>, adapter: &str, options: &OptionValues) -> String {
+    match profile_id {
+        Some(id) => format!("profile:{id}"),
+        None => format!(
+            "adhoc:{adapter}:{}",
+            options
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&")
+        ),
+    }
+}
+
+/// An editor tab saved for a connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedTab {
+    /// Tab name.
+    pub name: String,
+    /// Editor text.
+    pub sql: String,
+    /// Cursor (row, column).
+    pub cursor: (usize, usize),
+    /// Whether it was the selected tab.
+    pub active: bool,
 }
 
 /// The open state database.
@@ -287,12 +318,67 @@ impl StateDb {
         Ok(out)
     }
 
+    /// Tabs saved for a connection, in order.
+    pub fn load_tabs(&self, key: &str) -> Result<Vec<SavedTab>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name, sql, cursor_row, cursor_col, active FROM tabs \
+                 WHERE connection_key = ?1 ORDER BY position",
+            )
+            .map_err(db_error)?;
+        let rows = stmt
+            .query_map([key], |r| {
+                Ok(SavedTab {
+                    name: r.get(0)?,
+                    sql: r.get(1)?,
+                    cursor: (
+                        usize::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                        usize::try_from(r.get::<_, i64>(3)?).unwrap_or(0),
+                    ),
+                    active: r.get(4)?,
+                })
+            })
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+    }
+
+    /// Replaces the tabs saved for a connection (an empty list deletes them).
+    pub fn save_tabs(&self, key: &str, tabs: &[SavedTab]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction().map_err(db_error)?;
+        tx.execute("DELETE FROM tabs WHERE connection_key = ?1", [key])
+            .map_err(db_error)?;
+        for (i, t) in tabs.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO tabs (connection_key, position, name, sql, cursor_row, cursor_col, \
+                 active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    key,
+                    i64::try_from(i).unwrap_or(i64::MAX),
+                    t.name,
+                    t.sql,
+                    i64::try_from(t.cursor.0).unwrap_or(0),
+                    i64::try_from(t.cursor.1).unwrap_or(0),
+                    t.active,
+                ],
+            )
+            .map_err(db_error)?;
+        }
+        tx.commit().map_err(db_error)
+    }
+
     /// Forgets a saved connection's recency (when it is deleted).
     pub fn forget_profile(&self, profile_id: &str) -> Result<()> {
         self.conn
             .execute(
                 "DELETE FROM recent_connections WHERE profile_id = ?1",
                 [profile_id],
+            )
+            .map_err(db_error)?;
+        self.conn
+            .execute(
+                "DELETE FROM tabs WHERE connection_key = ?1",
+                [format!("profile:{profile_id}")],
             )
             .map_err(db_error)?;
         Ok(())
@@ -424,6 +510,33 @@ mod tests {
             .insert("path".into(), "/elsewhere/a.db".into());
         db.record_opened(&other).expect("same label, other path");
         assert_eq!(db.recent_connections(10).expect("list").len(), 2);
+    }
+
+    #[test]
+    fn tabs_round_trip_per_connection() {
+        let db = StateDb::in_memory().expect("open");
+        let tab = |name: &str, active| SavedTab {
+            name: name.into(),
+            sql: format!("select '{name}';"),
+            cursor: (0, 3),
+            active,
+        };
+        db.save_tabs("profile:a", &[tab("one", false), tab("two", true)])
+            .expect("save");
+        db.save_tabs("profile:b", &[tab("other", true)])
+            .expect("save");
+        let a = db.load_tabs("profile:a").expect("load");
+        assert_eq!(a, vec![tab("one", false), tab("two", true)]);
+        db.save_tabs("profile:a", &[tab("two", true)])
+            .expect("replace");
+        assert_eq!(db.load_tabs("profile:a").expect("load").len(), 1);
+        assert_eq!(
+            db.load_tabs("profile:b").expect("load").len(),
+            1,
+            "other connection untouched"
+        );
+        db.forget_profile("a").expect("forget");
+        assert!(db.load_tabs("profile:a").expect("load").is_empty());
     }
 
     #[test]

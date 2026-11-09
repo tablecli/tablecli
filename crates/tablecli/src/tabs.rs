@@ -4,6 +4,8 @@
 //! tab while the user looks at another one. A tab binds to the connection it
 //! last ran against; switching to it re-selects that connection.
 
+use tablecli_store::{SavedTab, connection_key};
+
 use crate::app::{App, ConfirmAction, Outcome, Overlay, Running};
 use crate::ui::catalog::SessionId;
 use crate::ui::editor::Editor;
@@ -25,22 +27,151 @@ pub(crate) struct Tab {
     pub(crate) run_id: u64,
 }
 
+impl Tab {
+    fn new(
+        id: u64,
+        name: String,
+        session: Option<SessionId>,
+        theme: &crate::ui::theme::Theme,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            session,
+            editor: Editor::new(theme),
+            results: Results::default(),
+            outcome: None,
+            running: None,
+            run_id: 0,
+        }
+    }
+
+    fn snapshot(&self, active: bool) -> SavedTab {
+        let cursor = self.editor.textarea.cursor();
+        SavedTab {
+            name: self.name.clone(),
+            sql: self.editor.text(),
+            cursor: (cursor.0, cursor.1),
+            active,
+        }
+    }
+}
+
 impl App {
+    /// `state.db` key of a session.
+    fn session_key(&self, id: SessionId) -> Option<String> {
+        let s = self.sessions.get(id)?;
+        Some(connection_key(
+            s.profile_id.as_deref(),
+            s.adapter.info().id,
+            &s.values,
+        ))
+    }
+
+    /// Restores the tabs saved for a session that just connected (once per
+    /// run). Without saved tabs, unbound tabs adopt the session.
+    pub(crate) fn restore_tabs(&mut self, id: SessionId) {
+        let Some(key) = self.session_key(id) else {
+            return;
+        };
+        let Some(s) = self.sessions.get_mut(id) else {
+            return;
+        };
+        if s.tabs_restored {
+            return;
+        }
+        s.tabs_restored = true;
+        let saved = self
+            .state
+            .as_ref()
+            .and_then(|db| db.load_tabs(&key).ok())
+            .unwrap_or_default();
+        if saved.is_empty() {
+            for t in self.tabs.iter_mut().filter(|t| t.session.is_none()) {
+                t.session = Some(id);
+            }
+            return;
+        }
+        // Replace a pristine placeholder tab rather than keeping it around.
+        let placeholder = self.tabs.len() == 1
+            && self.tabs[0].running.is_none()
+            && self.tabs[0].editor.text().is_empty()
+            && self.tabs[0].session.is_none_or(|s| s == id);
+        if placeholder {
+            self.tabs.clear();
+        }
+        let start = self.tabs.len();
+        let mut active = start;
+        for (i, st) in saved.iter().enumerate() {
+            self.next_tab_id += 1;
+            let mut tab = Tab::new(self.next_tab_id, st.name.clone(), Some(id), &self.theme);
+            tab.editor.set_text(&st.sql);
+            tab.editor
+                .textarea
+                .move_cursor(ratatui_textarea::CursorMove::Jump(
+                    u16::try_from(st.cursor.0).unwrap_or(u16::MAX),
+                    u16::try_from(st.cursor.1).unwrap_or(u16::MAX),
+                ));
+            if st.active {
+                active = start + i;
+            }
+            self.tabs.push(tab);
+        }
+        self.saved_tabs.insert(key, saved);
+        self.select_tab(active);
+        self.status = Some(Outcome::Info(format!(
+            "Restored {} tab{}",
+            self.tabs.len() - start,
+            if self.tabs.len() - start == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )));
+    }
+
+    /// Writes the tabs of every session restored this run, for the
+    /// connections whose tabs changed since the last write.
+    pub(crate) fn persist_tabs(&mut self) {
+        let Some(db) = &self.state else {
+            return;
+        };
+        let ids: Vec<SessionId> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.tabs_restored && !s.removed)
+            .map(|(i, _)| i)
+            .collect();
+        for id in ids {
+            let Some(key) = self.session_key(id) else {
+                continue;
+            };
+            let tabs: Vec<SavedTab> = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.session == Some(id))
+                .map(|(i, t)| t.snapshot(i == self.tab))
+                .collect();
+            if self.saved_tabs.get(&key) == Some(&tabs) {
+                continue;
+            }
+            match db.save_tabs(&key, &tabs) {
+                Ok(()) => {
+                    self.saved_tabs.insert(key, tabs);
+                }
+                Err(e) => self.status = Some(Outcome::Error(format!("Could not save tabs: {e}"))),
+            }
+        }
+    }
+
     /// Creates a tab bound to the active connection and switches to it.
     pub(crate) fn new_tab(&mut self, name: Option<String>) -> usize {
         self.next_tab_id += 1;
         let id = self.next_tab_id;
         let name = name.unwrap_or_else(|| format!("Query {id}"));
-        let tab = Tab {
-            id,
-            name,
-            session: self.active,
-            editor: Editor::new(&self.theme),
-            results: Results::default(),
-            outcome: None,
-            running: None,
-            run_id: 0,
-        };
+        let tab = Tab::new(id, name, self.active, &self.theme);
         self.tabs.push(tab);
         self.select_tab(self.tabs.len() - 1);
         // A new tab is for writing a query: start typing in it.

@@ -57,6 +57,8 @@ pub(crate) struct Session {
     pub(crate) conn: Option<Arc<dyn Connection>>,
     pub(crate) connecting: bool,
     pub(crate) removed: bool,
+    /// Its saved tabs were restored this run (and are now kept in sync).
+    pub(crate) tabs_restored: bool,
 }
 
 impl std::fmt::Debug for Session {
@@ -207,6 +209,8 @@ pub(crate) struct App {
     pub(crate) tabs: Vec<crate::tabs::Tab>,
     pub(crate) tab: usize,
     pub(crate) next_tab_id: u64,
+    /// Tabs as last written to `state.db`, per connection key.
+    pub(crate) saved_tabs: std::collections::HashMap<String, Vec<tablecli_store::SavedTab>>,
     pub(crate) status: Option<Outcome>,
     pub(crate) areas: Areas,
     /// Last mouse click (time, column, row), to detect double-clicks.
@@ -242,6 +246,7 @@ impl App {
             tabs: Vec::new(),
             tab: 0,
             next_tab_id: 0,
+            saved_tabs: std::collections::HashMap::new(),
             status: None,
             areas: Areas::default(),
             last_click: None,
@@ -615,8 +620,14 @@ impl App {
         if self.is_inserting() {
             if key.code == KeyCode::Esc {
                 self.insert = false;
-            } else if !crate::keys::mac_edit(&mut self.tabs[self.tab].editor.textarea, &key) {
-                self.tabs[self.tab].editor.input(key);
+            } else {
+                // A tab belongs to the connection it was first written for.
+                if self.tabs[self.tab].session.is_none() {
+                    self.tabs[self.tab].session = self.active;
+                }
+                if !crate::keys::mac_edit(&mut self.tabs[self.tab].editor.textarea, &key) {
+                    self.tabs[self.tab].editor.input(key);
+                }
             }
             return;
         }
@@ -1490,6 +1501,51 @@ mod tests {
             msg: QueryMsg::Event(ResultEvent::Columns(vec![])),
         });
         assert!(!a.tabs[1].results.has_result_set());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn tabs_persist_and_restore_per_connection() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-tabs-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        let session = || {
+            let mut values = OptionValues::new();
+            values.insert("path".into(), "/tmp/x.db".into());
+            Session {
+                adapter: crate::registry::by_id("sqlite").expect("sqlite adapter"),
+                label: "x.db".into(),
+                profile_id: None,
+                values,
+                adhoc_secrets: BTreeMap::new(),
+                conn: None,
+                connecting: false,
+                removed: false,
+                tabs_restored: false,
+            }
+        };
+        {
+            let mut a = app();
+            a.state = Some(tablecli_store::StateDb::open(&dir).expect("db"));
+            a.sessions.push(session());
+            a.active = Some(0);
+            a.restore_tabs(0); // nothing saved: the placeholder tab adopts the session
+            a.tabs[0].editor.set_text("select 1;");
+            a.new_tab(Some("second".into()));
+            a.tabs[1].editor.set_text("select 2;");
+            a.persist_tabs();
+        }
+        let mut a = app();
+        a.state = Some(tablecli_store::StateDb::open(&dir).expect("db"));
+        a.sessions.push(session());
+        a.restore_tabs(0);
+        let names: Vec<_> = a.tabs.iter().map(|t| (t.name.clone(), t.editor.text())).collect();
+        assert_eq!(names.len(), 2, "placeholder replaced by the two saved tabs");
+        assert_eq!(names[1], ("second".to_owned(), "select 2;".to_owned()));
+        assert_eq!(a.tab, 1, "the active tab is restored");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

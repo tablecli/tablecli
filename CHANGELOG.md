@@ -7,6 +7,22 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Tabs survive restarts (milestone 2.10)
+
+- **`state.db` schema v3: `tabs`** (connection key, position, name, SQL,
+  cursor, active), keyed like recent connections (`profile:<id>`, or the
+  ad-hoc target's non-secret options). Requested by the user: reopening a
+  connection brings back its tabs and their queries.
+- **Restore on connect, once per run:** saved tabs are added (a pristine empty
+  placeholder tab is replaced) and the previously active one is selected. With
+  nothing saved, unbound tabs adopt the connection.
+- **A tab belongs to the connection it is first typed into** (or last ran
+  against).
+- **Saving:** a 2 s tick writes only connections whose tabs changed (compared
+  with the last written snapshot), plus a final save on quit. Closing a tab
+  removes it from the saved set; deleting a saved connection forgets its tabs.
+- Unsaved ad-hoc targets (files/URLs) get persisted tabs too.
+
 ### 2026-11-09 — Rename tabs (milestone 2.9)
 
 - **`T` or double-clicking a tab opens a rename box** (`Enter` saves, `Esc`
