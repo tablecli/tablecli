@@ -7,6 +7,19 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — State moves to SQLite (`state.db`)
+
+- **Query history now lives in `state.db` (SQLite, WAL) in the state dir;
+  `history.toml` is gone.** Configuration — `connections.toml` — stays in
+  TOML. *Why:* safe concurrent writes from several tablecli processes,
+  indexed search/listing, and one versioned home for upcoming state (recent
+  connections, catalog cache, editor buffers). Decided with the user.
+  → [ADR 0008](docs/decisions/0008-state-in-sqlite.md)
+- **No migration from `history.toml`** — it was never released.
+- History rows now also record the profile id and adapter; the F8 overlay
+  queries the database when the filter changes instead of filtering in
+  memory every frame.
+
 ### 2026-11-09 — Release binary sizes (plan 09)
 
 - **Measured on macOS arm64** with the release profile (fat LTO, one codegen

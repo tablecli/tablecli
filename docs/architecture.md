@@ -144,8 +144,10 @@ highlighting.
   login Keychain (service `tablecli`, account `<profile id>/<option key>`). A
   memory store is the fallback. Windows/Linux stores slot in behind the same trait.
   See [ADR 0005](decisions/0005-secrets-in-os-keychain.md).
-- **History** is appended to `history.toml` in the state directory
-  (`~/.local/state/tablecli` by default) as `[[query]]` blocks.
+- **State** (query history now; caches and session state later) lives in
+  `state.db`, a SQLite database in the state directory
+  (`~/.local/state/tablecli`), versioned with `PRAGMA user_version`.
+  Configuration stays in TOML. See [ADR 0008](decisions/0008-state-in-sqlite.md).
 
 ## Binary (`tablecli`)
 

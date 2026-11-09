@@ -17,3 +17,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0005](0005-secrets-in-os-keychain.md) | Secrets only in the OS keychain, keyed by profile id | Accepted |
 | [0006](0006-config-location-and-format.md) | TOML profiles in an XDG-style config dir, also on macOS | Accepted |
 | [0007](0007-licensing.md) | Dual MIT / Apache-2.0 | Accepted |
+| [0008](0008-state-in-sqlite.md) | Application state in SQLite (`state.db`), configuration in TOML | Accepted |

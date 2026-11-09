@@ -51,9 +51,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
             scroll,
         }) => draw_cell(frame, app, title, text, *scroll),
         Some(Overlay::Confirm { message, .. }) => draw_confirm(frame, app, message),
-        Some(Overlay::History { filter, selected }) => {
-            draw_history(frame, app, &filter.clone(), *selected);
-        }
+        Some(Overlay::History {
+            filter,
+            selected,
+            items,
+        }) => draw_history(frame, app, filter, *selected, items),
         None => {}
     }
     if let Some(form) = &app.form {
@@ -387,10 +389,15 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &App, message: &str) {
     );
 }
 
-fn draw_history(frame: &mut Frame<'_>, app: &App, filter: &str, selected: usize) {
+fn draw_history(
+    frame: &mut Frame<'_>,
+    app: &App,
+    filter: &str,
+    selected: usize,
+    matches: &[tablecli_store::HistoryEntry],
+) {
     let theme = &app.theme;
     let area = centered(frame.area(), 110, 26);
-    let matches = app.history_matches(filter);
     let selected = selected.min(matches.len().saturating_sub(1));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

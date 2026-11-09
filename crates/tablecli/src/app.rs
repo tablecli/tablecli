@@ -126,6 +126,8 @@ pub(crate) enum Overlay {
     History {
         filter: String,
         selected: usize,
+        /// Matches for `filter`, newest first (queried when it changes).
+        items: Vec<tablecli_store::HistoryEntry>,
     },
 }
 
@@ -148,6 +150,8 @@ pub(crate) struct Running {
     /// The statements, for history.
     statements: Vec<String>,
     connection_label: String,
+    profile_id: Option<String>,
+    adapter_id: &'static str,
 }
 
 /// Outcome line shown in the results pane when there is no grid to show.
@@ -181,7 +185,8 @@ pub(crate) struct App {
     pub(crate) profiles: Option<Profiles>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) form: Option<ConnectionForm>,
-    pub(crate) history: Option<tablecli_store::History>,
+    /// `state.db`; `None` if it could not be opened (history is then off).
+    pub(crate) state: Option<tablecli_store::StateDb>,
     pub(crate) editor: Editor,
     pub(crate) results: Results,
     pub(crate) outcome: Option<Outcome>,
@@ -214,7 +219,7 @@ impl App {
             profiles,
             secrets,
             form: None,
-            history: None,
+            state: None,
             results: Results::default(),
             outcome: None,
             running: None,
@@ -333,9 +338,9 @@ impl App {
         }
     }
 
-    /// Appends a finished statement to the history file.
+    /// Records a finished statement in `state.db`.
     fn record_history(&mut self, index: usize, ok: bool, elapsed: Duration) {
-        let (Some(history), Some(running)) = (self.history.as_mut(), self.running.as_ref()) else {
+        let (Some(state), Some(running)) = (self.state.as_ref(), self.running.as_ref()) else {
             return;
         };
         let Some(sql) = running.statements.get(index) else {
@@ -346,13 +351,15 @@ impl App {
             .map_or(0, |d| d.as_secs());
         let entry = tablecli_store::HistoryEntry {
             at,
+            profile_id: running.profile_id.clone(),
             connection: running.connection_label.clone(),
+            adapter: running.adapter_id.to_owned(),
             sql: sql.clone(),
             ok,
             ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
         };
-        if let Err(e) = history.append(entry) {
-            self.status = Some(Outcome::Error(format!("Could not write history: {e}")));
+        if let Err(e) = state.record_query(&entry) {
+            self.status = Some(Outcome::Error(format!("Could not record history: {e}")));
         }
     }
 
@@ -507,6 +514,7 @@ impl App {
             KeyCode::F(6) => return self.run_all(),
             KeyCode::F(8) => {
                 self.overlay = Some(Overlay::History {
+                    items: self.history_matches(""),
                     filter: String::new(),
                     selected: 0,
                 });
@@ -537,46 +545,43 @@ impl App {
     }
 
     /// History entries matching `filter`, newest first.
-    pub(crate) fn history_matches(&self, filter: &str) -> Vec<&tablecli_store::HistoryEntry> {
-        let needle = filter.to_lowercase();
-        self.history
-            .as_ref()
-            .map(|h| {
-                h.entries()
-                    .iter()
-                    .rev()
-                    .filter(|e| {
-                        needle.is_empty()
-                            || e.sql.to_lowercase().contains(&needle)
-                            || e.connection.to_lowercase().contains(&needle)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+    fn history_matches(&mut self, filter: &str) -> Vec<tablecli_store::HistoryEntry> {
+        let Some(state) = &self.state else {
+            return Vec::new();
+        };
+        match state.history(filter, 500) {
+            Ok(items) => items,
+            Err(e) => {
+                self.status = Some(Outcome::Error(format!("History unavailable: {e}")));
+                Vec::new()
+            }
+        }
     }
 
     fn on_history_key(&mut self, key: KeyEvent) {
-        let Some(Overlay::History { filter, selected }) = &mut self.overlay else {
+        let Some(Overlay::History {
+            filter,
+            selected,
+            items,
+        }) = &mut self.overlay
+        else {
             return;
         };
+        let mut refilter = false;
         match key.code {
-            KeyCode::Esc | KeyCode::F(8) => self.overlay = None,
-            KeyCode::Down => *selected = selected.saturating_add(1),
-            KeyCode::Up => *selected = selected.saturating_sub(1),
-            KeyCode::Backspace => {
-                filter.pop();
-                *selected = 0;
+            KeyCode::Esc | KeyCode::F(8) => {
+                self.overlay = None;
+                return;
             }
+            KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Backspace => refilter = filter.pop().is_some(),
             KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                 filter.push(c);
-                *selected = 0;
+                refilter = true;
             }
             KeyCode::Enter => {
-                let (filter, selected) = (filter.clone(), *selected);
-                let sql = self
-                    .history_matches(&filter)
-                    .get(selected)
-                    .map(|e| e.sql.clone());
+                let sql = items.get(*selected).map(|e| e.sql.clone());
                 self.overlay = None;
                 if let Some(sql) = sql {
                     // Insert rather than replace: the buffer may hold work.
@@ -586,8 +591,20 @@ impl App {
                     self.editor.insert(&format!("{prefix}{sql};\n"));
                     self.focus = Focus::Editor;
                 }
+                return;
             }
             _ => {}
+        }
+        if refilter {
+            let f = filter.clone();
+            let new_items = self.history_matches(&f);
+            if let Some(Overlay::History {
+                items, selected, ..
+            }) = &mut self.overlay
+            {
+                *items = new_items;
+                *selected = 0;
+            }
         }
     }
 
@@ -883,6 +900,8 @@ impl App {
             return;
         }
         let connection_label = session.label.clone();
+        let profile_id = session.profile_id.clone();
+        let adapter_id = session.adapter.info().id;
         self.run_id += 1;
         self.results.reset();
         self.outcome = None;
@@ -896,6 +915,8 @@ impl App {
             schema_changed: false,
             statements: statements.clone(),
             connection_label,
+            profile_id,
+            adapter_id,
         });
         tokio::spawn(run_statements(
             conn,

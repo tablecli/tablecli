@@ -4,17 +4,19 @@
 //!   Never contains secrets; written atomically with `0600` permissions.
 //! - [`SecretStore`]: where secret option values live (ADR 0005). On macOS the
 //!   login Keychain ([`KeychainStore`]); elsewhere, for now, memory only.
-//! - [`History`]: executed statements, in the state directory.
+//! - [`StateDb`]: `state.db` (SQLite) in the state directory for data that is
+//!   not configuration: query history now, caches and session state later
+//!   (ADR 0008).
 
-mod history;
 mod paths;
 mod profiles;
 mod secrets;
+mod state;
 
-pub use history::{History, HistoryEntry};
 pub use paths::{config_dir, state_dir};
 pub use profiles::{Profile, Profiles, new_profile_id};
 pub use secrets::{MemoryStore, SecretStore, default_secret_store};
+pub use state::{HistoryEntry, StateDb};
 
 #[cfg(target_os = "macos")]
 pub use secrets::KeychainStore;
@@ -41,6 +43,9 @@ pub enum StoreError {
     /// No configuration directory could be determined.
     #[error("cannot determine the configuration directory (set TABLECLI_CONFIG_DIR)")]
     NoConfigDir,
+    /// The state database failed.
+    #[error("state database: {0}")]
+    State(String),
     /// The secret store failed.
     #[error("secret store: {0}")]
     Secret(String),

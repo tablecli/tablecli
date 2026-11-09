@@ -82,7 +82,7 @@ everywhere.
 |---|---|
 | Saved connections (no secrets) | `$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else `~/.config/tablecli/connections.toml` |
 | Passwords | macOS Keychain, service `tablecli` (other platforms: memory only, for now) |
-| Query history | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/history.toml` |
+| Query history and other state | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/state.db` (SQLite) |
 
 ## Adding a database
 

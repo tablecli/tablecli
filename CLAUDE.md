@@ -28,7 +28,7 @@ The code and history are intended to be published. Therefore:
 | Path | What |
 |---|---|
 | `crates/tablecli-core` | UI-free domain: `Adapter`/`Connection` traits, `Value`, `RowSink`, catalog types, statement splitter |
-| `crates/tablecli-store` | Connection profiles (TOML) and secret stores (macOS Keychain) |
+| `crates/tablecli-store` | Connection profiles (TOML), secret stores (macOS Keychain), `state.db` (SQLite: history, ...) |
 | `crates/adapters/tablecli-*` | One crate per database adapter |
 | `crates/tablecli` | Binary: CLI, TUI, adapter registry (Cargo features) |
 | `docs/architecture.md` | How it fits together — read this first |
