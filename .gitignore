@@ -7,4 +7,3 @@
 !tests/fixtures/**
 .env
 
-docs/demo/*.gif

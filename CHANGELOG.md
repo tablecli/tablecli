@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Demo GIF at the top of the README
+
+- **The README opens with the VHS recording** (`docs/demo/demo.gif`) instead
+  of an ASCII sketch of the layout. The GIF is committed rather than hosted
+  with `vhs publish`. *Why:* user request. The repo is private for now, and
+  a committed image needs no external host. It is re-recorded only on
+  visible UI changes, to keep history small.
+
 ### 2026-11-09 — Fixes found while recording the demo
 
 The VHS recording (milestone 5.5) surfaced these:

@@ -67,8 +67,6 @@ Sleep 1.2s
 Tab
 Type " from ord"
 Sleep 1.2s
-Down
-Sleep 700ms
 Tab
 Type " where status = 'pending';"
 Sleep 1s

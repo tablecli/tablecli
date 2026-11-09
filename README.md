@@ -5,17 +5,7 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
 
 > **Status:** early development. The name is provisional.
 
-```
-┌ Catalog ──────────────────┐┌ Editor ─────────────────────────────────────┐
-│▾ local pg        postgres ││ 1 select email, count(*) from users         │
-│  ▾ public             sch ││ 2 group by 1 order by 2 desc limit 100;     │
-│    ▸ users              t │└─────────────────────────────────────────────┘
-│    ▸ orders             t │┌ Results · 100 rows · 3 ms ──────────────────┐
-│▸ analytics.duckdb  duckdb ││ email         count                         │
-│▸ app.db            sqlite ││ text          int8                          │
-└───────────────────────────┘│ a@x.dev          42                         │
-                             └─────────────────────────────────────────────┘
-```
+![tablecli: catalog, editor with autocomplete, results and the cell viewer](docs/demo/demo.gif)
 
 ## Features
 
