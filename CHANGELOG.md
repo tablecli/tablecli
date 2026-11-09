@@ -7,6 +7,21 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Connections modal and recent connections (milestone 2.5, 2.6)
+
+- **Starting without a target opens a connections modal**, like TablePlus:
+  saved connections (most recently opened first, `●` when connected) and
+  recent unsaved files/URLs, each with "opened 2h ago". `Enter`/click opens,
+  `n` new (also a clickable button), `e` edit, `D` delete (confirm), `/`
+  filter, `Esc` closes. Also opened with `c` or the top bar's `Connections`.
+  Requested by the user.
+- **`state.db` schema v2: `recent_connections`.** Saved connections are keyed
+  by profile id; ad-hoc targets by adapter + their non-secret option values
+  (so two `app.db` files in different folders don't collide). Secrets are
+  never stored there. Deleting a saved connection forgets its row.
+- Opening a recent target reuses an already-open session for the same
+  target instead of creating a duplicate.
+
 ### 2026-11-09 — Top bar, hint bar and actionable keys menu (milestone 2.3, 2.4)
 
 - **Named-action registry (`actions.rs`):** one table of actions with their

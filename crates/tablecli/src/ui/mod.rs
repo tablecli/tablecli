@@ -58,6 +58,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_status(frame, app, status);
 
     match &app.overlay {
+        Some(Overlay::Connections { filter, selected }) => {
+            let (filter, selected) = (filter.clone(), *selected);
+            draw_connections(frame, app, filter.as_deref(), selected);
+        }
         Some(Overlay::Keys { filter, selected }) => {
             let (filter, selected) = (filter.clone(), *selected);
             draw_keys(frame, app, &filter, selected);
@@ -540,4 +544,117 @@ fn ago(secs: u64) -> String {
         3600..86_400 => format!("{}h ago", secs / 3600),
         _ => format!("{}d ago", secs / 86_400),
     }
+}
+
+/// The connections modal: saved connections, then recent unsaved targets.
+fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, selected: usize) {
+    let theme = app.theme.clone();
+    let rows = app.connection_rows(filter);
+    let selected = selected.min(rows.len().saturating_sub(1));
+    let area = centered(frame.area(), 90, (rows.len() as u16 + 10).max(14));
+    frame.render_widget(Clear, area);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme.border_focused)
+        .title(" Connections ")
+        .title_bottom(" ⏎ open · n new · e edit · D delete · / filter · Esc close ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let buf = frame.buffer_mut();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let w = inner.width as usize;
+    let mut y = inner.y;
+
+    // Filter line, or a hint when not filtering.
+    match filter {
+        Some(f) => {
+            buf.set_stringn(inner.x + 1, y, format!("filter: {f}▏"), w, theme.key);
+        }
+        None => {
+            buf.set_stringn(
+                inner.x + 1,
+                y,
+                "Open a saved connection or a recent file, or create a new one.",
+                w,
+                theme.dim,
+            );
+        }
+    }
+    y += 2;
+
+    if rows.is_empty() {
+        let msg = if filter.is_some() {
+            "No matches."
+        } else {
+            "No connections yet."
+        };
+        buf.set_stringn(inner.x + 1, y, msg, w, theme.dim);
+        y += 2;
+    }
+    let mut section = None;
+    for (i, row) in rows.iter().enumerate() {
+        let saved = matches!(row.item, crate::connections::ConnItem::Saved(_));
+        if section != Some(saved) {
+            if y + 1 >= inner.bottom() {
+                break;
+            }
+            let title = if saved {
+                "Saved"
+            } else {
+                "Recent files & URLs"
+            };
+            buf.set_stringn(inner.x + 1, y, title, w, theme.header);
+            section = Some(saved);
+            y += 1;
+        }
+        if y + 2 >= inner.bottom() {
+            break;
+        }
+        let rect = Rect::new(inner.x, y, inner.width, 1);
+        if i == selected {
+            buf.set_style(rect, theme.cursor_line);
+        }
+        let dot = if row.connected { "● " } else { "  " };
+        buf.set_stringn(inner.x + 1, y, dot, 2, theme.success);
+        buf.set_stringn(
+            inner.x + 3,
+            y,
+            format!("{:<24.24}", row.label),
+            24,
+            Style::default(),
+        );
+        buf.set_stringn(inner.x + 28, y, format!("{:<9}", row.adapter), 9, theme.dim);
+        let when = row
+            .opened_at
+            .map(|t| ago(now.saturating_sub(t)))
+            .unwrap_or_default();
+        let when_w = 10usize;
+        let detail_w = w.saturating_sub(28 + 10 + when_w + 2);
+        buf.set_stringn(inner.x + 38, y, &row.detail, detail_w, theme.dim);
+        buf.set_stringn(
+            inner.right().saturating_sub(when_w as u16 + 1),
+            y,
+            format!("{when:>when_w$}"),
+            when_w,
+            theme.dim,
+        );
+        app.areas.menu_rows.push((rect, i));
+        y += 1;
+    }
+
+    // A clickable "new connection" button on the last line.
+    let label = " + New connection (n) ";
+    let bw = label.chars().count() as u16;
+    let rect = Rect::new(
+        inner.x + 1,
+        inner.bottom().saturating_sub(1),
+        bw.min(inner.width),
+        1,
+    );
+    buf.set_stringn(rect.x, rect.y, label, rect.width as usize, theme.button);
+    app.areas
+        .clickable
+        .push((rect, crate::actions::Action::NewConnection));
 }

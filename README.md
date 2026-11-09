@@ -52,7 +52,7 @@ cargo build --release --no-default-features --features sqlite,postgres,mysql
 ## Usage
 
 ```sh
-tablecli                                   # saved connections only
+tablecli                                   # opens the connections picker
 tablecli app.db                            # SQLite file
 tablecli analytics.duckdb                  # DuckDB file
 tablecli duckdb:                           # in-memory DuckDB (query files)
@@ -71,7 +71,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 
 | Where | Keys |
 |---|---|
-| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `H` history · `n` new connection · `Esc` cancel running query |
+| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `Esc` cancel running query |
 | Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` / `Ctrl+J` / `Ctrl+R` run · `Ctrl+C` cancel · `Ctrl+B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
 | Catalog | `j k` move · `l`/`Enter` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |

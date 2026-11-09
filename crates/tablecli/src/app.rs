@@ -124,6 +124,12 @@ pub(crate) enum Overlay {
         message: String,
         action: ConfirmAction,
     },
+    /// Saved and recent connections (TablePlus-style).
+    Connections {
+        /// `Some` while filtering with `/`.
+        filter: Option<String>,
+        selected: usize,
+    },
     History {
         filter: String,
         selected: usize,
@@ -464,6 +470,17 @@ impl App {
                 }
                 return;
             }
+            if matches!(self.overlay, Some(Overlay::Connections { .. })) {
+                if let Some(&(_, i)) = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos)) {
+                    self.open_connection_row(Some(i));
+                } else if let Some(&(_, action)) =
+                    self.areas.clickable.iter().find(|(r, _)| r.contains(pos))
+                {
+                    self.overlay = None;
+                    self.perform(action);
+                }
+                return;
+            }
             if self.overlay.is_none()
                 && self.form.is_none()
                 && let Some(&(_, action)) =
@@ -653,11 +670,6 @@ impl App {
         }
     }
 
-    /// Placeholder until the connections modal: focus the catalog.
-    pub(crate) fn open_connections(&mut self) {
-        self.set_focus(Focus::Catalog);
-    }
-
     pub(crate) fn view_cell(&mut self) {
         let r = &self.results;
         if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
@@ -806,6 +818,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::Keys { .. })) {
             self.on_keys_menu_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::Connections { .. })) {
+            self.on_connections_key(key);
             return;
         }
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {

@@ -25,6 +25,12 @@ pub(crate) enum StartTarget {
     Adhoc(&'static dyn Adapter, ParsedTarget),
 }
 
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 fn clone_secrets(s: &BTreeMap<String, SecretString>) -> BTreeMap<String, SecretString> {
     s.iter()
         .map(|(k, v)| (k.clone(), SecretString::from(v.expose_secret().to_owned())))
@@ -101,8 +107,10 @@ impl App {
             }
             None => {}
         }
-        if self.sessions.is_empty() {
-            self.set_focus(crate::app::Focus::Catalog);
+        if open_profile.is_none() && !self.sessions.iter().any(|s| s.profile_id.is_none()) {
+            // Nothing to open from the command line: start in the connections
+            // modal, like TablePlus.
+            self.open_connections();
         }
     }
 
@@ -179,6 +187,17 @@ impl App {
         match result {
             Ok(conn) => {
                 s.conn = Some(conn);
+                if let Some(state) = &self.state {
+                    let recent = tablecli_store::RecentConnection {
+                        profile_id: s.profile_id.clone(),
+                        adapter: s.adapter.info().id.to_owned(),
+                        label: s.label.clone(),
+                        // Session values never contain secrets.
+                        options: s.values.clone(),
+                        opened_at: now(),
+                    };
+                    let _ = state.record_opened(&recent);
+                }
                 self.status = Some(Outcome::Info(format!(
                     "Connected to {} ({})",
                     s.label,
@@ -223,9 +242,12 @@ impl App {
 
     /// Edits the selected saved connection.
     pub(crate) fn open_edit_form(&mut self) {
-        let Some(id) = self.selected_session() else {
-            return;
-        };
+        if let Some(id) = self.selected_session() {
+            self.open_edit_form_for(id);
+        }
+    }
+
+    pub(crate) fn open_edit_form_for(&mut self, id: SessionId) {
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -441,9 +463,12 @@ impl App {
     // ----- delete -------------------------------------------------------------
 
     pub(crate) fn confirm_delete(&mut self) {
-        let Some(id) = self.selected_session() else {
-            return;
-        };
+        if let Some(id) = self.selected_session() {
+            self.confirm_delete_for(id);
+        }
+    }
+
+    pub(crate) fn confirm_delete_for(&mut self, id: SessionId) {
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -485,6 +510,9 @@ impl App {
                 }
             });
         }
+        if let (Some(state), Some(pid)) = (&self.state, &s.profile_id) {
+            let _ = state.forget_profile(pid);
+        }
         s.removed = true;
         s.conn = None;
         let label = s.label.clone();
@@ -493,5 +521,209 @@ impl App {
             self.active = None;
         }
         self.status = Some(Outcome::Info(format!("Removed \"{label}\"")));
+    }
+}
+
+// ----- connections modal --------------------------------------------------------
+
+/// One row of the connections modal.
+#[derive(Debug, Clone)]
+pub(crate) enum ConnItem {
+    /// A saved connection (its session).
+    Saved(SessionId),
+    /// A recently opened file/URL that is not saved.
+    Recent(tablecli_store::RecentConnection),
+}
+
+/// What a row shows.
+#[derive(Debug, Clone)]
+pub(crate) struct ConnRow {
+    pub(crate) item: ConnItem,
+    pub(crate) label: String,
+    pub(crate) adapter: &'static str,
+    pub(crate) detail: String,
+    pub(crate) opened_at: Option<u64>,
+    pub(crate) connected: bool,
+}
+
+impl App {
+    /// Opens the connections modal.
+    pub(crate) fn open_connections(&mut self) {
+        self.overlay = Some(Overlay::Connections {
+            filter: None,
+            selected: 0,
+        });
+    }
+
+    /// Rows of the connections modal: saved connections (most recently
+    /// opened first), then recent unsaved files/URLs.
+    pub(crate) fn connection_rows(&self, filter: Option<&str>) -> Vec<ConnRow> {
+        let recent = self
+            .state
+            .as_ref()
+            .and_then(|s| s.recent_connections(50).ok())
+            .unwrap_or_default();
+        let opened = |pid: &str| {
+            recent
+                .iter()
+                .find(|r| r.profile_id.as_deref() == Some(pid))
+                .map(|r| r.opened_at)
+        };
+        let mut saved: Vec<ConnRow> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| !s.removed && s.profile_id.is_some())
+            .map(|(id, s)| ConnRow {
+                item: ConnItem::Saved(id),
+                label: s.label.clone(),
+                adapter: s.adapter.info().id,
+                detail: s.adapter.describe(&s.values),
+                opened_at: s.profile_id.as_deref().and_then(opened),
+                connected: s.conn.is_some(),
+            })
+            .collect();
+        saved.sort_by(|a, b| {
+            b.opened_at
+                .cmp(&a.opened_at)
+                .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+        });
+        let adhoc = recent
+            .into_iter()
+            .filter(|r| r.profile_id.is_none())
+            .filter_map(|r| {
+                let adapter = registry::by_id(&r.adapter)?;
+                Some(ConnRow {
+                    label: r.label.clone(),
+                    adapter: adapter.info().id,
+                    detail: adapter.describe(&r.options),
+                    opened_at: Some(r.opened_at),
+                    connected: false,
+                    item: ConnItem::Recent(r),
+                })
+            });
+        let needle = filter.unwrap_or("").to_lowercase();
+        saved
+            .into_iter()
+            .chain(adhoc)
+            .filter(|r| {
+                needle.is_empty()
+                    || r.label.to_lowercase().contains(&needle)
+                    || r.detail.to_lowercase().contains(&needle)
+                    || r.adapter.contains(&needle)
+            })
+            .collect()
+    }
+
+    pub(crate) fn on_connections_key(&mut self, key: crossterm::event::KeyEvent) {
+        use crossterm::event::KeyCode;
+        let Some(Overlay::Connections { filter, selected }) = &mut self.overlay else {
+            return;
+        };
+        // While filtering, keys are text.
+        if let Some(f) = filter {
+            match key.code {
+                KeyCode::Esc => *filter = None,
+                KeyCode::Backspace => {
+                    f.pop();
+                    *selected = 0;
+                }
+                KeyCode::Up => *selected = selected.saturating_sub(1),
+                KeyCode::Down => *selected += 1,
+                KeyCode::Enter => self.open_connection_row(None),
+                KeyCode::Char(c) if !crate::keys::cmd(&key) => {
+                    f.push(c);
+                    *selected = 0;
+                }
+                _ => {}
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'c') => self.overlay = None,
+            KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => *selected += 1,
+            KeyCode::Char('/') => *filter = Some(String::new()),
+            KeyCode::Enter | KeyCode::Char('o') => self.open_connection_row(None),
+            KeyCode::Char('n') => {
+                self.overlay = None;
+                self.open_new_form();
+            }
+            KeyCode::Char('e') => {
+                if let Some(ConnItem::Saved(id)) = self.selected_conn_row().map(|r| r.item) {
+                    self.overlay = None;
+                    self.open_edit_form_for(id);
+                }
+            }
+            KeyCode::Char('D') => {
+                if let Some(ConnItem::Saved(id)) = self.selected_conn_row().map(|r| r.item) {
+                    self.confirm_delete_for(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn selected_conn_row(&self) -> Option<ConnRow> {
+        let Some(Overlay::Connections { filter, selected }) = &self.overlay else {
+            return None;
+        };
+        let rows = self.connection_rows(filter.as_deref());
+        let i = (*selected).min(rows.len().checked_sub(1)?);
+        rows.into_iter().nth(i)
+    }
+
+    /// Opens the selected row (or row `index`, from a click).
+    pub(crate) fn open_connection_row(&mut self, index: Option<usize>) {
+        let row = match index {
+            Some(i) => {
+                let filter = match &self.overlay {
+                    Some(Overlay::Connections { filter, .. }) => filter.clone(),
+                    _ => None,
+                };
+                self.connection_rows(filter.as_deref()).into_iter().nth(i)
+            }
+            None => self.selected_conn_row(),
+        };
+        let Some(row) = row else {
+            return;
+        };
+        self.overlay = None;
+        let id = match row.item {
+            ConnItem::Saved(id) => id,
+            ConnItem::Recent(r) => {
+                let Some(adapter) = registry::by_id(&r.adapter) else {
+                    return;
+                };
+                // Reuse an open session for the same target.
+                match self.sessions.iter().position(|s| {
+                    !s.removed
+                        && s.profile_id.is_none()
+                        && s.adapter.info().id == r.adapter
+                        && s.values == r.options
+                }) {
+                    Some(id) => id,
+                    None => self.add_session(
+                        Session {
+                            adapter,
+                            label: r.label,
+                            profile_id: None,
+                            values: r.options,
+                            adhoc_secrets: BTreeMap::new(),
+                            conn: None,
+                            connecting: false,
+                            removed: false,
+                        },
+                        false,
+                    ),
+                }
+            }
+        };
+        self.catalog.select_session(id);
+        if let Some(request) = self.catalog.expand() {
+            self.spawn_load(request);
+        }
+        self.active = Some(id);
+        self.set_focus(crate::app::Focus::Editor);
     }
 }

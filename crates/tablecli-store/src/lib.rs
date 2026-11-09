@@ -16,7 +16,7 @@ mod state;
 pub use paths::{config_dir, state_dir};
 pub use profiles::{Profile, Profiles, new_profile_id};
 pub use secrets::{MemoryStore, SecretStore, default_secret_store};
-pub use state::{HistoryEntry, StateDb};
+pub use state::{HistoryEntry, RecentConnection, StateDb};
 
 #[cfg(target_os = "macos")]
 pub use secrets::KeychainStore;

@@ -13,6 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, params};
+use tablecli_core::OptionValues;
 
 use crate::{Result, StoreError};
 
@@ -21,7 +22,8 @@ const FILE_NAME: &str = "state.db";
 const HISTORY_RETAIN: i64 = 10_000;
 
 /// Schema migrations; index `i` upgrades from version `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE history (
         id         INTEGER PRIMARY KEY,
         at         INTEGER NOT NULL,          -- unix seconds
@@ -34,7 +36,20 @@ const MIGRATIONS: &[&str] = &["
     );
     CREATE INDEX history_at ON history (at DESC);
     CREATE INDEX history_profile ON history (profile_id, at DESC);
-"];
+",
+    "
+    -- Connections opened recently: saved ones by profile id, ad-hoc targets
+    -- by adapter + non-secret option values (never secrets).
+    CREATE TABLE recent_connections (
+        key        TEXT PRIMARY KEY,          -- 'profile:<id>' or 'adhoc:<adapter>:<options>'
+        profile_id TEXT,
+        adapter    TEXT NOT NULL,
+        label      TEXT NOT NULL,
+        options    TEXT NOT NULL,             -- TOML table of non-secret values
+        opened_at  INTEGER NOT NULL
+    );
+",
+];
 
 /// One executed statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +68,40 @@ pub struct HistoryEntry {
     pub ok: bool,
     /// Duration in milliseconds.
     pub ms: u64,
+}
+
+/// A connection opened recently.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentConnection {
+    /// Saved connection id; `None` for an ad-hoc file/URL target.
+    pub profile_id: Option<String>,
+    /// Adapter id.
+    pub adapter: String,
+    /// Display label.
+    pub label: String,
+    /// Non-secret option values (to reopen ad-hoc targets).
+    pub options: OptionValues,
+    /// Unix seconds.
+    pub opened_at: u64,
+}
+
+impl RecentConnection {
+    fn key(&self) -> String {
+        match &self.profile_id {
+            Some(id) => format!("profile:{id}"),
+            // By the full option values: two `app.db` files in different
+            // folders share a label but not a path.
+            None => format!(
+                "adhoc:{}:{}",
+                self.adapter,
+                self.options
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join("&")
+            ),
+        }
+    }
 }
 
 /// The open state database.
@@ -180,6 +229,75 @@ impl StateDb {
         rows.collect::<rusqlite::Result<_>>().map_err(db_error)
     }
 
+    /// Records that a connection was opened now (upsert by key).
+    pub fn record_opened(&self, recent: &RecentConnection) -> Result<()> {
+        let options =
+            toml::to_string(&recent.options).map_err(|e| StoreError::State(e.to_string()))?;
+        self.conn
+            .execute(
+                "INSERT INTO recent_connections (key, profile_id, adapter, label, options, opened_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT (key) DO UPDATE SET label = excluded.label, \
+                   options = excluded.options, opened_at = excluded.opened_at",
+                params![
+                    recent.key(),
+                    recent.profile_id,
+                    recent.adapter,
+                    recent.label,
+                    options,
+                    i64::try_from(recent.opened_at).unwrap_or(i64::MAX),
+                ],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Recently opened connections, newest first.
+    pub fn recent_connections(&self, limit: usize) -> Result<Vec<RecentConnection>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT profile_id, adapter, label, options, opened_at FROM recent_connections \
+                 ORDER BY opened_at DESC LIMIT ?1",
+            )
+            .map_err(db_error)?;
+        let rows = stmt
+            .query_map([i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(db_error)?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (profile_id, adapter, label, options, at) = row.map_err(db_error)?;
+            out.push(RecentConnection {
+                profile_id,
+                adapter,
+                label,
+                // A row we can't parse is skipped rather than failing the list.
+                options: toml::from_str(&options).unwrap_or_default(),
+                opened_at: u64::try_from(at).unwrap_or(0),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Forgets a saved connection's recency (when it is deleted).
+    pub fn forget_profile(&self, profile_id: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM recent_connections WHERE profile_id = ?1",
+                [profile_id],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     /// Most recent statement run on a saved connection, if any.
     pub fn last_query_for(&self, profile_id: &str) -> Result<Option<String>> {
         self.conn
@@ -262,6 +380,50 @@ mod tests {
         assert_eq!(v, MIGRATIONS.len() as i64);
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn recent_connections_upsert_and_order() {
+        let db = StateDb::in_memory().expect("open");
+        let mut opts = OptionValues::new();
+        opts.insert("path".into(), "/tmp/a.db".into());
+        let adhoc = RecentConnection {
+            profile_id: None,
+            adapter: "sqlite".into(),
+            label: "a.db".into(),
+            options: opts,
+            opened_at: 10,
+        };
+        let saved = RecentConnection {
+            profile_id: Some("p1".into()),
+            adapter: "postgres".into(),
+            label: "prod".into(),
+            options: OptionValues::new(),
+            opened_at: 20,
+        };
+        db.record_opened(&adhoc).expect("adhoc");
+        db.record_opened(&saved).expect("saved");
+        db.record_opened(&RecentConnection {
+            opened_at: 30,
+            ..adhoc.clone()
+        })
+        .expect("again");
+        let list = db.recent_connections(10).expect("list");
+        assert_eq!(list.len(), 2, "upserted, not duplicated");
+        assert_eq!(list[0].label, "a.db");
+        assert_eq!(
+            list[0].options.get("path").map(String::as_str),
+            Some("/tmp/a.db")
+        );
+        db.forget_profile("p1").expect("forget");
+        assert_eq!(db.recent_connections(10).expect("list").len(), 1);
+
+        let mut other = adhoc.clone();
+        other
+            .options
+            .insert("path".into(), "/elsewhere/a.db".into());
+        db.record_opened(&other).expect("same label, other path");
+        assert_eq!(db.recent_connections(10).expect("list").len(), 2);
     }
 
     #[test]

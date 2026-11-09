@@ -17,8 +17,8 @@ own commit(s). Status is updated here as tasks land.
 | 2.2 | ⌘ (Cmd/Super) works like Ctrl on macOS | Done |
 | 2.3 | Top bar with clickable buttons + context hint bar | Done |
 | 2.4 | `?` opens an actionable, searchable keybindings menu | Done |
-| 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Planned |
-| 2.6 | Recent connections in `state.db` | Planned |
+| 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Done |
+| 2.6 | Recent connections in `state.db` | Done |
 | 2.7 | Tabs: each tab owns an editor + results | Planned |
 | 2.8 | Double-click / Enter on a table opens it in a new tab | Planned |
 | 2.9 | Rename tabs | Planned |
