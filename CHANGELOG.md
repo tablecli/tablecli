@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Catalog: names take priority over details
+
+- **Node names get the width they need; the right-hand detail (type, kind
+  label) gets the rest and is elided with `…`, or dropped below 3 columns.**
+  *Why:* with Postgres types like `timestamp with time zone not null` the old
+  half-and-half split cut column names, which matter more.
+
 ### 2026-11-09 — Core: server URL parser
 
 - **`ServerUrl::parse`** for `scheme://user:pass@host:port/db?k=v`, with

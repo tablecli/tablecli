@@ -433,19 +433,19 @@ impl Catalog {
             };
             let prefix = format!("{indent}{marker}");
             let prefix_w = prefix.width();
-            let right_w = right.width().min(width / 2);
-            let name_budget = width.saturating_sub(prefix_w + right_w + 1);
             buf.set_stringn(area.x, y, &prefix, width, theme.dim);
-            let (x, _) = buf.set_stringn(
-                area.x + prefix_w as u16,
-                y,
-                &node.label,
-                name_budget,
-                name_style,
-            );
-            if right_w > 0 && x < area.right() {
-                let rx = area.right().saturating_sub(right_w as u16);
-                buf.set_stringn(rx.max(x + 1), y, &right, right_w, theme.dim);
+            // The name has priority; the right-hand detail gets what is left
+            // (with at least one space between) and is dropped if too cramped.
+            let avail = width.saturating_sub(prefix_w);
+            let name = elide(&node.label, avail);
+            let name_w = name.width();
+            buf.set_stringn(area.x + prefix_w as u16, y, &name, avail, name_style);
+            let room = avail.saturating_sub(name_w + 1);
+            if room >= 3 && !right.is_empty() {
+                let right = elide(&right, room);
+                let rw = right.width();
+                let rx = area.x + (width - rw) as u16;
+                buf.set_stringn(rx, y, &right, rw, theme.dim);
             }
         }
     }
@@ -457,6 +457,27 @@ impl Catalog {
             _ => None,
         }
     }
+}
+
+/// Shortens `s` to `max` display columns, ending with `…` when cut.
+fn elide(s: &str, max: usize) -> String {
+    if s.width() <= max {
+        return s.to_owned();
+    }
+    let mut out = String::new();
+    let mut w = 0;
+    for c in s.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if w + cw + 1 > max {
+            break;
+        }
+        out.push(c);
+        w += cw;
+    }
+    if max > 0 {
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -561,6 +582,24 @@ mod tests {
         );
         assert_eq!(follow.len(), 1, "main was expanded, so it reloads");
         assert_eq!(follow[0].path.to_string(), "main");
+    }
+
+    #[test]
+    fn names_win_over_details_when_narrow() {
+        let mut c = sample();
+        c.move_by(1);
+        let req = c.expand().expect("load");
+        c.loaded(
+            0,
+            &req.path,
+            Ok(vec![
+                CatalogEntry::leaf(ObjectKind::Column, "created_at")
+                    .with_detail("timestamp with time zone not null"),
+            ]),
+        );
+        assert_eq!(lines(&mut c)[2], "      created_at timestamp wi…");
+        assert_eq!(elide("abcdef", 4), "abc…");
+        assert_eq!(elide("abc", 4), "abc");
     }
 
     #[test]
