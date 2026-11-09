@@ -11,6 +11,17 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.1.0-rc.2] - 2026-11-09
+
+Second pre-release, for testing.
+
+- Light theme, picked automatically from the terminal's background
+  (`theme` in `settings.toml`, `--theme`).
+- Crash reports, opt-in debug log (`--log debug`), and `--paths`.
+- One button style everywhere (`Edit (e)`), Disconnect (`x`), stacked
+  dialogs in the connections list, and JSON pretty-printed in the cell viewer.
+- Linux arm64 binaries now run on glibc 2.35+ (Ubuntu 22.04, Debian 12).
+
 ## [0.1.0-rc.1] - 2026-11-09
 
 First pre-release, for testing.

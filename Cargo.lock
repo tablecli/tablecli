@@ -3550,7 +3550,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "clap",
  "crossterm",
@@ -3574,7 +3574,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "secrecy",
@@ -3584,7 +3584,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-duckdb"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "duckdb",
  "tablecli-core",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-dynamodb"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "aws-config",
  "aws-sdk-dynamodb",
@@ -3604,7 +3604,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-mysql"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "mysql_async",
  "tablecli-core",
@@ -3613,7 +3613,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-postgres"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "fallible-iterator 0.2.0",
  "futures-util",
@@ -3628,7 +3628,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-sqlite"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "rusqlite",
  "tablecli-core",
@@ -3637,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-store"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
