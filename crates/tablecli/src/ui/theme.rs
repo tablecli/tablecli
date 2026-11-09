@@ -22,6 +22,40 @@ pub(crate) struct Theme {
     pub(crate) success: Style,
     pub(crate) accent: Style,
     pub(crate) key: Style,
+    pub(crate) syntax: Syntax,
+}
+
+/// Editor syntax colours (foreground only, so selection and cursor
+/// backgrounds still show).
+#[derive(Debug, Clone)]
+pub(crate) struct Syntax {
+    pub(crate) keyword: Style,
+    pub(crate) type_name: Style,
+    pub(crate) function: Style,
+    pub(crate) string: Style,
+    pub(crate) number: Style,
+    pub(crate) comment: Style,
+    pub(crate) parameter: Style,
+    pub(crate) quoted_identifier: Style,
+    pub(crate) operator: Style,
+}
+
+impl Default for Syntax {
+    fn default() -> Self {
+        Self {
+            keyword: Style::new().fg(Color::Magenta).add_modifier(Modifier::BOLD),
+            type_name: Style::new().fg(Color::Cyan),
+            function: Style::new().fg(Color::Blue),
+            string: Style::new().fg(Color::Green),
+            number: Style::new().fg(Color::Yellow),
+            comment: Style::new()
+                .fg(Color::DarkGray)
+                .add_modifier(Modifier::ITALIC),
+            parameter: Style::new().fg(Color::LightRed),
+            quoted_identifier: Style::new().fg(Color::LightCyan),
+            operator: Style::new().fg(Color::Gray),
+        }
+    }
 }
 
 impl Default for Theme {
@@ -44,6 +78,7 @@ impl Default for Theme {
             success: Style::new().fg(Color::Green),
             accent: Style::new().fg(Color::Yellow),
             key: Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            syntax: Syntax::default(),
         }
     }
 }

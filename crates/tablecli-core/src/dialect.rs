@@ -74,27 +74,27 @@ impl Dialect {
         Some(format!("SELECT * FROM {name} LIMIT {limit}"))
     }
 
-    fn dollar_quotes(self) -> bool {
+    pub(crate) fn dollar_quotes(self) -> bool {
         matches!(self, Self::Postgres | Self::DuckDb)
     }
 
-    fn nested_comments(self) -> bool {
+    pub(crate) fn nested_comments(self) -> bool {
         matches!(self, Self::Postgres | Self::DuckDb)
     }
 
-    fn hash_comments(self) -> bool {
+    pub(crate) fn hash_comments(self) -> bool {
         matches!(self, Self::MySql)
     }
 
-    fn backslash_escapes(self) -> bool {
+    pub(crate) fn backslash_escapes(self) -> bool {
         matches!(self, Self::MySql)
     }
 
-    fn backtick_idents(self) -> bool {
+    pub(crate) fn backtick_idents(self) -> bool {
         matches!(self, Self::MySql | Self::Sqlite)
     }
 
-    fn bracket_idents(self) -> bool {
+    pub(crate) fn bracket_idents(self) -> bool {
         matches!(self, Self::Sqlite)
     }
 }
@@ -189,7 +189,7 @@ pub fn statement_at(sql: &str, dialect: Dialect, cursor: usize) -> Option<Statem
 
 /// `E'…'` / `e'…'` escape-string prefix (Postgres), where the `E` is not the
 /// tail of a longer identifier.
-fn is_escape_string_prefix(bytes: &[u8], quote: usize) -> bool {
+pub(crate) fn is_escape_string_prefix(bytes: &[u8], quote: usize) -> bool {
     if quote == 0 || !matches!(bytes[quote - 1], b'E' | b'e') {
         return false;
     }
@@ -207,7 +207,7 @@ fn skip_line(bytes: &[u8], i: usize) -> usize {
         .map_or(bytes.len(), |p| i + p + 1)
 }
 
-fn skip_block_comment(bytes: &[u8], mut i: usize, nested: bool) -> usize {
+pub(crate) fn skip_block_comment(bytes: &[u8], mut i: usize, nested: bool) -> usize {
     let mut depth = 0usize;
     while i < bytes.len() {
         match (bytes[i], bytes.get(i + 1).copied()) {
@@ -230,7 +230,7 @@ fn skip_block_comment(bytes: &[u8], mut i: usize, nested: bool) -> usize {
 
 /// Skips a quoted run starting at `i` (which holds `quote`). A doubled quote is
 /// an escaped quote; with `backslash`, `\x` escapes any byte.
-fn skip_quoted(bytes: &[u8], i: usize, quote: u8, backslash: bool) -> usize {
+pub(crate) fn skip_quoted(bytes: &[u8], i: usize, quote: u8, backslash: bool) -> usize {
     let mut j = i + 1;
     while j < bytes.len() {
         let b = bytes[j];
@@ -250,7 +250,7 @@ fn skip_quoted(bytes: &[u8], i: usize, quote: u8, backslash: bool) -> usize {
     bytes.len()
 }
 
-fn skip_until(bytes: &[u8], from: usize, end: u8) -> usize {
+pub(crate) fn skip_until(bytes: &[u8], from: usize, end: u8) -> usize {
     bytes[from.min(bytes.len())..]
         .iter()
         .position(|&b| b == end)
@@ -259,7 +259,7 @@ fn skip_until(bytes: &[u8], from: usize, end: u8) -> usize {
 
 /// Skips `$tag$ … $tag$` starting at `i`. A `$` that does not open a valid tag
 /// (e.g. `$1` parameters) is a single byte of code.
-fn skip_dollar_quoted(bytes: &[u8], i: usize) -> usize {
+pub(crate) fn skip_dollar_quoted(bytes: &[u8], i: usize) -> usize {
     let tag_len = bytes[i + 1..]
         .iter()
         .position(|&b| !(b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80));

@@ -20,7 +20,7 @@ outside the current plan goes into the backlog below, not into the code.
 
 - **More adapters:** DynamoDB (PartiQL), SQL Server, ClickHouse, Redis, MongoDB,
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
-- **Editor:** SQL syntax highlighting, autocomplete from catalog + keywords,
+- **Editor:** autocomplete from catalog + keywords,
   multiple buffers/tabs, external `$EDITOR`, formatting.
 - **Results:** sort, filter, cell viewer with JSON tree, copy as CSV/Markdown,
   export to CSV/JSON/Parquet, multiple result tabs.
@@ -33,5 +33,8 @@ outside the current plan goes into the backlog below, not into the code.
 - **Postgres:** server-side cursors/bounded portals so hitting the row limit
   stops the server from sending more rows; show `timestamptz` in the session
   time zone.
+- **CLI:** when a target matches an adapter that this build was compiled
+  without (e.g. `.duckdb` in a slim build), say so instead of "don't know how
+  to open".
 - **Distribution:** CI (macOS/Linux/Windows), release binaries, Homebrew tap,
   `cargo install`.

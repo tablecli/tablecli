@@ -22,6 +22,7 @@ mod error;
 mod options;
 mod sink;
 pub mod temporal;
+mod tokens;
 mod url;
 mod value;
 
@@ -37,6 +38,7 @@ pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,
     RowSink,
 };
+pub use tokens::{Token, TokenKind, tokenize};
 pub use url::ServerUrl;
 pub use value::{Column, Row, Value};
 

@@ -7,6 +7,24 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — SQL syntax highlighting in the editor
+
+- **`tablecli_core::tokenize`** classifies every byte (keywords, types,
+  functions, identifiers, quoted identifiers, strings incl. dollar-quoted,
+  numbers incl. hex/exponents, comments, parameters `$1 ? :name @name`,
+  operators, punctuation), reusing the splitter's dialect rules (MySQL `"`
+  strings and `#` comments, SQLite `[ident]`, Postgres `$tag$`). Never fails;
+  unterminated constructs run to the end. Requested by the user.
+- **Highlighting is an overlay:** `ratatui-textarea` renders as usual, then we
+  patch only the foreground/modifiers of the visible cells using its scroll
+  offset and line-number width. *Why:* the widget has no per-token styling;
+  replacing it would mean re-implementing editing, undo, selection and
+  scrolling. Patching foreground only keeps the cursor and selection
+  backgrounds intact. Wide characters and tabs are accounted for.
+- **Colours in `Theme::syntax`** (ANSI palette: bold magenta keywords, cyan
+  types, blue functions, green strings, yellow numbers, dim italic comments),
+  ready for configurable themes.
+
 ### 2026-11-09 — Fix: stray `1u62;22c` printed in the shell after quitting
 
 - **Keyboard-enhancement support is queried once at startup and remembered.**

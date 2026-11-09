@@ -110,6 +110,12 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Style::default()
     });
     frame.render_widget(&*textarea, area);
+    let dialect = app
+        .session()
+        .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+    let inner = Block::bordered().inner(area);
+    app.editor
+        .highlight(inner, frame.buffer_mut(), dialect, &app.theme.syntax);
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
