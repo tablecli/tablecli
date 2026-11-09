@@ -30,8 +30,7 @@ see [milestone-2.md](milestone-2.md) for the task list and status.
   export to CSV/JSON/Parquet, multiple result tabs.
 - **Customisation:** `settings.toml`, keymaps (named actions), themes.
 - **Connections:** SSH tunnels, `password_command`, URL-only connections, Docker
-  discovery, env-var interpolation, Windows Credential Manager, Linux Secret
-  Service.
+  discovery, env-var interpolation.
 - **Catalog:** on-disk cache per connection, fuzzy search, context menu actions,
   Postgres: browse other databases on the same server.
 - **Postgres:** server-side cursors/bounded portals so hitting the row limit

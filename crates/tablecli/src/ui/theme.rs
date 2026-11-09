@@ -22,6 +22,8 @@ pub(crate) struct Theme {
     pub(crate) success: Style,
     pub(crate) accent: Style,
     pub(crate) key: Style,
+    pub(crate) badge_normal: Style,
+    pub(crate) badge_insert: Style,
     pub(crate) syntax: Syntax,
 }
 
@@ -78,6 +80,14 @@ impl Default for Theme {
             success: Style::new().fg(Color::Green),
             accent: Style::new().fg(Color::Yellow),
             key: Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            badge_normal: Style::new()
+                .fg(Color::White)
+                .bg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+            badge_insert: Style::new()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
             syntax: Syntax::default(),
         }
     }

@@ -13,7 +13,7 @@ own commit(s). Status is updated here as tasks land.
 
 | # | Task | Status |
 |---|---|---|
-| 2.1 | Modal keys: NORMAL / INSERT, no F-keys required | Planned |
+| 2.1 | Modal keys: NORMAL / INSERT, no F-keys required | Done |
 | 2.2 | ⌘ (Cmd/Super) works like Ctrl on macOS | Planned |
 | 2.3 | Top bar with clickable buttons + context hint bar | Planned |
 | 2.4 | `?` opens an actionable, searchable keybindings menu | Planned |
@@ -36,8 +36,8 @@ own commit(s). Status is updated here as tasks land.
   click in it) enters INSERT.
 - In NORMAL mode, single keys: `1` `2` `3` focus catalog /
   editor / results, `Tab`/`Shift+Tab` cycle panes, `?` help, `q` quit (asks
-  for confirmation), `r`/`Enter` run in the editor, `c` connections, `h`
-  history, `n` new connection.
+  for confirmation), `r` run in the editor, `c` connections, `H`
+  history (`h` stays "left/collapse" in panes), `n` new connection.
 - F-keys keep working as aliases but are no longer needed or advertised first.
 - A mode badge (`NORMAL` / `INSERT`) leads the hint bar.
 

@@ -7,6 +7,25 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Modal keys, no F-keys required (milestone 2.1)
+
+- **NORMAL / INSERT modes** like vim. INSERT: the editor gets
+  text. `Esc` → NORMAL, where single keys are commands everywhere. Focusing
+  the editor (`2`, Tab, click) starts in INSERT, like a text box.
+- **NORMAL keys:** `1` `2` `3` focus catalog/editor/results, `Tab`/`⇧Tab`
+  cycle, `?` help, `q` quit, `H` history, `n` new connection, `Esc` cancels
+  a running query. In the editor: `r` run, `R` run all, `i`/`a`/`o` type,
+  `hjkl w b 0 $ g G` move, `u` undo.
+- **Pane keys take precedence over global ones** (pane first), so the
+  catalog's `h` (collapse) and the results' `h` (left) keep working; history
+  is therefore `H`.
+- **`q` asks before quitting**; `q` again, `Enter` or `y` confirms. `Ctrl+Q`
+  still quits at once. *Why:* the user asked for a confirmed `q`.
+- **F-keys remain as aliases** but are no longer advertised first. *Why:*
+  they need Fn on Mac laptops (user feedback).
+- **Mode badge** (`NORMAL` blue / `INSERT` green) leads the hint bar; hints
+  change with mode and pane.
+
 ### 2026-11-09 — Milestone 2 planned
 
 - **New task list in `docs/plans/milestone-2.md`:** modal keys

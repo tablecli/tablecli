@@ -201,7 +201,12 @@ mod tests {
         HistoryEntry {
             at: 1_700_000_000 + i,
             profile_id: i.is_multiple_of(2).then(|| "p1".to_owned()),
-            connection: if i.is_multiple_of(2) { "Prod PG" } else { "local.db" }.into(),
+            connection: if i.is_multiple_of(2) {
+                "Prod PG"
+            } else {
+                "local.db"
+            }
+            .into(),
             adapter: "postgres".into(),
             sql: sql.into(),
             ok: i != 2,

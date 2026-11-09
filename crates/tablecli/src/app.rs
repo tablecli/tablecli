@@ -135,6 +135,7 @@ pub(crate) enum Overlay {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConfirmAction {
     DeleteSession(SessionId),
+    Quit,
 }
 
 /// A running batch of statements.
@@ -174,6 +175,8 @@ pub(crate) struct App {
     pub(crate) tx: UnboundedSender<Msg>,
     pub(crate) theme: Theme,
     pub(crate) focus: Focus,
+    /// Editor INSERT mode (keys are text) vs NORMAL (keys are commands).
+    pub(crate) insert: bool,
     pub(crate) show_catalog: bool,
     pub(crate) overlay: Option<Overlay>,
     pub(crate) sessions: Vec<Session>,
@@ -211,6 +214,7 @@ impl App {
             editor: Editor::new(&theme),
             theme,
             focus: Focus::Editor,
+            insert: true,
             show_catalog: true,
             overlay: None,
             sessions: Vec::new(),
@@ -452,7 +456,7 @@ impl App {
         match mouse.kind {
             MouseEventKind::Down(_) => {
                 if let Some(f) = hit {
-                    self.focus = f;
+                    self.set_focus(f);
                 }
             }
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => self.results.move_by(3, 0),
@@ -480,67 +484,146 @@ impl App {
             return;
         }
 
-        // Global keys.
+        // Keys that work in every mode.
         match key.code {
             KeyCode::Char('q') if ctrl => {
                 self.should_quit = true;
                 return;
             }
-            KeyCode::F(1) => {
-                self.overlay = Some(Overlay::Help);
-                return;
-            }
-            KeyCode::F(2) => return self.set_focus(Focus::Catalog),
-            KeyCode::F(3) => return self.set_focus(Focus::Editor),
-            KeyCode::F(4) => return self.set_focus(Focus::Results),
-            KeyCode::Char('1') if alt => return self.set_focus(Focus::Catalog),
-            KeyCode::Char('2') if alt => return self.set_focus(Focus::Editor),
-            KeyCode::Char('3') if alt => return self.set_focus(Focus::Results),
-            KeyCode::BackTab => {
-                self.focus = self.focus.next(self.show_catalog);
-                return;
-            }
-            KeyCode::Char('b') if ctrl => {
-                self.show_catalog = !self.show_catalog;
-                if !self.show_catalog && self.focus == Focus::Catalog {
-                    self.focus = Focus::Editor;
-                }
-                return;
-            }
             KeyCode::Enter if ctrl || alt => return self.run_selection(),
             KeyCode::Char('j') if ctrl => return self.run_selection(),
             KeyCode::Char('r') if ctrl => return self.run_selection(),
+            KeyCode::Char('c') if ctrl && self.running.is_some() => return self.cancel(),
+            KeyCode::Char('b') if ctrl => return self.toggle_catalog(),
+            KeyCode::BackTab => return self.cycle_focus(),
+            // Function keys stay as aliases; nothing requires them.
+            KeyCode::F(1) => return self.open_help(),
+            KeyCode::F(2) => return self.set_focus(Focus::Catalog),
+            KeyCode::F(3) => return self.set_focus(Focus::Editor),
+            KeyCode::F(4) => return self.set_focus(Focus::Results),
             KeyCode::F(5) => return self.run_selection(),
             KeyCode::F(6) => return self.run_all(),
-            KeyCode::F(8) => {
-                self.overlay = Some(Overlay::History {
-                    items: self.history_matches(""),
-                    filter: String::new(),
-                    selected: 0,
-                });
-                return;
-            }
-            KeyCode::Esc | KeyCode::Char('c')
-                if self.running.is_some() && (ctrl || key.code == KeyCode::Esc) =>
-            {
-                return self.cancel();
-            }
+            KeyCode::F(8) => return self.open_history(),
+            KeyCode::Char(c @ '1'..='3') if alt => return self.focus_number(c),
             _ => {}
         }
 
-        match self.focus {
-            Focus::Editor => {
+        // INSERT mode: the editor gets the keys; Esc returns to NORMAL.
+        if self.is_inserting() {
+            if key.code == KeyCode::Esc {
+                self.insert = false;
+            } else {
                 self.editor.input(key);
             }
+            return;
+        }
+
+        // NORMAL mode: pane keys first, then global single-key commands
+        // (a common terminal convention), so a pane can reuse a letter for something local.
+        let handled = match self.focus {
+            Focus::Editor => self.on_editor_normal_key(key),
             Focus::Results => self.on_results_key(key),
             Focus::Catalog => self.on_catalog_key(key),
+        };
+        if handled {
+            return;
+        }
+        match key.code {
+            KeyCode::Char(c @ '1'..='3') => self.focus_number(c),
+            KeyCode::Tab => self.cycle_focus(),
+            KeyCode::Char('?') => self.open_help(),
+            KeyCode::Char('q') => {
+                self.overlay = Some(Overlay::Confirm {
+                    message: "Quit tablecli?".into(),
+                    action: ConfirmAction::Quit,
+                });
+            }
+            KeyCode::Char('H') => self.open_history(),
+            KeyCode::Char('n') => self.open_new_form(),
+            KeyCode::Esc if self.running.is_some() => self.cancel(),
+            _ => {}
         }
     }
 
-    fn set_focus(&mut self, focus: Focus) {
+    /// Whether keys currently go to the editor as text.
+    pub(crate) fn is_inserting(&self) -> bool {
+        self.insert && self.focus == Focus::Editor && self.overlay.is_none() && self.form.is_none()
+    }
+
+    fn focus_number(&mut self, c: char) {
+        match c {
+            '1' => self.set_focus(Focus::Catalog),
+            '2' => self.set_focus(Focus::Editor),
+            _ => self.set_focus(Focus::Results),
+        }
+    }
+
+    fn cycle_focus(&mut self) {
+        let next = self.focus.next(self.show_catalog);
+        self.set_focus(next);
+    }
+
+    fn toggle_catalog(&mut self) {
+        self.show_catalog = !self.show_catalog;
+        if !self.show_catalog && self.focus == Focus::Catalog {
+            self.set_focus(Focus::Editor);
+        }
+    }
+
+    pub(crate) fn open_help(&mut self) {
+        self.overlay = Some(Overlay::Help);
+    }
+
+    pub(crate) fn open_history(&mut self) {
+        self.overlay = Some(Overlay::History {
+            items: self.history_matches(""),
+            filter: String::new(),
+            selected: 0,
+        });
+    }
+
+    /// Editor keys in NORMAL mode: enter INSERT, run, move the cursor.
+    fn on_editor_normal_key(&mut self, key: KeyEvent) -> bool {
+        use ratatui_textarea::CursorMove;
+        let t = &mut self.editor.textarea;
+        match key.code {
+            KeyCode::Char('i') | KeyCode::Enter => self.insert = true,
+            KeyCode::Char('a') => {
+                t.move_cursor(CursorMove::Forward);
+                self.insert = true;
+            }
+            KeyCode::Char('o') => {
+                t.move_cursor(CursorMove::End);
+                t.insert_newline();
+                self.insert = true;
+            }
+            KeyCode::Char('r') => self.run_selection(),
+            KeyCode::Char('R') => self.run_all(),
+            KeyCode::Char('u') => {
+                t.undo();
+            }
+            KeyCode::Left | KeyCode::Char('h') => t.move_cursor(CursorMove::Back),
+            KeyCode::Right | KeyCode::Char('l') => t.move_cursor(CursorMove::Forward),
+            KeyCode::Up | KeyCode::Char('k') => t.move_cursor(CursorMove::Up),
+            KeyCode::Down | KeyCode::Char('j') => t.move_cursor(CursorMove::Down),
+            KeyCode::Char('w') => t.move_cursor(CursorMove::WordForward),
+            KeyCode::Char('b') => t.move_cursor(CursorMove::WordBack),
+            KeyCode::Home | KeyCode::Char('0') => t.move_cursor(CursorMove::Head),
+            KeyCode::End | KeyCode::Char('$') => t.move_cursor(CursorMove::End),
+            KeyCode::Char('g') => t.move_cursor(CursorMove::Top),
+            KeyCode::Char('G') => t.move_cursor(CursorMove::Bottom),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Moves the focus. Entering the editor starts typing (INSERT), like
+    /// focusing a text box; other panes are always NORMAL.
+    pub(crate) fn set_focus(&mut self, focus: Focus) {
         if focus == Focus::Catalog {
             self.show_catalog = true;
         }
+        self.insert = focus == Focus::Editor;
         self.focus = focus;
     }
 
@@ -616,9 +699,15 @@ impl App {
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
             let action = *action;
             self.overlay = None;
-            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+            // Quitting also accepts Enter and a second `q`;
+            // destructive actions require an explicit `y`.
+            let yes = matches!(key.code, KeyCode::Char('y' | 'Y'))
+                || (action == ConfirmAction::Quit
+                    && matches!(key.code, KeyCode::Enter | KeyCode::Char('q')));
+            if yes {
                 match action {
                     ConfirmAction::DeleteSession(id) => self.delete_session(id),
+                    ConfirmAction::Quit => self.should_quit = true,
                 }
             }
             return;
@@ -641,7 +730,7 @@ impl App {
         }
     }
 
-    fn on_results_key(&mut self, key: KeyEvent) {
+    fn on_results_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let r = &mut self.results;
         match key.code {
@@ -657,8 +746,6 @@ impl App {
             KeyCode::End | KeyCode::Char('G') => r.last_row(),
             KeyCode::Char('0' | '^') => r.first_col(),
             KeyCode::Char('$') => r.last_col(),
-            KeyCode::Tab => self.focus = self.focus.next(self.show_catalog),
-            KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
             KeyCode::Enter | KeyCode::Char('v') => {
                 if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
                     self.overlay = Some(Overlay::Cell {
@@ -679,11 +766,12 @@ impl App {
                     self.copy(&text, "row");
                 }
             }
-            _ => {}
+            _ => return false,
         }
+        true
     }
 
-    fn on_catalog_key(&mut self, key: KeyEvent) {
+    fn on_catalog_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let c = &mut self.catalog;
         let request = match key.code {
@@ -758,15 +846,7 @@ impl App {
                 self.disconnect_selected();
                 None
             }
-            KeyCode::Tab => {
-                self.focus = self.focus.next(self.show_catalog);
-                None
-            }
-            KeyCode::Char('?') => {
-                self.overlay = Some(Overlay::Help);
-                None
-            }
-            _ => None,
+            _ => return false,
         };
         if let Some(request) = request {
             self.spawn_load(request);
@@ -778,6 +858,7 @@ impl App {
         if let Some(e) = self.catalog.selected_error() {
             self.status = Some(Outcome::Error(e.to_owned()));
         }
+        true
     }
 
     /// Runs `SELECT * … LIMIT` for the selected relation.
@@ -817,7 +898,7 @@ impl App {
             Some(_) => dialect.quote_ident(&sel.name),
         };
         self.editor.insert(&text);
-        self.focus = Focus::Editor;
+        self.set_focus(Focus::Editor);
     }
 
     /// Fetches and shows the selected object's definition.
@@ -1022,6 +1103,64 @@ mod tests {
         assert_eq!(fmt_duration(Duration::from_millis(5)), "5 ms");
         assert_eq!(fmt_duration(Duration::from_millis(1234)), "1.23 s");
         assert_eq!(fmt_duration(Duration::from_secs(125)), "2m 05s");
+    }
+
+    fn app() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        App::new(
+            tx,
+            None,
+            None,
+            Arc::new(tablecli_store::MemoryStore::default()),
+        )
+    }
+
+    fn press(app: &mut App, code: KeyCode) {
+        app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn insert_mode_types_and_esc_switches_to_normal() {
+        let mut a = app();
+        assert!(a.is_inserting(), "starts typing in the editor");
+        press(&mut a, KeyCode::Char('q'));
+        assert_eq!(a.editor.text(), "q", "q is text in INSERT");
+        press(&mut a, KeyCode::Esc);
+        assert!(!a.is_inserting());
+        press(&mut a, KeyCode::Char('q'));
+        assert!(matches!(
+            a.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::Quit,
+                ..
+            })
+        ));
+        press(&mut a, KeyCode::Char('q'));
+        assert!(a.should_quit, "second q confirms");
+    }
+
+    #[test]
+    fn quit_confirmation_can_be_cancelled() {
+        let mut a = app();
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Char('q'));
+        press(&mut a, KeyCode::Char('n'));
+        assert!(!a.should_quit);
+        assert!(a.overlay.is_none());
+    }
+
+    #[test]
+    fn number_keys_move_focus_and_editor_enters_insert() {
+        let mut a = app();
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Char('3'));
+        assert_eq!(a.focus, Focus::Results);
+        press(&mut a, KeyCode::Char('?'));
+        assert_eq!(a.overlay, Some(Overlay::Help));
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Char('2'));
+        assert_eq!(a.focus, Focus::Editor);
+        assert!(a.is_inserting(), "focusing the editor starts typing");
     }
 
     #[test]

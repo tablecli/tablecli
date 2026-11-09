@@ -13,7 +13,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
-use crate::app::{App, Focus, Outcome, Overlay, fmt_duration};
+use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, fmt_duration};
 
 /// Width of the catalog pane.
 const CATALOG_WIDTH: u16 = 32;
@@ -50,7 +50,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
             text,
             scroll,
         }) => draw_cell(frame, app, title, text, *scroll),
-        Some(Overlay::Confirm { message, .. }) => draw_confirm(frame, app, message),
+        Some(Overlay::Confirm { message, action }) => draw_confirm(frame, app, message, *action),
         Some(Overlay::History {
             filter,
             selected,
@@ -176,7 +176,12 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = &app.theme;
-    let mut left = vec![Span::raw(" ")];
+    let badge = if app.is_inserting() {
+        Span::styled(" INSERT ", theme.badge_insert)
+    } else {
+        Span::styled(" NORMAL ", theme.badge_normal)
+    };
+    let mut left = vec![badge, Span::raw(" ")];
     match (app.session(), app.connecting()) {
         (Some(s), _) => {
             left.push(Span::styled("● ", theme.success));
@@ -211,26 +216,31 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
         }
     }
 
-    let hints: &[(&str, &str)] = match app.focus {
-        Focus::Editor => &[
-            ("^⏎/F5", "run"),
-            ("F6", "run all"),
-            ("⇧Tab", "pane"),
-            ("F1", "help"),
+    let inserting = app.is_inserting();
+    let hints: &[(&str, &str)] = match (app.focus, inserting) {
+        (Focus::Editor, true) => &[("Esc", "normal mode"), ("^⏎", "run"), ("⇧Tab", "next pane")],
+        (Focus::Editor, false) => &[
+            ("i", "type"),
+            ("r", "run"),
+            ("R", "run all"),
+            ("H", "history"),
+            ("?", "keys"),
+            ("q", "quit"),
         ],
-        Focus::Results => &[
+        (Focus::Results, _) => &[
             ("hjkl", "move"),
             ("⏎", "view"),
             ("y", "copy"),
-            ("F1", "help"),
+            ("?", "keys"),
+            ("q", "quit"),
         ],
-        Focus::Catalog => &[
+        (Focus::Catalog, _) => &[
             ("⏎", "expand"),
             ("p", "preview"),
-            ("s", "ddl"),
-            ("n", "new"),
+            ("n", "new conn"),
             ("e", "edit"),
-            ("F1", "help"),
+            ("?", "keys"),
+            ("q", "quit"),
         ],
     };
     // Leading gap keeps a long status message from running into the hints.
@@ -239,8 +249,6 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
         right.push(Span::styled(*key, theme.key));
         right.push(Span::styled(format!(" {label}  "), theme.dim));
     }
-    right.push(Span::styled("^Q", theme.key));
-    right.push(Span::styled(" quit ", theme.dim));
     let right = Line::from(right);
     let right_width = right.width() as u16;
     let [l, r] =
@@ -263,31 +271,47 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
 
 const HELP: &[(&str, &[(&str, &str)])] = &[
     (
-        "Anywhere",
+        "Modes",
         &[
-            (
-                "Ctrl+Enter, Alt+Enter, Ctrl+J, Ctrl+R, F5",
-                "Run statement under cursor / selection",
-            ),
-            ("F6", "Run all statements"),
-            ("F8", "Query history (type to filter, Enter inserts)"),
-            ("Esc, Ctrl+C (while running)", "Cancel the running query"),
-            (
-                "F2 / F3 / F4, Alt+1/2/3",
-                "Focus catalog / editor / results",
-            ),
-            ("Shift+Tab", "Next pane"),
-            ("Ctrl+B", "Toggle catalog"),
-            ("F1", "This help"),
-            ("Ctrl+Q", "Quit"),
+            ("Esc", "Leave typing (INSERT) for commands (NORMAL)"),
+            ("i, Enter (editor), click", "Start typing in the editor"),
         ],
     ),
     (
-        "Editor",
+        "Anywhere (NORMAL)",
         &[
-            ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-            ("Shift+arrows", "Select"),
-            ("Tab", "Indent"),
+            ("1 / 2 / 3", "Focus catalog / editor / results"),
+            ("Tab / Shift+Tab", "Next pane"),
+            ("H", "Query history (type to filter, Enter inserts)"),
+            ("n", "New connection"),
+            ("?", "This help"),
+            ("q", "Quit (asks first; q or Enter confirms)"),
+            ("Esc (while running)", "Cancel the running query"),
+        ],
+    ),
+    (
+        "Anywhere (any mode)",
+        &[
+            (
+                "Ctrl+Enter, Alt+Enter, Ctrl+J, Ctrl+R",
+                "Run statement / selection",
+            ),
+            ("Ctrl+C (while running)", "Cancel the running query"),
+            ("Ctrl+B", "Toggle catalog"),
+            ("Ctrl+Q", "Quit immediately"),
+            (
+                "F1 F2 F3 F4 F5 F6 F8",
+                "Aliases: help, panes, run, run all, history",
+            ),
+        ],
+    ),
+    (
+        "Editor (NORMAL)",
+        &[
+            ("r / R", "Run statement / run all"),
+            ("h j k l, w b, 0 $, g G", "Move the cursor"),
+            ("i / a / o", "Type here / after / on a new line"),
+            ("u", "Undo"),
         ],
     ),
     (
@@ -361,14 +385,19 @@ fn draw_cell(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, scroll: 
     );
 }
 
-fn draw_confirm(frame: &mut Frame<'_>, app: &App, message: &str) {
+fn draw_confirm(frame: &mut Frame<'_>, app: &App, message: &str, action: ConfirmAction) {
+    let keys = if action == ConfirmAction::Quit {
+        "y / q / Enter"
+    } else {
+        "y"
+    };
     let lines: Vec<Line<'_>> = message
         .lines()
         .map(Line::raw)
         .chain([
             Line::raw(""),
             Line::from(vec![
-                Span::styled("y", app.theme.key),
+                Span::styled(keys, app.theme.key),
                 Span::raw(" confirm   "),
                 Span::styled("any other key", app.theme.key),
                 Span::raw(" cancel"),

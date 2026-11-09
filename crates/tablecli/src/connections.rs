@@ -102,7 +102,7 @@ impl App {
             None => {}
         }
         if self.sessions.is_empty() {
-            self.focus = crate::app::Focus::Catalog;
+            self.set_focus(crate::app::Focus::Catalog);
         }
     }
 
@@ -432,7 +432,7 @@ impl App {
                     false,
                 );
                 self.catalog.select_session(id);
-                self.focus = crate::app::Focus::Catalog;
+                self.set_focus(crate::app::Focus::Catalog);
             }
         }
         self.form = None;
