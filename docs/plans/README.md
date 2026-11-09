@@ -32,6 +32,11 @@ caps: see [milestone-3.md](milestone-3.md).
 Distribution: release binaries, installers, Homebrew tap, crates.io: see
 [milestone-4.md](milestone-4.md).
 
+## Milestone 5
+
+Robustness and polish before going public: crash reports, logging, paths,
+light terminals, release checklist: see [milestone-5.md](milestone-5.md).
+
 ## Backlog (not scheduled)
 
 - **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,
