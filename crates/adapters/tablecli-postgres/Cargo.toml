@@ -1,0 +1,26 @@
+[package]
+name = "tablecli-postgres"
+description = "PostgreSQL adapter for tablecli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+fallible-iterator.workspace = true
+futures-util.workspace = true
+postgres-protocol.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tokio-postgres.workspace = true
+tokio-postgres-rustls.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

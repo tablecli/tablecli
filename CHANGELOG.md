@@ -7,6 +7,52 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — PostgreSQL adapter (plan 05)
+
+- **`tokio-postgres` + `tokio-postgres-rustls`, rustls with the `ring`
+  provider and platform roots (`rustls-native-certs`).** *Why:* pure-Rust TLS
+  keeps the binary portable (no OpenSSL); `ring` avoids aws-lc-rs' cmake/NASM
+  build requirements.
+- **`sslmode` follows libpq:** `disable`, `prefer` (default) and `require`
+  encrypt *without* verifying the certificate; `verify-full` verifies chain and
+  host. *Why:* matches what Postgres users expect from connection strings;
+  `require` against self-signed servers is the common case. The no-verify path
+  still checks handshake signatures.
+- **Prepare, then stream with the extended protocol, decoding binary values
+  ourselves** (ints, floats, numeric, money, text types, bytea, json/jsonb,
+  uuid, date/time/timetz/timestamp/timestamptz with ±infinity and BC dates,
+  interval in psql style, inet/cidr, arrays incl. multi-dimensional, enums,
+  domains). Unknown types fall back to UTF-8 text, then bytes. *Why:* the
+  simple query protocol gives text but no column types; enabling
+  chrono/rust_decimal features would add dependencies for display-only needs.
+  Dates use Hinnant's `civil_from_days`. `timestamptz` is shown in UTC (`+00`).
+- **Known limitation: stopping at the row limit still lets the server send
+  the remaining rows,** which the driver discards. *Why:* bounded portals need
+  a transaction, and wrapping statements in one could commit a transaction the
+  user opened; cancelling could roll back side effects of volatile functions.
+  Correctness first; server-side cursors are in the backlog.
+- **Errors show the server's severity, message, DETAIL and HINT** (not
+  tokio-postgres' generic "db error"); connection errors include the source
+  chain (e.g. "Connection refused"). `query_canceled` maps to `Cancelled`.
+- **Rows affected reported only when > 0** (DDL command tags report 0, which
+  would otherwise show "0 rows affected" for `CREATE TABLE`), consistent with
+  SQLite.
+- **Catalog:** schemas (system ones last, tagged) → tables (partitions hidden
+  under their parent), views, materialized views, foreign tables, then
+  "Functions" / "Sequences" folders → columns (`format_type`, pk, not null) and
+  "Indexes". Functions are named `name(argtypes)` so overloads are distinct and
+  resolvable with `to_regprocedure`. All names are bound parameters.
+- **DDL:** tables reconstructed from the catalog (columns with defaults,
+  constraints, standalone indexes; Postgres 18 not-null constraints skipped as
+  they're already on columns), views/materialized views via `pg_get_viewdef`,
+  functions via `pg_get_functiondef`, indexes, sequences.
+- **Cancellation via `CancelToken`** over the same TLS settings.
+- **Array column types display as `text[]`** instead of the internal `_text`.
+- **Integration tests** run against a real server when
+  `TABLECLI_TEST_POSTGRES_URL` is set, each in its own schema; skipped
+  otherwise. Verified against PostgreSQL 18.
+- **Enabled by default** in the binary (`postgres` feature).
+
 ### 2026-11-09 — Catalog: names take priority over details
 
 - **Node names get the width they need; the right-hand detail (type, kind

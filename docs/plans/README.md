@@ -10,8 +10,8 @@ outside the current plan goes into the backlog below, not into the code.
 | [02](02-sqlite-adapter.md) | SQLite adapter (reference implementation) | Done |
 | [03](03-tui-shell.md) | TUI shell: layout, focus, editor, results grid | Done |
 | [04](04-catalog.md) | Data catalog: lazy tree, preview, DDL | Done |
-| [05](05-postgres-adapter.md) | Postgres adapter | In progress |
-| [06](06-duckdb-adapter.md) | DuckDB adapter | Planned |
+| [05](05-postgres-adapter.md) | Postgres adapter | Done |
+| [06](06-duckdb-adapter.md) | DuckDB adapter | In progress |
 | [07](07-mysql-adapter.md) | MySQL / MariaDB adapter | Planned |
 | [08](08-saved-connections.md) | Saved connections, connection form, macOS Keychain | Planned |
 | [09](09-execution-polish.md) | Cancellation, multiple statements, history, release build | Planned |
@@ -28,6 +28,10 @@ outside the current plan goes into the backlog below, not into the code.
 - **Connections:** SSH tunnels, `password_command`, URL-only connections, Docker
   discovery, env-var interpolation, Windows Credential Manager, Linux Secret
   Service.
-- **Catalog:** on-disk cache per connection, fuzzy search, context menu actions.
+- **Catalog:** on-disk cache per connection, fuzzy search, context menu actions,
+  Postgres: browse other databases on the same server.
+- **Postgres:** server-side cursors/bounded portals so hitting the row limit
+  stops the server from sending more rows; show `timestamptz` in the session
+  time zone.
 - **Distribution:** CI (macOS/Linux/Windows), release binaries, Homebrew tap,
   `cargo install`.

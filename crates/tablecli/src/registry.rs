@@ -9,6 +9,8 @@ use tablecli_core::{Adapter, ParsedTarget};
 pub(crate) static ADAPTERS: &[&dyn Adapter] = &[
     #[cfg(feature = "sqlite")]
     &tablecli_sqlite::SqliteAdapter,
+    #[cfg(feature = "postgres")]
+    &tablecli_postgres::PostgresAdapter,
 ];
 
 /// Finds the adapter that understands a command-line target (URL or path).

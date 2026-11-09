@@ -1,0 +1,278 @@
+//! Integration tests against a real server. Set `TABLECLI_TEST_POSTGRES_URL`
+//! (e.g. `postgres://user@127.0.0.1:5432/db?sslmode=disable`) to run them;
+//! they are skipped otherwise. Each test works in its own schema.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tablecli_core::{
+    Adapter, Column, ConnectConfig, Connection, Error, ExecSummary, ObjectKind, ObjectPath,
+    ResultEvent, RowSink, Value,
+};
+use tablecli_postgres::PostgresAdapter;
+
+async fn connect() -> Option<Arc<dyn Connection>> {
+    let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+        eprintln!("skipping: TABLECLI_TEST_POSTGRES_URL is not set");
+        return None;
+    };
+    let parsed = PostgresAdapter.parse_target(&url).expect("valid test URL");
+    let config = ConnectConfig::new(PostgresAdapter.options(), parsed.values, parsed.secrets)
+        .expect("config");
+    Some(PostgresAdapter.connect(config).await.expect("connect"))
+}
+
+async fn run(
+    conn: &Arc<dyn Connection>,
+    sql: &str,
+    limit: Option<u64>,
+) -> Result<(ExecSummary, Vec<Column>, Vec<Vec<Value>>), Error> {
+    let (sink, mut rx) = RowSink::channel(limit);
+    let collector = tokio::spawn(async move {
+        let (mut cols, mut rows) = (Vec::new(), Vec::new());
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                ResultEvent::Columns(c) => cols = c,
+                ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
+            }
+        }
+        (cols, rows)
+    });
+    let summary = conn.execute(sql, sink).await?;
+    let (cols, rows) = collector.await.expect("collector");
+    Ok((summary, cols, rows))
+}
+
+/// Creates a fresh schema for the test and drops it afterwards.
+struct Schema {
+    conn: Arc<dyn Connection>,
+    name: String,
+}
+
+impl Schema {
+    async fn new(conn: &Arc<dyn Connection>, test: &str) -> Self {
+        let name = format!("tablecli_test_{test}_{}", std::process::id());
+        run(conn, &format!("DROP SCHEMA IF EXISTS {name} CASCADE"), None)
+            .await
+            .expect("drop");
+        run(conn, &format!("CREATE SCHEMA {name}"), None)
+            .await
+            .expect("create");
+        Self {
+            conn: conn.clone(),
+            name,
+        }
+    }
+
+    async fn drop(self) {
+        let _ = run(
+            &self.conn,
+            &format!("DROP SCHEMA {} CASCADE", self.name),
+            None,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn decodes_common_types() {
+    let Some(conn) = connect().await else { return };
+    let (_, cols, rows) = run(
+        &conn,
+        "SELECT 1::int2, 2::int4, 3::int8, 1.5::float4, 2.25::float8, 12.50::numeric(10,2), \
+                true, 'héllo'::text, 'x'::varchar(3), '\\xdead'::bytea, \
+                '2026-11-09'::date, '16:15:00.5'::time, '2026-11-09 16:15:00'::timestamp, \
+                '2026-11-09 16:15:00+01'::timestamptz, '1 year 2 days 03:00'::interval, \
+                '12345678-9abc-def0-1234-56789abcdef0'::uuid, '{\"a\": 1}'::json, \
+                '{\"a\": 1}'::jsonb, ARRAY[1, NULL, 3], ARRAY[['a','b'],['c','d']], \
+                '10.0.0.1'::inet, '10.0.0.0/8'::cidr, NULL::int, 'infinity'::date, \
+                12.5::money",
+        None,
+    )
+    .await
+    .expect("select");
+    let r = &rows[0];
+    let s = |i: usize| r[i].to_string();
+    assert_eq!(cols[0].type_name, "int2");
+    assert_eq!(cols[13].type_name, "timestamptz");
+    assert_eq!(r[0], Value::Int(1));
+    assert_eq!(r[2], Value::Int(3));
+    assert_eq!(r[3], Value::Float(1.5));
+    assert_eq!(r[5], Value::Decimal("12.50".into()));
+    assert_eq!(r[6], Value::Bool(true));
+    assert_eq!(s(7), "héllo");
+    assert_eq!(r[9], Value::Bytes(vec![0xde, 0xad].into()));
+    assert_eq!(r[10], Value::Date("2026-11-09".into()));
+    assert_eq!(s(11), "16:15:00.5");
+    assert_eq!(s(12), "2026-11-09 16:15:00");
+    assert_eq!(s(13), "2026-11-09 15:15:00+00");
+    assert_eq!(s(14), "1 year 2 days 03:00:00");
+    assert_eq!(s(15), "12345678-9abc-def0-1234-56789abcdef0");
+    assert_eq!(r[16], Value::Json("{\"a\": 1}".into()));
+    assert_eq!(r[17], Value::Json("{\"a\": 1}".into()));
+    assert_eq!(s(18), "[1, NULL, 3]");
+    assert_eq!(s(19), "[[a, b], [c, d]]");
+    assert_eq!(s(20), "10.0.0.1");
+    assert_eq!(s(21), "10.0.0.0/8");
+    assert_eq!(r[22], Value::Null);
+    assert_eq!(s(23), "infinity");
+    assert_eq!(s(24), "12.50");
+}
+
+#[tokio::test]
+async fn streams_with_limit_and_reports_dml() {
+    let Some(conn) = connect().await else { return };
+    let schema = Schema::new(&conn, "dml").await;
+    let t = format!("{}.t", schema.name);
+    run(
+        &conn,
+        &format!("CREATE TABLE {t} (id serial PRIMARY KEY, v text)"),
+        None,
+    )
+    .await
+    .expect("create");
+    let (summary, _, _) = run(
+        &conn,
+        &format!("INSERT INTO {t} (v) SELECT 'v' || g FROM generate_series(1, 2000) g"),
+        None,
+    )
+    .await
+    .expect("insert");
+    assert_eq!(summary.rows_affected, Some(2000));
+
+    let (summary, _, rows) = run(&conn, &format!("SELECT * FROM {t} ORDER BY id"), Some(100))
+        .await
+        .expect("select");
+    assert!(summary.truncated);
+    assert_eq!(rows.len(), 100);
+    // The connection is still in a usable state after stopping early.
+    let (_, _, rows) = run(&conn, &format!("SELECT count(*) FROM {t}"), None)
+        .await
+        .expect("count");
+    assert_eq!(rows[0][0], Value::Int(2000));
+
+    let (_, cols, rows) = run(
+        &conn,
+        &format!("UPDATE {t} SET v = 'x' WHERE id <= 2 RETURNING id"),
+        None,
+    )
+    .await
+    .expect("update returning");
+    assert_eq!(cols[0].name, "id");
+    assert_eq!(rows.len(), 2);
+    schema.drop().await;
+}
+
+#[tokio::test]
+async fn errors_carry_server_message() {
+    let Some(conn) = connect().await else { return };
+    let err = run(&conn, "SELECT * FROM definitely_missing_table", None)
+        .await
+        .expect_err("missing");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("ERROR") && msg.contains("does not exist"),
+        "{msg}"
+    );
+}
+
+#[tokio::test]
+async fn catalog_and_ddl() {
+    let Some(conn) = connect().await else { return };
+    let schema = Schema::new(&conn, "catalog").await;
+    let s = &schema.name;
+    for sql in [
+        format!(
+            "CREATE TABLE {s}.users (id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, n int DEFAULT 3)"
+        ),
+        format!("CREATE INDEX users_n ON {s}.users (n)"),
+        format!("CREATE VIEW {s}.v AS SELECT id FROM {s}.users"),
+        format!("CREATE FUNCTION {s}.add(a int, b int) RETURNS int LANGUAGE sql AS 'SELECT a + b'"),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+
+    let root = conn.children(&ObjectPath::root()).await.expect("schemas");
+    assert!(
+        root.iter()
+            .any(|e| &e.name == s && e.kind == ObjectKind::Schema)
+    );
+    let pg_catalog = root
+        .iter()
+        .find(|e| e.name == "pg_catalog")
+        .expect("system schema");
+    assert_eq!(pg_catalog.detail.as_deref(), Some("system"));
+
+    let sp = ObjectPath::root().child(ObjectKind::Schema, s.clone());
+    let objects = conn.children(&sp).await.expect("objects");
+    let names: Vec<_> = objects.iter().map(|e| (e.kind, e.name.as_str())).collect();
+    assert_eq!(
+        names,
+        vec![
+            (ObjectKind::Table, "users"),
+            (ObjectKind::View, "v"),
+            (ObjectKind::Folder, "Functions"),
+            (ObjectKind::Folder, "Sequences"),
+        ]
+    );
+
+    let users = sp.child(ObjectKind::Table, "users");
+    let cols = conn.children(&users).await.expect("columns");
+    assert_eq!(cols[0].detail.as_deref(), Some("bigint pk not null"));
+    assert_eq!(cols.last().map(|c| c.name.as_str()), Some("Indexes"));
+    let idx = conn
+        .children(&users.child(ObjectKind::Folder, "Indexes"))
+        .await
+        .expect("indexes");
+    let idx_names: Vec<_> = idx.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(idx_names, vec!["users_email_key", "users_n", "users_pkey"]);
+
+    let ddl = conn.ddl(&users).await.expect("ddl").expect("some");
+    assert!(ddl.contains("email text NOT NULL"), "{ddl}");
+    assert!(ddl.contains("PRIMARY KEY (id)"), "{ddl}");
+    assert!(ddl.contains("CREATE INDEX users_n"), "{ddl}");
+
+    let view = conn
+        .ddl(&sp.child(ObjectKind::View, "v"))
+        .await
+        .expect("ddl")
+        .expect("some");
+    assert!(
+        view.starts_with(&format!("CREATE VIEW \"{s}\".\"v\" AS")) || view.contains("CREATE VIEW"),
+        "{view}"
+    );
+
+    let funcs = conn
+        .children(&sp.child(ObjectKind::Folder, "Functions"))
+        .await
+        .expect("functions");
+    assert_eq!(funcs[0].name, "add(integer, integer)");
+    let fdef = conn
+        .ddl(
+            &sp.child(ObjectKind::Folder, "Functions")
+                .child(ObjectKind::Function, funcs[0].name.clone()),
+        )
+        .await
+        .expect("fn ddl")
+        .expect("some");
+    assert!(fdef.contains("CREATE OR REPLACE FUNCTION"), "{fdef}");
+    schema.drop().await;
+}
+
+#[tokio::test]
+async fn cancel_stops_long_query() {
+    let Some(conn) = connect().await else { return };
+    let canceller = conn.canceller().expect("cancel supported");
+    let task = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, "SELECT pg_sleep(30)", None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    canceller.cancel().await.expect("cancel request");
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stopped")
+        .expect("task");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    run(&conn, "SELECT 1", None).await.expect("still usable");
+}
