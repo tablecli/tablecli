@@ -7,6 +7,26 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — One label style; Disconnect
+
+- **Every button and hint reads `Label (key)`**: `Edit (e)`, `Delete (d)`,
+  `Close (Esc)`, top bar `Connections (c)` … `Keys (?)`, the hint bar
+  (`Run (r)`, `Quit (q)`), the form's `Test (⌘T)` / `Save (⌘S)` /
+  `Cancel (Esc)`, and the border help (`Field (↑↓) · List (⏎/Space)`).
+  Buttons share one renderer (`ui::draw_button`). *Why:* user feedback.
+  `e Save` didn't read as a button, and the styles differed from place to
+  place.
+- **Disconnect (`x`)**, in the connections list (shown when the row is
+  connected) and as a catalog hint. A saved connection stays in the catalog,
+  ready to reconnect. An unsaved file/URL is closed and removed from it.
+  Removing a recent entry also closes it if open, and recent rows now show
+  `●` when connected. *Why:* there was no visible way to close a connection.
+  Deleting a recent entry left its session open in the catalog.
+- On Linux and Windows the form's Test shortcut is `Alt+T` (⌘ rarely reaches
+  terminals there); its label says so.
+- The top bar shortens the connection indicator (memory first) instead of
+  hiding it on narrow terminals, and clicking it opens the connections list.
+
 ### 2026-11-09 — Rendering tests with ratatui's TestBackend
 
 - **`ui/tests.rs` draws the whole app into `TestBackend`** and drives it with

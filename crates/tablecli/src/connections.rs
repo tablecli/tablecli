@@ -263,17 +263,34 @@ impl App {
     }
 
     pub(crate) fn disconnect_selected(&mut self) {
-        let Some(id) = self.selected_session() else {
-            return;
-        };
+        if let Some(id) = self.selected_session() {
+            self.disconnect(id);
+        }
+    }
+
+    /// Closes session `id`'s connection. A saved connection stays in the
+    /// catalog (collapsed, ready to reconnect); an unsaved one is removed
+    /// from it — closing it is the only way to make it go away.
+    pub(crate) fn disconnect(&mut self, id: SessionId) {
         let Some(s) = self.sessions.get_mut(id) else {
             return;
         };
-        if s.conn.take().is_some() {
-            self.status = Some(Outcome::Info(format!("Disconnected from {}", s.label)));
+        let was_connected = s.conn.take().is_some();
+        let label = s.label.clone();
+        if s.profile_id.is_none() {
+            s.removed = true;
+            self.catalog.remove_session(id);
+            if self.active == Some(id) {
+                self.active = None;
+            }
+            self.status = Some(Outcome::Info(format!("Closed {label}")));
+        } else {
+            self.catalog.reset_session(id);
+            self.catalog.select_session(id);
+            if was_connected {
+                self.status = Some(Outcome::Info(format!("Disconnected from {label}")));
+            }
         }
-        self.catalog.reset_session(id);
-        self.catalog.select_session(id);
     }
 
     // ----- form ---------------------------------------------------------------
@@ -694,12 +711,15 @@ impl App {
             .filter(|r| r.profile_id.is_none())
             .filter_map(|r| {
                 let adapter = registry::by_id(&r.adapter)?;
+                let connected = self
+                    .find_recent_session(&r)
+                    .is_some_and(|id| self.sessions[id].conn.is_some());
                 Some(ConnRow {
                     label: r.label.clone(),
                     adapter: adapter.info().id,
                     detail: adapter.describe(&r.options),
                     opened_at: Some(r.opened_at),
-                    connected: false,
+                    connected,
                     item: ConnItem::Recent(r),
                 })
             });
@@ -757,6 +777,7 @@ impl App {
             KeyCode::Char('n') => self.open_new_form(),
             KeyCode::Char('e') => self.edit_connection_row(),
             KeyCode::Char('d' | 'D') | KeyCode::Delete => self.delete_connection_row(),
+            KeyCode::Char('x') => self.disconnect_connection_row(),
             _ => {}
         }
     }
@@ -804,7 +825,7 @@ impl App {
             Some(ConnItem::Saved(id)) => self.confirm_delete_for(id),
             Some(ConnItem::Recent(r)) => {
                 let message = format!(
-                    "Remove \"{}\" from recent connections?\nThe file or database itself is not touched.",
+                    "Remove \"{}\" from recent connections?\nIt is closed if open; the file or database itself is not touched.",
                     r.label
                 );
                 self.push_overlay(Overlay::Confirm {
@@ -816,12 +837,28 @@ impl App {
         }
     }
 
-    /// Removes a recent entry (confirmed).
+    /// `x` in the list: close the selected row's connection.
+    pub(crate) fn disconnect_connection_row(&mut self) {
+        let id = match self.selected_conn_row().map(|r| r.item) {
+            Some(ConnItem::Saved(id)) => Some(id),
+            Some(ConnItem::Recent(r)) => self.find_recent_session(&r),
+            None => None,
+        };
+        if let Some(id) = id {
+            self.disconnect(id);
+        }
+    }
+
+    /// Removes a recent entry (confirmed), closing it if it is open.
     pub(crate) fn forget_recent(&mut self, r: &tablecli_store::RecentConnection) {
         let Some(state) = &self.state else {
             return;
         };
-        match state.forget_recent(r) {
+        let result = state.forget_recent(r);
+        if let Some(id) = self.find_recent_session(r) {
+            self.disconnect(id);
+        }
+        match result {
             Ok(()) => {
                 self.status = Some(Outcome::Info(format!(
                     "Removed \"{}\" from recent",

@@ -194,12 +194,15 @@ impl Harness {
 fn starts_typing_and_esc_switches_to_normal() {
     let mut h = Harness::new(100, 30);
     assert_eq!(h.badge(), "INSERT", "{}", h.screen());
-    assert!(h.contains("normal mode"), "INSERT hints: Esc → normal mode");
+    assert!(
+        h.contains("Normal mode (Esc)"),
+        "INSERT hints: Esc → normal mode"
+    );
     h.keys("q");
     assert_eq!(h.app.tabs[0].editor.text(), "q", "q is text in INSERT");
     h.key(KeyCode::Esc);
     assert_eq!(h.badge(), "NORMAL");
-    assert!(h.contains("q quit"), "NORMAL hints offer quit");
+    assert!(h.contains("Quit (q)"), "NORMAL hints offer quit");
     h.keys("q");
     assert!(h.contains("Quit tablecli?"), "q asks before quitting");
     h.key(KeyCode::Esc);
@@ -280,12 +283,12 @@ fn connections_picker_keys_and_highlight() {
     h.keys("c");
     assert!(h.contains(" Connections "), "{}", h.screen());
     for label in [
-        "⏎ Open",
-        "e Edit",
-        "d Delete",
-        "n New",
-        "/ Filter",
-        "Esc Close",
+        "Open (⏎)",
+        "Edit (e)",
+        "Delete (d)",
+        "New (n)",
+        "Filter (/)",
+        "Close (Esc)",
     ] {
         assert!(
             h.contains(label),
@@ -311,7 +314,7 @@ fn connections_picker_keys_and_highlight() {
     // A recent entry is saved/removed rather than edited/deleted.
     h.key(KeyCode::Char('G'));
     assert!(
-        h.contains("e Save…") && h.contains("d Remove"),
+        h.contains("Save… (e)") && h.contains("Remove (d)"),
         "{}",
         h.screen()
     );
@@ -337,7 +340,7 @@ fn edit_form_and_delete_confirm_stack_on_the_picker() {
 
     h.keys("d");
     assert!(h.contains("Delete the saved connection \"alpha\"?"));
-    h.click("Esc Cancel");
+    h.click("Cancel (Esc)");
     assert_eq!(h.connections_selected(), 0, "Cancel returns to the picker");
     assert_eq!(h.app.connection_rows(None).len(), 2, "nothing deleted");
 }
@@ -351,14 +354,14 @@ fn top_bar_and_modal_buttons_are_clickable() {
     assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
     h.click("beta");
     assert_eq!(h.connections_selected(), 1, "a click selects the row");
-    h.click("e Edit");
+    h.click("Edit (e)");
     assert!(h.contains("Edit connection"));
-    h.click("Cancel");
+    h.click("Cancel (");
     assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
-    h.click("Esc Close");
+    h.click("Close (Esc)");
     assert!(h.app.overlay.is_none());
 
-    h.click("? Keys");
+    h.click("Keys (?)");
     assert!(matches!(h.app.overlay, Some(Overlay::Keys { .. })));
 }
 

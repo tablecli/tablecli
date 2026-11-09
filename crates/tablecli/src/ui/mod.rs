@@ -6,9 +6,9 @@ pub(crate) mod complete;
 pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod results;
-pub(crate) mod theme;
 #[cfg(test)]
 mod tests;
+pub(crate) mod theme;
 
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -20,12 +20,7 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use crate::actions::Action;
 use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, ScrollTarget, fmt_duration};
 
-/// How the run shortcut is shown: ⌘ on macOS, Ctrl elsewhere.
-const RUN_KEY: &str = if cfg!(target_os = "macos") {
-    "⌘⏎"
-} else {
-    "^⏎"
-};
+use crate::actions::RUN_KEY;
 
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let [top, main, status] = Layout::vertical([
@@ -259,24 +254,15 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         theme.top_bar_title,
     );
     x = nx + 1;
-    for &(action, label, underline) in crate::actions::TOP_BAR {
-        let width = label.chars().count() as u16 + 2;
+    for &(action, label, key) in crate::actions::TOP_BAR {
+        let width = button_width(label, key);
         if x + width > area.right() {
             break;
         }
-        let rect = Rect::new(x, area.y, width, 1);
-        buf.set_style(rect, theme.button);
-        for (i, ch) in label.chars().enumerate() {
-            let style = if i == underline {
-                theme.button.add_modifier(
-                    ratatui::style::Modifier::UNDERLINED | ratatui::style::Modifier::BOLD,
-                )
-            } else {
-                theme.button
-            };
-            buf.set_stringn(x + 1 + i as u16, area.y, ch.to_string(), 1, style);
-        }
-        app.areas.clickable.push((rect, action));
+        draw_button(buf, &theme, x, area.y, label, key);
+        app.areas
+            .clickable
+            .push((Rect::new(x, area.y, width, 1), action));
         x += width + 1;
     }
     // Active connection, right-aligned.
@@ -291,14 +277,32 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Some(bytes) => format!("{} · {conn}", fmt_bytes(bytes)),
         None => conn,
     };
-    let w = unicode_width::UnicodeWidthStr::width(conn.as_str()) as u16;
-    if x + w <= area.right() {
-        let style = if conn.starts_with('●') {
-            theme.top_bar_connected
-        } else {
-            theme.top_bar
-        };
-        buf.set_stringn(area.right() - w, area.y, &conn, w as usize, style);
+    // Shortened rather than dropped when the bar is narrow; a click opens
+    // the connections list.
+    let style = if conn.contains('●') {
+        theme.top_bar_connected
+    } else {
+        theme.top_bar
+    };
+    let room = area.right().saturating_sub(x + 1);
+    let mut text = conn;
+    if unicode_width::UnicodeWidthStr::width(text.as_str()) as u16 > room
+        && let Some((_, rest)) = text.split_once(" · ")
+    {
+        text = rest.to_owned(); // drop the memory figure first
+    }
+    let full = unicode_width::UnicodeWidthStr::width(text.as_str()) as u16;
+    let w = full.min(room);
+    if w >= 8 {
+        let start = area.right() - w;
+        buf.set_stringn(start, area.y, &text, w as usize, style);
+        if w < full {
+            buf.set_stringn(area.right() - 2, area.y, "… ", 2, style);
+        }
+        app.areas.clickable.push((
+            Rect::new(start, area.y, w, 1),
+            crate::actions::Action::Connections,
+        ));
     }
 }
 
@@ -338,21 +342,24 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let hints: Vec<(&str, &str, Option<crate::actions::Action>)> =
         if app.overlay.is_some() || app.form.is_some() {
             // A modal is open: its own buttons say what to do.
-            vec![("Esc", "close", None)]
+            vec![("Esc", "Close", None)]
         } else if inserting {
             vec![
-                ("Esc", "normal mode", None),
-                (RUN_KEY, "run", Some(crate::actions::Action::Run)),
-                ("⇧Tab", "next pane", None),
+                ("Esc", "Normal mode", None),
+                (RUN_KEY, "Run", Some(crate::actions::Action::Run)),
+                ("⇧Tab", "Next pane", None),
             ]
         } else {
             crate::actions::hints(app.focus)
-                .map(|i| (i.keys, short_label(i.label), Some(i.action)))
+                .map(|i| {
+                    let (label, key) = crate::actions::hint_text(i);
+                    (key, label, Some(i.action))
+                })
                 .collect()
         };
     let width: u16 = hints
         .iter()
-        .map(|(k, l, _)| unicode_width::UnicodeWidthStr::width(*k) as u16 + l.len() as u16 + 3)
+        .map(|(k, l, _)| hint_width(l, k) + 2)
         .sum::<u16>()
         + 1;
     let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas(area);
@@ -360,47 +367,26 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let buf = frame.buffer_mut();
     let mut x = r.x + 1;
     for (keys, label, action) in hints {
-        let start = x;
-        let (nx, _) = buf.set_stringn(
-            x,
-            r.y,
-            keys,
-            r.right().saturating_sub(x) as usize,
-            theme.key,
-        );
-        let (nx, _) = buf.set_stringn(
-            nx,
-            r.y,
-            format!(" {label}"),
-            r.right().saturating_sub(nx) as usize,
-            theme.dim,
-        );
+        if x >= r.right() {
+            break;
+        }
+        let room = r.right().saturating_sub(x) as usize;
+        let (nx, _) = buf.set_stringn(x, r.y, label, room, theme.dim);
+        let room = r.right().saturating_sub(nx) as usize;
+        let (nx, _) = buf.set_stringn(nx, r.y, format!(" ({keys})"), room, theme.key);
         if let Some(action) = action {
             app.areas
                 .clickable
-                .push((Rect::new(start, r.y, nx - start, 1), action));
+                .push((Rect::new(x, r.y, nx - x, 1), action));
         }
         x = nx + 2;
     }
 }
 
-/// Short form of an action label for the hint bar.
-fn short_label(label: &str) -> &str {
-    match label {
-        "Collapse / expand" => "collapse/expand",
-        "Open table in a new tab (or double-click)" => "open",
-        "Preview rows" => "preview",
-        "Show definition (DDL)" => "ddl",
-        "Edit connection" => "edit",
-        "Type (INSERT mode)" => "type",
-        "Run statement / selection" => "run",
-        "Run all statements" => "run all",
-        "View cell" => "view",
-        "Copy cell" => "copy",
-        "Keys" => "keys",
-        "Quit" => "quit",
-        other => other,
-    }
+/// Width of a hint drawn as `Label (key)`.
+fn hint_width(label: &str, key: &str) -> u16 {
+    use unicode_width::UnicodeWidthStr;
+    (label.width() + key.width() + 3) as u16
 }
 
 /// A centred rectangle of at most `w`×`h` inside `area`.
@@ -425,8 +411,37 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
     }
 }
 
-/// A modal's button: the key that triggers it, a label, and what a click does.
+/// A modal's button: label, key, and what a click does. Drawn as
+/// `Label (key)`, the one button style used everywhere.
 type Button<'a> = (&'a str, &'a str, Action);
+
+/// Width of a button drawn by [`draw_button`].
+pub(crate) fn button_width(label: &str, key: &str) -> u16 {
+    use unicode_width::UnicodeWidthStr;
+    (label.width() + key.width() + 5) as u16
+}
+
+/// Draws ` Label (key) ` in the button style; returns its width.
+pub(crate) fn draw_button(
+    buf: &mut Buffer,
+    theme: &crate::ui::theme::Theme,
+    x: u16,
+    y: u16,
+    label: &str,
+    key: &str,
+) -> u16 {
+    let w = button_width(label, key);
+    buf.set_style(Rect::new(x, y, w, 1), theme.button);
+    let (nx, _) = buf.set_stringn(x + 1, y, label, w as usize, theme.button);
+    buf.set_stringn(
+        nx + 1,
+        y,
+        format!("({key})"),
+        w as usize,
+        theme.button.add_modifier(Modifier::BOLD),
+    );
+    w
+}
 
 /// Draws buttons left to right from `x` (stopping before `right`), each
 /// clickable. Returns the x after the last one.
@@ -438,23 +453,14 @@ fn draw_buttons(
     right: u16,
     buttons: &[Button<'_>],
 ) -> u16 {
-    use unicode_width::UnicodeWidthStr;
-    for &(key, label, action) in buttons {
-        let w = (key.width() + label.width() + 3) as u16;
+    let theme = app.theme.clone();
+    for &(label, key, action) in buttons {
+        let w = button_width(label, key);
         if x + w > right {
             break;
         }
-        let rect = Rect::new(x, y, w, 1);
-        buf.set_style(rect, app.theme.button);
-        let (kx, _) = buf.set_stringn(
-            x + 1,
-            y,
-            key,
-            key.width(),
-            app.theme.button.add_modifier(Modifier::BOLD),
-        );
-        buf.set_stringn(kx + 1, y, label, label.width(), app.theme.button);
-        app.areas.clickable.push((rect, action));
+        draw_button(buf, &theme, x, y, label, key);
+        app.areas.clickable.push((Rect::new(x, y, w, 1), action));
         x += w + 1;
     }
     x
@@ -481,7 +487,7 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_focused)
-        .title(" Keys · type to filter · ⏎ run · Esc close ");
+        .title(" Keys · type to filter · Run (⏎) · Close (Esc) ");
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let buf = frame.buffer_mut();
@@ -572,8 +578,8 @@ fn draw_cell(frame: &mut Frame<'_>, app: &mut App, title: &str, text: &str, scro
         footer.y,
         footer.right(),
         &[
-            ("c", "Copy", Action::OverlayKey('c')),
-            ("Esc", "Close", Action::OverlayKey('\u{1b}')),
+            ("Copy", "c", Action::OverlayKey('c')),
+            ("Close", "Esc", Action::OverlayKey('\u{1b}')),
         ],
     );
     if total > body.height {
@@ -601,7 +607,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));
-    let buttons_w = (yes_keys.len() + yes.len() + 3 + 1 + "Esc".len() + "Cancel".len() + 3) as u16;
+    let buttons_w = button_width(yes, yes_keys) + 1 + button_width("Cancel", "Esc") + 2;
     let width = (lines.iter().map(Line::width).max().unwrap_or(20) as u16).max(buttons_w) + 4;
     let height = lines.len() as u16 + 3;
     let area = centered(frame.area(), width, height);
@@ -621,8 +627,8 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         y,
         inner.right(),
         &[
-            (yes_keys, yes, Action::OverlayKey('y')),
-            ("Esc", "Cancel", Action::OverlayKey('\u{1b}')),
+            (yes, yes_keys, Action::OverlayKey('y')),
+            ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
         ],
     );
 }
@@ -685,7 +691,7 @@ fn draw_history(
                 .border_type(BorderType::Rounded)
                 .border_style(theme.border_focused)
                 .title(" History ")
-                .title_bottom(" ↑↓ select · Enter insert · Esc close "),
+                .title_bottom(" Select (↑↓) · Insert (⏎) · Close (Esc) "),
         ),
         area,
     );
@@ -706,13 +712,18 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     let theme = app.theme.clone();
     let rows = app.connection_rows(filter);
     let selected = selected.min(rows.len().saturating_sub(1));
-    let area = centered(frame.area(), 90, (rows.len() as u16 + 10).max(14));
+    let area = centered(frame.area(), 104, (rows.len() as u16 + 10).max(14));
     frame.render_widget(Clear, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_focused)
         .title(" Connections ")
-        .title_bottom(" ↑↓ select · double-click opens ");
+        .title_bottom(Line::from(vec![
+            Span::styled(" Select ", theme.dim),
+            Span::styled("(↑↓ / click)", theme.key),
+            Span::styled(" · Open ", theme.dim),
+            Span::styled("(double-click) ", theme.key),
+        ]));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let buf = frame.buffer_mut();
@@ -812,23 +823,24 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     let recent = rows
         .get(selected)
         .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Recent(_)));
+    let connected = rows.get(selected).is_some_and(|r| r.connected);
     let mut buttons: Vec<Button<'_>> = Vec::new();
     if !rows.is_empty() {
-        buttons.push(("⏎", "Open", Action::OverlayKey('\r')));
-        buttons.push((
-            "e",
-            if recent { "Save…" } else { "Edit" },
-            Action::OverlayKey('e'),
-        ));
-        buttons.push((
-            "d",
-            if recent { "Remove" } else { "Delete" },
-            Action::OverlayKey('d'),
-        ));
+        buttons.push(("Open", "⏎", Action::OverlayKey('\r')));
+        let (edit, delete) = if recent {
+            ("Save…", "Remove")
+        } else {
+            ("Edit", "Delete")
+        };
+        buttons.push((edit, "e", Action::OverlayKey('e')));
+        buttons.push((delete, "d", Action::OverlayKey('d')));
+        if connected {
+            buttons.push(("Disconnect", "x", Action::OverlayKey('x')));
+        }
     }
-    buttons.push(("n", "New", Action::OverlayKey('n')));
-    buttons.push(("/", "Filter", Action::OverlayKey('/')));
-    buttons.push(("Esc", "Close", Action::OverlayKey('\u{1b}')));
+    buttons.push(("New", "n", Action::OverlayKey('n')));
+    buttons.push(("Filter", "/", Action::OverlayKey('/')));
+    buttons.push(("Close", "Esc", Action::OverlayKey('\u{1b}')));
     draw_buttons(
         buf,
         app,
@@ -895,7 +907,7 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
             Block::bordered()
                 .border_type(BorderType::Rounded)
                 .border_style(app.theme.border_focused)
-                .title(" Rename tab · ⏎ save · Esc cancel "),
+                .title(" Rename tab · Save (⏎) · Cancel (Esc) "),
         ),
         area,
     );

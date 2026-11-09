@@ -154,7 +154,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Delete connection",
         false,
     ),
-    a(A::Disconnect, S::Catalog, "x", "Disconnect", false),
+    a(
+        A::Disconnect,
+        S::Catalog,
+        "x",
+        "Disconnect (closes an unsaved one)",
+        true,
+    ),
     // Editor
     a(A::StartTyping, S::Editor, "i", "Type (INSERT mode)", true),
     a(A::Run, S::Editor, "r", "Run statement / selection", true),
@@ -200,13 +206,40 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::Quit, S::Global, "q", "Quit", true),
 ];
 
-/// Buttons in the top bar: action, label, index of the underlined character.
-pub(crate) static TOP_BAR: &[(Action, &str, usize)] = &[
-    (A::Connections, "Connections", 0),
-    (A::History, "History", 0),
-    (A::Run, "▶ Run", 2),
-    (A::Keys, "? Keys", 0),
+/// How the run shortcut is shown: ⌘ on macOS, Ctrl elsewhere.
+pub(crate) const RUN_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘⏎"
+} else {
+    "^⏎"
+};
+
+/// Buttons in the top bar: action, label, key (shown as `Label (key)`).
+pub(crate) static TOP_BAR: &[(Action, &str, &str)] = &[
+    (A::Connections, "Connections", "c"),
+    (A::History, "History", "H"),
+    (A::Run, "▶ Run", RUN_KEY),
+    (A::Keys, "Keys", "?"),
 ];
+
+/// Short label and key for an action in the hint bar (`Label (key)`).
+pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
+    match info.action {
+        A::OpenInTab => ("Open", "⏎"),
+        A::Toggle => ("Expand", "←→"),
+        A::Preview => ("Preview", "p"),
+        A::ShowDdl => ("DDL", "s"),
+        A::EditConnection => ("Edit", "e"),
+        A::Disconnect => ("Disconnect", "x"),
+        A::StartTyping => ("Type", "i"),
+        A::Run => ("Run", "r"),
+        A::RunAll => ("Run all", "R"),
+        A::ViewCell => ("View", "⏎"),
+        A::CopyCell => ("Copy", "y"),
+        A::Keys => ("Keys", "?"),
+        A::Quit => ("Quit", "q"),
+        _ => (info.label, info.keys),
+    }
+}
 
 /// Actions for the `?` menu: focused pane first, then global ones.
 pub(crate) fn menu_entries(focus: Focus) -> Vec<&'static ActionInfo> {
@@ -301,9 +334,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn top_bar_underlines_are_in_range() {
-        for (_, label, i) in TOP_BAR {
-            assert!(label.chars().nth(*i).is_some(), "{label}");
+    fn top_bar_entries_have_keys() {
+        for (_, label, key) in TOP_BAR {
+            assert!(!label.is_empty() && !key.is_empty());
         }
     }
 

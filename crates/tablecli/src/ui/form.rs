@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -41,6 +41,21 @@ struct Field {
     /// empty value then means "keep it".
     has_saved_secret: bool,
 }
+
+/// The form's buttons: label, key (shown as `Label (key)`), action.
+const FORM_BUTTONS: &[(&str, &str, FormAction)] = if cfg!(target_os = "macos") {
+    &[
+        ("Test", "⌘T", FormAction::Test),
+        ("Save", "⌘S", FormAction::Save),
+        ("Cancel", "Esc", FormAction::Cancel),
+    ]
+} else {
+    &[
+        ("Test", "Alt+T", FormAction::Test),
+        ("Save", "Ctrl+S", FormAction::Save),
+        ("Cancel", "Esc", FormAction::Cancel),
+    ]
+};
 
 /// State of the open form.
 #[derive(Debug)]
@@ -236,7 +251,12 @@ impl ConnectionForm {
         match key.code {
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('s') if ctrl => return FormAction::Save,
-            KeyCode::Char('t') if crate::keys::super_key(&key) => return FormAction::Test,
+            // ⌘T, or Alt+T where the terminal doesn't pass ⌘ through.
+            KeyCode::Char('t')
+                if crate::keys::super_key(&key) || key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                return FormAction::Test;
+            }
             KeyCode::Down | KeyCode::Tab => self.focus = (self.focus + 1) % self.rows(),
             KeyCode::Up | KeyCode::BackTab => {
                 self.focus = (self.focus + self.rows() - 1) % self.rows();
@@ -509,14 +529,8 @@ impl ConnectionForm {
         }
         lines.push(Line::raw(""));
         let buttons_line = lines.len();
-        lines.push(Line::from(vec![
-            Span::raw("  "),
-            Span::styled(" Test ⌘T ", theme.button),
-            Span::raw("  "),
-            Span::styled(" Save ^S ", theme.button),
-            Span::raw("  "),
-            Span::styled(" Cancel Esc ", theme.button),
-        ]));
+        // The buttons are drawn over this line after the paragraph.
+        lines.push(Line::raw(""));
         lines.push(Line::raw(""));
         if let Some(help) = self.focused_help() {
             lines.push(Line::styled(format!("  {help}"), theme.dim));
@@ -552,13 +566,9 @@ impl ConnectionForm {
                 let y = inner.y + buttons_line as u16;
                 let mut x = inner.x + 2;
                 let mut v = Vec::new();
-                for (label, action) in [
-                    (" Test ⌘T ", FormAction::Test),
-                    (" Save ^S ", FormAction::Save),
-                    (" Cancel Esc ", FormAction::Cancel),
-                ] {
-                    let w = unicode_width::UnicodeWidthStr::width(label) as u16;
-                    v.push((Rect::new(x, y, w, 1), action));
+                for (label, key, action) in FORM_BUTTONS {
+                    let w = crate::ui::button_width(label, key);
+                    v.push((Rect::new(x, y, w, 1), *action));
                     x += w + 2;
                 }
                 v
@@ -573,16 +583,23 @@ impl ConnectionForm {
                     .border_style(theme.border_focused)
                     .title(title)
                     .title_bottom(Line::from(vec![
-                        Span::styled(" ↑↓", theme.key),
-                        Span::styled(" field  ", theme.dim),
-                        Span::styled("⏎/space", theme.key),
-                        Span::styled(" open list  ", theme.dim),
-                        Span::styled("←→", theme.key),
-                        Span::styled(" cycle ", theme.dim),
+                        Span::styled(" Field ", theme.dim),
+                        Span::styled("(↑↓)", theme.key),
+                        Span::styled(" · List ", theme.dim),
+                        Span::styled("(⏎/Space)", theme.key),
+                        Span::styled(" · Cycle ", theme.dim),
+                        Span::styled("(←→) ", theme.key),
                     ])),
             ),
             rect,
         );
+        for (rect, action) in &self.geometry.buttons {
+            if let Some((label, key, _)) = FORM_BUTTONS.iter().find(|b| b.2 == *action)
+                && rect.y < inner.bottom()
+            {
+                crate::ui::draw_button(frame.buffer_mut(), theme, rect.x, rect.y, label, key);
+            }
+        }
         self.render_dropdown(frame, theme, inner, label_w as u16);
     }
 

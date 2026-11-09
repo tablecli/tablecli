@@ -2161,4 +2161,30 @@ mod tests {
         a.perform(crate::actions::Action::OverlayKey('\u{1b}'));
         assert!(a.overlay.is_none(), "Esc button closes the list");
     }
+
+    #[test]
+    fn disconnect_closes_unsaved_and_keeps_saved() {
+        let mut a = app_with_connections();
+        let mut values = OptionValues::new();
+        values.insert("path".into(), "/tmp/adhoc.db".into());
+        a.sessions.push(Session {
+            adapter: crate::registry::by_id("sqlite").expect("sqlite adapter"),
+            label: "adhoc.db".into(),
+            profile_id: None,
+            values,
+            adhoc_secrets: BTreeMap::new(),
+            conn: None,
+            connecting: false,
+            removed: false,
+            tabs_restored: false,
+            prefetched: 0,
+            password_command: None,
+        });
+        a.active = Some(2);
+        a.disconnect(2);
+        assert!(a.sessions[2].removed, "an unsaved connection is closed");
+        assert_eq!(a.active, None);
+        a.disconnect(0);
+        assert!(!a.sessions[0].removed, "a saved connection stays listed");
+    }
 }
