@@ -2663,6 +2663,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "odbc-api"
+version = "30.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a8d667cd254f7e711f3faf9374bd4cb4f44959b538d930ed3b92cd65a03ca418"
+dependencies = [
+ "atoi",
+ "log",
+ "odbc-sys",
+ "thiserror",
+ "widestring",
+]
+
+[[package]]
+name = "odbc-sys"
+version = "0.31.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19e3a0f2c6531470f498c7cc5054f6b2a5922b5e82a5151065a257c1eb5ee1cd"
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3562,6 +3581,7 @@ dependencies = [
  "tablecli-duckdb",
  "tablecli-dynamodb",
  "tablecli-mysql",
+ "tablecli-odbc",
  "tablecli-plugin",
  "tablecli-postgres",
  "tablecli-sqlite",
@@ -3608,6 +3628,15 @@ name = "tablecli-mysql"
 version = "0.1.0-rc.2"
 dependencies = [
  "mysql_async",
+ "tablecli-core",
+ "tokio",
+]
+
+[[package]]
+name = "tablecli-odbc"
+version = "0.1.0-rc.2"
+dependencies = [
+ "odbc-api",
  "tablecli-core",
  "tokio",
 ]
@@ -4305,6 +4334,12 @@ dependencies = [
  "wasite",
  "web-sys",
 ]
+
+[[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
 
 [[package]]
 name = "winapi"

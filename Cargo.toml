@@ -16,6 +16,7 @@ tablecli-core = { path = "crates/tablecli-core" }
 tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb" }
 tablecli-dynamodb = { path = "crates/adapters/tablecli-dynamodb" }
 tablecli-mysql = { path = "crates/adapters/tablecli-mysql" }
+tablecli-odbc = { path = "crates/adapters/tablecli-odbc" }
 tablecli-postgres = { path = "crates/adapters/tablecli-postgres" }
 tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }
 tablecli-store = { path = "crates/tablecli-store" }
@@ -41,6 +42,9 @@ linux-keyutils-keyring-store = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 keyring-core = "1"
 # rustls + ring (same TLS stack as Postgres), pure-Rust compression.
+# ODBC driver manager bindings. No default features: `prompt` pulls a GUI
+# toolkit (winit) for driver login dialogs.
+odbc-api = { version = "30", default-features = false, features = ["odbc_version_3_80"] }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
 postgres-protocol = "0.6.12"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }

@@ -23,6 +23,13 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # The ODBC adapter links the driver manager (built into Windows).
+      - name: unixODBC
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y unixodbc-dev
+      - name: unixODBC
+        if: runner.os == 'macOS'
+        run: brew install unixodbc
       - name: fmt
         if: matrix.os == 'ubuntu-latest'
         run: cargo fmt --all -- --check
@@ -54,6 +61,12 @@ jobs:
       - run: cargo test -p tablecli-postgres
         env:
           TABLECLI_TEST_POSTGRES_URL: postgres://tablecli:tablecli@127.0.0.1:5432/tablecli_test?sslmode=disable
+      # ODBC adapter and plugin through psqlODBC against the same server.
+      - run: sudo apt-get update && sudo apt-get install -y unixodbc-dev odbc-postgresql
+      - run: cargo test -p tablecli-odbc && cargo test -p tablecli --features odbc-plugin --test odbc_plugin
+        env:
+          TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
+          TABLECLI_TEST_ODBC_PASSWORD: tablecli
 
   mysql:
     name: mysql integration (${{ matrix.image }})

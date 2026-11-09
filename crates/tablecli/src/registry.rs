@@ -132,6 +132,7 @@ static KNOWN: &[(&str, &[&str], &[&str])] = &[
     ("duckdb", &["duckdb"], &["duckdb", "ddb"]),
     ("mysql", &["mysql", "mariadb"], &[]),
     ("dynamodb", &["dynamodb"], &[]),
+    ("odbc", &["odbc"], &[]),
 ];
 
 /// If `target` looks like it belongs to an adapter this build lacks, its id.

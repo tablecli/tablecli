@@ -77,7 +77,15 @@ them in the same directory. Adapters are Cargo features:
 cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,dynamodb
 # DuckDB inside one self-contained binary instead of a plugin
 cargo build --release --locked --features duckdb
+# also build the ODBC plugin (needs unixODBC: `brew install unixodbc`,
+# `apt install unixodbc-dev`; built into Windows)
+cargo build --release --locked --features odbc-plugin
 ```
+
+**ODBC** reaches any database with an ODBC driver: SQL Server, Oracle, Db2,
+Snowflake, Databricks, and so on. Put `tablecli-odbc` next to `tablecli` and
+connect with a DSN or a connection string. The password goes in the Password
+field, which is stored in the keychain, never in the connection string.
 
 ## Usage
 
@@ -89,6 +97,7 @@ tablecli duckdb:                           # in-memory DuckDB (query files)
 tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported)
 tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
+tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC plugin)
 tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000)
 tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)

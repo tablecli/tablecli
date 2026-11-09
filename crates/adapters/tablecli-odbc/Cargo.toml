@@ -1,0 +1,20 @@
+[package]
+name = "tablecli-odbc"
+description = "ODBC adapter for tablecli (any database with an ODBC driver)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+# No default features: `prompt` pulls a GUI toolkit (winit) for driver dialogs.
+odbc-api.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

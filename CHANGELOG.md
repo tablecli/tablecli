@@ -38,6 +38,34 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — ODBC adapter and plugin (milestone 6.6)
+
+- **`tablecli-odbc`** adapter crate on `odbc-api` (MIT), with no default
+  features: its `prompt` feature pulls a GUI toolkit. It reaches any
+  database with an ODBC driver, from a DSN or a connection string.
+  - Values are read per column with typed getters: 64-bit integers, floats,
+    exact decimals as text, booleans, dates, times, timestamps, binary. They
+    don't all come back as text.
+  - The catalog uses ODBC's `SQLTables`/`SQLColumns`: schemas → tables and
+    views → columns with type names.
+  - Rows affected for DML; row limit.
+  - Not yet: cancel and DDL.
+- **Passwords stay out of connection strings.** A `PWD=`/`PASSWORD=` in the
+  string is refused with a pointer to the Password field. That field is a
+  keychain secret, appended as `PWD={…}` (braced, `}` escaped) only when
+  connecting. *Why:* the connection string is saved in `connections.toml`.
+- **Shipped as the `tablecli-odbc` plugin** (feature `odbc-plugin`, not
+  default). It links the ODBC driver manager (unixODBC on Linux and macOS),
+  which tablecli itself must not require. It's not in release archives yet:
+  a binary linked to Homebrew's unixODBC wouldn't start on machines without
+  it, which needs a packaging decision.
+- **Tests** against PostgreSQL through psqlODBC: typed values, DML counts,
+  limit, catalog, errors, password refusal, and the plugin compared with
+  the in-process adapter. They also ran end to end in the TUI, with a saved
+  connection whose password comes from a `password_command`. CI installs
+  unixODBC on every runner (the crate is a workspace member) and runs the
+  ODBC tests in the Postgres job with `odbc-postgresql`.
+
 ### 2026-11-09 — Plugin `describe` (connection labels)
 
 - **Protocol: optional `describe` request.** If `hello` says

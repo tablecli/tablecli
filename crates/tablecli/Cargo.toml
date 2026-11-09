@@ -22,6 +22,12 @@ name = "tablecli-duckdb"
 path = "src/bin/tablecli-duckdb.rs"
 required-features = ["duckdb-plugin"]
 
+# ODBC as a plugin process (needs unixODBC at build and run time).
+[[bin]]
+name = "tablecli-odbc"
+path = "src/bin/tablecli-odbc.rs"
+required-features = ["odbc-plugin"]
+
 [features]
 default = ["sqlite", "postgres", "mysql", "dynamodb", "duckdb-plugin"]
 sqlite = ["dep:tablecli-sqlite"]
@@ -31,6 +37,8 @@ duckdb = ["dep:tablecli-duckdb"]
 # The `tablecli-duckdb` plugin binary (the default way to get DuckDB).
 duckdb-plugin = ["dep:tablecli-duckdb"]
 mysql = ["dep:tablecli-mysql"]
+# The `tablecli-odbc` plugin binary. Not default: it links unixODBC.
+odbc-plugin = ["dep:tablecli-odbc"]
 dynamodb = ["dep:tablecli-dynamodb"]
 
 [dependencies]
@@ -41,6 +49,7 @@ tablecli-sqlite = { workspace = true, optional = true }
 tablecli-postgres = { workspace = true, optional = true }
 tablecli-duckdb = { workspace = true, optional = true }
 tablecli-mysql = { workspace = true, optional = true }
+tablecli-odbc = { workspace = true, optional = true }
 tablecli-dynamodb = { workspace = true, optional = true }
 
 clap.workspace = true
