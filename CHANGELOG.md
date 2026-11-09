@@ -27,6 +27,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Demo recording, `--locked` (milestone 5.5)
+
+- **`docs/demo/`**: a VHS tape (`demo.tape`, Catppuccin Mocha, 1200×720,
+  about 40 s) that records the README GIF, plus `make-demo-db.sh`. That
+  script builds a deterministic, fictional SQLite shop database (customers,
+  products and orders with JSON columns, NULLs and dates). The tape uses
+  throwaway config and state directories. The GIF is gitignored and will be
+  published with `vhs publish` once the repo is public. *Why:* ratatui's
+  release recipe (screenshot tips, don't store images in the repo). A
+  scripted recording stays reproducible as the UI changes.
+- README installs from source with `--locked`, so builds use the tested
+  `Cargo.lock`.
+
 ### 2026-11-09 — Release builds: older glibc on arm64, build cache
 
 - **arm64 Linux builds on `ubuntu-22.04-arm`** (was 24.04), so the binary
