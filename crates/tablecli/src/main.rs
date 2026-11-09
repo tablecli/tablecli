@@ -55,6 +55,11 @@ struct Cli {
     #[arg(long, value_name = "FILTER")]
     log: Option<String>,
 
+    /// Colour theme: `auto` (follow the terminal's background), `dark` or
+    /// `light`. Default: `theme` in settings.toml, else auto.
+    #[arg(long, value_name = "THEME")]
+    theme: Option<tablecli_store::ThemeChoice>,
+
     /// Panic right after the UI starts (tests the crash report and the
     /// terminal restore).
     #[arg(long, hide = true)]
@@ -165,6 +170,25 @@ fn main() -> ExitCode {
     let max_result_bytes = (cli.max_result_mb > 0).then(|| {
         usize::try_from(cli.max_result_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX)
     });
+    // Settings (hand-edited). A broken file is reported, defaults apply.
+    let (settings, settings_error) =
+        match tablecli_store::config_dir().map(|d| tablecli_store::Settings::load(&d)) {
+            Some(Ok(s)) => (s, None),
+            Some(Err(e)) => (tablecli_store::Settings::default(), Some(e.to_string())),
+            None => (tablecli_store::Settings::default(), None),
+        };
+    // Asks the terminal for its background, so before TUI mode.
+    let (theme, how) = ui::theme::Theme::detect(cli.theme.unwrap_or(settings.theme));
+    tracing::info!(light = theme.light, how, "theme");
+    let notices: Vec<String> = [
+        load_error.map(|e| format!("Saved connections unavailable: {e}")),
+        log_error.map(|e| format!("Logging disabled: {e}")),
+        settings_error.map(|e| format!("Settings ignored: {e}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
     let crash = cli.crash;
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
@@ -178,8 +202,8 @@ fn main() -> ExitCode {
             max_result_bytes,
             target,
             profiles,
-            load_error,
-            log_error,
+            theme,
+            notices,
         )
         .await;
         terminal::restore();
@@ -203,14 +227,15 @@ async fn run(
     max_result_bytes: Option<usize>,
     target: Option<StartTarget>,
     profiles: Option<tablecli_store::Profiles>,
-    load_error: Option<String>,
-    log_error: Option<String>,
+    theme: ui::theme::Theme,
+    notices: Vec<String>,
 ) -> std::io::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let secrets: Arc<dyn tablecli_store::SecretStore> =
         Arc::from(tablecli_store::default_secret_store());
     tracing::info!(store = ?secrets, "secret store");
     let mut app = App::new(tx, limit, profiles, secrets);
+    app.set_theme(theme);
     app.max_result_bytes = max_result_bytes;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
@@ -223,14 +248,9 @@ async fn run(
         None => {}
     }
     app.init_connections(target);
-    if let Some(e) = load_error {
-        tracing::warn!("saved connections unavailable: {e}");
-        app.status = Some(app::Outcome::Error(format!(
-            "Saved connections unavailable: {e}"
-        )));
-    }
-    if let Some(e) = log_error {
-        app.status = Some(app::Outcome::Error(format!("Logging disabled: {e}")));
+    for notice in notices {
+        tracing::warn!("{notice}");
+        app.status = Some(app::Outcome::Error(notice));
     }
 
     let mut events = EventStream::new();

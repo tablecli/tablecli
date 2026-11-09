@@ -126,6 +126,11 @@ WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
 | Debug log (only with `--log debug` or `TABLECLI_LOG=debug`) | `tablecli.log` in the state directory. It holds timings, row counts and errors, never secrets, connection settings or cell values |
 | Crash reports | `crash-<time>.txt` in the state directory; the message after a crash says which file |
 
+**Settings** live in `settings.toml` next to `connections.toml`. For now it
+has one key, `theme = "auto" | "dark" | "light"`. `auto` (the default) asks the
+terminal for its background colour, so light terminals get the light theme.
+`--theme` overrides it for one run.
+
 `tablecli --paths` prints these locations; `tablecli --version` adds the
 version and compiled adapters.
 

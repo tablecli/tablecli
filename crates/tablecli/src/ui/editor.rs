@@ -22,13 +22,19 @@ impl Editor {
         } else {
             "Write SQL here — Ctrl+Enter runs the statement under the cursor · Esc for commands"
         });
-        textarea.set_placeholder_style(theme.dim);
-        textarea.set_line_number_style(theme.dim);
         textarea.set_cursor_line_style(Style::default());
-        textarea.set_selection_style(theme.selection);
         textarea.set_tab_length(4);
         textarea.set_hard_tab_indent(false);
-        Self { textarea }
+        let mut editor = Self { textarea };
+        editor.apply_theme(theme);
+        editor
+    }
+
+    /// Applies the theme's editor styles (also when the theme changes).
+    pub(crate) fn apply_theme(&mut self, theme: &Theme) {
+        self.textarea.set_placeholder_style(theme.dim);
+        self.textarea.set_line_number_style(theme.dim);
+        self.textarea.set_selection_style(theme.selection);
     }
 
     pub(crate) fn input(&mut self, input: impl Into<Input>) -> bool {

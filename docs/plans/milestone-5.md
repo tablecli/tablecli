@@ -8,7 +8,7 @@ tracing, config directories, releasing) and the light-terminal question.
 | 5.1 | Crash reports: friendly message + report file on panic (release), full backtrace (debug) | Done |
 | 5.2 | Logging with `tracing` to a file in the state dir, off unless asked (`TABLECLI_LOG`) | Done |
 | 5.3 | `tablecli --version` / `tablecli paths` show the config, state and log locations | Done |
-| 5.4 | Light terminals: a light theme, auto-detected from the terminal background, overridable | Pending |
+| 5.4 | Light terminals: a light theme, auto-detected from the terminal background, overridable | Done |
 | 5.5 | Release checklist: `cargo install --locked`, a VHS demo tape for the README GIF | Pending |
 
 ## 5.1 Crash reports

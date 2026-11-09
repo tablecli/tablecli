@@ -27,6 +27,29 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Light theme, detected from the terminal (milestone 5.4)
+
+- **`Theme::light()`** alongside `Theme::dark()`. Text keeps the terminal's
+  16 colours where they read well. Backgrounds (bars, buttons, tabs, cursor
+  row, selection, popups) and the colours that wash out on white (yellow,
+  light red/cyan, gray) use fixed light-theme entries. A test checks
+  contrast of at least 4.5:1 (WCAG AA) for every chrome text/background pair
+  in both themes. *Why:* the chrome used fixed dark backgrounds, so on a
+  light terminal the cursor row was dark gray under dark text.
+- **Auto-detection** with `terminal-colorsaurus` (MIT/Apache-2.0; small: `libc`,
+  `mio`). It asks the terminal for its background colour (OSC 11), returns as
+  soon as the terminal answers or reports it can't, and times out after
+  400 ms on silent terminals or slow SSH links (150 ms was too short through
+  a pty relay). It falls back to `COLORFGBG`, then dark. *Why a crate:*
+  reading the reply portably needs raw tty I/O with a timeout, which our
+  `unsafe_code = deny` rules out writing by hand. The crate also handles
+  terminal quirks.
+- **`settings.toml`** (new, hand-edited, `tablecli_store::Settings`):
+  `theme = "auto" | "dark" | "light"`. Unknown keys are errors (shown in the
+  status bar, defaults apply), so typos don't go unnoticed. **`--theme`**
+  overrides it for one run. The chosen theme and how it was picked are
+  logged.
+
 ### 2026-11-09 — Crash reports, file logging, paths (milestone 5.1–5.3)
 
 - **Crash reports.** The panic hook still restores the terminal first. It

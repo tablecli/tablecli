@@ -1,0 +1,94 @@
+//! User settings: `settings.toml` in the config directory.
+//!
+//! Hand-edited preferences (unlike `connections.toml`, which the app writes).
+//! Every key is optional and unknown keys are rejected, so a typo is reported
+//! instead of silently ignored. A missing file means defaults.
+//!
+//! ```toml
+//! # ~/.config/tablecli/settings.toml
+//! theme = "auto"   # "auto" (follow the terminal), "dark" or "light"
+//! ```
+
+use std::fs;
+use std::path::Path;
+
+use serde::Deserialize;
+
+use crate::{Result, StoreError};
+
+const FILE_NAME: &str = "settings.toml";
+
+/// Colour theme choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    /// Detect from the terminal's background colour.
+    #[default]
+    Auto,
+    /// Dark backgrounds.
+    Dark,
+    /// Light backgrounds.
+    Light,
+}
+
+impl std::str::FromStr for ThemeChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "dark" => Ok(Self::Dark),
+            "light" => Ok(Self::Light),
+            other => Err(format!("unknown theme {other:?} (auto, dark or light)")),
+        }
+    }
+}
+
+/// Contents of `settings.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    /// Colour theme.
+    #[serde(default)]
+    pub theme: ThemeChoice,
+}
+
+impl Settings {
+    /// Loads `settings.toml` from `dir`; defaults when it doesn't exist.
+    pub fn load(dir: &Path) -> Result<Self> {
+        let path = dir.join(FILE_NAME);
+        match fs::read_to_string(&path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| StoreError::Parse {
+                path,
+                message: e.to_string(),
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(source) => Err(StoreError::Io { path, source }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_theme_and_rejects_typos() {
+        let s: Settings = toml::from_str(r#"theme = "light""#).expect("valid");
+        assert_eq!(s.theme, ThemeChoice::Light);
+        assert_eq!(
+            toml::from_str::<Settings>("").expect("empty"),
+            Settings::default()
+        );
+        assert!(toml::from_str::<Settings>(r#"theem = "light""#).is_err());
+        assert!(toml::from_str::<Settings>(r#"theme = "blue""#).is_err());
+        assert_eq!("Dark".parse::<ThemeChoice>(), Ok(ThemeChoice::Dark));
+    }
+
+    #[test]
+    fn missing_file_means_defaults() {
+        let dir =
+            std::env::temp_dir().join(format!("tablecli-settings-{}", crate::new_profile_id()));
+        assert_eq!(Settings::load(&dir).expect("defaults"), Settings::default());
+    }
+}

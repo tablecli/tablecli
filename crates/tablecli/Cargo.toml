@@ -43,6 +43,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 unicode-width.workspace = true
+terminal-colorsaurus = "1.0.3"
 
 [lints]
 workspace = true

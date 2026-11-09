@@ -338,6 +338,14 @@ impl App {
         app
     }
 
+    /// Switches the colour theme (chosen at startup).
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
+        for tab in &mut self.tabs {
+            tab.editor.apply_theme(&theme);
+        }
+        self.theme = theme;
+    }
+
     /// The session queries run against.
     pub(crate) fn session(&self) -> Option<&Session> {
         self.sessions.get(self.active?).filter(|s| !s.removed)
