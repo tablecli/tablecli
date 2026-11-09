@@ -7,6 +7,30 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Core: values, catalog paths, dialects
+
+- **Cargo workspace** (resolver 3, edition 2024, MSRV 1.88) with shared lints:
+  `unsafe_code = "deny"`, clippy `all` + `unwrap_used`, `unreachable_pub`.
+  *Why:* type and memory safety are goals; let-chains need edition 2024/1.88.
+- **Release profile:** fat LTO, one codegen unit, `panic = "abort"`, stripped.
+  *Why:* smallest and fastest binary; we restore the terminal in a panic hook
+  rather than relying on unwinding.
+- **`Value` is 24 bytes:** text-like payloads use `Box<str>`/`Box<[T]>` instead
+  of `String`/`Vec`, and rows are `Box<[Value]>`. *Why:* a third less memory per
+  cell than the naive layout, which adds up on 100k-row results. A test pins the
+  size.
+- **`ObjectPath` = list of `(kind, name)` segments.** *Why:* stable addresses for
+  lazy catalog nodes that adapters can pattern-match, and that work for
+  non-relational stores (`Collection`) too.
+- **Hand-written statement splitter** instead of `sqlparser` or tree-sitter.
+  *Why:* we only need terminator detection, not parsing; a ~200-line byte lexer
+  is dependency-free, fast and handles dialect quirks (Postgres `$tag$` bodies,
+  `E''` strings and nested comments; MySQL backticks, `#` comments and backslash
+  escapes; SQLite `[ident]`). Unterminated constructs run to the end of input
+  rather than erroring, so half-typed SQL still runs.
+- **Cursor → statement rule** copied from another terminal SQL IDE: the statement whose
+  terminator is at or after the cursor, else the last one.
+
 ### 2026-11-09 — Project start
 
 - **Studied another terminal SQL IDE, other tools and simple browsers** before writing code; findings and

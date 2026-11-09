@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = ["crates/tablecli-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tgdn/tablecli"
+authors = ["Thomas Gak-Deluen and tablecli contributors"]
+
+[workspace.dependencies]
+tablecli-core = { path = "crates/tablecli-core" }
+
+async-trait = "0.1.89"
+secrecy = "0.10.3"
+thiserror = "2.0.17"
+tokio = { version = "1.48", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+# Size- and speed-optimised release builds (see CHANGELOG / plan 09).
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

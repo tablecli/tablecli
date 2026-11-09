@@ -1,0 +1,210 @@
+//! Lazily-loaded data catalog.
+//!
+//! The catalog is a tree whose nodes are addressed by an [`ObjectPath`]: a list
+//! of `(kind, name)` segments from the root. The UI asks a connection for the
+//! children of a path when a node expands. Paths are stable, so expanded state
+//! survives refreshes, and adapters can pattern-match on them.
+
+use std::fmt;
+
+/// What a catalog node represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ObjectKind {
+    /// A database / catalog (SQLite attached database, DuckDB catalog, MySQL schema).
+    Database,
+    /// A schema / namespace.
+    Schema,
+    /// A grouping node created by the adapter (e.g. "Tables", "Indexes").
+    Folder,
+    /// A base table.
+    Table,
+    /// A view.
+    View,
+    /// A materialized view.
+    MaterializedView,
+    /// A foreign / external table.
+    ForeignTable,
+    /// A column of a table or view.
+    Column,
+    /// An index.
+    Index,
+    /// A function.
+    Function,
+    /// A stored procedure.
+    Procedure,
+    /// A sequence.
+    Sequence,
+    /// A trigger.
+    Trigger,
+    /// A collection in a non-relational store (DynamoDB table, Mongo collection).
+    Collection,
+    /// Anything else.
+    Other,
+}
+
+impl ObjectKind {
+    /// Short label shown next to the node name (like another terminal SQL IDE's type labels).
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Database => "db",
+            Self::Schema => "sch",
+            Self::Folder => "",
+            Self::Table => "t",
+            Self::View => "v",
+            Self::MaterializedView => "mv",
+            Self::ForeignTable => "ft",
+            Self::Column => "col",
+            Self::Index => "idx",
+            Self::Function => "fn",
+            Self::Procedure => "proc",
+            Self::Sequence => "seq",
+            Self::Trigger => "trg",
+            Self::Collection => "coll",
+            Self::Other => "",
+        }
+    }
+
+    /// `true` for objects whose rows can be previewed with a `SELECT`.
+    pub fn is_relation(self) -> bool {
+        matches!(
+            self,
+            Self::Table
+                | Self::View
+                | Self::MaterializedView
+                | Self::ForeignTable
+                | Self::Collection
+        )
+    }
+}
+
+/// One step in an [`ObjectPath`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PathSegment {
+    /// Kind of the object at this step.
+    pub kind: ObjectKind,
+    /// Its name, unquoted.
+    pub name: String,
+}
+
+/// Address of a catalog node. The empty path is the connection root.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ObjectPath(Vec<PathSegment>);
+
+impl ObjectPath {
+    /// The root path.
+    pub const fn root() -> Self {
+        Self(Vec::new())
+    }
+
+    /// Returns a new path with one more segment.
+    #[must_use]
+    pub fn child(&self, kind: ObjectKind, name: impl Into<String>) -> Self {
+        let mut segments = self.0.clone();
+        segments.push(PathSegment {
+            kind,
+            name: name.into(),
+        });
+        Self(segments)
+    }
+
+    /// The segments, root first.
+    pub fn segments(&self) -> &[PathSegment] {
+        &self.0
+    }
+
+    /// The last segment, if any.
+    pub fn last(&self) -> Option<&PathSegment> {
+        self.0.last()
+    }
+
+    /// `true` for the root path.
+    pub fn is_root(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Name of the nearest segment of `kind`, searching from the end.
+    pub fn find(&self, kind: ObjectKind) -> Option<&str> {
+        self.0
+            .iter()
+            .rev()
+            .find(|s| s.kind == kind)
+            .map(|s| s.name.as_str())
+    }
+
+    /// Name of the nearest relation (table, view, ...) segment.
+    pub fn relation(&self) -> Option<&PathSegment> {
+        self.0.iter().rev().find(|s| s.kind.is_relation())
+    }
+}
+
+impl fmt::Display for ObjectPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (i, s) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(".")?;
+            }
+            f.write_str(&s.name)?;
+        }
+        Ok(())
+    }
+}
+
+/// A node returned by [`crate::Connection::children`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogEntry {
+    /// Display name (and path segment name), unquoted.
+    pub name: String,
+    /// Object kind.
+    pub kind: ObjectKind,
+    /// Extra dimmed detail, e.g. a column's type (`integer not null`).
+    pub detail: Option<String>,
+    /// Whether the node can be expanded.
+    pub has_children: bool,
+}
+
+impl CatalogEntry {
+    /// An expandable node.
+    pub fn branch(kind: ObjectKind, name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            detail: None,
+            has_children: true,
+        }
+    }
+
+    /// A leaf node.
+    pub fn leaf(kind: ObjectKind, name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            detail: None,
+            has_children: false,
+        }
+    }
+
+    /// Adds a detail string.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        let d = detail.into();
+        self.detail = (!d.is_empty()).then_some(d);
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_compose() {
+        let p = ObjectPath::root()
+            .child(ObjectKind::Database, "main")
+            .child(ObjectKind::Table, "users")
+            .child(ObjectKind::Column, "id");
+        assert_eq!(p.to_string(), "main.users.id");
+        assert_eq!(p.find(ObjectKind::Database), Some("main"));
+        assert_eq!(p.relation().map(|s| s.name.as_str()), Some("users"));
+        assert!(!p.is_root());
+    }
+}
