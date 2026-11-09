@@ -8,6 +8,27 @@ pub fn config_dir() -> Option<PathBuf> {
     resolve(&|key| std::env::var_os(key))
 }
 
+/// `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else
+/// `~/.local/state/tablecli` (macOS and Linux) or `%LOCALAPPDATA%\tablecli`
+/// (Windows). Holds history and other data that is not configuration.
+pub fn state_dir() -> Option<PathBuf> {
+    resolve_state(&|key| std::env::var_os(key))
+}
+
+fn resolve_state(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let non_empty = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if let Some(dir) = non_empty("TABLECLI_STATE_DIR") {
+        return Some(dir);
+    }
+    if cfg!(windows) {
+        return non_empty("LOCALAPPDATA").map(|d| d.join("tablecli"));
+    }
+    if let Some(xdg) = non_empty("XDG_STATE_HOME").filter(|p| p.is_absolute()) {
+        return Some(xdg.join("tablecli"));
+    }
+    non_empty("HOME").map(|h| h.join(".local").join("state").join("tablecli"))
+}
+
 fn resolve(env: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
     let non_empty = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(dir) = non_empty("TABLECLI_CONFIG_DIR") {
@@ -53,5 +74,17 @@ mod tests {
             Some(PathBuf::from("/h/.config/tablecli"))
         );
         assert_eq!(with(&[("TABLECLI_CONFIG_DIR", "")]), None);
+    }
+
+    #[test]
+    fn state_dir_precedence() {
+        let map: HashMap<String, OsString> = [("HOME", "/h")]
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+            .collect();
+        assert_eq!(
+            resolve_state(&|k| map.get(k).cloned()),
+            Some(PathBuf::from("/h/.local/state/tablecli"))
+        );
     }
 }

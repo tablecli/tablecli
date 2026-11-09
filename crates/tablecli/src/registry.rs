@@ -45,7 +45,11 @@ pub(crate) fn resolve_target(target: &str) -> Option<(&'static dyn Adapter, Pars
 /// URL schemes and file extensions of every adapter tablecli knows about,
 /// compiled in or not — used only to explain *why* a target can't be opened.
 static KNOWN: &[(&str, &[&str], &[&str])] = &[
-    ("sqlite", &["sqlite", "sqlite3"], &["db", "sqlite", "sqlite3", "db3"]),
+    (
+        "sqlite",
+        &["sqlite", "sqlite3"],
+        &["db", "sqlite", "sqlite3", "db3"],
+    ),
     ("postgres", &["postgres", "postgresql"], &[]),
     ("duckdb", &["duckdb"], &["duckdb", "ddb"]),
     ("mysql", &["mysql", "mariadb"], &[]),

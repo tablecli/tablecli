@@ -51,6 +51,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
             scroll,
         }) => draw_cell(frame, app, title, text, *scroll),
         Some(Overlay::Confirm { message, .. }) => draw_confirm(frame, app, message),
+        Some(Overlay::History { filter, selected }) => {
+            draw_history(frame, app, &filter.clone(), *selected);
+        }
         None => {}
     }
     if let Some(form) = &app.form {
@@ -265,6 +268,7 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
                 "Run statement under cursor / selection",
             ),
             ("F6", "Run all statements"),
+            ("F8", "Query history (type to filter, Enter inserts)"),
             ("Esc, Ctrl+C (while running)", "Cancel the running query"),
             (
                 "F2 / F3 / F4, Alt+1/2/3",
@@ -381,4 +385,66 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &App, message: &str) {
         ),
         area,
     );
+}
+
+fn draw_history(frame: &mut Frame<'_>, app: &App, filter: &str, selected: usize) {
+    let theme = &app.theme;
+    let area = centered(frame.area(), 110, 26);
+    let matches = app.history_matches(filter);
+    let selected = selected.min(matches.len().saturating_sub(1));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let body_rows = area.height.saturating_sub(4) as usize;
+    let offset = selected.saturating_sub(body_rows.saturating_sub(1));
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" filter: ", theme.dim),
+            Span::raw(filter.to_owned()),
+            Span::styled("▏", theme.key),
+        ]),
+        Line::raw(""),
+    ];
+    if matches.is_empty() {
+        lines.push(Line::styled(" No queries yet.", theme.dim));
+    }
+    for (i, e) in matches.iter().enumerate().skip(offset).take(body_rows) {
+        let mark = if e.ok {
+            Span::styled(" ✓ ", theme.success)
+        } else {
+            Span::styled(" ✗ ", theme.error)
+        };
+        let sql: String = e.sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut line = Line::from(vec![
+            mark,
+            Span::styled(format!("{:>8}  ", ago(now.saturating_sub(e.at))), theme.dim),
+            Span::styled(format!("{:<18.18}  ", e.connection), theme.dim),
+            Span::raw(sql),
+        ]);
+        if i == selected {
+            line = line.style(theme.cursor_line);
+        }
+        lines.push(line);
+    }
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" History ")
+                .title_bottom(" ↑↓ select · Enter insert · Esc close "),
+        ),
+        area,
+    );
+}
+
+/// `12s`, `5m`, `3h`, `2d` ago.
+fn ago(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s ago"),
+        60..3600 => format!("{}m ago", secs / 60),
+        3600..86_400 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86_400),
+    }
 }

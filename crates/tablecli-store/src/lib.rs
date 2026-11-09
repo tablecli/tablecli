@@ -4,12 +4,15 @@
 //!   Never contains secrets; written atomically with `0600` permissions.
 //! - [`SecretStore`]: where secret option values live (ADR 0005). On macOS the
 //!   login Keychain ([`KeychainStore`]); elsewhere, for now, memory only.
+//! - [`History`]: executed statements, in the state directory.
 
+mod history;
 mod paths;
 mod profiles;
 mod secrets;
 
-pub use paths::config_dir;
+pub use history::{History, HistoryEntry};
+pub use paths::{config_dir, state_dir};
 pub use profiles::{Profile, Profiles, new_profile_id};
 pub use secrets::{MemoryStore, SecretStore, default_secret_store};
 

@@ -123,6 +123,10 @@ pub(crate) enum Overlay {
         message: String,
         action: ConfirmAction,
     },
+    History {
+        filter: String,
+        selected: usize,
+    },
 }
 
 /// What a confirmation dialog confirms.
@@ -141,6 +145,9 @@ pub(crate) struct Running {
     session: SessionId,
     /// A statement without a result set ran (DDL/DML): refresh the catalog.
     schema_changed: bool,
+    /// The statements, for history.
+    statements: Vec<String>,
+    connection_label: String,
 }
 
 /// Outcome line shown in the results pane when there is no grid to show.
@@ -174,6 +181,7 @@ pub(crate) struct App {
     pub(crate) profiles: Option<Profiles>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) form: Option<ConnectionForm>,
+    pub(crate) history: Option<tablecli_store::History>,
     pub(crate) editor: Editor,
     pub(crate) results: Results,
     pub(crate) outcome: Option<Outcome>,
@@ -206,6 +214,7 @@ impl App {
             profiles,
             secrets,
             form: None,
+            history: None,
             results: Results::default(),
             outcome: None,
             running: None,
@@ -278,6 +287,75 @@ impl App {
         }
     }
 
+    fn on_statement_done(
+        &mut self,
+        index: usize,
+        result: Result<ExecSummary, Error>,
+        elapsed: Duration,
+    ) {
+        match result {
+            Ok(summary) => {
+                if !summary.has_result_set
+                    && let Some(r) = &mut self.running
+                {
+                    r.schema_changed = true;
+                }
+                if summary.has_result_set {
+                    self.results.summary = Some(summary);
+                    self.results.elapsed = Some(elapsed);
+                } else if !self.results.has_result_set() {
+                    let total = self.running.as_ref().map_or(1, |r| r.total);
+                    let what = match summary.rows_affected {
+                        Some(n) => format!("{n} row{} affected", plural(n)),
+                        None => "OK".to_owned(),
+                    };
+                    let prefix = if total > 1 {
+                        format!("Statement {}/{total}: ", index + 1)
+                    } else {
+                        String::new()
+                    };
+                    self.outcome = Some(Outcome::Info(format!(
+                        "{prefix}{what} · {}",
+                        fmt_duration(elapsed)
+                    )));
+                }
+            }
+            Err(e) => {
+                let total = self.running.as_ref().map_or(1, |r| r.total);
+                let prefix = if total > 1 {
+                    format!("Statement {}/{total} failed: ", index + 1)
+                } else {
+                    String::new()
+                };
+                self.results.reset();
+                self.outcome = Some(Outcome::Error(format!("{prefix}{e}")));
+            }
+        }
+    }
+
+    /// Appends a finished statement to the history file.
+    fn record_history(&mut self, index: usize, ok: bool, elapsed: Duration) {
+        let (Some(history), Some(running)) = (self.history.as_mut(), self.running.as_ref()) else {
+            return;
+        };
+        let Some(sql) = running.statements.get(index) else {
+            return;
+        };
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let entry = tablecli_store::HistoryEntry {
+            at,
+            connection: running.connection_label.clone(),
+            sql: sql.clone(),
+            ok,
+            ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+        };
+        if let Err(e) = history.append(entry) {
+            self.status = Some(Outcome::Error(format!("Could not write history: {e}")));
+        }
+    }
+
     /// Loads catalog children in the background.
     pub(crate) fn spawn_load(&mut self, request: LoadRequest) {
         let Some(session) = self.sessions.get(request.session) else {
@@ -318,44 +396,10 @@ impl App {
                 index,
                 result,
                 elapsed,
-            } => match result {
-                Ok(summary) => {
-                    if !summary.has_result_set
-                        && let Some(r) = &mut self.running
-                    {
-                        r.schema_changed = true;
-                    }
-                    if summary.has_result_set {
-                        self.results.summary = Some(summary);
-                        self.results.elapsed = Some(elapsed);
-                    } else if !self.results.has_result_set() {
-                        let total = self.running.as_ref().map_or(1, |r| r.total);
-                        let what = match summary.rows_affected {
-                            Some(n) => format!("{n} row{} affected", plural(n)),
-                            None => "OK".to_owned(),
-                        };
-                        let prefix = if total > 1 {
-                            format!("Statement {}/{total}: ", index + 1)
-                        } else {
-                            String::new()
-                        };
-                        self.outcome = Some(Outcome::Info(format!(
-                            "{prefix}{what} · {}",
-                            fmt_duration(elapsed)
-                        )));
-                    }
-                }
-                Err(e) => {
-                    let total = self.running.as_ref().map_or(1, |r| r.total);
-                    let prefix = if total > 1 {
-                        format!("Statement {}/{total} failed: ", index + 1)
-                    } else {
-                        String::new()
-                    };
-                    self.results.reset();
-                    self.outcome = Some(Outcome::Error(format!("{prefix}{e}")));
-                }
-            },
+            } => {
+                self.record_history(index, result.is_ok(), elapsed);
+                self.on_statement_done(index, result, elapsed);
+            }
             QueryMsg::Finished => {
                 if let Some(r) = self.running.take()
                     && r.schema_changed
@@ -461,6 +505,13 @@ impl App {
             KeyCode::Char('r') if ctrl => return self.run_selection(),
             KeyCode::F(5) => return self.run_selection(),
             KeyCode::F(6) => return self.run_all(),
+            KeyCode::F(8) => {
+                self.overlay = Some(Overlay::History {
+                    filter: String::new(),
+                    selected: 0,
+                });
+                return;
+            }
             KeyCode::Esc | KeyCode::Char('c')
                 if self.running.is_some() && (ctrl || key.code == KeyCode::Esc) =>
             {
@@ -485,7 +536,66 @@ impl App {
         self.focus = focus;
     }
 
+    /// History entries matching `filter`, newest first.
+    pub(crate) fn history_matches(&self, filter: &str) -> Vec<&tablecli_store::HistoryEntry> {
+        let needle = filter.to_lowercase();
+        self.history
+            .as_ref()
+            .map(|h| {
+                h.entries()
+                    .iter()
+                    .rev()
+                    .filter(|e| {
+                        needle.is_empty()
+                            || e.sql.to_lowercase().contains(&needle)
+                            || e.connection.to_lowercase().contains(&needle)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn on_history_key(&mut self, key: KeyEvent) {
+        let Some(Overlay::History { filter, selected }) = &mut self.overlay else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::F(8) => self.overlay = None,
+            KeyCode::Down => *selected = selected.saturating_add(1),
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Backspace => {
+                filter.pop();
+                *selected = 0;
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                filter.push(c);
+                *selected = 0;
+            }
+            KeyCode::Enter => {
+                let (filter, selected) = (filter.clone(), *selected);
+                let sql = self
+                    .history_matches(&filter)
+                    .get(selected)
+                    .map(|e| e.sql.clone());
+                self.overlay = None;
+                if let Some(sql) = sql {
+                    // Insert rather than replace: the buffer may hold work.
+                    let at_line_start = self.editor.textarea.cursor().1 == 0;
+                    let empty = self.editor.textarea.is_empty();
+                    let prefix = if empty || at_line_start { "" } else { "\n" };
+                    self.editor.insert(&format!("{prefix}{sql};\n"));
+                    self.focus = Focus::Editor;
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn on_overlay_key(&mut self, key: KeyEvent) {
+        if matches!(self.overlay, Some(Overlay::History { .. })) {
+            self.on_history_key(key);
+            return;
+        }
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
             let action = *action;
             self.overlay = None;
@@ -772,6 +882,7 @@ impl App {
             self.status = Some(Outcome::Error("Nothing to run".into()));
             return;
         }
+        let connection_label = session.label.clone();
         self.run_id += 1;
         self.results.reset();
         self.outcome = None;
@@ -783,6 +894,8 @@ impl App {
             current: 0,
             session: session_id,
             schema_changed: false,
+            statements: statements.clone(),
+            connection_label,
         });
         tokio::spawn(run_statements(
             conn,

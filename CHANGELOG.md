@@ -7,6 +7,21 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Query history (plan 09)
+
+- **Every executed statement is appended to `history.toml`** in the state dir
+  (`TABLECLI_STATE_DIR` → `XDG_STATE_HOME/tablecli` →
+  `~/.local/state/tablecli`; `%LOCALAPPDATA%` on Windows) with time,
+  connection, SQL, success and duration. *Why TOML appends instead of SQLite
+  (another terminal SQL IDE) or one file per query (other tools):* appending a `[[query]]` block
+  keeps the file valid without rewriting it, needs no extra dependency (the
+  SQLite adapter is optional), and stays human-readable. Compacted to the
+  newest 1000 entries once it exceeds 2000. A broken history file is ignored,
+  never fatal.
+- **F8 opens the history overlay:** newest first with ✓/✗, age and
+  connection; type to filter; Enter *inserts* the query at the cursor rather
+  than replacing the buffer (which may hold unsaved work).
+
 ### 2026-11-09 — Explain targets that need a missing adapter
 
 - **`tablecli x.duckdb` on a build without DuckDB now says which adapter is
