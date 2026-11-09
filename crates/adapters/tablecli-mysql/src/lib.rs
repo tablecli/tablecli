@@ -1,0 +1,495 @@
+//! MySQL / MariaDB adapter for tablecli, on `mysql_async` with rustls.
+//!
+//! User statements run on one dedicated connection so session state (`USE`,
+//! `SET`, transactions, temporary tables) behaves as in the `mysql` client.
+//! Catalog queries and cancellation (`KILL QUERY`) use a separate, lazily
+//! opened connection so browsing never waits behind a long query.
+
+mod catalog;
+
+use std::sync::Arc;
+
+use mysql_async::consts::{ColumnFlags, ColumnType};
+use mysql_async::prelude::Queryable;
+use mysql_async::{Conn, Opts, OptsBuilder, SslOpts, Value as MyValue};
+use tablecli_core::{
+    Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
+    Connection, Dialect, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues,
+    ParsedTarget, Result, RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
+};
+use tokio::sync::Mutex;
+
+/// The MySQL / MariaDB adapter.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MySqlAdapter;
+
+static INFO: AdapterInfo = AdapterInfo {
+    id: "mysql",
+    name: "MySQL",
+    dialect: Dialect::MySql,
+    capabilities: Capabilities {
+        cancel: true,
+        ddl: true,
+    },
+    url_schemes: &["mysql", "mariadb"],
+    file_extensions: &[],
+};
+
+const HOST: &str = "host";
+const PORT: &str = "port";
+const USER: &str = "user";
+const PASSWORD: &str = "password";
+const DATABASE: &str = "database";
+const TLS: &str = "tls";
+
+static OPTIONS: &[OptionSpec] = &[
+    OptionSpec::new(HOST, "Host", OptionKind::Text)
+        .default("localhost")
+        .placeholder("localhost"),
+    OptionSpec::new(PORT, "Port", OptionKind::Port).default("3306"),
+    OptionSpec::new(USER, "User", OptionKind::Text)
+        .required()
+        .placeholder("root"),
+    OptionSpec::new(PASSWORD, "Password", OptionKind::Secret),
+    OptionSpec::new(DATABASE, "Database", OptionKind::Text)
+        .placeholder("(optional)")
+        .help("Default database for unqualified names"),
+    OptionSpec::new(
+        TLS,
+        "TLS",
+        OptionKind::Select(&[
+            ("disable", "Disable"),
+            ("prefer", "Prefer (encrypt if possible, no verification)"),
+            ("require", "Require (encrypt, no verification)"),
+            (
+                "verify-full",
+                "Verify full (encrypt, verify certificate and host)",
+            ),
+        ]),
+    )
+    .default("prefer"),
+];
+
+#[async_trait]
+impl Adapter for MySqlAdapter {
+    fn info(&self) -> &'static AdapterInfo {
+        &INFO
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        OPTIONS
+    }
+
+    fn parse_target(&self, target: &str) -> Option<ParsedTarget> {
+        let url = ServerUrl::parse(target).ok()?;
+        if !INFO.url_schemes.contains(&url.scheme.as_str()) {
+            return None;
+        }
+        let mut values = OptionValues::new();
+        let mut put = |k: &str, v: Option<String>| {
+            if let Some(v) = v {
+                values.insert(k.to_owned(), v);
+            }
+        };
+        put(HOST, url.host.clone());
+        put(PORT, url.port.map(|p| p.to_string()));
+        put(USER, url.user.clone());
+        put(DATABASE, url.database.clone());
+        put(
+            TLS,
+            url.param("tls")
+                .or_else(|| url.param("ssl-mode"))
+                .map(normalize_tls_mode),
+        );
+        let mut parsed = ParsedTarget {
+            values,
+            ..ParsedTarget::default()
+        };
+        if let Some(pw) = url.password {
+            parsed
+                .secrets
+                .insert(PASSWORD.to_owned(), SecretString::from(pw));
+        }
+        Some(parsed)
+    }
+
+    fn describe(&self, values: &OptionValues) -> String {
+        let get = |k: &str, d: &str| values.get(k).cloned().unwrap_or_else(|| d.to_owned());
+        let db = values
+            .get(DATABASE)
+            .map(|d| format!("/{d}"))
+            .unwrap_or_default();
+        format!(
+            "{}@{}:{}{db}",
+            get(USER, "?"),
+            get(HOST, "localhost"),
+            get(PORT, "3306")
+        )
+    }
+
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
+        let base = OptsBuilder::default()
+            .ip_or_hostname(config.require(HOST)?)
+            .tcp_port(config.parse::<u16>(PORT)?.unwrap_or(3306))
+            .user(Some(config.require(USER)?))
+            .pass(config.secret_str(PASSWORD))
+            .db_name(config.get(DATABASE))
+            .prefer_socket(false);
+        let mode = config.require(TLS)?;
+        let (exec, opts) = match mode {
+            "disable" => connect_with(base, None).await?,
+            "require" => connect_with(base, Some(no_verify())).await?,
+            "verify-full" => connect_with(base, Some(SslOpts::default())).await?,
+            // prefer: try TLS, fall back to plain text like libpq's `prefer`.
+            _ => match connect_with(base.clone(), Some(no_verify())).await {
+                Ok(ok) => ok,
+                Err(_) => connect_with(base, None).await?,
+            },
+        };
+        let exec_id = exec.id();
+        Ok(Arc::new(MyConnection {
+            exec: Mutex::new(exec),
+            meta: Mutex::new(None),
+            opts,
+            exec_id,
+        }))
+    }
+}
+
+/// `ssl-mode=REQUIRED` style values from mysql URLs → our names.
+fn normalize_tls_mode(v: &str) -> String {
+    match v.to_ascii_lowercase().as_str() {
+        "disabled" | "disable" | "false" => "disable",
+        "required" | "require" | "true" => "require",
+        "verify_identity" | "verify-full" | "verify_ca" => "verify-full",
+        _ => "prefer",
+    }
+    .to_owned()
+}
+
+fn no_verify() -> SslOpts {
+    SslOpts::default()
+        .with_danger_accept_invalid_certs(true)
+        .with_danger_skip_domain_validation(true)
+}
+
+async fn connect_with(base: OptsBuilder, ssl: Option<SslOpts>) -> Result<(Conn, Opts)> {
+    let opts: Opts = base.ssl_opts(ssl).into();
+    let conn = Conn::new(opts.clone()).await.map_err(connect_error)?;
+    Ok((conn, opts))
+}
+
+struct MyConnection {
+    /// Connection running user statements.
+    exec: Mutex<Conn>,
+    /// Side connection for catalog queries and `KILL QUERY`, opened lazily.
+    meta: Mutex<Option<Conn>>,
+    opts: Opts,
+    exec_id: u32,
+}
+
+impl MyConnection {
+    /// Runs `f` on the side connection, (re)opening it if needed.
+    async fn with_meta<T>(&self, f: impl AsyncFnOnce(&mut Conn) -> Result<T>) -> Result<T> {
+        let mut guard = self.meta.lock().await;
+        if guard.is_none() {
+            *guard = Some(Conn::new(self.opts.clone()).await.map_err(connect_error)?);
+        }
+        let Some(conn) = guard.as_mut() else {
+            return Err(Error::Closed);
+        };
+        let result = f(conn).await;
+        if result.is_err() {
+            // Drop a possibly broken connection; the next call reconnects.
+            *guard = None;
+        }
+        result
+    }
+}
+
+#[async_trait]
+impl Connection for MyConnection {
+    async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+        let mut conn = self.exec.lock().await;
+        let mut result = conn.query_iter(sql).await.map_err(query_error)?;
+        let columns = result.columns_ref().to_vec();
+        if columns.is_empty() {
+            let affected = result.affected_rows();
+            result.drop_result().await.map_err(query_error)?;
+            return Ok(sink.finish((affected > 0).then_some(affected)).await);
+        }
+        let kinds: Vec<ColKind> = columns.iter().map(ColKind::of).collect();
+        sink.set_columns(
+            columns
+                .iter()
+                .zip(&kinds)
+                .map(|(c, k)| Column::new(c.name_str(), k.label))
+                .collect(),
+        );
+        while let Some(row) = result.next().await.map_err(query_error)? {
+            let values = row
+                .unwrap()
+                .into_iter()
+                .zip(&kinds)
+                .map(|(v, k)| k.convert(v))
+                .collect();
+            if sink.push(values).await.is_break() {
+                break;
+            }
+        }
+        // Drains remaining rows and any further result sets (CALL ...).
+        result.drop_result().await.map_err(query_error)?;
+        Ok(sink.finish(None).await)
+    }
+
+    async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        let parent = parent.clone();
+        self.with_meta(async move |conn| catalog::children(conn, &parent).await)
+            .await
+    }
+
+    async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
+        let path = path.clone();
+        self.with_meta(async move |conn| catalog::ddl(conn, &path).await)
+            .await
+    }
+
+    fn canceller(&self) -> Option<Canceller> {
+        Some(Canceller::new(KillQuery {
+            opts: self.opts.clone(),
+            id: self.exec_id,
+        }))
+    }
+}
+
+/// Cancels by issuing `KILL QUERY <id>` from a fresh connection (the running
+/// one is busy). This interrupts the statement but keeps the session.
+struct KillQuery {
+    opts: Opts,
+    id: u32,
+}
+
+#[async_trait]
+impl Cancel for KillQuery {
+    async fn cancel(&self) -> Result<()> {
+        let mut conn = Conn::new(self.opts.clone()).await.map_err(connect_error)?;
+        conn.query_drop(format!("KILL QUERY {}", self.id))
+            .await
+            .map_err(query_error)?;
+        let _ = conn.disconnect().await;
+        Ok(())
+    }
+}
+
+/// How to convert values of one result column (text protocol: values arrive
+/// as bytes and are typed using the column metadata).
+#[derive(Debug, Clone, Copy)]
+struct ColKind {
+    ty: ColumnType,
+    unsigned: bool,
+    binary: bool,
+    label: &'static str,
+}
+
+/// Character set id 63 marks binary data.
+const BINARY_CHARSET: u16 = 63;
+
+impl ColKind {
+    fn of(c: &mysql_async::Column) -> Self {
+        use ColumnType as T;
+        let ty = c.column_type();
+        let binary = c.character_set() == BINARY_CHARSET;
+        let label = match ty {
+            T::MYSQL_TYPE_TINY => "tinyint",
+            T::MYSQL_TYPE_SHORT => "smallint",
+            T::MYSQL_TYPE_INT24 => "mediumint",
+            T::MYSQL_TYPE_LONG => "int",
+            T::MYSQL_TYPE_LONGLONG => "bigint",
+            T::MYSQL_TYPE_FLOAT => "float",
+            T::MYSQL_TYPE_DOUBLE => "double",
+            T::MYSQL_TYPE_DECIMAL | T::MYSQL_TYPE_NEWDECIMAL => "decimal",
+            T::MYSQL_TYPE_DATE | T::MYSQL_TYPE_NEWDATE => "date",
+            T::MYSQL_TYPE_TIME | T::MYSQL_TYPE_TIME2 => "time",
+            T::MYSQL_TYPE_DATETIME | T::MYSQL_TYPE_DATETIME2 => "datetime",
+            T::MYSQL_TYPE_TIMESTAMP | T::MYSQL_TYPE_TIMESTAMP2 => "timestamp",
+            T::MYSQL_TYPE_YEAR => "year",
+            T::MYSQL_TYPE_BIT => "bit",
+            T::MYSQL_TYPE_JSON => "json",
+            T::MYSQL_TYPE_ENUM => "enum",
+            T::MYSQL_TYPE_SET => "set",
+            T::MYSQL_TYPE_GEOMETRY => "geometry",
+            T::MYSQL_TYPE_TINY_BLOB
+            | T::MYSQL_TYPE_MEDIUM_BLOB
+            | T::MYSQL_TYPE_LONG_BLOB
+            | T::MYSQL_TYPE_BLOB => {
+                if binary {
+                    "blob"
+                } else {
+                    "text"
+                }
+            }
+            T::MYSQL_TYPE_VAR_STRING | T::MYSQL_TYPE_VARCHAR => {
+                if binary {
+                    "varbinary"
+                } else {
+                    "varchar"
+                }
+            }
+            T::MYSQL_TYPE_STRING => {
+                if binary {
+                    "binary"
+                } else {
+                    "char"
+                }
+            }
+            T::MYSQL_TYPE_NULL => "null",
+            _ => "",
+        };
+        Self {
+            ty,
+            unsigned: c.flags().contains(ColumnFlags::UNSIGNED_FLAG),
+            binary,
+            label,
+        }
+    }
+
+    fn convert(self, v: MyValue) -> Value {
+        use ColumnType as T;
+        let bytes = match v {
+            MyValue::NULL => return Value::Null,
+            MyValue::Bytes(b) => b,
+            // Binary-protocol values (not produced by query_iter, but handle
+            // them for completeness).
+            MyValue::Int(i) => return Value::Int(i),
+            MyValue::UInt(u) => return Value::UInt(u),
+            MyValue::Float(f) => return Value::Float(f64::from(f)),
+            MyValue::Double(f) => return Value::Float(f),
+            other => return Value::Other(format!("{other:?}").into()),
+        };
+        let text = || {
+            String::from_utf8_lossy(&bytes)
+                .into_owned()
+                .into_boxed_str()
+        };
+        match self.ty {
+            T::MYSQL_TYPE_TINY
+            | T::MYSQL_TYPE_SHORT
+            | T::MYSQL_TYPE_INT24
+            | T::MYSQL_TYPE_LONG
+            | T::MYSQL_TYPE_LONGLONG
+            | T::MYSQL_TYPE_YEAR => {
+                let s = text();
+                if self.unsigned {
+                    s.parse::<u64>().map_or(Value::Other(s), |u| {
+                        i64::try_from(u).map_or(Value::UInt(u), Value::Int)
+                    })
+                } else {
+                    s.parse::<i64>().map_or(Value::Other(s), Value::Int)
+                }
+            }
+            T::MYSQL_TYPE_FLOAT | T::MYSQL_TYPE_DOUBLE => {
+                let s = text();
+                s.parse::<f64>().map_or(Value::Other(s), Value::Float)
+            }
+            T::MYSQL_TYPE_DECIMAL | T::MYSQL_TYPE_NEWDECIMAL => Value::Decimal(text()),
+            T::MYSQL_TYPE_DATE | T::MYSQL_TYPE_NEWDATE => Value::Date(text()),
+            T::MYSQL_TYPE_TIME | T::MYSQL_TYPE_TIME2 => Value::Time(text()),
+            T::MYSQL_TYPE_DATETIME
+            | T::MYSQL_TYPE_DATETIME2
+            | T::MYSQL_TYPE_TIMESTAMP
+            | T::MYSQL_TYPE_TIMESTAMP2 => Value::Timestamp(text()),
+            T::MYSQL_TYPE_JSON => Value::Json(text()),
+            T::MYSQL_TYPE_BIT | T::MYSQL_TYPE_GEOMETRY => Value::Bytes(bytes.into_boxed_slice()),
+            _ if self.binary => Value::Bytes(bytes.into_boxed_slice()),
+            _ => Value::Text(text()),
+        }
+    }
+}
+
+fn connect_error(e: mysql_async::Error) -> Error {
+    Error::Connect(e.to_string())
+}
+
+/// `ER_QUERY_INTERRUPTED`: the statement was stopped by `KILL QUERY`.
+const ER_QUERY_INTERRUPTED: u16 = 1317;
+
+pub(crate) fn query_error(e: mysql_async::Error) -> Error {
+    match &e {
+        mysql_async::Error::Server(s) if s.code == ER_QUERY_INTERRUPTED => Error::Cancelled,
+        mysql_async::Error::Server(s) => {
+            Error::Query(format!("ERROR {} ({}): {}", s.code, s.state, s.message))
+        }
+        _ => Error::Query(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_urls() {
+        let p = MySqlAdapter
+            .parse_target("mysql://root:pw@db.local:3307/shop?ssl-mode=REQUIRED")
+            .expect("parsed");
+        assert_eq!(p.values.get(HOST).map(String::as_str), Some("db.local"));
+        assert_eq!(p.values.get(PORT).map(String::as_str), Some("3307"));
+        assert_eq!(p.values.get(DATABASE).map(String::as_str), Some("shop"));
+        assert_eq!(p.values.get(TLS).map(String::as_str), Some("require"));
+        assert!(p.secrets.contains_key(PASSWORD));
+        assert!(!p.values.values().any(|v| v == "pw"));
+        assert!(MySqlAdapter.parse_target("mariadb://u@h").is_some());
+        assert!(MySqlAdapter.parse_target("postgres://u@h").is_none());
+        assert_eq!(MySqlAdapter.describe(&p.values), "root@db.local:3307/shop");
+    }
+
+    fn kind(ty: ColumnType, unsigned: bool, binary: bool) -> ColKind {
+        ColKind {
+            ty,
+            unsigned,
+            binary,
+            label: "",
+        }
+    }
+
+    #[test]
+    fn converts_text_protocol_values() {
+        use ColumnType as T;
+        let b = |s: &str| MyValue::Bytes(s.as_bytes().to_vec());
+        assert_eq!(
+            kind(T::MYSQL_TYPE_LONG, false, false).convert(b("-5")),
+            Value::Int(-5)
+        );
+        assert_eq!(
+            kind(T::MYSQL_TYPE_LONGLONG, true, false).convert(b("18446744073709551615")),
+            Value::UInt(u64::MAX)
+        );
+        assert_eq!(
+            kind(T::MYSQL_TYPE_NEWDECIMAL, false, false).convert(b("12.50")),
+            Value::Decimal("12.50".into())
+        );
+        assert_eq!(
+            kind(T::MYSQL_TYPE_DATETIME, false, false).convert(b("2026-11-09 16:15:00")),
+            Value::Timestamp("2026-11-09 16:15:00".into())
+        );
+        assert_eq!(
+            kind(T::MYSQL_TYPE_BLOB, false, true).convert(MyValue::Bytes(vec![0xff])),
+            Value::Bytes(vec![0xff].into())
+        );
+        assert_eq!(
+            kind(T::MYSQL_TYPE_VAR_STRING, false, false).convert(b("héllo")),
+            Value::text("héllo")
+        );
+        assert_eq!(
+            kind(T::MYSQL_TYPE_LONG, false, false).convert(MyValue::NULL),
+            Value::Null
+        );
+    }
+
+    #[test]
+    fn tls_mode_aliases() {
+        assert_eq!(normalize_tls_mode("DISABLED"), "disable");
+        assert_eq!(normalize_tls_mode("VERIFY_IDENTITY"), "verify-full");
+        assert_eq!(normalize_tls_mode("PREFERRED"), "prefer");
+    }
+}

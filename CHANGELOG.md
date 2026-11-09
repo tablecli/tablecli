@@ -7,6 +7,37 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — MySQL / MariaDB adapter (plan 07)
+
+- **`mysql_async` with `default-rustls-ring`** (rustls + ring, webpki roots,
+  pure-Rust compression). *Why:* same TLS stack as Postgres, no OpenSSL or
+  C toolchain beyond what we already need.
+- **TLS modes mirror the Postgres ones** (`disable`, `prefer` default,
+  `require`, `verify-full`); `prefer` tries TLS without verification and
+  falls back to plain text, like libpq. URL `ssl-mode=REQUIRED` etc. are
+  understood.
+- **Two connections per session:** one dedicated to user statements (so
+  `USE`, `SET`, transactions and temp tables persist, as in the `mysql`
+  client) and a lazily opened side connection for catalog queries. *Why:*
+  `mysql_async::Conn` needs `&mut`; sharing one behind a mutex would freeze
+  catalog browsing during long queries. A broken side connection is dropped
+  and reopened on next use.
+- **Cancellation with `KILL QUERY <id>` from a fresh connection;**
+  `ER_QUERY_INTERRUPTED` (1317) maps to `Cancelled`, the session survives.
+- **Text protocol for user statements, typed by column metadata** (ints incl.
+  unsigned 64-bit, floats, decimals, dates/times/datetimes as returned,
+  JSON, binary charset 63 → bytes). *Why:* the text protocol returns values
+  formatted exactly like the `mysql` client and works for every statement
+  type; the binary protocol needs prepare round trips and per-type decoding.
+- **Catalog via `information_schema`** (databases with system ones last →
+  tables/views + "Routines" → columns with pk/not null + "Indexes"), DDL via
+  `SHOW CREATE TABLE/VIEW/PROCEDURE/FUNCTION`.
+- **Same row-limit caveat as Postgres:** after the limit, remaining rows are
+  drained and discarded.
+- **Not yet verified against a live server** in this environment (no MySQL
+  available locally); unit tests cover URL parsing and value conversion, and
+  integration tests run when `TABLECLI_TEST_MYSQL_URL` is set.
+
 ### 2026-11-09 — DuckDB adapter (plan 06)
 
 - **`duckdb` crate pinned to `=1.20000.1` with `bundled`, `parquet` and

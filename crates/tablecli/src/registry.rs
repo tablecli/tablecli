@@ -13,6 +13,8 @@ pub(crate) static ADAPTERS: &[&dyn Adapter] = &[
     &tablecli_postgres::PostgresAdapter,
     #[cfg(feature = "duckdb")]
     &tablecli_duckdb::DuckDbAdapter,
+    #[cfg(feature = "mysql")]
+    &tablecli_mysql::MySqlAdapter,
 ];
 
 /// Finds the adapter that understands a command-line target (URL or path).

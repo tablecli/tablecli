@@ -1,0 +1,20 @@
+[package]
+name = "tablecli-mysql"
+description = "MySQL / MariaDB adapter for tablecli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+mysql_async.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

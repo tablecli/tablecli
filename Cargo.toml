@@ -13,6 +13,7 @@ authors = ["Thomas Gak-Deluen and tablecli contributors"]
 [workspace.dependencies]
 tablecli-core = { path = "crates/tablecli-core" }
 tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb" }
+tablecli-mysql = { path = "crates/adapters/tablecli-mysql" }
 tablecli-postgres = { path = "crates/adapters/tablecli-postgres" }
 tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }
 
@@ -24,6 +25,8 @@ crossterm = { version = "0.29", features = ["event-stream"] }
 duckdb = { version = "=1.20000.1", default-features = false }
 fallible-iterator = "0.2"
 futures-util = { version = "0.3", default-features = false }
+# rustls + ring (same TLS stack as Postgres), pure-Rust compression.
+mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
 postgres-protocol = "0.6.12"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 ratatui-textarea = { version = "0.9", default-features = false, features = ["crossterm"] }
