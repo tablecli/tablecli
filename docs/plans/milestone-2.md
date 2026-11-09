@@ -27,7 +27,7 @@ own commit(s). Status is updated here as tasks land.
 | 2.12 | Windows Credential Manager secret store | Done (verified in CI) |
 | 2.13 | Linux Secret Service secret store | Done (verified in CI) |
 | 2.14 | DynamoDB adapter | Done |
-| 2.15 | Verify the MySQL adapter against a live server | Planned |
+| 2.15 | Verify the MySQL adapter against a live server | Done (CI: MySQL 8.4, MariaDB 11) |
 
 ## 2.1 Modal keys: NORMAL / INSERT
 

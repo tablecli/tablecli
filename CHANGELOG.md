@@ -7,6 +7,16 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — MySQL adapter verified against MySQL 8.4 and MariaDB 11 (milestone 2.15)
+
+- **CI runs the MySQL integration tests against MySQL 8.4 and MariaDB 11.8;**
+  all adapter behaviour (types, DML, limits, catalog, DDL, `KILL QUERY`
+  cancellation) works on both.
+- **MariaDB differences, documented rather than papered over:** column types
+  keep display widths (`int(11)`), and MariaDB's `JSON` is an alias for
+  `LONGTEXT`, so JSON values arrive as text (MySQL reports a real JSON type).
+  The tests accept either form.
+
 ### 2026-11-09 — DynamoDB adapter (milestone 2.14)
 
 - **`tablecli-dynamodb` on the official AWS SDK, with PartiQL** as the query

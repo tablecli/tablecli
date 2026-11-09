@@ -89,7 +89,14 @@ async fn types_dml_and_limits() {
     assert_eq!(rows[0][1], Value::text("a"));
     assert_eq!(rows[0][2], Value::Decimal("12.50".into()));
     assert_eq!(rows[0][3], Value::Timestamp("2026-11-09 16:15:00".into()));
-    assert!(matches!(rows[0][4], Value::Json(_)));
+    // MySQL reports a JSON column type; MariaDB's JSON is an alias for
+    // LONGTEXT, so its values arrive as text.
+    assert!(
+        matches!(&rows[0][4], Value::Json(_))
+            || matches!(&rows[0][4], Value::Text(t) if t.contains("\"k\"")),
+        "{:?}",
+        rows[0][4]
+    );
     assert_eq!(rows[0][5], Value::Bytes(vec![0xca, 0xfe].into()));
     assert_eq!(rows[1][2], Value::Null);
 
@@ -132,7 +139,12 @@ async fn catalog_and_ddl() {
     );
     let users = dp.child(ObjectKind::Table, "users");
     let cols = conn.children(&users).await.expect("columns");
-    assert_eq!(cols[0].detail.as_deref(), Some("int pk not null"));
+    // MariaDB keeps display widths: `int(11)`.
+    let detail = cols[0].detail.as_deref().unwrap_or_default();
+    assert!(
+        detail == "int pk not null" || detail == "int(11) pk not null",
+        "{detail}"
+    );
     let idx = conn
         .children(&users.child(ObjectKind::Folder, "Indexes"))
         .await
