@@ -340,6 +340,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn short_label(label: &str) -> &str {
     match label {
         "Expand / collapse" => "expand",
+        "Open table in a new tab (or double-click)" => "open",
         "Preview rows" => "preview",
         "Show definition (DDL)" => "ddl",
         "Edit connection" => "edit",

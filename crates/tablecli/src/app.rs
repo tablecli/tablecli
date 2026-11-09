@@ -207,6 +207,8 @@ pub(crate) struct App {
     pub(crate) next_tab_id: u64,
     pub(crate) status: Option<Outcome>,
     pub(crate) areas: Areas,
+    /// Last mouse click (time, column, row), to detect double-clicks.
+    last_click: Option<(Instant, u16, u16)>,
     limit: Option<u64>,
     /// Global counter for query runs (unique across tabs).
     next_run_id: u64,
@@ -240,6 +242,7 @@ impl App {
             next_tab_id: 0,
             status: None,
             areas: Areas::default(),
+            last_click: None,
             limit,
             next_run_id: 0,
             should_quit: false,
@@ -516,6 +519,31 @@ impl App {
             MouseEventKind::Down(_) => {
                 if let Some(f) = hit {
                     self.set_focus(f);
+                }
+                if hit == Some(Focus::Catalog) && self.catalog.click(mouse.column, mouse.row) {
+                    if let Some(sel) = self.catalog.selection() {
+                        self.active = Some(sel.session);
+                    }
+                    // Double-click: open relations in a tab, toggle others.
+                    let now = Instant::now();
+                    let double = self.last_click.is_some_and(|(t, x, y)| {
+                        now.duration_since(t) < Duration::from_millis(400)
+                            && (x, y) == (mouse.column, mouse.row)
+                    });
+                    self.last_click = Some((now, mouse.column, mouse.row));
+                    if double {
+                        self.last_click = None;
+                        let relation = self
+                            .catalog
+                            .selection()
+                            .and_then(|s| s.kind)
+                            .is_some_and(ObjectKind::is_relation);
+                        if relation {
+                            self.open_selected_in_tab();
+                        } else if let Some(request) = self.catalog.toggle() {
+                            self.spawn_load(request);
+                        }
+                    }
                 }
             }
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => {
@@ -960,6 +988,15 @@ impl App {
                 c.collapse();
                 None
             }
+            // Enter / o open a table or view in a new tab; other nodes toggle.
+            KeyCode::Enter | KeyCode::Char('o')
+                if c.selection()
+                    .and_then(|s| s.kind)
+                    .is_some_and(ObjectKind::is_relation) =>
+            {
+                self.open_selected_in_tab();
+                None
+            }
             KeyCode::Enter | KeyCode::Char(' ') => c.toggle(),
             KeyCode::Char('r') => c.refresh_selected(),
             KeyCode::Char('p') => {
@@ -1007,6 +1044,26 @@ impl App {
             self.status = Some(Outcome::Error(e.to_owned()));
         }
         true
+    }
+
+    /// Opens the selected table/view in a new tab named after it, with its
+    /// preview query, and runs it.
+    pub(crate) fn open_selected_in_tab(&mut self) {
+        let Some(sel) = self.catalog.selection() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(sel.session) else {
+            return;
+        };
+        let limit = self.limit.unwrap_or(1000).min(1000);
+        let Some(sql) = session.adapter.preview_sql(&sel.path, limit) else {
+            return;
+        };
+        self.active = Some(sel.session);
+        self.new_tab(Some(sel.name.clone()));
+        self.tabs[self.tab].editor.set_text(&format!("{sql};"));
+        self.run(vec![sql]);
+        self.set_focus(Focus::Results);
     }
 
     /// Runs `SELECT * … LIMIT` for the selected relation.
@@ -1342,7 +1399,13 @@ mod tests {
         assert_eq!(a.tabs[0].editor.text(), "x");
         // Closing a tab with text asks first.
         press(&mut a, KeyCode::Char('W'));
-        assert!(matches!(a.overlay, Some(Overlay::Confirm { action: ConfirmAction::CloseTab(_), .. })));
+        assert!(matches!(
+            a.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::CloseTab(_),
+                ..
+            })
+        ));
         press(&mut a, KeyCode::Char('y'));
         assert_eq!(a.tabs.len(), 1);
         // Closing the last (empty) tab leaves a fresh one.
@@ -1359,9 +1422,14 @@ mod tests {
         a.on_msg(Msg::Query {
             tab: first,
             run: 7,
-            msg: QueryMsg::Event(ResultEvent::Columns(vec![tablecli_core::Column::new("n", "")])),
+            msg: QueryMsg::Event(ResultEvent::Columns(vec![tablecli_core::Column::new(
+                "n", "",
+            )])),
         });
-        assert!(a.tabs[0].results.has_result_set(), "background tab got its results");
+        assert!(
+            a.tabs[0].results.has_result_set(),
+            "background tab got its results"
+        );
         assert!(!a.tabs[1].results.has_result_set());
         // Stale run ids are ignored.
         a.on_msg(Msg::Query {

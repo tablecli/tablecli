@@ -72,6 +72,8 @@ pub(crate) struct Catalog {
     offset: usize,
     page: usize,
     expanded: HashSet<(SessionId, ObjectPath)>,
+    /// Where the tree was last drawn, for mouse hit-testing.
+    area: Rect,
 }
 
 impl Catalog {
@@ -424,6 +426,22 @@ impl Catalog {
         self.selected = self.visible.len().saturating_sub(1);
     }
 
+    /// Selects the row under screen position `(x, y)`; returns whether a row
+    /// was hit.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> bool {
+        let pos = ratatui::layout::Position::new(x, y);
+        if !self.area.contains(pos) {
+            return false;
+        }
+        let row = self.offset + (y - self.area.y) as usize;
+        if row < self.visible.len() {
+            self.selected = row;
+            true
+        } else {
+            false
+        }
+    }
+
     /// The selected node.
     pub(crate) fn selection(&self) -> Option<Selection> {
         let node = &self.nodes[*self.visible.get(self.selected)?];
@@ -441,6 +459,7 @@ impl Catalog {
             return;
         }
         self.page = height;
+        self.area = area;
         if self.selected < self.offset {
             self.offset = self.selected;
         } else if self.selected >= self.offset + height {
@@ -690,6 +709,15 @@ mod tests {
         assert_eq!(lines(&mut c), vec!["▸ renamed               sqlite"]);
         c.select_session(1);
         assert_eq!(c.selection().map(|s| s.session), Some(1));
+    }
+
+    #[test]
+    fn clicks_select_rows() {
+        let mut c = sample();
+        lines(&mut c); // render to record the area
+        assert!(c.click(3, 1));
+        assert_eq!(c.selection().map(|s| s.name).as_deref(), Some("main"));
+        assert!(!c.click(3, 9), "below the last row");
     }
 
     #[test]

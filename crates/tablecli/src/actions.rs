@@ -59,6 +59,7 @@ pub(crate) enum Action {
     SelectTab(usize),
     // Catalog
     Toggle,
+    OpenInTab,
     Preview,
     ShowDdl,
     InsertName,
@@ -108,7 +109,20 @@ use Scope as S;
 
 pub(crate) static ACTIONS: &[ActionInfo] = &[
     // Catalog
-    a(A::Toggle, S::Catalog, "⏎ l h", "Expand / collapse", true),
+    a(
+        A::OpenInTab,
+        S::Catalog,
+        "⏎ o",
+        "Open table in a new tab (or double-click)",
+        true,
+    ),
+    a(
+        A::Toggle,
+        S::Catalog,
+        "l h space",
+        "Expand / collapse",
+        true,
+    ),
     a(A::Preview, S::Catalog, "p", "Preview rows", true),
     a(A::ShowDdl, S::Catalog, "s", "Show definition (DDL)", true),
     a(
@@ -238,6 +252,7 @@ impl App {
                     self.spawn_load(request);
                 }
             }
+            A::OpenInTab => self.open_selected_in_tab(),
             A::Preview => self.preview_selected(),
             A::ShowDdl => self.show_selected_ddl(),
             A::InsertName => self.insert_selected_name(),

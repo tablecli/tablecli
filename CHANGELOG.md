@@ -7,6 +7,18 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Open a table in a new tab (milestone 2.8)
+
+- **Double-click a table or view in the catalog — or `Enter`/`o` on it —
+  opens a new tab named after it**, pre-filled with its preview query, runs
+  it and focuses the results. Requested by the user.
+- **`Enter` on a relation now opens it** (expanding moved to `l`/`→`/`Space`);
+  `Enter` still toggles databases, schemas and folders. *Why:* opening the
+  data is the common intent, as in TablePlus.
+- **Clicks select catalog rows**; double-click (two clicks on the same row
+  within 400 ms) toggles non-relation nodes. crossterm reports no
+  double-clicks, so the app tracks the last click itself.
+
 ### 2026-11-09 — Tabs (milestone 2.7)
 
 - **Each tab owns an editor, its results and its running query.** A clickable

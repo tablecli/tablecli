@@ -75,7 +75,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab · `[` `]` switch tabs · `Esc` cancel running query |
 | Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` / `Ctrl+J` / `Ctrl+R` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `Ctrl+B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
-| Catalog | `j k` move · `l`/`Enter` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
+| Catalog | `j k` move · `Enter`/`o`/double-click open table in a new tab · `l`/`Space` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
 | Results | `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |
 | Connection form | `↑ ↓` field · `← →` choose · `Ctrl+T` test · `Ctrl+S` save · `Esc` cancel |
 

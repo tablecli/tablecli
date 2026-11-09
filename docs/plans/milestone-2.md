@@ -20,7 +20,7 @@ own commit(s). Status is updated here as tasks land.
 | 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Done |
 | 2.6 | Recent connections in `state.db` | Done |
 | 2.7 | Tabs: each tab owns an editor + results | Done |
-| 2.8 | Double-click / Enter on a table opens it in a new tab | Planned |
+| 2.8 | Double-click / Enter on a table opens it in a new tab | Done |
 | 2.9 | Rename tabs | Planned |
 | 2.10 | Persist tabs per connection in `state.db` and restore them | Planned |
 | 2.11 | Editor autocomplete (keywords + catalog) | Planned |
