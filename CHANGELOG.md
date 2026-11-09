@@ -27,6 +27,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Release builds: older glibc on arm64, build cache
+
+- **arm64 Linux builds on `ubuntu-22.04-arm`** (was 24.04), so the binary
+  needs glibc 2.35 like the x86_64 one, not 2.39. That covers Debian 12 and
+  Ubuntu 22.04 on arm servers (e.g. Hetzner's Ampere machines). *Why:* the
+  rc.1 arm64 binary required glibc 2.39.
+- **`cache-builds = true`**: release jobs reuse compiled dependencies through
+  `rust-cache`. *Why:* a release took 18–30 min per target. The cost is fat
+  LTO with one codegen unit, plus compiling bundled DuckDB (C++) from
+  scratch on 4-core runners. The cache removes the DuckDB part on later
+  releases. LTO stays: releases are rare, and LTO buys speed and size.
+
 ### 2026-11-09 — Light theme, detected from the terminal (milestone 5.4)
 
 - **`Theme::light()`** alongside `Theme::dark()`. Text keeps the terminal's

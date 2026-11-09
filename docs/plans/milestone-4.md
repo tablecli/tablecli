@@ -23,7 +23,7 @@ Windows, and every release is reproducible from a git tag.
 |---|---|---|
 | `aarch64-apple-darwin` | `macos-15` | Apple silicon |
 | `x86_64-apple-darwin` | `macos-15-intel` | Intel Macs, native |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | native, no cross toolchain for DuckDB's C++ |
+| `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | native (no cross toolchain for DuckDB's C++), glibc 2.35 |
 | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | built on the oldest supported runner so the glibc requirement stays low (2.35) |
 | `x86_64-pc-windows-msvc` | `windows-2022` | |
 
