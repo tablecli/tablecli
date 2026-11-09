@@ -80,11 +80,11 @@ jobs:
         env:
           TABLECLI_TEST_MYSQL_URL: mysql://root:tablecli@127.0.0.1:3306/mysql?tls=disable
 
-  dynamodb:
+  dynamodb-integration:
     name: dynamodb integration
     runs-on: ubuntu-latest
     services:
-      dynamodb:
+      ddb:
         image: amazon/dynamodb-local:latest
         ports: ["8000:8000"]
     steps:
