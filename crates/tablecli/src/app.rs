@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use ratatui::layout::Rect;
 use tablecli_core::{
-    Adapter, Canceller, ConnectConfig, Connection, Error, ExecSummary, ParsedTarget, ResultEvent,
-    RowSink,
+    Adapter, Canceller, CatalogEntry, ConnectConfig, Connection, Error, ExecSummary, ObjectKind,
+    ObjectPath, ParsedTarget, ResultEvent, RowSink,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::terminal;
+use crate::ui::catalog::{Catalog, LoadRequest, SessionId};
 use crate::ui::editor::Editor;
 use crate::ui::results::Results;
 use crate::ui::theme::Theme;
@@ -59,7 +60,19 @@ impl std::fmt::Debug for Session {
 #[derive(Debug)]
 pub(crate) enum Msg {
     Connected(Result<Session, String>),
-    Query { run: u64, msg: QueryMsg },
+    Query {
+        run: u64,
+        msg: QueryMsg,
+    },
+    CatalogLoaded {
+        session: SessionId,
+        path: ObjectPath,
+        result: Result<Vec<CatalogEntry>, String>,
+    },
+    Ddl {
+        title: String,
+        result: Result<Option<String>, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -94,6 +107,9 @@ pub(crate) struct Running {
     pub(crate) canceller: Option<Canceller>,
     pub(crate) total: usize,
     pub(crate) current: usize,
+    session: SessionId,
+    /// A statement without a result set ran (DDL/DML): refresh the catalog.
+    schema_changed: bool,
 }
 
 /// Outcome line shown in the results pane when there is no grid to show.
@@ -118,7 +134,10 @@ pub(crate) struct App {
     pub(crate) focus: Focus,
     pub(crate) show_catalog: bool,
     pub(crate) overlay: Option<Overlay>,
-    pub(crate) session: Option<Session>,
+    pub(crate) sessions: Vec<Session>,
+    /// Session queries run against.
+    pub(crate) active: Option<SessionId>,
+    pub(crate) catalog: Catalog,
     pub(crate) connecting: Option<String>,
     pub(crate) editor: Editor,
     pub(crate) results: Results,
@@ -141,7 +160,9 @@ impl App {
             focus: Focus::Editor,
             show_catalog: true,
             overlay: None,
-            session: None,
+            sessions: Vec::new(),
+            active: None,
+            catalog: Catalog::default(),
             connecting: None,
             results: Results::default(),
             outcome: None,
@@ -152,6 +173,11 @@ impl App {
             run_id: 0,
             should_quit: false,
         }
+    }
+
+    /// The session queries run against.
+    pub(crate) fn session(&self) -> Option<&Session> {
+        self.sessions.get(self.active?)
     }
 
     /// Whether a periodic redraw is needed (elapsed-time counter).
@@ -195,14 +221,66 @@ impl App {
                             session.label,
                             session.adapter.info().name
                         )));
-                        self.session = Some(session);
+                        let id = self.sessions.len();
+                        let request = self.catalog.add_session(
+                            id,
+                            session.label.clone(),
+                            session.adapter.info().id.to_owned(),
+                        );
+                        self.sessions.push(session);
+                        self.active = Some(id);
+                        self.spawn_load(request);
                     }
                     Err(e) => self.status = Some(Outcome::Error(e)),
                 }
             }
             Msg::Query { run, msg } if run == self.run_id => self.on_query_msg(msg),
             Msg::Query { .. } => {} // stale message from a previous run
+            Msg::CatalogLoaded {
+                session,
+                path,
+                result,
+            } => {
+                for request in self.catalog.loaded(session, &path, result) {
+                    self.spawn_load(request);
+                }
+            }
+            Msg::Ddl { title, result } => match result {
+                Ok(Some(text)) => {
+                    self.overlay = Some(Overlay::Cell {
+                        title,
+                        text,
+                        scroll: 0,
+                    });
+                }
+                Ok(None) => {
+                    self.status = Some(Outcome::Error(format!(
+                        "No definition available for {title}"
+                    )));
+                }
+                Err(e) => self.status = Some(Outcome::Error(e)),
+            },
         }
+    }
+
+    /// Loads catalog children in the background.
+    fn spawn_load(&self, request: LoadRequest) {
+        let Some(session) = self.sessions.get(request.session) else {
+            return;
+        };
+        let conn = session.conn.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = conn
+                .children(&request.path)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Msg::CatalogLoaded {
+                session: request.session,
+                path: request.path,
+                result,
+            });
+        });
     }
 
     fn on_query_msg(&mut self, msg: QueryMsg) {
@@ -223,6 +301,11 @@ impl App {
                 elapsed,
             } => match result {
                 Ok(summary) => {
+                    if !summary.has_result_set
+                        && let Some(r) = &mut self.running
+                    {
+                        r.schema_changed = true;
+                    }
                     if summary.has_result_set {
                         self.results.summary = Some(summary);
                         self.results.elapsed = Some(elapsed);
@@ -254,7 +337,15 @@ impl App {
                     self.outcome = Some(Outcome::Error(format!("{prefix}{e}")));
                 }
             },
-            QueryMsg::Finished => self.running = None,
+            QueryMsg::Finished => {
+                if let Some(r) = self.running.take()
+                    && r.schema_changed
+                {
+                    for request in self.catalog.refresh_session(r.session) {
+                        self.spawn_load(request);
+                    }
+                }
+            }
         }
     }
 
@@ -423,11 +514,144 @@ impl App {
     }
 
     fn on_catalog_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Tab => self.focus = self.focus.next(self.show_catalog),
-            KeyCode::Char('?') => self.overlay = Some(Overlay::Help),
-            _ => {}
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let c = &mut self.catalog;
+        let request = match key.code {
+            KeyCode::Down | KeyCode::Char('j') => {
+                c.move_by(1);
+                None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                c.move_by(-1);
+                None
+            }
+            KeyCode::PageDown => {
+                c.page_down();
+                None
+            }
+            KeyCode::Char('d') if ctrl => {
+                c.page_down();
+                None
+            }
+            KeyCode::PageUp => {
+                c.page_up();
+                None
+            }
+            KeyCode::Char('u') if ctrl => {
+                c.page_up();
+                None
+            }
+            KeyCode::Home | KeyCode::Char('g') => {
+                c.first();
+                None
+            }
+            KeyCode::End | KeyCode::Char('G') => {
+                c.last();
+                None
+            }
+            KeyCode::Right | KeyCode::Char('l') => c.expand(),
+            KeyCode::Left | KeyCode::Char('h') => {
+                c.collapse();
+                None
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => c.toggle(),
+            KeyCode::Char('r') => c.refresh_selected(),
+            KeyCode::Char('p') => {
+                self.preview_selected();
+                None
+            }
+            KeyCode::Char('i') => {
+                self.insert_selected_name();
+                None
+            }
+            KeyCode::Char('s') => {
+                self.show_selected_ddl();
+                None
+            }
+            KeyCode::Tab => {
+                self.focus = self.focus.next(self.show_catalog);
+                None
+            }
+            KeyCode::Char('?') => {
+                self.overlay = Some(Overlay::Help);
+                None
+            }
+            _ => None,
+        };
+        if let Some(request) = request {
+            self.spawn_load(request);
         }
+        // Queries run against the session the user is browsing.
+        if let Some(sel) = self.catalog.selection() {
+            self.active = Some(sel.session);
+        }
+        if let Some(e) = self.catalog.selected_error() {
+            self.status = Some(Outcome::Error(e.to_owned()));
+        }
+    }
+
+    /// Runs `SELECT * … LIMIT` for the selected relation.
+    fn preview_selected(&mut self) {
+        let Some(sel) = self.catalog.selection() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(sel.session) else {
+            return;
+        };
+        let limit = self.limit.unwrap_or(1000).min(1000);
+        match session.adapter.preview_sql(&sel.path, limit) {
+            Some(sql) => {
+                self.active = Some(sel.session);
+                self.run(vec![sql]);
+            }
+            None => self.status = Some(Outcome::Error("Select a table or view to preview".into())),
+        }
+    }
+
+    /// Inserts the selected object's name at the editor cursor: qualified and
+    /// quoted for relations, the bare (quoted if needed) name otherwise.
+    fn insert_selected_name(&mut self) {
+        let Some(sel) = self.catalog.selection() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(sel.session) else {
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        let text = match sel.kind {
+            Some(k) if k.is_relation() => dialect
+                .qualified_name(&sel.path)
+                .unwrap_or_else(|| dialect.quote_ident(&sel.name)),
+            Some(ObjectKind::Folder) | None => return,
+            Some(_) if is_plain_identifier(&sel.name) => sel.name.clone(),
+            Some(_) => dialect.quote_ident(&sel.name),
+        };
+        self.editor.insert(&text);
+        self.focus = Focus::Editor;
+    }
+
+    /// Fetches and shows the selected object's definition.
+    fn show_selected_ddl(&mut self) {
+        let Some(sel) = self.catalog.selection() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(sel.session) else {
+            return;
+        };
+        if !session.adapter.info().capabilities.ddl {
+            self.status = Some(Outcome::Error(format!(
+                "{} does not provide definitions",
+                session.adapter.info().name
+            )));
+            return;
+        }
+        let conn = session.conn.clone();
+        let tx = self.tx.clone();
+        let title = sel.name.clone();
+        tokio::spawn(async move {
+            let result = conn.ddl(&sel.path).await.map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Ddl { title, result });
+        });
     }
 
     fn copy(&mut self, text: &str, what: &str) {
@@ -440,7 +664,7 @@ impl App {
     // ----- running queries ----------------------------------------------------
 
     fn run_selection(&mut self) {
-        let Some(dialect) = self.session.as_ref().map(|s| s.adapter.info().dialect) else {
+        let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
         };
@@ -449,7 +673,7 @@ impl App {
     }
 
     fn run_all(&mut self) {
-        let Some(dialect) = self.session.as_ref().map(|s| s.adapter.info().dialect) else {
+        let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
         };
@@ -466,7 +690,7 @@ impl App {
             ));
             return;
         }
-        let Some(session) = &self.session else {
+        let (Some(session_id), Some(session)) = (self.active, self.session()) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
         };
@@ -474,18 +698,21 @@ impl App {
             self.status = Some(Outcome::Error("Nothing to run".into()));
             return;
         }
+        let conn = session.conn.clone();
         self.run_id += 1;
         self.results.reset();
         self.outcome = None;
         self.status = None;
         self.running = Some(Running {
             started: Instant::now(),
-            canceller: session.conn.canceller(),
+            canceller: conn.canceller(),
             total: statements.len(),
             current: 0,
+            session: session_id,
+            schema_changed: false,
         });
         tokio::spawn(run_statements(
-            session.conn.clone(),
+            conn,
             statements,
             self.limit,
             self.tx.clone(),
@@ -554,6 +781,15 @@ async fn run_statements(
     send(QueryMsg::Finished);
 }
 
+/// `true` when `name` can be used unquoted in SQL (conservative).
+fn is_plain_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
 fn plural(n: u64) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -579,6 +815,14 @@ mod tests {
         assert_eq!(fmt_duration(Duration::from_millis(5)), "5 ms");
         assert_eq!(fmt_duration(Duration::from_millis(1234)), "1.23 s");
         assert_eq!(fmt_duration(Duration::from_secs(125)), "2m 05s");
+    }
+
+    #[test]
+    fn plain_identifiers() {
+        assert!(is_plain_identifier("user_id2"));
+        assert!(!is_plain_identifier("UserId"));
+        assert!(!is_plain_identifier("2fa"));
+        assert!(!is_plain_identifier("order by"));
     }
 
     #[test]

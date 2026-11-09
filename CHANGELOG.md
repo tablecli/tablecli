@@ -7,6 +7,32 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Data catalog (plan 04)
+
+- **Catalog tree as a pure state machine** that returns `LoadRequest`s; the app
+  runs them as background tasks and feeds results back. *Why:* the tree logic
+  is unit-testable without a runtime or database, and the UI never blocks on
+  catalog I/O.
+- **Session roots.** Each open connection is a root node (multiple connections
+  are already modelled for plan 08). Selecting a node makes its session the
+  one queries run against.
+- **Expanded paths are remembered by `(session, ObjectPath)`**, so refreshes —
+  manual (`r`) or automatic after any statement without a result set (DDL/DML)
+  — reopen what the user had open. *Why:* another terminal SQL IDE refreshes after DDL too;
+  losing your place in the tree on every `CREATE TABLE` is painful.
+- **Keys:** `j/k` move, `l`/`→` expand (or enter), `h`/`←` collapse (or go to
+  parent), `Enter`/`Space` toggle, `p` preview rows, `i` insert the name at the
+  editor cursor (qualified + quoted for relations, quoted only when needed for
+  others), `s` show DDL, `r` refresh.
+- **DDL opens in the read-only viewer overlay (copyable), not in the editor.**
+  *Why:* replacing or appending to the user's buffer is destructive and
+  surprising; `s` (show) instead of the planned `d` avoids muscle-memory
+  collisions with "delete" in other tools.
+- **Preview runs `SELECT * … LIMIT min(limit, 1000)` directly** without
+  touching the editor buffer.
+- **Load errors stay on the node** (✗ marker, message in the status bar when
+  selected) instead of a modal.
+
 ### 2026-11-09 — TUI shell (plan 03)
 
 - **Binary crate `tablecli`** with the adapter registry behind Cargo features

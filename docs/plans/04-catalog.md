@@ -8,7 +8,7 @@
 - Kind labels (`db`, `sch`, `t`, `v`, `col`, `idx`...) and column types dimmed.
 - Keys: `j/k`/arrows move, `l`/`Enter`/`→` expand, `h`/`←` collapse, `r` refresh
   node, `/` filter (later), `p` preview (`SELECT * ... LIMIT`), `i` insert name in
-  editor, `d` show DDL in the editor (when supported).
+  editor, `s` show DDL in a viewer overlay (when supported).
 - Expanded paths are kept across refreshes.
 
 ## Done when

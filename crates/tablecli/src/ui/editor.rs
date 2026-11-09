@@ -35,7 +35,7 @@ impl Editor {
     }
 
     /// Replaces the whole buffer.
-    #[cfg_attr(not(test), allow(dead_code))] // used by catalog actions (plan 04) Done as an edit (select all + insert) so the
+    #[cfg_attr(not(test), allow(dead_code))] // used by query history (plan 09) Done as an edit (select all + insert) so the
     /// widget keeps its configuration and the change can be undone.
     pub(crate) fn set_text(&mut self, text: &str) {
         self.textarea.select_all();

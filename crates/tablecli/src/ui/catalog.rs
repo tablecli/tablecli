@@ -1,0 +1,574 @@
+//! Catalog pane: a lazily-loaded tree.
+//!
+//! The tree is a pure state machine. Operations that need data return
+//! [`LoadRequest`]s; the app runs them in the background and feeds results back
+//! through [`Catalog::loaded`]. Expanded paths are remembered so a refresh
+//! re-opens what the user had open.
+
+use std::collections::HashSet;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use tablecli_core::{CatalogEntry, ObjectKind, ObjectPath};
+use unicode_width::UnicodeWidthStr;
+
+use super::theme::Theme;
+
+/// Identifies a session (open connection) in the app.
+pub(crate) type SessionId = usize;
+
+/// "Load the children of this node."
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LoadRequest {
+    pub(crate) session: SessionId,
+    pub(crate) path: ObjectPath,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Load {
+    NotLoaded,
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+#[derive(Debug)]
+struct Node {
+    session: SessionId,
+    path: ObjectPath,
+    /// `None` for a session root.
+    entry: Option<CatalogEntry>,
+    label: String,
+    detail: Option<String>,
+    depth: u16,
+    expanded: bool,
+    load: Load,
+    children: Vec<usize>,
+}
+
+impl Node {
+    fn expandable(&self) -> bool {
+        self.entry.as_ref().is_none_or(|e| e.has_children)
+    }
+}
+
+/// What the selected node is, for actions like preview and insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Selection {
+    pub(crate) session: SessionId,
+    pub(crate) path: ObjectPath,
+    pub(crate) kind: Option<ObjectKind>,
+    pub(crate) name: String,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Catalog {
+    nodes: Vec<Node>,
+    roots: Vec<usize>,
+    /// Flattened visible nodes, rebuilt after every structural change.
+    visible: Vec<usize>,
+    selected: usize,
+    offset: usize,
+    page: usize,
+    expanded: HashSet<(SessionId, ObjectPath)>,
+}
+
+impl Catalog {
+    /// Adds a session root, expanded, and returns the load for its children.
+    pub(crate) fn add_session(
+        &mut self,
+        session: SessionId,
+        label: String,
+        detail: String,
+    ) -> LoadRequest {
+        let idx = self.nodes.len();
+        self.nodes.push(Node {
+            session,
+            path: ObjectPath::root(),
+            entry: None,
+            label,
+            detail: Some(detail),
+            depth: 0,
+            expanded: true,
+            load: Load::Loading,
+            children: Vec::new(),
+        });
+        self.roots.push(idx);
+        self.expanded.insert((session, ObjectPath::root()));
+        self.rebuild();
+        LoadRequest {
+            session,
+            path: ObjectPath::root(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.roots.is_empty()
+    }
+
+    fn find(&self, session: SessionId, path: &ObjectPath) -> Option<usize> {
+        // Unreachable nodes are compacted away whenever children are replaced,
+        // so the first match is the live node.
+        self.nodes
+            .iter()
+            .position(|n| n.session == session && &n.path == path)
+    }
+
+    /// Applies loaded children. Returns follow-up loads for children the user
+    /// had expanded before (e.g. after a refresh).
+    pub(crate) fn loaded(
+        &mut self,
+        session: SessionId,
+        path: &ObjectPath,
+        result: Result<Vec<CatalogEntry>, String>,
+    ) -> Vec<LoadRequest> {
+        let Some(idx) = self.find(session, path) else {
+            return Vec::new();
+        };
+        let mut follow_up = Vec::new();
+        match result {
+            Ok(entries) => {
+                let depth = self.nodes[idx].depth + 1;
+                let mut children = Vec::with_capacity(entries.len());
+                for entry in entries {
+                    let child_path = path.child(entry.kind, entry.name.clone());
+                    let reopen = entry.has_children
+                        && self.expanded.contains(&(session, child_path.clone()));
+                    if reopen {
+                        follow_up.push(LoadRequest {
+                            session,
+                            path: child_path.clone(),
+                        });
+                    }
+                    children.push(self.nodes.len());
+                    self.nodes.push(Node {
+                        session,
+                        path: child_path,
+                        label: entry.name.clone(),
+                        detail: entry.detail.clone(),
+                        entry: Some(entry),
+                        depth,
+                        expanded: reopen,
+                        load: if reopen {
+                            Load::Loading
+                        } else {
+                            Load::NotLoaded
+                        },
+                        children: Vec::new(),
+                    });
+                }
+                let node = &mut self.nodes[idx];
+                let replaced = !node.children.is_empty();
+                node.children = children;
+                node.load = Load::Loaded;
+                if replaced {
+                    // A second load for the same node (e.g. double refresh).
+                    self.compact();
+                }
+            }
+            Err(e) => {
+                let node = &mut self.nodes[idx];
+                let replaced = !node.children.is_empty();
+                node.children.clear();
+                node.load = Load::Failed(e);
+                if replaced {
+                    self.compact();
+                }
+            }
+        }
+        self.rebuild();
+        follow_up
+    }
+
+    /// Expands the selected node, or moves into it if already expanded.
+    pub(crate) fn expand(&mut self) -> Option<LoadRequest> {
+        let idx = *self.visible.get(self.selected)?;
+        let node = &mut self.nodes[idx];
+        if !node.expandable() {
+            return None;
+        }
+        if node.expanded {
+            if !node.children.is_empty() {
+                self.selected += 1;
+            }
+            return None;
+        }
+        node.expanded = true;
+        self.expanded.insert((node.session, node.path.clone()));
+        let request = matches!(node.load, Load::NotLoaded | Load::Failed(_)).then(|| {
+            node.load = Load::Loading;
+            LoadRequest {
+                session: node.session,
+                path: node.path.clone(),
+            }
+        });
+        self.rebuild();
+        request
+    }
+
+    /// Collapses the selected node, or moves to its parent.
+    pub(crate) fn collapse(&mut self) {
+        let Some(&idx) = self.visible.get(self.selected) else {
+            return;
+        };
+        let node = &mut self.nodes[idx];
+        if node.expanded {
+            node.expanded = false;
+            self.expanded.remove(&(node.session, node.path.clone()));
+            self.rebuild();
+            return;
+        }
+        let depth = node.depth;
+        if depth == 0 {
+            return;
+        }
+        // Parent = nearest previous visible node with a smaller depth.
+        if let Some(parent) = (0..self.selected)
+            .rev()
+            .find(|&i| self.nodes[self.visible[i]].depth < depth)
+        {
+            self.selected = parent;
+        }
+    }
+
+    /// Toggles the selected node.
+    pub(crate) fn toggle(&mut self) -> Option<LoadRequest> {
+        let idx = *self.visible.get(self.selected)?;
+        if self.nodes[idx].expanded {
+            self.collapse();
+            None
+        } else {
+            self.expand()
+        }
+    }
+
+    /// Reloads the selected node's subtree (or its parent's, for a leaf),
+    /// keeping expanded paths.
+    pub(crate) fn refresh_selected(&mut self) -> Option<LoadRequest> {
+        let idx = *self.visible.get(self.selected)?;
+        let target = if self.nodes[idx].expandable() {
+            idx
+        } else {
+            // Leaf: refresh its parent.
+            let depth = self.nodes[idx].depth;
+            let parent_pos = (0..self.selected)
+                .rev()
+                .find(|&i| self.nodes[self.visible[i]].depth < depth)?;
+            self.visible[parent_pos]
+        };
+        Some(self.reload(target))
+    }
+
+    /// Reloads every expanded node of `session` (e.g. after DDL ran).
+    pub(crate) fn refresh_session(&mut self, session: SessionId) -> Vec<LoadRequest> {
+        let roots: Vec<usize> = self
+            .roots
+            .iter()
+            .copied()
+            .filter(|&r| self.nodes[r].session == session)
+            .collect();
+        roots.into_iter().map(|r| self.reload(r)).collect()
+    }
+
+    fn reload(&mut self, idx: usize) -> LoadRequest {
+        // Old descendants become unreachable; they are dropped on the next
+        // compaction. Catalogs are small, so we keep this simple.
+        let node = &mut self.nodes[idx];
+        node.children.clear();
+        node.expanded = true;
+        node.load = Load::Loading;
+        self.expanded.insert((node.session, node.path.clone()));
+        let request = LoadRequest {
+            session: node.session,
+            path: node.path.clone(),
+        };
+        self.compact();
+        request
+    }
+
+    /// Drops unreachable nodes and fixes indices.
+    fn compact(&mut self) {
+        let selected_key = self
+            .visible
+            .get(self.selected)
+            .map(|&i| (self.nodes[i].session, self.nodes[i].path.clone()));
+        let mut keep = vec![false; self.nodes.len()];
+        let mut stack = self.roots.clone();
+        while let Some(i) = stack.pop() {
+            keep[i] = true;
+            stack.extend(self.nodes[i].children.iter().copied());
+        }
+        let mut remap = vec![usize::MAX; self.nodes.len()];
+        let mut next = 0;
+        for (old, &k) in keep.iter().enumerate() {
+            if k {
+                remap[old] = next;
+                next += 1;
+            }
+        }
+        let old_nodes = std::mem::take(&mut self.nodes);
+        self.nodes = old_nodes
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(n, k)| k.then_some(n))
+            .collect();
+        for n in &mut self.nodes {
+            for c in &mut n.children {
+                *c = remap[*c];
+            }
+        }
+        for r in &mut self.roots {
+            *r = remap[*r];
+        }
+        self.rebuild();
+        if let Some((session, path)) = selected_key
+            && let Some(pos) = self
+                .visible
+                .iter()
+                .position(|&i| self.nodes[i].session == session && self.nodes[i].path == path)
+        {
+            self.selected = pos;
+        }
+    }
+
+    fn rebuild(&mut self) {
+        self.visible.clear();
+        let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
+        while let Some(i) = stack.pop() {
+            self.visible.push(i);
+            let n = &self.nodes[i];
+            if n.expanded {
+                stack.extend(n.children.iter().rev().copied());
+            }
+        }
+        self.selected = self.selected.min(self.visible.len().saturating_sub(1));
+    }
+
+    pub(crate) fn move_by(&mut self, delta: isize) {
+        if self.visible.is_empty() {
+            return;
+        }
+        self.selected = self
+            .selected
+            .saturating_add_signed(delta)
+            .min(self.visible.len() - 1);
+    }
+
+    pub(crate) fn page_down(&mut self) {
+        self.move_by(self.page.max(1) as isize);
+    }
+
+    pub(crate) fn page_up(&mut self) {
+        self.move_by(-(self.page.max(1) as isize));
+    }
+
+    pub(crate) fn first(&mut self) {
+        self.selected = 0;
+    }
+
+    pub(crate) fn last(&mut self) {
+        self.selected = self.visible.len().saturating_sub(1);
+    }
+
+    /// The selected node.
+    pub(crate) fn selection(&self) -> Option<Selection> {
+        let node = &self.nodes[*self.visible.get(self.selected)?];
+        Some(Selection {
+            session: node.session,
+            path: node.path.clone(),
+            kind: node.entry.as_ref().map(|e| e.kind),
+            name: node.label.clone(),
+        })
+    }
+
+    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme, focused: bool) {
+        let height = area.height as usize;
+        if height == 0 || area.width == 0 {
+            return;
+        }
+        self.page = height;
+        if self.selected < self.offset {
+            self.offset = self.selected;
+        } else if self.selected >= self.offset + height {
+            self.offset = self.selected + 1 - height;
+        }
+        let width = area.width as usize;
+        for (row, &idx) in self
+            .visible
+            .iter()
+            .skip(self.offset)
+            .take(height)
+            .enumerate()
+        {
+            let y = area.y + row as u16;
+            let node = &self.nodes[idx];
+            let selected = self.offset + row == self.selected;
+            if selected {
+                let style = if focused {
+                    theme.cursor_line
+                } else {
+                    Style::default()
+                };
+                buf.set_style(Rect::new(area.x, y, area.width, 1), style);
+            }
+            let marker = match (&node.load, node.expanded, node.expandable()) {
+                (Load::Loading, true, _) => "⟳ ",
+                (Load::Failed(_), _, _) => "✗ ",
+                (_, true, true) => "▾ ",
+                (_, false, true) => "▸ ",
+                _ => "  ",
+            };
+            let indent = "  ".repeat(node.depth as usize);
+            let right = match (&node.entry, &node.detail) {
+                (Some(e), Some(d)) if e.kind == ObjectKind::Column => d.clone(),
+                (Some(e), _) => e.kind.short_label().to_owned(),
+                (None, Some(d)) => d.clone(),
+                (None, None) => String::new(),
+            };
+            let name_style = match &node.entry {
+                None => theme.header,
+                Some(e) if e.kind == ObjectKind::Folder => theme.dim,
+                Some(_) => Style::default(),
+            };
+            let prefix = format!("{indent}{marker}");
+            let prefix_w = prefix.width();
+            let right_w = right.width().min(width / 2);
+            let name_budget = width.saturating_sub(prefix_w + right_w + 1);
+            buf.set_stringn(area.x, y, &prefix, width, theme.dim);
+            let (x, _) = buf.set_stringn(
+                area.x + prefix_w as u16,
+                y,
+                &node.label,
+                name_budget,
+                name_style,
+            );
+            if right_w > 0 && x < area.right() {
+                let rx = area.right().saturating_sub(right_w as u16);
+                buf.set_stringn(rx.max(x + 1), y, &right, right_w, theme.dim);
+            }
+        }
+    }
+
+    /// Error message of the selected node, if its load failed.
+    pub(crate) fn selected_error(&self) -> Option<&str> {
+        match &self.nodes[*self.visible.get(self.selected)?].load {
+            Load::Failed(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(names: &[(&str, ObjectKind, bool)]) -> Vec<CatalogEntry> {
+        names
+            .iter()
+            .map(|&(n, k, branch)| {
+                if branch {
+                    CatalogEntry::branch(k, n)
+                } else {
+                    CatalogEntry::leaf(k, n).with_detail("integer")
+                }
+            })
+            .collect()
+    }
+
+    fn lines(c: &mut Catalog) -> Vec<String> {
+        let area = Rect::new(0, 0, 30, 10);
+        let mut buf = Buffer::empty(area);
+        c.render(area, &mut buf, &Theme::default(), true);
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .filter(|l| !l.is_empty())
+            .collect()
+    }
+
+    fn sample() -> Catalog {
+        let mut c = Catalog::default();
+        let req = c.add_session(0, "app.db".into(), "sqlite".into());
+        assert!(req.path.is_root());
+        let follow = c.loaded(
+            0,
+            &ObjectPath::root(),
+            Ok(entries(&[("main", ObjectKind::Database, true)])),
+        );
+        assert!(follow.is_empty());
+        c
+    }
+
+    #[test]
+    fn expands_lazily_and_renders_tree() {
+        let mut c = sample();
+        c.move_by(1);
+        let req = c.expand().expect("needs load");
+        assert_eq!(req.path.to_string(), "main");
+        assert_eq!(lines(&mut c)[1], "  ⟳ main                    db");
+        c.loaded(
+            0,
+            &req.path,
+            Ok(entries(&[("users", ObjectKind::Table, true)])),
+        );
+        let l = lines(&mut c);
+        assert_eq!(l[0], "▾ app.db                sqlite");
+        assert_eq!(l[1], "  ▾ main                    db");
+        assert_eq!(l[2], "    ▸ users                  t");
+    }
+
+    #[test]
+    fn collapse_moves_to_parent_and_expand_enters() {
+        let mut c = sample();
+        c.move_by(1);
+        let req = c.expand().expect("load");
+        c.loaded(
+            0,
+            &req.path,
+            Ok(entries(&[("id", ObjectKind::Column, false)])),
+        );
+        c.expand(); // already expanded: moves into first child
+        assert_eq!(c.selection().map(|s| s.name).as_deref(), Some("id"));
+        c.collapse(); // leaf: go to parent
+        assert_eq!(c.selection().map(|s| s.name).as_deref(), Some("main"));
+        c.collapse();
+        assert_eq!(lines(&mut c).len(), 2);
+    }
+
+    #[test]
+    fn refresh_reopens_expanded_paths() {
+        let mut c = sample();
+        c.move_by(1);
+        let req = c.expand().expect("load");
+        c.loaded(
+            0,
+            &req.path,
+            Ok(entries(&[("users", ObjectKind::Table, true)])),
+        );
+        c.first();
+        let reqs = c.refresh_session(0);
+        assert_eq!(reqs.len(), 1);
+        let follow = c.loaded(
+            0,
+            &ObjectPath::root(),
+            Ok(entries(&[("main", ObjectKind::Database, true)])),
+        );
+        assert_eq!(follow.len(), 1, "main was expanded, so it reloads");
+        assert_eq!(follow[0].path.to_string(), "main");
+    }
+
+    #[test]
+    fn load_errors_are_kept_on_the_node() {
+        let mut c = Catalog::default();
+        c.add_session(0, "x".into(), "pg".into());
+        c.loaded(0, &ObjectPath::root(), Err("permission denied".into()));
+        assert_eq!(c.selected_error(), Some("permission denied"));
+        assert!(lines(&mut c)[0].starts_with("✗ x"));
+    }
+}

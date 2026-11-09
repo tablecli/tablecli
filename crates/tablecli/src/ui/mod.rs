@@ -1,6 +1,7 @@
 //! Rendering. Reads [`App`] state; never mutates anything except widget
 //! scroll positions and the hit-test areas.
 
+pub(crate) mod catalog;
 pub(crate) mod editor;
 pub(crate) mod results;
 pub(crate) mod theme;
@@ -69,19 +70,32 @@ fn pane<'a>(app: &App, title: impl Into<Line<'a>>, focus: Focus) -> Block<'a> {
         .title_style(app.theme.title)
 }
 
-fn draw_catalog(frame: &mut Frame<'_>, app: &App, area: Rect) {
+fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let block = pane(app, " Catalog ", Focus::Catalog);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let line = match (&app.session, &app.connecting) {
-        (Some(s), _) => Line::from(vec![
-            Span::raw(s.label.clone()),
-            Span::styled(format!(" {}", s.adapter.info().id), app.theme.dim),
-        ]),
-        (None, Some(label)) => Line::styled(format!("Connecting to {label}…"), app.theme.dim),
-        (None, None) => Line::styled("No connection", app.theme.dim),
-    };
-    frame.render_widget(Paragraph::new(line), inner);
+    let focused = app.focus == Focus::Catalog && app.overlay.is_none();
+    if !app.catalog.is_empty() {
+        let theme = app.theme.clone();
+        app.catalog
+            .render(inner, frame.buffer_mut(), &theme, focused);
+    }
+    if let Some(label) = &app.connecting {
+        let y = inner.y + inner.height.saturating_sub(1);
+        frame.render_widget(
+            Paragraph::new(Line::styled(
+                format!("Connecting to {label}…"),
+                app.theme.dim,
+            )),
+            Rect::new(inner.x, y, inner.width, 1.min(inner.height)),
+        );
+    } else if app.catalog.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No connection.\nStart with a file or URL:\n  tablecli app.db")
+                .style(app.theme.dim),
+            inner,
+        );
+    }
 }
 
 fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
@@ -145,7 +159,7 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = &app.theme;
     let mut left = vec![Span::raw(" ")];
-    match (&app.session, &app.connecting) {
+    match (app.session(), &app.connecting) {
         (Some(s), _) => {
             left.push(Span::styled("● ", theme.success));
             left.push(Span::raw(s.label.clone()));
@@ -192,9 +206,16 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
             ("y", "copy"),
             ("F1", "help"),
         ],
-        Focus::Catalog => &[("⇧Tab", "pane"), ("F1", "help")],
+        Focus::Catalog => &[
+            ("⏎", "expand"),
+            ("p", "preview"),
+            ("i", "insert"),
+            ("s", "ddl"),
+            ("F1", "help"),
+        ],
     };
-    let mut right = Vec::new();
+    // Leading gap keeps a long status message from running into the hints.
+    let mut right = vec![Span::raw("   ")];
     for (key, label) in hints {
         right.push(Span::styled(*key, theme.key));
         right.push(Span::styled(format!(" {label}  "), theme.dim));
@@ -247,6 +268,17 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
             ("Shift+arrows", "Select"),
             ("Tab", "Indent"),
+        ],
+    ),
+    (
+        "Catalog",
+        &[
+            ("j k, arrows", "Move"),
+            ("l / h, Enter, Space", "Expand / collapse"),
+            ("p", "Preview rows (SELECT * … LIMIT)"),
+            ("i", "Insert name into the editor"),
+            ("s", "Show definition (DDL)"),
+            ("r", "Refresh node"),
         ],
     ),
     (
