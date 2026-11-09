@@ -342,6 +342,8 @@ pub(crate) fn describe_adapter(info: &AdapterInfo, options: &[OptionSpec]) -> Js
         "url_schemes": info.url_schemes,
         "file_extensions": info.file_extensions,
         "options": options,
+        // Rust plugins answer `describe` with the adapter's own labels.
+        "describe": true,
     })
 }
 

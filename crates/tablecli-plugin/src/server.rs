@@ -196,6 +196,10 @@ fn handle(state: &Arc<State>, method: &str, params: Json, id: Option<u64>) {
             };
             state.reply(id, result);
         }
+        "describe" => {
+            let values = wire::string_map_from_json(params.get("values"));
+            state.reply(id, Ok(Json::String(state.adapter.describe(&values))));
+        }
         "parse_target" => {
             let target = params.get("target").and_then(Json::as_str).unwrap_or("");
             let result = state.adapter.parse_target(target).map_or(Json::Null, |p| {

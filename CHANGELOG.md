@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Plugin `describe` (connection labels)
+
+- **Protocol: optional `describe` request.** If `hello` says
+  `"describe": true`, tablecli asks the plugin to name a connection
+  (`{values}` → `"warehouse"`). The host asks once per set of values, waits
+  at most 0.5 s, and caches the answer. Rust plugins served by
+  `server::main` answer with the adapter's own `describe`, so labels match
+  the in-process adapter. *Why:* the ODBC plugin showed whole connection
+  strings as labels. Its logic (the DSN, else server/database) doesn't fit a
+  `label` template, and the UI can't make a process round trip every frame.
+
 ### 2026-11-09 — Spend fewer CI minutes
 
 - **The Nix workflow runs only when the flake changes** (or on demand), and

@@ -27,6 +27,10 @@ use crate::wire::{self, PLUGIN_ARG, PROTOCOL};
 /// How long a plugin may take to answer `hello` or `parse_target`.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long the UI waits for a connection label (`describe`) before falling
+/// back to a generic one. Asked once per set of values, then cached.
+pub const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// An adapter implemented by an external executable.
 #[derive(Debug)]
 pub struct PluginAdapter {
@@ -36,13 +40,18 @@ pub struct PluginAdapter {
     /// `label` from `hello`: how to name a connection, e.g.
     /// `"{user}@{host}/{database}"` or `"{path:file}"`.
     label: Option<String>,
+    /// The plugin answers `describe` (Rust plugins served by
+    /// `server::main` do: it calls the adapter's own `describe`).
+    can_describe: bool,
+    /// Labels already obtained with `describe`, by option values.
+    labels: Mutex<HashMap<OptionValues, String>>,
 }
 
 impl PluginAdapter {
     /// Starts `exe`, asks for its description and returns the adapter (leaked:
     /// adapters live for the whole process, like the built-in ones).
     pub fn probe(exe: &Path) -> std::result::Result<&'static Self, String> {
-        let replies = blocking_session(exe, &[])?;
+        let replies = blocking_session(exe, &[], PROBE_TIMEOUT)?;
         let hello = replies.into_iter().next().ok_or("no reply to hello")?;
         let adapter = hello.get("adapter").ok_or("hello reply without adapter")?;
         let (info, options) = wire::adapter_from_json(adapter)?;
@@ -54,6 +63,11 @@ impl PluginAdapter {
                 .get("label")
                 .and_then(Json::as_str)
                 .map(str::to_owned),
+            can_describe: adapter
+                .get("describe")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            labels: Mutex::new(HashMap::new()),
         })))
     }
 
@@ -100,6 +114,22 @@ impl Adapter for PluginAdapter {
         if let Some(template) = &self.label {
             return render_label(template, &value);
         }
+        if self.can_describe {
+            if let Some(label) = lock(&self.labels).get(values) {
+                return label.clone();
+            }
+            let request = json!({
+                "method": "describe",
+                "params": { "values": wire::string_map_to_json(values.iter().map(|(k, v)| (k, v.as_str()))) },
+            });
+            if let Some(label) = blocking_session(&self.exe, &[request], DESCRIBE_TIMEOUT)
+                .ok()
+                .and_then(|r| r.get(1).and_then(Json::as_str).map(str::to_owned))
+            {
+                lock(&self.labels).insert(values.clone(), label.clone());
+                return label;
+            }
+        }
         let file_name = |p: &str| {
             Path::new(p)
                 .file_name()
@@ -127,7 +157,7 @@ impl Adapter for PluginAdapter {
             return None;
         }
         let request = json!({ "method": "parse_target", "params": { "target": target } });
-        let replies = blocking_session(&self.exe, &[request]).ok()?;
+        let replies = blocking_session(&self.exe, &[request], PROBE_TIMEOUT).ok()?;
         let parsed = replies.get(1)?;
         if parsed.is_null() {
             return None;
@@ -199,7 +229,11 @@ fn render_label<'a>(template: &str, value: &dyn Fn(&str) -> Option<&'a str>) -> 
 
 /// Runs `hello` plus `requests` (ids assigned here) in a fresh plugin
 /// process, then closes it. Returns the results in order, `hello` first.
-fn blocking_session(exe: &Path, requests: &[Json]) -> std::result::Result<Vec<Json>, String> {
+fn blocking_session(
+    exe: &Path,
+    requests: &[Json],
+    timeout: Duration,
+) -> std::result::Result<Vec<Json>, String> {
     let mut child = std::process::Command::new(exe)
         .arg(PLUGIN_ARG)
         .stdin(Stdio::piped())
@@ -247,7 +281,7 @@ fn blocking_session(exe: &Path, requests: &[Json]) -> std::result::Result<Vec<Js
         }
         let _ = tx.send(results);
     });
-    let outcome = rx.recv_timeout(PROBE_TIMEOUT);
+    let outcome = rx.recv_timeout(timeout);
     let _ = child.kill();
     let _ = child.wait();
     let results = outcome.map_err(|_| "no answer in time".to_owned())?;

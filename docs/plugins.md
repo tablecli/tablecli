@@ -90,6 +90,7 @@ that version, reply with a `config` error. The result describes the adapter:
     "url_schemes": ["csv"],            // targets like csv://… on the command line
     "file_extensions": ["csv"],        // targets like sales.csv
     "label": "{path:file}",            // optional: how to name a connection ({key}, {key:file})
+    "describe": false,                 // optional: true if you answer `describe` (instead of `label`)
     "options": [
       {
         "key": "path", "label": "Folder or file",
@@ -112,6 +113,15 @@ OS keychain and are never written to files.
 into option values. tablecli only asks when the target's scheme or extension
 is one you declared. The result is `{"values": {...}, "secrets": {...}}`, or
 `null` if you don't accept the target.
+
+#### `describe`
+
+Only sent if `hello` said `"describe": true` and gave no `label`.
+`params`: `{"values": {...}}`. The result is a short name for a connection
+with those values, e.g. `"warehouse"` or `"db.example.com/app"`. tablecli
+asks once per set of values and caches the answer. It waits at most 0.5 s,
+then falls back to the first path option's file name or the first required
+option.
 
 #### `connect`
 
