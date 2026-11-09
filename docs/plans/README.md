@@ -37,6 +37,11 @@ Distribution: release binaries, installers, Homebrew tap, crates.io: see
 Robustness and polish before going public: crash reports, logging, paths,
 light terminals, release checklist: see [milestone-5.md](milestone-5.md).
 
+## Milestone 6
+
+Plugins: external adapters as processes, DuckDB shipped as a plugin, ODBC:
+see [milestone-6.md](milestone-6.md).
+
 ## Backlog (not scheduled)
 
 - **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,

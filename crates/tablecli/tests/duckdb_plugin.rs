@@ -1,0 +1,275 @@
+//! The DuckDB plugin, driven through the plugin host exactly as tablecli does,
+//! checked against the in-process DuckDB adapter: same values, same catalog,
+//! same errors. Also covers limits, the memory cap, cancellation and how the
+//! host copes with broken plugins.
+
+#![cfg(feature = "duckdb-plugin")]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tablecli_core::{
+    Adapter, ConnectConfig, Connection, Error, ExecSummary, ObjectKind, ObjectPath, OptionValues,
+    ResultEvent, Row, RowSink,
+};
+use tablecli_plugin::host::PluginAdapter;
+
+fn plugin() -> &'static PluginAdapter {
+    PluginAdapter::probe(Path::new(env!("CARGO_BIN_EXE_tablecli-duckdb")))
+        .expect("plugin answers hello")
+}
+
+fn config(adapter: &dyn Adapter, path: &str) -> ConnectConfig {
+    let mut values = OptionValues::new();
+    values.insert("path".into(), path.into());
+    // Files are opened by two processes at once (plugin and in-process):
+    // DuckDB allows that read-only.
+    if path != ":memory:" {
+        values.insert("read_only".into(), "true".into());
+    }
+    ConnectConfig::new(adapter.options(), values, BTreeMap::new()).expect("config")
+}
+
+async fn connect_both(path: &str) -> (Arc<dyn Connection>, Arc<dyn Connection>) {
+    let plugin = plugin();
+    let via_plugin = plugin
+        .connect(config(plugin, path))
+        .await
+        .expect("plugin connects");
+    let local = tablecli_duckdb::DuckDbAdapter;
+    let in_process = local
+        .connect(config(&local, path))
+        .await
+        .expect("in-process connects");
+    (via_plugin, in_process)
+}
+
+/// Runs `sql`, returning the summary, the column names and the rows.
+async fn run(
+    conn: &dyn Connection,
+    sql: &str,
+    limit: Option<u64>,
+    max_bytes: Option<usize>,
+) -> (Result<ExecSummary, Error>, Vec<String>, Vec<Row>) {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let sink = RowSink::new(tx, limit).with_max_bytes(max_bytes);
+    let collect = tokio::spawn(async move {
+        let (mut cols, mut rows) = (Vec::new(), Vec::new());
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                ResultEvent::Columns(c) => cols = c.into_iter().map(|c| c.name).collect(),
+                ResultEvent::Rows(r) => rows.extend(r),
+            }
+        }
+        (cols, rows)
+    });
+    let summary = conn.execute(sql, sink).await;
+    let (cols, rows) = collect.await.expect("collector");
+    (summary, cols, rows)
+}
+
+#[test]
+fn describes_itself_and_parses_targets() {
+    let p = plugin();
+    let info = p.info();
+    assert_eq!((info.id, info.name), ("duckdb", "DuckDB"));
+    assert!(info.file_extensions.contains(&"duckdb"));
+    assert!(info.capabilities.cancel && info.capabilities.ddl);
+    assert_eq!(
+        p.options().iter().map(|o| o.key).collect::<Vec<_>>(),
+        tablecli_duckdb::DuckDbAdapter
+            .options()
+            .iter()
+            .map(|o| o.key)
+            .collect::<Vec<_>>()
+    );
+    let parsed = p
+        .parse_target("data/sales.duckdb")
+        .expect("a .duckdb file is ours");
+    assert_eq!(
+        parsed.values.get("path").map(String::as_str),
+        Some("data/sales.duckdb")
+    );
+    assert!(
+        p.parse_target("notes.txt").is_none(),
+        "not started for foreign targets"
+    );
+    // Connection labels match the in-process adapter's.
+    for path in ["/data/sales.duckdb", ":memory:"] {
+        let mut v = OptionValues::new();
+        v.insert("path".into(), path.into());
+        assert_eq!(p.describe(&v), tablecli_duckdb::DuckDbAdapter.describe(&v));
+    }
+    assert_eq!(
+        p.describe(&OptionValues::new()),
+        tablecli_duckdb::DuckDbAdapter.describe(&OptionValues::new())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn values_match_the_in_process_adapter() {
+    let (plugin, local) = connect_both(":memory:").await;
+    let sql = "select 1::integer as i, 9007199254740993::bigint as big, 18446744073709551615::ubigint as u, \
+               2.5::double as d, 'NaN'::double as nan, 12.50::decimal(10,2) as dec, 'héllo\n\"x\"' as s, \
+               date '2026-11-09' as day, timestamp '2026-11-09 16:15:00' as ts, '\\x00\\xff'::blob as b, \
+               [1, null, 3] as list, null as nothing, true as flag, \
+               '00000000-0000-0000-0000-000000000001'::uuid as id, interval 3 day as span";
+    let (sp, cp, rp) = run(&*plugin, sql, None, None).await;
+    let (sl, cl, rl) = run(&*local, sql, None, None).await;
+    assert_eq!(cp, cl, "same columns");
+    assert_eq!(rp.len(), 1);
+    // NaN != NaN: compare the debug forms, which spell it out.
+    assert_eq!(format!("{rp:?}"), format!("{rl:?}"), "same typed values");
+    assert_eq!(sp.expect("plugin ok"), sl.expect("local ok"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn writes_files_catalog_and_ddl() {
+    let dir = std::env::temp_dir().join(format!("tablecli-plugin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("t.duckdb");
+    let _ = std::fs::remove_file(&file);
+    {
+        let p = plugin();
+        let mut values = OptionValues::new();
+        values.insert("path".into(), file.to_string_lossy().into_owned());
+        let rw = ConnectConfig::new(p.options(), values, BTreeMap::new()).expect("config");
+        let conn = p.connect(rw).await.expect("connect");
+        for sql in [
+            "create table users (id integer primary key, email varchar not null)",
+            "insert into users values (1, 'a@example.com'), (2, 'b@example.com')",
+            "create view emails as select email from users",
+        ] {
+            run(&*conn, sql, None, None).await.0.expect(sql);
+        }
+        let (summary, _, rows) = run(&*conn, "select * from users order by id", None, None).await;
+        assert_eq!(summary.expect("select").rows, 2);
+        assert_eq!(rows.len(), 2);
+        conn.close().await.expect("close");
+    }
+    // Reopen in-process and through the plugin: same catalog at every level.
+    let (plugin, local) = connect_both(&file.to_string_lossy()).await;
+    let mut path = ObjectPath::root();
+    loop {
+        let a = plugin.children(&path).await.expect("plugin children");
+        let b = local.children(&path).await.expect("local children");
+        assert_eq!(a, b, "catalog at {path}");
+        let Some(next) = a
+            .iter()
+            .find(|e| e.has_children && e.kind != ObjectKind::Column)
+        else {
+            break;
+        };
+        path = path.child(next.kind, next.name.clone());
+    }
+    let view = ObjectPath::root()
+        .child(ObjectKind::Database, "t")
+        .child(ObjectKind::Schema, "main")
+        .child(ObjectKind::View, "emails");
+    assert_eq!(
+        plugin.ddl(&view).await.expect("plugin ddl"),
+        local.ddl(&view).await.expect("local ddl")
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn errors_match_the_in_process_adapter() {
+    let (plugin, local) = connect_both(":memory:").await;
+    let a = run(&*plugin, "select * from missing_table", None, None)
+        .await
+        .0;
+    let b = run(&*local, "select * from missing_table", None, None)
+        .await
+        .0;
+    match (a, b) {
+        (Err(Error::Query(a)), Err(Error::Query(b))) => assert_eq!(a, b),
+        other => panic!("expected two query errors, got {other:?}"),
+    }
+    // The connection still works after an error.
+    assert_eq!(run(&*plugin, "select 42", None, None).await.2.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn row_limit_and_memory_cap_stop_early() {
+    let (plugin, _) = connect_both(":memory:").await;
+    let (summary, _, rows) = run(&*plugin, "select * from range(100000)", Some(10), None).await;
+    let summary = summary.expect("limited");
+    assert_eq!(
+        (rows.len(), summary.rows, summary.truncated),
+        (10, 10, true)
+    );
+
+    // ~1 KB per row, 64 KiB cap: stops after a few dozen rows, quickly.
+    let started = std::time::Instant::now();
+    let (summary, _, rows) = run(
+        &*plugin,
+        "select repeat('x', 1000) from range(10000000)",
+        None,
+        Some(64 * 1024),
+    )
+    .await;
+    let summary = summary.expect("capped");
+    assert!(summary.memory_capped && summary.truncated, "{summary:?}");
+    assert!(rows.len() < 200, "{} rows", rows.len());
+    assert!(started.elapsed() < Duration::from_secs(10), "stopped early");
+    // And the plugin is still usable afterwards.
+    assert_eq!(run(&*plugin, "select 1", None, None).await.2.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn running_statements_can_be_cancelled() {
+    let (plugin, _) = connect_both(":memory:").await;
+    let canceller = plugin.canceller().expect("cancel supported");
+    let conn = Arc::clone(&plugin);
+    let running = tokio::spawn(async move {
+        run(
+            &*conn,
+            "select count(*) from range(1000000000000)",
+            None,
+            None,
+        )
+        .await
+        .0
+    });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    canceller.cancel().await.expect("cancel sent");
+    let outcome = tokio::time::timeout(Duration::from_secs(10), running)
+        .await
+        .expect("finishes soon after cancel")
+        .expect("task");
+    assert!(
+        matches!(&outcome, Err(Error::Cancelled) | Err(Error::Query(_))),
+        "cancelled: {outcome:?}"
+    );
+    assert_eq!(
+        run(&*plugin, "select 1", None, None).await.2.len(),
+        1,
+        "still usable"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_catalog_while_a_query_runs() {
+    let (plugin, _) = connect_both(":memory:").await;
+    let conn = Arc::clone(&plugin);
+    let long = tokio::spawn(async move {
+        run(&*conn, "select count(*) from range(300000000)", None, None)
+            .await
+            .0
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = std::time::Instant::now();
+    plugin
+        .children(&ObjectPath::root())
+        .await
+        .expect("catalog while busy");
+    let catalog_took = started.elapsed();
+    long.await.expect("task").expect("long query");
+    assert!(
+        catalog_took < Duration::from_secs(5),
+        "catalog waited {catalog_took:?}"
+    );
+}

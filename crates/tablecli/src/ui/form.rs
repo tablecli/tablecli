@@ -721,7 +721,7 @@ mod tests {
 
     #[test]
     fn fills_name_and_options_and_routes_secrets() {
-        let adapters = crate::registry::ADAPTERS;
+        let adapters = crate::registry::adapters();
         let Some(pg) = adapters.iter().position(|a| a.info().id == "postgres") else {
             return; // built without postgres
         };
@@ -765,7 +765,7 @@ mod tests {
 
     #[test]
     fn dropdown_changes_the_database_type() {
-        let adapters = crate::registry::ADAPTERS;
+        let adapters = crate::registry::adapters();
         if adapters.len() < 2 {
             return;
         }
@@ -784,7 +784,7 @@ mod tests {
 
     #[test]
     fn keeps_saved_secrets_unless_retyped() {
-        let adapters = crate::registry::ADAPTERS;
+        let adapters = crate::registry::adapters();
         if !adapters.iter().any(|a| a.info().id == "postgres") {
             return;
         }

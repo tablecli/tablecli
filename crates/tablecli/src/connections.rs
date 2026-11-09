@@ -51,6 +51,18 @@ fn run_password_command(cmd: &str) -> Result<SecretString, String> {
     Ok(SecretString::from(line))
 }
 
+/// Closes a connection in the background (a plugin then exits cleanly and
+/// releases its files, instead of being killed). Returns whether there was one.
+fn close_connection(conn: Option<Arc<dyn Connection>>) -> bool {
+    let Some(conn) = conn else {
+        return false;
+    };
+    tokio::spawn(async move {
+        let _ = conn.close().await;
+    });
+    true
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -277,7 +289,7 @@ impl App {
         let Some(s) = self.sessions.get_mut(id) else {
             return;
         };
-        let was_connected = s.conn.take().is_some();
+        let was_connected = close_connection(s.conn.take());
         let label = s.label.clone();
         tracing::info!(adapter = s.adapter.info().id, %label, was_connected, "disconnected");
         if s.profile_id.is_none() {
@@ -299,7 +311,7 @@ impl App {
     // ----- form ---------------------------------------------------------------
 
     pub(crate) fn open_new_form(&mut self) {
-        self.show_form(ConnectionForm::new(registry::ADAPTERS));
+        self.show_form(ConnectionForm::new(registry::adapters()));
     }
 
     /// Edits the selected saved connection.
@@ -327,7 +339,7 @@ impl App {
             values.insert(crate::ui::form::PASSWORD_COMMAND.to_owned(), cmd.clone());
         }
         let mut form = ConnectionForm::prefilled(
-            registry::ADAPTERS,
+            registry::adapters(),
             s.adapter.info().id,
             &s.label,
             &values,
@@ -356,7 +368,7 @@ impl App {
             return;
         }
         let mut form = ConnectionForm::prefilled(
-            registry::ADAPTERS,
+            registry::adapters(),
             s.adapter.info().id,
             &s.label,
             &s.values,
@@ -528,7 +540,7 @@ impl App {
                     s.adhoc_secrets.clear();
                     self.catalog
                         .rename_session(id, name, adapter.info().id.to_owned());
-                    if settings_changed && s.conn.take().is_some() {
+                    if settings_changed && close_connection(s.conn.take()) {
                         self.catalog.reset_session(id);
                     }
                 }
@@ -635,7 +647,7 @@ impl App {
             let _ = state.forget_profile(pid);
         }
         s.removed = true;
-        s.conn = None;
+        close_connection(s.conn.take());
         let label = s.label.clone();
         self.catalog.remove_session(id);
         if self.active == Some(id) {
@@ -796,7 +808,7 @@ impl App {
                     self.open_save_form_for(id);
                 } else if let Some(adapter) = registry::by_id(&r.adapter) {
                     let mut form = ConnectionForm::prefilled(
-                        registry::ADAPTERS,
+                        registry::adapters(),
                         adapter.info().id,
                         &r.label,
                         &r.options,

@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""tablecli-csv: query CSV files with SQL — a reference tablecli plugin.
+
+Speaks tablecli plugin protocol v1 (docs/plugins.md): JSON, one object per
+line, on stdin/stdout. Point it at a folder (every *.csv becomes a table) or
+a single .csv file. SQL runs on an in-memory SQLite database (Python's
+built-in sqlite3), so the plugin needs nothing beyond Python 3.8+.
+
+Install: copy this file next to the tablecli binary or into
+`<config dir>/plugins/` (see `tablecli --paths`) and make it executable.
+"""
+
+import csv
+import json
+import os
+import sqlite3
+import sys
+import threading
+
+PROTOCOL = 1
+
+ADAPTER = {
+    "id": "csv",
+    "name": "CSV files",
+    "dialect": "sqlite",
+    "capabilities": {"cancel": True, "ddl": True},
+    "url_schemes": [],
+    "file_extensions": ["csv"],
+    "options": [
+        {
+            "key": "path",
+            "label": "Folder or file",
+            "kind": "path",
+            "required": True,
+            "placeholder": "./data or ./sales.csv",
+            "help": "Every .csv file in the folder becomes a table",
+        }
+    ],
+}
+
+out_lock = threading.Lock()
+db = None
+stopped = set()
+
+
+def send(msg):
+    with out_lock:
+        sys.stdout.write(json.dumps(msg) + "\n")
+        sys.stdout.flush()
+
+
+def reply(req_id, result=None, error=None):
+    if error is not None:
+        send({"id": req_id, "error": error})
+    else:
+        send({"id": req_id, "result": result})
+
+
+def err(kind, message):
+    return {"kind": kind, "message": message}
+
+
+def table_name(path):
+    return os.path.splitext(os.path.basename(path))[0]
+
+
+def quote(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+def load(path):
+    """Loads one CSV file or every CSV in a folder into a fresh SQLite db."""
+    files = (
+        [os.path.join(path, f) for f in sorted(os.listdir(path)) if f.endswith(".csv")]
+        if os.path.isdir(path)
+        else [path]
+    )
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    for f in files:
+        with open(f, newline="", encoding="utf-8") as fh:
+            rows = list(csv.reader(fh))
+        if not rows:
+            continue
+        header, data = rows[0], rows[1:]
+        cols = ", ".join(quote(c) for c in header)
+        conn.execute(f"CREATE TABLE {quote(table_name(f))} ({cols})")
+        marks = ", ".join("?" for _ in header)
+        conn.executemany(f"INSERT INTO {quote(table_name(f))} VALUES ({marks})", data)
+    return conn
+
+
+def value(v):
+    """Encodes a cell: plain JSON where possible, tagged otherwise."""
+    if isinstance(v, (bytes, bytearray)):
+        import base64
+
+        return {"t": "bytes", "v": base64.b64encode(v).decode()}
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        return {"t": "float", "v": str(v)}
+    return v
+
+
+def execute(req_id, params):
+    sql, limit = params.get("sql", ""), params.get("limit")
+    try:
+        cur = db.execute(sql)
+    except sqlite3.Error as e:
+        return reply(req_id, error=err("query", str(e)))
+    if cur.description is None:
+        db.commit()
+        affected = cur.rowcount if cur.rowcount >= 0 else None
+        return reply(req_id, {"has_result_set": False, "rows": 0, "truncated": False, "rows_affected": affected})
+    columns = [{"name": d[0], "type": ""} for d in cur.description]
+    send({"id": req_id, "event": "columns", "columns": columns})
+    sent, truncated = 0, False
+    try:
+        while req_id not in stopped:
+            batch = cur.fetchmany(512)
+            if not batch:
+                break
+            if limit is not None and sent + len(batch) > limit:
+                batch, truncated = batch[: limit - sent], True
+            send({"id": req_id, "event": "rows", "rows": [[value(v) for v in r] for r in batch]})
+            sent += len(batch)
+            if truncated:
+                break
+    except sqlite3.OperationalError as e:
+        kind = "cancelled" if "interrupted" in str(e) else "query"
+        return reply(req_id, error=err(kind, str(e)))
+    reply(req_id, {"has_result_set": True, "rows": sent, "truncated": truncated, "rows_affected": None})
+
+
+def children(path):
+    if not path:
+        rows = db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()
+        return [{"name": r[0], "kind": "table", "detail": None, "has_children": True} for r in rows]
+    if len(path) == 1 and path[0][0] == "table":
+        rows = db.execute(f"PRAGMA table_info({quote(path[0][1])})").fetchall()
+        return [{"name": r[1], "kind": "column", "detail": r[2] or "text", "has_children": False} for r in rows]
+    return []
+
+
+def handle(msg):
+    global db
+    method, params, req_id = msg.get("method"), msg.get("params") or {}, msg.get("id")
+    if req_id is None:  # notifications
+        if method == "stop":
+            stopped.add(params.get("id"))
+        elif method == "cancel" and db is not None:
+            db.interrupt()
+        return
+    if method == "hello":
+        if params.get("protocol") != PROTOCOL:
+            return reply(req_id, error=err("config", f"protocol {params.get('protocol')} not supported"))
+        return reply(req_id, {"protocol": PROTOCOL, "adapter": ADAPTER})
+    if method == "parse_target":
+        target = params.get("target", "")
+        return reply(req_id, {"values": {"path": target}, "secrets": {}} if target.endswith(".csv") else None)
+    if method == "connect":
+        path = (params.get("values") or {}).get("path", "")
+        try:
+            db = load(path)
+        except (OSError, csv.Error, sqlite3.Error) as e:
+            return reply(req_id, error=err("connect", str(e)))
+        return reply(req_id, {})
+    if db is None:
+        return reply(req_id, error=err("closed", "not connected"))
+    if method == "execute":
+        # Run on a thread so `cancel` / `stop` can arrive meanwhile.
+        return threading.Thread(target=execute, args=(req_id, params), daemon=True).start()
+    if method == "children":
+        return reply(req_id, children(params.get("path") or []))
+    if method == "ddl":
+        path = params.get("path") or []
+        row = db.execute("SELECT sql FROM sqlite_master WHERE name = ?", (path[-1][1],)).fetchone() if path else None
+        return reply(req_id, row[0] if row else None)
+    reply(req_id, error=err("unsupported", f"unknown method {method}"))
+
+
+def main():
+    if "--tablecli-plugin" not in sys.argv:
+        print("This is the CSV plugin for tablecli; tablecli starts it.", file=sys.stderr)
+        return 2
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        msg = json.loads(line)
+        if msg.get("method") == "close":
+            reply(msg.get("id"), {})
+            break
+        handle(msg)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

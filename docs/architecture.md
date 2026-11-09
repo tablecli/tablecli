@@ -24,13 +24,23 @@ code is organised and why. Decisions with real trade-offs have their own record 
 crates/
   tablecli-core/        # UI-free domain: adapter traits, values, catalog, splitting
   tablecli-store/       # connection profiles (TOML) + secret stores (keychain)
+  tablecli-plugin/      # out-of-process adapters: protocol, host, server (ADR 0009)
   adapters/
     tablecli-sqlite/    # one crate per adapter, each depending only on core
     tablecli-postgres/
     tablecli-duckdb/
     tablecli-mysql/
-  tablecli/             # the binary: TUI, CLI, adapter registry (Cargo features)
+  tablecli/             # the binary: TUI, CLI, adapter registry (built-ins + plugins),
+                        # and the `tablecli-duckdb` plugin binary
 ```
+
+**Plugins** ([ADR 0009](decisions/0009-plugins-as-processes.md),
+[plugins.md](plugins.md)): an adapter can also run as a separate process
+(`tablecli-<name>`), speaking JSON lines over stdin/stdout. At startup the
+registry adds plugins found in `$TABLECLI_PLUGIN_PATH`, `<config>/plugins` and
+next to the binary. `tablecli_plugin::host::PluginAdapter` implements `Adapter`,
+so the rest of the app can't tell a plugin from a built-in. DuckDB ships this
+way.
 
 **Dependency rule.** `tablecli-core` depends on no driver and no UI crate.
 Adapters depend on core plus their driver. Only the binary knows about ratatui.

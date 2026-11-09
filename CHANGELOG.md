@@ -38,6 +38,54 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Plugins; DuckDB ships as one (milestone 6.1–6.5)
+
+- **Plugin protocol v1** ([ADR 0009](docs/decisions/0009-plugins-as-processes.md),
+  [docs/plugins.md](docs/plugins.md)). An adapter can be an executable
+  `tablecli-<name>` that speaks JSON lines over stdin/stdout. The methods
+  are `hello` (description and options), `parse_target`, `connect`,
+  `execute` (streamed `columns`/`rows` events), `children`, `ddl` and
+  `close`, plus `stop`/`cancel` notifications. Values are plain JSON where
+  unambiguous and tagged otherwise. *Why:* DuckDB was about 80% of the
+  binary, some drivers need native libraries, and third parties couldn't add
+  adapters. Processes over dynamic libraries because there's no stable Rust
+  ABI, `unsafe` is denied, and processes isolate crashes.
+- **New crate `tablecli-plugin`:**
+  - `host::PluginAdapter` implements `Adapter`, so the app can't tell a
+    plugin from a built-in;
+  - `server::main(&adapter)` serves any Rust adapter as a plugin;
+  - `discover` finds `tablecli-*` executables in `$TABLECLI_PLUGIN_PATH`,
+    `<config>/plugins` and next to the binary.
+
+  Probing is parallel with a 5 s limit; failures are logged and listed by
+  `--adapters`. Plugin stderr goes to the debug log. `close` waits for the
+  process to exit, so file locks are released. Connection labels come from
+  an optional `label` template, because the UI can't ask a process every
+  frame.
+- **Runtime registry**: built-ins first, then plugins, and a built-in wins
+  on an id clash. Plugins load right after logging starts and before
+  anything lists adapters. A guard catches listing too early: the first
+  version froze the registry before plugins loaded, which the end-to-end
+  test caught. `--adapters` shows each plugin's path and rejected
+  candidates. `--version` lists only built-ins, to stay instant.
+- **DuckDB is a plugin by default**: `tablecli-duckdb`, a second binary
+  serving the unchanged DuckDB adapter (feature `duckdb-plugin`). The
+  `duckdb` feature still builds it in-process. The release binary goes from
+  59 MB to 10.5 MB, plus the 49 MB plugin; discovery adds about 10 ms.
+  Release archives, the Homebrew formula, the shell/PowerShell installers
+  and Nix install both binaries. Verified by unpacking a locally built
+  release and running `tablecli --adapters` from it.
+- **Tests**:
+  - the DuckDB plugin compared with the in-process adapter on every value
+    type, the catalog at every level, DDL and errors;
+  - limits, memory cap, cancel, catalog during a running query;
+  - a Python reference plugin (`examples/plugins/tablecli-csv`, CSV files
+    queried with SQLite) through the same host;
+  - broken plugins: junk output, early exit, invalid id, hang (gives up at
+    the timeout), death mid-connection (requests fail with "connection
+    closed" instead of hanging).
+- Errors for files whose adapter is missing now point to the plugin.
+
 ### 2026-11-09 — DuckDB: no panic on untyped NULL columns
 
 - **`select null` no longer crashes the DuckDB adapter.** duckdb-rs hits

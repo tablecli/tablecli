@@ -66,14 +66,14 @@ struct Cli {
     crash: bool,
 }
 
-/// `--version` (long form): the version, compiled adapters and file
-/// locations (`-V` prints just the version).
+/// `--version` (long form): the version, built-in adapters and file
+/// locations (`-V` prints just the version). Plugins aren't probed here, to
+/// keep it instant; `--adapters` lists them.
 fn long_version() -> String {
-    let adapters: Vec<_> = registry::ADAPTERS.iter().map(|a| a.info().id).collect();
     format!(
-        "{}\nadapters: {}\n{}",
+        "{}\nbuilt-in adapters: {} (plugins: see --adapters)\n{}",
         env!("CARGO_PKG_VERSION"),
-        adapters.join(", "),
+        registry::builtin_ids(),
         paths_text()
     )
 }
@@ -102,16 +102,35 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // Logging problems are shown in the app, never fatal.
+    let log_error = logging::init(cli.log.as_deref()).err();
+
+    // Plugins are found before anything resolves a target or lists adapters.
+    registry::load_plugins(tablecli_store::config_dir().as_deref());
+
     if cli.adapters {
-        for a in registry::ADAPTERS {
+        for a in registry::adapters() {
             let info = a.info();
-            println!("{:<10} {}", info.id, info.name);
+            match registry::plugin_path(info.id) {
+                Some(path) => println!(
+                    "{:<10} {:<12} plugin: {}",
+                    info.id,
+                    info.name,
+                    path.display()
+                ),
+                None => println!("{:<10} {:<12} built in", info.id, info.name),
+            }
+        }
+        for (path, why) in registry::plugin_failures() {
+            println!(
+                "{:<10} {:<12} {} — not loaded: {why}",
+                "?",
+                "",
+                path.display()
+            );
         }
         return ExitCode::SUCCESS;
     }
-
-    // Logging problems are shown in the app, never fatal.
-    let log_error = logging::init(cli.log.as_deref()).err();
 
     // Saved connections. A broken file disables saving rather than being
     // overwritten; the reason is shown in the status bar.
@@ -136,9 +155,10 @@ fn main() -> ExitCode {
                 None => {
                     match registry::missing_adapter_for(t) {
                         Some(id) => eprintln!(
-                            "tablecli: `{t}` needs the `{id}` adapter, but this build was \
-                             compiled without it (compiled adapters: {}). Rebuild with \
-                             `--features {id}` or use the default build.",
+                            "tablecli: `{t}` needs the `{id}` adapter, which isn't available \
+                             (available: {}). Install the `tablecli-{id}` plugin next to \
+                             tablecli (it ships with releases), or build with `--features {id}`. \
+                             `tablecli --adapters` shows what was found.",
                             registry::ids()
                         ),
                         None => eprintln!(

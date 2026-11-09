@@ -68,11 +68,7 @@ pub(crate) fn init(flag: Option<&str>) -> Result<Option<PathBuf>, String> {
         version = env!("CARGO_PKG_VERSION"),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
-        adapters = %crate::registry::ADAPTERS
-            .iter()
-            .map(|a| a.info().id)
-            .collect::<Vec<_>>()
-            .join(","),
+        builtin_adapters = %crate::registry::builtin_ids(),
         "tablecli starting"
     );
     Ok(Some(path))

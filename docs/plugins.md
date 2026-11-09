@@ -1,0 +1,214 @@
+# Plugins
+
+A plugin is an executable that gives tablecli a new kind of database. It can
+be written in any language: tablecli starts it and talks to it over
+stdin/stdout using JSON, one object per line. DuckDB ships this way
+(`tablecli-duckdb`), and [`examples/plugins/tablecli-csv`](../examples/plugins/tablecli-csv)
+is a complete plugin in about 200 lines of Python.
+
+## Installing
+
+Name the executable `tablecli-<name>` (`tablecli-<name>.exe` on Windows), make
+it executable, and put it in one of these places, checked in order:
+
+1. a directory listed in `$TABLECLI_PLUGIN_PATH`;
+2. `<config dir>/plugins/` (`tablecli --paths` shows the config directory);
+3. the directory containing the `tablecli` binary (where releases, Homebrew
+   and Nix install first-party plugins).
+
+`tablecli --adapters` lists the adapters it found, with each plugin's path,
+and explains why any candidate was rejected. A built-in adapter wins over a
+plugin with the same id. The first plugin found for an id wins over later
+ones.
+
+At startup tablecli runs every candidate once, in parallel, to ask for its
+description (`hello`). A plugin has 5 seconds to answer. Then it runs one
+plugin process per open connection.
+
+## Protocol (version 1)
+
+tablecli starts the plugin as `tablecli-<name> --tablecli-plugin`:
+
+- **stdin**: requests from tablecli.
+- **stdout**: replies. Only protocol messages go here.
+- **stderr**: anything else (logs, driver warnings). tablecli copies it to its
+  debug log (`--log debug`), never to the screen.
+
+Each message is one JSON object on one line, UTF-8 encoded and ended by
+`\n`. Lines that aren't JSON are ignored, but a plugin shouldn't print
+them.
+
+### Requests, replies, events
+
+A **request** has an `id` (an integer chosen by tablecli), a `method`, and
+`params`:
+
+```json
+{"id": 4, "method": "execute", "params": {"sql": "select 1", "limit": 10000}}
+```
+
+The **reply** echoes the `id` and carries either a `result` or an `error`:
+
+```json
+{"id": 4, "result": {"has_result_set": true, "rows": 1, "truncated": false, "rows_affected": null}}
+{"id": 4, "error": {"kind": "query", "message": "no such table: users"}}
+```
+
+A streaming request (`execute`) first sends **events**, which carry the same
+`id` and an `event` field, and then its reply.
+
+A **notification** has no `id` and gets no reply (`stop`, `cancel`).
+
+Requests may arrive while others are still running, e.g. catalog requests
+during a long query. Answer them in any order, but write each line in one
+piece.
+
+### Errors
+
+```json
+{"kind": "config" | "connect" | "query" | "cancelled" | "unsupported" | "closed", "message": "…"}
+```
+
+The message is shown to the user as is: pass the database's own error text
+through.
+
+### Methods
+
+#### `hello`
+
+The first request, always. `params`: `{"protocol": 1}`. If you don't speak
+that version, reply with a `config` error. The result describes the adapter:
+
+```json
+{
+  "protocol": 1,
+  "adapter": {
+    "id": "csv",                       // lowercase letters, digits, - and _ (≤ 32)
+    "name": "CSV files",
+    "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb: quoting and statement splitting
+    "capabilities": {"cancel": true, "ddl": true},
+    "url_schemes": ["csv"],            // targets like csv://… on the command line
+    "file_extensions": ["csv"],        // targets like sales.csv
+    "label": "{path:file}",            // optional: how to name a connection ({key}, {key:file})
+    "options": [
+      {
+        "key": "path", "label": "Folder or file",
+        "kind": "path",                // text | port | integer | path | bool | secret | {"select": [["value", "Label"], …]}
+        "required": true, "default": null,
+        "placeholder": "./data", "help": "Every .csv file becomes a table"
+      }
+    ]
+  }
+}
+```
+
+The options drive tablecli's connection form, URL parsing and saved
+connections. Options of kind `secret` (passwords, tokens) are stored in the
+OS keychain and are never written to files.
+
+#### `parse_target`
+
+`params`: `{"target": "data/sales.csv"}`. This turns a command-line target
+into option values. tablecli only asks when the target's scheme or extension
+is one you declared. The result is `{"values": {...}, "secrets": {...}}`, or
+`null` if you don't accept the target.
+
+#### `connect`
+
+`params`: `{"values": {"path": "./data"}, "secrets": {"password": "…"}}`.
+Defaults have already been applied and required options checked. Open the
+connection; the result is `{}`. Each plugin process serves one connection.
+Secrets arrive only here, over the pipe: never log them.
+
+#### `execute`
+
+`params`: `{"sql": "…", "limit": 10000}`. `limit` is the maximum number of rows
+the user wants, or `null` for no limit. Stream the result:
+
+```json
+{"id": 7, "event": "columns", "columns": [{"name": "id", "type": "integer"}, {"name": "name", "type": "text"}]}
+{"id": 7, "event": "rows", "rows": [[1, "Ada"], [2, "Grace"]]}
+{"id": 7, "event": "rows", "rows": [[3, "Linus"]]}
+{"id": 7, "result": {"has_result_set": true, "rows": 3, "truncated": false, "rows_affected": null}}
+```
+
+- Send `columns` once, before any rows, even for an empty result. Statements
+  without a result set (`INSERT`, `CREATE`) send no events and reply with
+  `has_result_set: false` and `rows_affected` when known.
+- Send rows in batches of a few hundred.
+- Stop at `limit` rows. If more existed, say `truncated: true`.
+- You don't need flow control: when tablecli stops reading, your writes
+  block.
+- **Values:**
+
+  | Kind | Encoding |
+  |---|---|
+  | NULL, booleans, strings | plain JSON |
+  | Integers | plain JSON numbers (64-bit, signed or unsigned) |
+  | Floats | plain JSON numbers with a fraction (`2.0`, not `2`) |
+  | Everything else | `{"t": tag, "v": value}` |
+
+  Tags: `decimal`, `date`, `time`, `timestamp`, `timestamptz`, `interval`,
+  `uuid`, `json` and `other` take a text value. `bytes` takes base64. `list`
+  takes an array of values. `float` takes `"NaN"` or `"inf"`. Unknown tags
+  display as text.
+
+#### `stop` (notification)
+
+`params`: `{"id": 7}`. tablecli has all the rows it wants (its row or memory
+limit), so stop fetching and finish `execute` 7 normally.
+
+#### `cancel` (notification)
+
+The user pressed Esc or Ctrl+C: interrupt the running statement and fail it
+with a `cancelled` error. Only sent if `capabilities.cancel` is true.
+
+#### `children`
+
+`params`: `{"path": [["schema", "main"], ["table", "users"]]}`. These are the
+catalog nodes under a path; the root is `[]`. The result is an array of
+entries:
+
+```json
+[{"name": "users", "kind": "table", "detail": "1.2k rows", "has_children": true}]
+```
+
+Kinds: `database`, `schema`, `folder`, `table`, `view`, `materialized_view`,
+`foreign_table`, `column`, `index`, `function`, `procedure`, `sequence`,
+`trigger`, `collection`. Columns (`kind: "column"`, with the type as
+`detail`) feed autocomplete.
+
+#### `ddl`
+
+`params`: `{"path": […]}`. The result is the object's definition as a string,
+or `null`. Only requested if `capabilities.ddl` is true.
+
+#### `close`
+
+Release everything and exit after replying `{}`. tablecli also closes your
+stdin; treat end of input as `close`. A plugin that doesn't exit within two
+seconds is killed.
+
+### Run without tablecli
+
+If started without `--tablecli-plugin`, print a short explanation to stderr
+and exit with a non-zero status. To test a plugin by hand, pipe requests
+into it:
+
+```sh
+printf '%s\n' '{"id":1,"method":"hello","params":{"protocol":1}}' | tablecli-csv --tablecli-plugin
+```
+
+## Writing a plugin in Rust
+
+Implement `tablecli_core::Adapter` as for a built-in adapter (see
+[adapters.md](adapters.md)), then serve it:
+
+```rust
+fn main() -> std::process::ExitCode {
+    tablecli_plugin::server::main(&MyAdapter)
+}
+```
+
+The same adapter crate can then be built into tablecli or shipped as a
+plugin; DuckDB is both.

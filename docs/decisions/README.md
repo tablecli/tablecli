@@ -18,3 +18,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0006](0006-config-location-and-format.md) | TOML profiles in an XDG-style config dir, also on macOS | Accepted |
 | [0007](0007-licensing.md) | Dual MIT / Apache-2.0 | Accepted |
 | [0008](0008-state-in-sqlite.md) | Application state in SQLite (`state.db`), configuration in TOML | Accepted |
+| [0009](0009-plugins-as-processes.md) | External adapters are processes speaking JSON lines; DuckDB ships as a plugin | Accepted |

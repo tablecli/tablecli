@@ -142,6 +142,21 @@ In `crates/tablecli/src/registry.rs` add one line:
 &tablecli_mydb::MyAdapter,
 ```
 
+### …or ship it as a plugin
+
+Heavy or unusual drivers (big native libraries, system dependencies) are
+better shipped as a plugin, so the main binary stays small. Add a binary that
+serves the adapter (see `crates/tablecli/src/bin/tablecli-duckdb.rs`):
+
+```rust
+fn main() -> std::process::ExitCode {
+    tablecli_plugin::server::main(&tablecli_mydb::MyAdapter)
+}
+```
+
+Name it `tablecli-mydb` and install it next to `tablecli`. Adapters in other
+languages implement the protocol directly: see [plugins.md](plugins.md).
+
 ## 6. Test it
 
 - Unit tests for target parsing and value conversion.

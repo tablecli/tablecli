@@ -61,7 +61,7 @@ fn format_report(message: &str, location: &str, backtrace: &str) -> String {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        crate::registry::ADAPTERS
+        crate::registry::adapters()
             .iter()
             .map(|a| a.info().id)
             .collect::<Vec<_>>()

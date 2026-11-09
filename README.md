@@ -9,8 +9,12 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
 
 ## Features
 
-- **SQLite, PostgreSQL, DuckDB, MySQL/MariaDB, DynamoDB (PartiQL)** in one binary; DuckDB can query
-  Parquet/CSV/JSON files directly (`select * from 'events.parquet'`).
+- **SQLite, PostgreSQL, MySQL/MariaDB, DynamoDB (PartiQL)** built in, and
+  **DuckDB** as a plugin that ships alongside. DuckDB can query Parquet, CSV
+  and JSON files directly (`select * from 'events.parquet'`).
+- **Plugins:** any executable that speaks a small JSON protocol can add a
+  database, in any language. See [docs/plugins.md](docs/plugins.md) and the
+  Python example in [`examples/plugins`](examples/plugins).
 - **Data catalog** — lazily loaded tree of databases, schemas, tables, views,
   columns, indexes, functions; preview rows, show DDL, insert names.
 - **Query editor** with SQL syntax highlighting and autocomplete (keywords,
@@ -64,11 +68,15 @@ cargo build --release --locked  # binary at target/release/tablecli
 `--locked` builds with the exact dependency versions in `Cargo.lock`, the
 ones that are tested.
 
-Adapters are Cargo features. DuckDB is the heavy one (it compiles DuckDB from
-source and adds ~45 MB); leave it out for a ~6 MB binary:
+This builds two binaries: `tablecli` (about 10 MB) and the DuckDB plugin
+`tablecli-duckdb` (about 50 MB, since it compiles DuckDB from source). Keep
+them in the same directory. Adapters are Cargo features:
 
 ```sh
+# without DuckDB (no plugin binary)
 cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,dynamodb
+# DuckDB inside one self-contained binary instead of a plugin
+cargo build --release --locked --features duckdb
 ```
 
 ## Usage
@@ -84,7 +92,7 @@ tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
 tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000)
 tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)
-tablecli --adapters                        # list compiled-in adapters
+tablecli --adapters                        # list adapters: built in and plugins
 ```
 
 ### Keys
@@ -133,6 +141,8 @@ version and compiled adapters.
 
 A new database is one small crate implementing two traits — see
 [`docs/adapters.md`](docs/adapters.md). The SQLite adapter is the reference.
+That crate can be built into tablecli or shipped as a plugin. A plugin can
+also be written in any other language; see [`docs/plugins.md`](docs/plugins.md).
 
 Inspired by a terminal SQL IDE,
 other tools and

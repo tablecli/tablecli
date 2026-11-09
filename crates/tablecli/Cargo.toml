@@ -16,17 +16,27 @@ categories = ["command-line-utilities", "database"]
 name = "tablecli"
 path = "src/main.rs"
 
+# DuckDB as a plugin process, shipped alongside (milestone 6).
+[[bin]]
+name = "tablecli-duckdb"
+path = "src/bin/tablecli-duckdb.rs"
+required-features = ["duckdb-plugin"]
+
 [features]
-default = ["sqlite", "postgres", "duckdb", "mysql", "dynamodb"]
+default = ["sqlite", "postgres", "mysql", "dynamodb", "duckdb-plugin"]
 sqlite = ["dep:tablecli-sqlite"]
 postgres = ["dep:tablecli-postgres"]
+# DuckDB inside the tablecli binary (one self-contained file, +45 MB).
 duckdb = ["dep:tablecli-duckdb"]
+# The `tablecli-duckdb` plugin binary (the default way to get DuckDB).
+duckdb-plugin = ["dep:tablecli-duckdb"]
 mysql = ["dep:tablecli-mysql"]
 dynamodb = ["dep:tablecli-dynamodb"]
 
 [dependencies]
 tablecli-core.workspace = true
 tablecli-store.workspace = true
+tablecli-plugin.workspace = true
 tablecli-sqlite = { workspace = true, optional = true }
 tablecli-postgres = { workspace = true, optional = true }
 tablecli-duckdb = { workspace = true, optional = true }
