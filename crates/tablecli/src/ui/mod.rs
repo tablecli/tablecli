@@ -44,8 +44,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     } else {
         (Rect::default(), main)
     };
+    let [tabs_area, center] =
+        Layout::vertical([Constraint::Length(1), Constraint::Min(4)]).areas(center);
     let [editor_area, results_area] =
         Layout::vertical([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(center);
+    draw_tab_bar(frame, app, tabs_area);
     app.areas.catalog = catalog_area;
     app.areas.editor = editor_area;
     app.areas.results = results_area;
@@ -134,7 +137,7 @@ fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let block = pane(app, " [2] Editor ", Focus::Editor);
     let focused = app.focus == Focus::Editor && app.overlay.is_none();
-    let textarea = &mut app.editor.textarea;
+    let textarea = &mut app.tabs[app.tab].editor.textarea;
     textarea.set_block(block);
     // Hide the cursor when the editor is not focused.
     textarea.set_cursor_style(if focused {
@@ -147,16 +150,21 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .session()
         .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
     let inner = Block::bordered().inner(area);
-    app.editor
+    app.tabs[app.tab]
+        .editor
         .highlight(inner, frame.buffer_mut(), dialect, &app.theme.syntax);
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let mut title = vec![Span::raw(" [3] Results ")];
-    if app.results.has_result_set() {
-        let n = app.results.row_count();
-        let truncated = app.results.summary.as_ref().is_some_and(|s| s.truncated);
+    if app.tabs[app.tab].results.has_result_set() {
+        let n = app.tabs[app.tab].results.row_count();
+        let truncated = app.tabs[app.tab]
+            .results
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.truncated);
         let rows = if truncated {
             format!("{n}+ rows (limit) ")
         } else {
@@ -171,7 +179,7 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 Style::default()
             },
         ));
-        if let Some(elapsed) = app.results.elapsed {
+        if let Some(elapsed) = app.tabs[app.tab].results.elapsed {
             title.push(Span::styled(
                 format!("· {} ", fmt_duration(elapsed)),
                 theme.dim,
@@ -182,11 +190,13 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if app.results.has_result_set() {
-        app.results.render(inner, frame.buffer_mut(), &theme);
+    if app.tabs[app.tab].results.has_result_set() {
+        app.tabs[app.tab]
+            .results
+            .render(inner, frame.buffer_mut(), &theme);
         return;
     }
-    let message = match (&app.outcome, &app.running) {
+    let message = match (&app.tabs[app.tab].outcome, &app.tabs[app.tab].running) {
         (Some(Outcome::Error(e)), _) => Paragraph::new(e.as_str()).style(theme.error),
         (Some(Outcome::Info(m)), _) => Paragraph::new(m.as_str()).style(theme.success),
         (None, Some(_)) => Paragraph::new("Running…").style(theme.dim),
@@ -259,7 +269,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Span::styled(" NORMAL ", theme.badge_normal)
     };
     let mut left = vec![badge, Span::raw(" ")];
-    if let Some(r) = &app.running {
+    if let Some(r) = &app.tabs[app.tab].running {
         let progress = if r.total > 1 {
             format!("statement {}/{} ", r.current + 1, r.total)
         } else {
@@ -657,4 +667,38 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     app.areas
         .clickable
         .push((rect, crate::actions::Action::NewConnection));
+}
+
+/// Tab bar above the editor: clickable tabs and a "+" button.
+fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    let mut x = area.x;
+    for (i, tab) in app.tabs.iter().enumerate() {
+        let running = if tab.running.is_some() { " ⏳" } else { "" };
+        let label = format!(" {}:{}{running} ", i + 1, tab.name);
+        let w = unicode_width::UnicodeWidthStr::width(label.as_str()) as u16;
+        if x + w + 4 > area.right() {
+            buf.set_stringn(x, area.y, "…", 1, theme.dim);
+            x += 2;
+            break;
+        }
+        let style = if i == app.tab {
+            theme.tab_active
+        } else {
+            theme.tab
+        };
+        buf.set_stringn(x, area.y, &label, w as usize, style);
+        app.areas.clickable.push((
+            Rect::new(x, area.y, w, 1),
+            crate::actions::Action::SelectTab(i),
+        ));
+        x += w + 1;
+    }
+    if x + 3 <= area.right() {
+        buf.set_stringn(x, area.y, " + ", 3, theme.button);
+        app.areas
+            .clickable
+            .push((Rect::new(x, area.y, 3, 1), crate::actions::Action::NewTab));
+    }
 }

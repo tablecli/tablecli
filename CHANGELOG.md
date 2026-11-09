@@ -7,6 +7,22 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Tabs (milestone 2.7)
+
+- **Each tab owns an editor, its results and its running query.** A clickable
+  tab bar sits above the editor (`1:Query 1  2:users  +`, `⏳` on tabs still
+  running). `t`/`⌘T`/`Ctrl+T` new tab (starts typing), `W`/`⌘W`/`Ctrl+W` close
+  (asks when the tab holds text), `[` `]` previous/next, `⌘1`…`⌘9` jump.
+  Requested by the user.
+- **Queries keep streaming into their own tab** while another is shown:
+  messages carry the tab id plus a globally unique run id; stale runs and
+  closed tabs are ignored, and closing a running tab cancels its query.
+- **A tab binds to the connection it last ran against**; switching to it
+  re-selects that connection in the catalog and status bar.
+- **Close is `W`, not `w`:** `w` stays the editor's vim "next word" motion in
+  NORMAL mode (pane keys win over global ones).
+- There is always at least one tab; closing the last one opens a fresh tab.
+
 ### 2026-11-09 — Connections modal and recent connections (milestone 2.5, 2.6)
 
 - **Starting without a target opens a connections modal**, like TablePlus:

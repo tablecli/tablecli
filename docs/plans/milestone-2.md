@@ -19,7 +19,7 @@ own commit(s). Status is updated here as tasks land.
 | 2.4 | `?` opens an actionable, searchable keybindings menu | Done |
 | 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Done |
 | 2.6 | Recent connections in `state.db` | Done |
-| 2.7 | Tabs: each tab owns an editor + results | Planned |
+| 2.7 | Tabs: each tab owns an editor + results | Done |
 | 2.8 | Double-click / Enter on a table opens it in a new tab | Planned |
 | 2.9 | Rename tabs | Planned |
 | 2.10 | Persist tabs per connection in `state.db` and restore them | Planned |
@@ -85,7 +85,7 @@ own commit(s). Status is updated here as tasks land.
 ## 2.7 Tabs
 
 - A tab = editor + results + its own running query, bound to a connection.
-- Tab bar above the editor: click to switch; `t`/`⌘T` new tab, `w`/`⌘W` close
+- Tab bar above the editor: click to switch; `t`/`⌘T` new tab, `W`/`⌘W` close
   (confirm when it holds unsaved text), `[` `]` previous/next, `⌘1`…`⌘9`.
 
 ## 2.8 Open a table in a new tab

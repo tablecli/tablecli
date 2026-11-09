@@ -20,9 +20,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::terminal;
 use crate::ui::catalog::{Catalog, LoadRequest, SessionId};
-use crate::ui::editor::Editor;
 use crate::ui::form::{ConnectionForm, FormAction};
-use crate::ui::results::Results;
 use crate::ui::theme::Theme;
 
 /// Which pane receives keys.
@@ -82,6 +80,7 @@ pub(crate) enum Msg {
     /// A status line from a background task.
     Status(Outcome),
     Query {
+        tab: u64,
         run: u64,
         msg: QueryMsg,
     },
@@ -142,6 +141,7 @@ pub(crate) enum Overlay {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConfirmAction {
     DeleteSession(SessionId),
+    CloseTab(u64),
     Quit,
 }
 
@@ -201,14 +201,15 @@ pub(crate) struct App {
     pub(crate) form: Option<ConnectionForm>,
     /// `state.db`; `None` if it could not be opened (history is then off).
     pub(crate) state: Option<tablecli_store::StateDb>,
-    pub(crate) editor: Editor,
-    pub(crate) results: Results,
-    pub(crate) outcome: Option<Outcome>,
-    pub(crate) running: Option<Running>,
+    /// Open tabs (never empty) and the active one.
+    pub(crate) tabs: Vec<crate::tabs::Tab>,
+    pub(crate) tab: usize,
+    pub(crate) next_tab_id: u64,
     pub(crate) status: Option<Outcome>,
     pub(crate) areas: Areas,
     limit: Option<u64>,
-    run_id: u64,
+    /// Global counter for query runs (unique across tabs).
+    next_run_id: u64,
     pub(crate) should_quit: bool,
 }
 
@@ -220,9 +221,8 @@ impl App {
         secrets: Arc<dyn SecretStore>,
     ) -> Self {
         let theme = Theme::default();
-        Self {
+        let mut app = Self {
             tx,
-            editor: Editor::new(&theme),
             theme,
             focus: Focus::Editor,
             insert: true,
@@ -235,15 +235,17 @@ impl App {
             secrets,
             form: None,
             state: None,
-            results: Results::default(),
-            outcome: None,
-            running: None,
+            tabs: Vec::new(),
+            tab: 0,
+            next_tab_id: 0,
             status: None,
             areas: Areas::default(),
             limit,
-            run_id: 0,
+            next_run_id: 0,
             should_quit: false,
-        }
+        };
+        app.new_tab(None);
+        app
     }
 
     /// The session queries run against.
@@ -261,7 +263,7 @@ impl App {
 
     /// Whether a periodic redraw is needed (elapsed-time counter).
     pub(crate) fn is_busy(&self) -> bool {
-        self.running.is_some() || self.connecting().is_some()
+        self.tabs[self.tab].running.is_some() || self.connecting().is_some()
     }
 
     // ----- messages -----------------------------------------------------------
@@ -278,8 +280,15 @@ impl App {
                 }
             }
             Msg::Status(outcome) => self.status = Some(outcome),
-            Msg::Query { run, msg } if run == self.run_id => self.on_query_msg(msg),
-            Msg::Query { .. } => {} // stale message from a previous run
+            Msg::Query { tab, run, msg } => {
+                // Route to the tab that ran it; drop messages from older runs
+                // or closed tabs.
+                if let Some(ti) = self.tab_index(tab)
+                    && self.tabs[ti].run_id == run
+                {
+                    self.on_query_msg(ti, msg);
+                }
+            }
             Msg::CatalogLoaded {
                 session,
                 path,
@@ -309,6 +318,7 @@ impl App {
 
     fn on_statement_done(
         &mut self,
+        ti: usize,
         index: usize,
         result: Result<ExecSummary, Error>,
         elapsed: Duration,
@@ -316,15 +326,15 @@ impl App {
         match result {
             Ok(summary) => {
                 if !summary.has_result_set
-                    && let Some(r) = &mut self.running
+                    && let Some(r) = &mut self.tabs[ti].running
                 {
                     r.schema_changed = true;
                 }
                 if summary.has_result_set {
-                    self.results.summary = Some(summary);
-                    self.results.elapsed = Some(elapsed);
-                } else if !self.results.has_result_set() {
-                    let total = self.running.as_ref().map_or(1, |r| r.total);
+                    self.tabs[ti].results.summary = Some(summary);
+                    self.tabs[ti].results.elapsed = Some(elapsed);
+                } else if !self.tabs[ti].results.has_result_set() {
+                    let total = self.tabs[ti].running.as_ref().map_or(1, |r| r.total);
                     let what = match summary.rows_affected {
                         Some(n) => format!("{n} row{} affected", plural(n)),
                         None => "OK".to_owned(),
@@ -334,28 +344,29 @@ impl App {
                     } else {
                         String::new()
                     };
-                    self.outcome = Some(Outcome::Info(format!(
+                    self.tabs[ti].outcome = Some(Outcome::Info(format!(
                         "{prefix}{what} · {}",
                         fmt_duration(elapsed)
                     )));
                 }
             }
             Err(e) => {
-                let total = self.running.as_ref().map_or(1, |r| r.total);
+                let total = self.tabs[ti].running.as_ref().map_or(1, |r| r.total);
                 let prefix = if total > 1 {
                     format!("Statement {}/{total} failed: ", index + 1)
                 } else {
                     String::new()
                 };
-                self.results.reset();
-                self.outcome = Some(Outcome::Error(format!("{prefix}{e}")));
+                self.tabs[ti].results.reset();
+                self.tabs[ti].outcome = Some(Outcome::Error(format!("{prefix}{e}")));
             }
         }
     }
 
     /// Records a finished statement in `state.db`.
-    fn record_history(&mut self, index: usize, ok: bool, elapsed: Duration) {
-        let (Some(state), Some(running)) = (self.state.as_ref(), self.running.as_ref()) else {
+    fn record_history(&mut self, ti: usize, index: usize, ok: bool, elapsed: Duration) {
+        let (Some(state), Some(running)) = (self.state.as_ref(), self.tabs[ti].running.as_ref())
+        else {
             return;
         };
         let Some(sql) = running.statements.get(index) else {
@@ -402,28 +413,28 @@ impl App {
         });
     }
 
-    fn on_query_msg(&mut self, msg: QueryMsg) {
+    fn on_query_msg(&mut self, ti: usize, msg: QueryMsg) {
         match msg {
             QueryMsg::Started { index } => {
-                if let Some(r) = &mut self.running {
+                if let Some(r) = &mut self.tabs[ti].running {
                     r.current = index;
                 }
             }
             QueryMsg::Event(ResultEvent::Columns(cols)) => {
-                self.outcome = None;
-                self.results.set_columns(cols);
+                self.tabs[ti].outcome = None;
+                self.tabs[ti].results.set_columns(cols);
             }
-            QueryMsg::Event(ResultEvent::Rows(rows)) => self.results.append(rows),
+            QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].results.append(rows),
             QueryMsg::StatementDone {
                 index,
                 result,
                 elapsed,
             } => {
-                self.record_history(index, result.is_ok(), elapsed);
-                self.on_statement_done(index, result, elapsed);
+                self.record_history(ti, index, result.is_ok(), elapsed);
+                self.on_statement_done(ti, index, result, elapsed);
             }
             QueryMsg::Finished => {
-                if let Some(r) = self.running.take()
+                if let Some(r) = self.tabs[ti].running.take()
                     && r.schema_changed
                 {
                     for request in self.catalog.refresh_session(r.session) {
@@ -446,7 +457,9 @@ impl App {
                 }
             }
             Event::Paste(text) if self.focus == Focus::Editor && self.overlay.is_none() => {
-                self.editor.insert(&text.replace("\r\n", "\n"));
+                self.tabs[self.tab]
+                    .editor
+                    .insert(&text.replace("\r\n", "\n"));
             }
             Event::Mouse(mouse) => self.on_mouse(mouse),
             _ => {}
@@ -505,8 +518,12 @@ impl App {
                     self.set_focus(f);
                 }
             }
-            MouseEventKind::ScrollDown if hit == Some(Focus::Results) => self.results.move_by(3, 0),
-            MouseEventKind::ScrollUp if hit == Some(Focus::Results) => self.results.move_by(-3, 0),
+            MouseEventKind::ScrollDown if hit == Some(Focus::Results) => {
+                self.tabs[self.tab].results.move_by(3, 0)
+            }
+            MouseEventKind::ScrollUp if hit == Some(Focus::Results) => {
+                self.tabs[self.tab].results.move_by(-3, 0)
+            }
             _ => {}
         }
     }
@@ -539,8 +556,18 @@ impl App {
             KeyCode::Enter if ctrl || alt => return self.run_selection(),
             KeyCode::Char('j') if ctrl => return self.run_selection(),
             KeyCode::Char('r') if ctrl => return self.run_selection(),
-            KeyCode::Char('c') if ctrl && self.running.is_some() => return self.cancel(),
+            KeyCode::Char('c') if ctrl && self.tabs[self.tab].running.is_some() => {
+                return self.cancel();
+            }
             KeyCode::Char('b') if ctrl => return self.toggle_catalog(),
+            KeyCode::Char('t') if ctrl => {
+                self.new_tab(None);
+                return;
+            }
+            KeyCode::Char('w') if ctrl => return self.request_close_tab(self.tab),
+            KeyCode::Char(c @ '1'..='9') if key.modifiers.contains(KeyModifiers::SUPER) => {
+                return self.select_tab(c as usize - '1' as usize);
+            }
             KeyCode::BackTab => return self.cycle_focus(),
             // Function keys stay as aliases; nothing requires them.
             KeyCode::F(1) => return self.open_keys(),
@@ -558,8 +585,8 @@ impl App {
         if self.is_inserting() {
             if key.code == KeyCode::Esc {
                 self.insert = false;
-            } else if !crate::keys::mac_edit(&mut self.editor.textarea, &key) {
-                self.editor.input(key);
+            } else if !crate::keys::mac_edit(&mut self.tabs[self.tab].editor.textarea, &key) {
+                self.tabs[self.tab].editor.input(key);
             }
             return;
         }
@@ -585,9 +612,16 @@ impl App {
                 });
             }
             KeyCode::Char('H') => self.open_history(),
+            KeyCode::Char('t') => {
+                self.new_tab(None);
+            }
+            // `W`, not `w`: the editor's NORMAL mode uses `w` for "next word".
+            KeyCode::Char('W') => self.request_close_tab(self.tab),
+            KeyCode::Char(']') => self.next_tab(),
+            KeyCode::Char('[') => self.prev_tab(),
             KeyCode::Char('c') => self.open_connections(),
             KeyCode::Char('n') => self.open_new_form(),
-            KeyCode::Esc if self.running.is_some() => self.cancel(),
+            KeyCode::Esc if self.tabs[self.tab].running.is_some() => self.cancel(),
             _ => {}
         }
     }
@@ -671,7 +705,7 @@ impl App {
     }
 
     pub(crate) fn view_cell(&mut self) {
-        let r = &self.results;
+        let r = &self.tabs[self.tab].results;
         if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
             self.overlay = Some(Overlay::Cell {
                 title: c.name.clone(),
@@ -682,14 +716,14 @@ impl App {
     }
 
     pub(crate) fn copy_cell(&mut self) {
-        if let Some(v) = self.results.selected_value() {
+        if let Some(v) = self.tabs[self.tab].results.selected_value() {
             let text = v.to_string();
             self.copy(&text, "cell");
         }
     }
 
     pub(crate) fn copy_row(&mut self) {
-        if let Some(text) = self.results.selected_row_tsv() {
+        if let Some(text) = self.tabs[self.tab].results.selected_row_tsv() {
             self.copy(&text, "row");
         }
     }
@@ -705,7 +739,7 @@ impl App {
     /// Editor keys in NORMAL mode: enter INSERT, run, move the cursor.
     fn on_editor_normal_key(&mut self, key: KeyEvent) -> bool {
         use ratatui_textarea::CursorMove;
-        let t = &mut self.editor.textarea;
+        let t = &mut self.tabs[self.tab].editor.textarea;
         match key.code {
             KeyCode::Char('i') | KeyCode::Enter => self.insert = true,
             KeyCode::Char('a') => {
@@ -788,10 +822,12 @@ impl App {
                 self.overlay = None;
                 if let Some(sql) = sql {
                     // Insert rather than replace: the buffer may hold work.
-                    let at_line_start = self.editor.textarea.cursor().1 == 0;
-                    let empty = self.editor.textarea.is_empty();
+                    let at_line_start = self.tabs[self.tab].editor.textarea.cursor().1 == 0;
+                    let empty = self.tabs[self.tab].editor.textarea.is_empty();
                     let prefix = if empty || at_line_start { "" } else { "\n" };
-                    self.editor.insert(&format!("{prefix}{sql};\n"));
+                    self.tabs[self.tab]
+                        .editor
+                        .insert(&format!("{prefix}{sql};\n"));
                     self.focus = Focus::Editor;
                 }
                 return;
@@ -836,6 +872,7 @@ impl App {
                 match action {
                     ConfirmAction::DeleteSession(id) => self.delete_session(id),
                     ConfirmAction::Quit => self.should_quit = true,
+                    ConfirmAction::CloseTab(id) => self.close_tab_id(id),
                 }
             }
             return;
@@ -860,7 +897,7 @@ impl App {
 
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = crate::keys::cmd(&key);
-        let r = &mut self.results;
+        let r = &mut self.tabs[self.tab].results;
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => r.move_by(1, 0),
             KeyCode::Up | KeyCode::Char('k') => r.move_by(-1, 0),
@@ -1008,7 +1045,7 @@ impl App {
             Some(_) if is_plain_identifier(&sel.name) => sel.name.clone(),
             Some(_) => dialect.quote_ident(&sel.name),
         };
-        self.editor.insert(&text);
+        self.tabs[self.tab].editor.insert(&text);
         self.set_focus(Focus::Editor);
     }
 
@@ -1052,7 +1089,7 @@ impl App {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
         };
-        let statements = self.editor.statements_to_run(dialect);
+        let statements = self.tabs[self.tab].editor.statements_to_run(dialect);
         self.run(statements);
     }
 
@@ -1061,14 +1098,14 @@ impl App {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
         };
-        let statements = self.editor.all_statements(dialect);
+        let statements = self.tabs[self.tab].editor.all_statements(dialect);
         self.run(statements);
     }
 
     /// Runs `statements` in order on the active session, stopping at the first
     /// error. The results pane shows the last result set.
     pub(crate) fn run(&mut self, statements: Vec<String>) {
-        if self.running.is_some() {
+        if self.tabs[self.tab].running.is_some() {
             self.status = Some(Outcome::Error(
                 "A query is already running (Esc cancels)".into(),
             ));
@@ -1094,11 +1131,15 @@ impl App {
         let connection_label = session.label.clone();
         let profile_id = session.profile_id.clone();
         let adapter_id = session.adapter.info().id;
-        self.run_id += 1;
-        self.results.reset();
-        self.outcome = None;
+        self.next_run_id += 1;
+        let run_id = self.next_run_id;
+        let tab_id = self.tabs[self.tab].id;
+        self.tabs[self.tab].run_id = run_id;
+        self.tabs[self.tab].session = Some(session_id);
+        self.tabs[self.tab].results.reset();
+        self.tabs[self.tab].outcome = None;
         self.status = None;
-        self.running = Some(Running {
+        self.tabs[self.tab].running = Some(Running {
             started: Instant::now(),
             canceller: conn.canceller(),
             total: statements.len(),
@@ -1115,12 +1156,13 @@ impl App {
             statements,
             self.limit,
             self.tx.clone(),
-            self.run_id,
+            tab_id,
+            run_id,
         ));
     }
 
     pub(crate) fn cancel(&mut self) {
-        let Some(running) = &self.running else {
+        let Some(running) = &self.tabs[self.tab].running else {
             return;
         };
         match running.canceller.clone() {
@@ -1145,9 +1187,10 @@ async fn run_statements(
     statements: Vec<String>,
     limit: Option<u64>,
     tx: UnboundedSender<Msg>,
+    tab: u64,
     run: u64,
 ) {
-    let send = |msg: QueryMsg| tx.send(Msg::Query { run, msg }).is_ok();
+    let send = |msg: QueryMsg| tx.send(Msg::Query { tab, run, msg }).is_ok();
     for (index, sql) in statements.iter().enumerate() {
         if !send(QueryMsg::Started { index }) {
             return;
@@ -1235,7 +1278,7 @@ mod tests {
         let mut a = app();
         assert!(a.is_inserting(), "starts typing in the editor");
         press(&mut a, KeyCode::Char('q'));
-        assert_eq!(a.editor.text(), "q", "q is text in INSERT");
+        assert_eq!(a.tabs[a.tab].editor.text(), "q", "q is text in INSERT");
         press(&mut a, KeyCode::Esc);
         assert!(!a.is_inserting());
         press(&mut a, KeyCode::Char('q'));
@@ -1280,7 +1323,53 @@ mod tests {
         a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SUPER));
         // No connection: the run path reports it instead of inserting a newline.
         assert!(matches!(&a.status, Some(Outcome::Error(e)) if e.contains("Not connected")));
-        assert_eq!(a.editor.text(), "");
+        assert_eq!(a.tabs[a.tab].editor.text(), "");
+    }
+
+    #[test]
+    fn tabs_open_switch_and_close() {
+        let mut a = app();
+        assert_eq!(a.tabs.len(), 1);
+        press(&mut a, KeyCode::Char('x'));
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Char('t'));
+        assert_eq!((a.tabs.len(), a.tab), (2, 1));
+        assert_eq!(a.tabs[1].editor.text(), "", "new tab starts empty");
+        assert!(a.is_inserting(), "new tab starts typing");
+        press(&mut a, KeyCode::Esc);
+        press(&mut a, KeyCode::Char('['));
+        assert_eq!(a.tab, 0);
+        assert_eq!(a.tabs[0].editor.text(), "x");
+        // Closing a tab with text asks first.
+        press(&mut a, KeyCode::Char('W'));
+        assert!(matches!(a.overlay, Some(Overlay::Confirm { action: ConfirmAction::CloseTab(_), .. })));
+        press(&mut a, KeyCode::Char('y'));
+        assert_eq!(a.tabs.len(), 1);
+        // Closing the last (empty) tab leaves a fresh one.
+        press(&mut a, KeyCode::Char('W'));
+        assert_eq!(a.tabs.len(), 1);
+    }
+
+    #[test]
+    fn query_messages_go_to_their_own_tab() {
+        let mut a = app();
+        let first = a.tabs[0].id;
+        a.tabs[0].run_id = 7;
+        a.new_tab(None);
+        a.on_msg(Msg::Query {
+            tab: first,
+            run: 7,
+            msg: QueryMsg::Event(ResultEvent::Columns(vec![tablecli_core::Column::new("n", "")])),
+        });
+        assert!(a.tabs[0].results.has_result_set(), "background tab got its results");
+        assert!(!a.tabs[1].results.has_result_set());
+        // Stale run ids are ignored.
+        a.on_msg(Msg::Query {
+            tab: a.tabs[1].id,
+            run: 99,
+            msg: QueryMsg::Event(ResultEvent::Columns(vec![])),
+        });
+        assert!(!a.tabs[1].results.has_result_set());
     }
 
     #[test]

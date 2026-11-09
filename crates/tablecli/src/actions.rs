@@ -51,6 +51,12 @@ pub(crate) enum Action {
     FocusEditor,
     FocusResults,
     ToggleCatalog,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PrevTab,
+    /// Switch to tab N (from a tab bar click).
+    SelectTab(usize),
     // Catalog
     Toggle,
     Preview,
@@ -159,6 +165,10 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Show / hide catalog",
         false,
     ),
+    a(A::NewTab, S::Global, "t ⌘T", "New tab", false),
+    a(A::CloseTab, S::Global, "W ⌘W", "Close tab", false),
+    a(A::NextTab, S::Global, "]", "Next tab", false),
+    a(A::PrevTab, S::Global, "[", "Previous tab", false),
     a(A::Keys, S::Global, "?", "Keys", true),
     a(A::Quit, S::Global, "q", "Quit", true),
 ];
@@ -216,6 +226,13 @@ impl App {
             A::FocusEditor => self.set_focus(Focus::Editor),
             A::FocusResults => self.set_focus(Focus::Results),
             A::ToggleCatalog => self.toggle_catalog(),
+            A::NewTab => {
+                self.new_tab(None);
+            }
+            A::CloseTab => self.request_close_tab(self.tab),
+            A::NextTab => self.next_tab(),
+            A::PrevTab => self.prev_tab(),
+            A::SelectTab(i) => self.select_tab(i),
             A::Toggle => {
                 if let Some(request) = self.catalog.toggle() {
                     self.spawn_load(request);

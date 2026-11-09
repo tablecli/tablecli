@@ -5,6 +5,7 @@ mod app;
 mod connections;
 mod keys;
 mod registry;
+mod tabs;
 mod terminal;
 mod ui;
 
