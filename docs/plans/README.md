@@ -33,8 +33,5 @@ outside the current plan goes into the backlog below, not into the code.
 - **Postgres:** server-side cursors/bounded portals so hitting the row limit
   stops the server from sending more rows; show `timestamptz` in the session
   time zone.
-- **CLI:** when a target matches an adapter that this build was compiled
-  without (e.g. `.duckdb` in a slim build), say so instead of "don't know how
-  to open".
 - **Distribution:** CI (macOS/Linux/Windows), release binaries, Homebrew tap,
   `cargo install`.

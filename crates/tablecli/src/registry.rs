@@ -42,6 +42,32 @@ pub(crate) fn resolve_target(target: &str) -> Option<(&'static dyn Adapter, Pars
         .find_map(|a| a.parse_target(target).map(|p| (a, p)))
 }
 
+/// URL schemes and file extensions of every adapter tablecli knows about,
+/// compiled in or not — used only to explain *why* a target can't be opened.
+static KNOWN: &[(&str, &[&str], &[&str])] = &[
+    ("sqlite", &["sqlite", "sqlite3"], &["db", "sqlite", "sqlite3", "db3"]),
+    ("postgres", &["postgres", "postgresql"], &[]),
+    ("duckdb", &["duckdb"], &["duckdb", "ddb"]),
+    ("mysql", &["mysql", "mariadb"], &[]),
+];
+
+/// If `target` looks like it belongs to an adapter this build lacks, its id.
+pub(crate) fn missing_adapter_for(target: &str) -> Option<&'static str> {
+    let scheme = target.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+    let ext = std::path::Path::new(target)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    KNOWN
+        .iter()
+        .find(|(_, schemes, exts)| {
+            scheme.as_deref().is_some_and(|s| schemes.contains(&s))
+                || ext.as_deref().is_some_and(|e| exts.contains(&e))
+        })
+        .map(|(id, _, _)| *id)
+        .filter(|id| by_id(id).is_none())
+}
+
 /// Comma-separated adapter ids, for help and error messages.
 pub(crate) fn ids() -> String {
     ADAPTERS
@@ -64,5 +90,6 @@ mod tests {
             Some(":memory:")
         );
         assert!(resolve_target("nope://x").is_none());
+        assert_eq!(missing_adapter_for("x.db"), None, "sqlite is compiled in");
     }
 }

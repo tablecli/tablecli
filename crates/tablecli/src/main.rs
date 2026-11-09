@@ -68,11 +68,19 @@ fn main() -> ExitCode {
             None => match registry::resolve_target(t) {
                 Some((adapter, parsed)) => Some(StartTarget::Adhoc(adapter, parsed)),
                 None => {
-                    eprintln!(
-                        "tablecli: don't know how to open `{t}`: not a saved connection, URL or \
-                         recognised file (compiled adapters: {})",
-                        registry::ids()
-                    );
+                    match registry::missing_adapter_for(t) {
+                        Some(id) => eprintln!(
+                            "tablecli: `{t}` needs the `{id}` adapter, but this build was \
+                             compiled without it (compiled adapters: {}). Rebuild with \
+                             `--features {id}` or use the default build.",
+                            registry::ids()
+                        ),
+                        None => eprintln!(
+                            "tablecli: don't know how to open `{t}`: not a saved connection, \
+                             URL or recognised file (compiled adapters: {})",
+                            registry::ids()
+                        ),
+                    }
                     return ExitCode::FAILURE;
                 }
             },

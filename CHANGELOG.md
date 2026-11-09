@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Explain targets that need a missing adapter
+
+- **`tablecli x.duckdb` on a build without DuckDB now says which adapter is
+  missing and how to get it**, instead of "don't know how to open". A small
+  table of every known adapter's schemes/extensions is always compiled in.
+  *Why:* reported by the user after running a slim size-measurement build.
+
 ### 2026-11-09 — Saved connections in the UI (plan 08, part 2)
 
 - **Every saved profile is a collapsed catalog root; expanding it connects.**
