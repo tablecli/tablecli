@@ -1,0 +1,35 @@
+[package]
+name = "tablecli"
+description = "Fast, portable terminal UI for browsing databases"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+readme = "../../README.md"
+keywords = ["database", "tui", "sql", "sqlite", "postgres"]
+categories = ["command-line-utilities", "database"]
+
+[[bin]]
+name = "tablecli"
+path = "src/main.rs"
+
+[features]
+default = ["sqlite"]
+sqlite = ["dep:tablecli-sqlite"]
+
+[dependencies]
+tablecli-core.workspace = true
+tablecli-sqlite = { workspace = true, optional = true }
+
+clap.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+ratatui.workspace = true
+ratatui-textarea.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+unicode-width.workspace = true
+
+[lints]
+workspace = true

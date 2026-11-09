@@ -1,0 +1,118 @@
+//! Terminal lifecycle: raw mode, alternate screen, keyboard enhancement, panic
+//! hook. Draws to **stderr** so stdout stays free for piping (simple browsers idea).
+
+use std::io::{self, Stderr, Write};
+
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::execute;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
+};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+
+pub(crate) type Tui = Terminal<CrosstermBackend<Stderr>>;
+
+/// Puts the terminal into TUI mode. Pair with [`restore`].
+pub(crate) fn init() -> io::Result<Tui> {
+    install_panic_hook();
+    enable_raw_mode()?;
+    let mut err = io::stderr();
+    execute!(
+        err,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste
+    )?;
+    // Lets kitty/wezterm/ghostty/iTerm2 (CSI u) report Ctrl+Enter distinctly.
+    if supports_keyboard_enhancement().unwrap_or(false) {
+        execute!(
+            err,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )?;
+    }
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
+    terminal.clear()?;
+    Ok(terminal)
+}
+
+/// Restores the terminal. Safe to call more than once.
+pub(crate) fn restore() {
+    let mut err = io::stderr();
+    if supports_keyboard_enhancement().unwrap_or(false) {
+        let _ = execute!(err, PopKeyboardEnhancementFlags);
+    }
+    let _ = execute!(
+        err,
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        crossterm::cursor::Show
+    );
+    let _ = disable_raw_mode();
+    let _ = err.flush();
+}
+
+/// Restores the terminal before the default panic message is printed, so the
+/// message is readable and the shell is usable.
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore();
+        previous(info);
+    }));
+}
+
+/// Copies text to the system clipboard using the OSC 52 escape sequence. Works
+/// over SSH and needs no clipboard library; terminals that don't support it
+/// ignore it.
+pub(crate) fn copy_to_clipboard(text: &str) -> io::Result<()> {
+    let mut err = io::stderr();
+    write!(err, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
+    err.flush()
+}
+
+fn base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(TABLE[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64;
+
+    #[test]
+    fn base64_matches_rfc4648_vectors() {
+        for (input, expected) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(input.as_bytes()), expected);
+        }
+    }
+}

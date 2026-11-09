@@ -1,0 +1,306 @@
+//! Rendering. Reads [`App`] state; never mutates anything except widget
+//! scroll positions and the hit-test areas.
+
+pub(crate) mod editor;
+pub(crate) mod results;
+pub(crate) mod theme;
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+
+use crate::app::{App, Focus, Outcome, Overlay, fmt_duration};
+
+/// Width of the catalog pane.
+const CATALOG_WIDTH: u16 = 32;
+
+pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
+    let [main, status] =
+        Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(frame.area());
+
+    let (catalog_area, center) = if app.show_catalog {
+        let width = CATALOG_WIDTH.min(main.width / 3);
+        let [c, rest] =
+            Layout::horizontal([Constraint::Length(width), Constraint::Min(10)]).areas(main);
+        (c, rest)
+    } else {
+        (Rect::default(), main)
+    };
+    let [editor_area, results_area] =
+        Layout::vertical([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(center);
+    app.areas.catalog = catalog_area;
+    app.areas.editor = editor_area;
+    app.areas.results = results_area;
+
+    if app.show_catalog {
+        draw_catalog(frame, app, catalog_area);
+    }
+    draw_editor(frame, app, editor_area);
+    draw_results(frame, app, results_area);
+    draw_status(frame, app, status);
+
+    match &app.overlay {
+        Some(Overlay::Help) => draw_help(frame, app),
+        Some(Overlay::Cell {
+            title,
+            text,
+            scroll,
+        }) => draw_cell(frame, app, title, text, *scroll),
+        None => {}
+    }
+}
+
+fn pane<'a>(app: &App, title: impl Into<Line<'a>>, focus: Focus) -> Block<'a> {
+    let focused = app.focus == focus && app.overlay.is_none();
+    Block::bordered()
+        .border_type(if focused {
+            BorderType::Thick
+        } else {
+            BorderType::Rounded
+        })
+        .border_style(if focused {
+            app.theme.border_focused
+        } else {
+            app.theme.border
+        })
+        .title(title)
+        .title_style(app.theme.title)
+}
+
+fn draw_catalog(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let block = pane(app, " Catalog ", Focus::Catalog);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let line = match (&app.session, &app.connecting) {
+        (Some(s), _) => Line::from(vec![
+            Span::raw(s.label.clone()),
+            Span::styled(format!(" {}", s.adapter.info().id), app.theme.dim),
+        ]),
+        (None, Some(label)) => Line::styled(format!("Connecting to {label}…"), app.theme.dim),
+        (None, None) => Line::styled("No connection", app.theme.dim),
+    };
+    frame.render_widget(Paragraph::new(line), inner);
+}
+
+fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let block = pane(app, " Editor ", Focus::Editor);
+    let focused = app.focus == Focus::Editor && app.overlay.is_none();
+    let textarea = &mut app.editor.textarea;
+    textarea.set_block(block);
+    // Hide the cursor when the editor is not focused.
+    textarea.set_cursor_style(if focused {
+        Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
+    } else {
+        Style::default()
+    });
+    frame.render_widget(&*textarea, area);
+}
+
+fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let theme = app.theme.clone();
+    let mut title = vec![Span::raw(" Results ")];
+    if app.results.has_result_set() {
+        let n = app.results.row_count();
+        let truncated = app.results.summary.as_ref().is_some_and(|s| s.truncated);
+        let rows = if truncated {
+            format!("{n}+ rows (limit) ")
+        } else {
+            format!("{n} row{} ", if n == 1 { "" } else { "s" })
+        };
+        title.push(Span::styled("· ", theme.dim));
+        title.push(Span::styled(
+            rows,
+            if truncated {
+                theme.accent
+            } else {
+                Style::default()
+            },
+        ));
+        if let Some(elapsed) = app.results.elapsed {
+            title.push(Span::styled(
+                format!("· {} ", fmt_duration(elapsed)),
+                theme.dim,
+            ));
+        }
+    }
+    let block = pane(app, Line::from(title), Focus::Results);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    if app.results.has_result_set() {
+        app.results.render(inner, frame.buffer_mut(), &theme);
+        return;
+    }
+    let message = match (&app.outcome, &app.running) {
+        (Some(Outcome::Error(e)), _) => Paragraph::new(e.as_str()).style(theme.error),
+        (Some(Outcome::Info(m)), _) => Paragraph::new(m.as_str()).style(theme.success),
+        (None, Some(_)) => Paragraph::new("Running…").style(theme.dim),
+        (None, None) => Paragraph::new("Run a query to see results here.").style(theme.dim),
+    };
+    frame.render_widget(message.wrap(Wrap { trim: false }), inner);
+}
+
+fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let theme = &app.theme;
+    let mut left = vec![Span::raw(" ")];
+    match (&app.session, &app.connecting) {
+        (Some(s), _) => {
+            left.push(Span::styled("● ", theme.success));
+            left.push(Span::raw(s.label.clone()));
+            left.push(Span::styled(
+                format!(" ({})", s.adapter.info().name),
+                theme.dim,
+            ));
+        }
+        (None, Some(_)) => left.push(Span::styled("◌ connecting", theme.accent)),
+        (None, None) => left.push(Span::styled("○ not connected", theme.dim)),
+    }
+    left.push(Span::raw("  "));
+    if let Some(r) = &app.running {
+        let progress = if r.total > 1 {
+            format!("statement {}/{} ", r.current + 1, r.total)
+        } else {
+            String::new()
+        };
+        left.push(Span::styled(
+            format!(
+                "⏳ running {progress}{} — Esc to cancel",
+                fmt_duration(r.started.elapsed())
+            ),
+            theme.accent,
+        ));
+    } else {
+        match &app.status {
+            Some(Outcome::Error(e)) => left.push(Span::styled(e.clone(), theme.error)),
+            Some(Outcome::Info(m)) => left.push(Span::styled(m.clone(), theme.dim)),
+            None => {}
+        }
+    }
+
+    let hints: &[(&str, &str)] = match app.focus {
+        Focus::Editor => &[
+            ("^⏎/F5", "run"),
+            ("F6", "run all"),
+            ("⇧Tab", "pane"),
+            ("F1", "help"),
+        ],
+        Focus::Results => &[
+            ("hjkl", "move"),
+            ("⏎", "view"),
+            ("y", "copy"),
+            ("F1", "help"),
+        ],
+        Focus::Catalog => &[("⇧Tab", "pane"), ("F1", "help")],
+    };
+    let mut right = Vec::new();
+    for (key, label) in hints {
+        right.push(Span::styled(*key, theme.key));
+        right.push(Span::styled(format!(" {label}  "), theme.dim));
+    }
+    right.push(Span::styled("^Q", theme.key));
+    right.push(Span::styled(" quit ", theme.dim));
+    let right = Line::from(right);
+    let right_width = right.width() as u16;
+    let [l, r] =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(right_width)]).areas(area);
+    frame.render_widget(Paragraph::new(Line::from(left)), l);
+    frame.render_widget(Paragraph::new(right), r);
+}
+
+/// A centred rectangle of at most `w`×`h` inside `area`.
+fn centered(area: Rect, w: u16, h: u16) -> Rect {
+    let w = w.min(area.width.saturating_sub(4));
+    let h = h.min(area.height.saturating_sub(2));
+    Rect::new(
+        area.x + (area.width - w) / 2,
+        area.y + (area.height - h) / 2,
+        w,
+        h,
+    )
+}
+
+const HELP: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Anywhere",
+        &[
+            (
+                "Ctrl+Enter, Alt+Enter, Ctrl+J, Ctrl+R, F5",
+                "Run statement under cursor / selection",
+            ),
+            ("F6", "Run all statements"),
+            ("Esc, Ctrl+C (while running)", "Cancel the running query"),
+            (
+                "F2 / F3 / F4, Alt+1/2/3",
+                "Focus catalog / editor / results",
+            ),
+            ("Shift+Tab", "Next pane"),
+            ("Ctrl+B", "Toggle catalog"),
+            ("F1", "This help"),
+            ("Ctrl+Q", "Quit"),
+        ],
+    ),
+    (
+        "Editor",
+        &[
+            ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
+            ("Shift+arrows", "Select"),
+            ("Tab", "Indent"),
+        ],
+    ),
+    (
+        "Results",
+        &[
+            ("h j k l, arrows", "Move"),
+            ("PgUp / PgDn, Ctrl+U / Ctrl+D", "Page"),
+            ("g / G, Home / End", "First / last row"),
+            ("0 / $", "First / last column"),
+            ("Enter, v", "View cell"),
+            ("y / Y", "Copy cell / row (OSC 52)"),
+        ],
+    ),
+];
+
+fn draw_help(frame: &mut Frame<'_>, app: &App) {
+    let theme = &app.theme;
+    let mut lines = Vec::new();
+    for (section, keys) in HELP {
+        lines.push(Line::styled(*section, theme.header));
+        for (key, what) in *keys {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {key:<42}"), theme.key),
+                Span::raw(*what),
+            ]));
+        }
+        lines.push(Line::raw(""));
+    }
+    let area = centered(frame.area(), 90, lines.len() as u16 + 2);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" Keys · Esc to close "),
+        ),
+        area,
+    );
+}
+
+fn draw_cell(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, scroll: u16) {
+    let area = centered(frame.area(), 100, 30);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .scroll((scroll, 0))
+            .block(
+                Block::bordered()
+                    .border_type(BorderType::Rounded)
+                    .border_style(app.theme.border_focused)
+                    .title(format!(" {title} · y copy · Esc close ")),
+            ),
+        area,
+    );
+}

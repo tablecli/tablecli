@@ -7,6 +7,51 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — TUI shell (plan 03)
+
+- **Binary crate `tablecli`** with the adapter registry behind Cargo features
+  (`sqlite` for now). URL schemes are matched before file sniffing so a URL is
+  never mistaken for a path.
+- **Small multi-threaded Tokio runtime (2 workers)**; the UI loop `select!`s
+  over terminal events, task messages and a 100 ms tick that only runs while
+  something is busy. Bursts of row batches are coalesced into one redraw.
+  `shutdown_background` on exit so a hung driver thread can't block quitting.
+- **Elm-style `App`:** key/mouse events and task `Msg`s are the only inputs;
+  rendering only reads state. Query runs carry an id so late messages from a
+  cancelled run are ignored.
+- **Terminal hygiene:** draw to stderr, panic hook restores the terminal,
+  ignore key-release events (Windows), bracketed paste, mouse capture (click to
+  focus, wheel scrolls results).
+- **Keyboard enhancement (CSI u) when the terminal supports it**, so
+  Ctrl+Enter works in kitty/WezTerm/Ghostty/iTerm2. Because Terminal.app and
+  others can't distinguish it, running is also bound to Alt+Enter, Ctrl+J,
+  Ctrl+R and F5. *Why:* another terminal SQL IDE's ^Enter-only habit fails on many terminals.
+- **Focus keys:** F2/F3/F4 and Alt+1/2/3 jump to a pane, Shift+Tab cycles from
+  anywhere, Tab cycles outside the editor (inside, it indents). Ctrl+B toggles
+  the catalog. *Why:* F-keys need Fn on Mac laptops and Alt needs "Option as
+  Meta", so every action has a second binding. Keymaps become configurable
+  later.
+- **Editor on `ratatui-textarea` 0.9** (the maintained fork that supports
+  ratatui 0.30). Runs the selection's statements, else the statement under the
+  cursor; F6 runs the whole buffer. Statements run sequentially and stop at the
+  first error.
+- **Virtualised results grid drawn straight into the buffer** instead of
+  ratatui's `Table`. *Why:* `Table` needs every row as a widget each frame and
+  has no horizontal scrolling. Two header lines (name, compact type), widths
+  from header + first 1000 rows capped at 40 and grown for rows on screen,
+  numbers right-aligned, NULL dimmed/italic, control characters shown as `↵`,
+  `…` elision, wide-char aware.
+- **Errors and DML outcomes are shown inline in the results pane**, not in a
+  modal. *Why:* a modal steals focus and has to be dismissed every time.
+- **Copy via OSC 52** (cell `y`, row `Y` as TSV) with a 20-line base64
+  encoder. *Why:* works over SSH and avoids a clipboard crate with X11/Wayland
+  dependencies.
+- **Styles live in a `Theme` struct using ANSI colours.** *Why:* follows the
+  user's terminal palette and is the hook for configurable themes later.
+- **Default row limit 10,000 (`--limit`, 0 = unlimited).** *Why:* another terminal SQL IDE
+  defaults to 100k in the viewer; 10k keeps memory small and the `+` marker
+  tells the user there is more.
+
 ### 2026-11-09 — Fix: cursor right after `;` runs that statement
 
 - **`statement_at` now treats the position just past a `;` as part of the

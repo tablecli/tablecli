@@ -8,8 +8,8 @@ outside the current plan goes into the backlog below, not into the code.
 |---|---|---|
 | [01](01-foundation-and-core.md) | Foundation: workspace, core types, adapter API | Done |
 | [02](02-sqlite-adapter.md) | SQLite adapter (reference implementation) | Done |
-| [03](03-tui-shell.md) | TUI shell: layout, focus, editor, results grid | In progress |
-| [04](04-catalog.md) | Data catalog: lazy tree, preview, DDL | Planned |
+| [03](03-tui-shell.md) | TUI shell: layout, focus, editor, results grid | Done |
+| [04](04-catalog.md) | Data catalog: lazy tree, preview, DDL | In progress |
 | [05](05-postgres-adapter.md) | Postgres adapter | Planned |
 | [06](06-duckdb-adapter.md) | DuckDB adapter | Planned |
 | [07](07-mysql-adapter.md) | MySQL / MariaDB adapter | Planned |
