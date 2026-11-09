@@ -2,12 +2,14 @@ name: Nix
 
 # Builds the flake (`nix build`, `nix run`) on Linux and macOS when the
 # package definition or dependencies change.
+# Only when the flake itself changes, or on demand: a Nix build compiles
+# everything from scratch (DuckDB included), which is expensive on CI.
 on:
   push:
     branches: [main]
-    paths: [flake.nix, flake.lock, Cargo.lock, "**/Cargo.toml", .github/workflows/nix.yml]
+    paths: [flake.nix, flake.lock, .github/workflows/nix.yml]
   pull_request:
-    paths: [flake.nix, flake.lock, Cargo.lock, "**/Cargo.toml", .github/workflows/nix.yml]
+    paths: [flake.nix, flake.lock, .github/workflows/nix.yml]
   workflow_dispatch:
 
 jobs:
@@ -17,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Linux only: macOS runners cost 10× the minutes on private repos.
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31

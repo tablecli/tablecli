@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — Spend fewer CI minutes
+
+- **The Nix workflow runs only when the flake changes** (or on demand), and
+  on Linux only. It used to run on every `Cargo.toml`/`Cargo.lock` change, on
+  macOS as well. *Why:* the repository is private, so Actions minutes are
+  billed (macOS at 10×). A Nix build compiles everything, DuckDB included,
+  from scratch.
+- Release tags are cut only when needed (not for every test build), and
+  commits are pushed in batches.
+
 ### 2026-11-09 — Plugins; DuckDB ships as one (milestone 6.1–6.5)
 
 - **Plugin protocol v1** ([ADR 0009](docs/decisions/0009-plugins-as-processes.md),
