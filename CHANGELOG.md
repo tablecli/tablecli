@@ -7,6 +7,27 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Core: connection options and the streaming row sink
+
+- **`OptionSpec` as `const` data** with a builder (`.required()`, `.default()`,
+  `.help()`). *Why:* adapters declare options in a `static` slice with no
+  allocation; one declaration feeds forms, validation and secret routing
+  (another terminal SQL IDE/other tools idea).
+- **Secrets travel separately** from plain option values in `ConnectConfig` and
+  are wrapped in `secrecy::SecretString`. Passing a secret inside the plain map
+  is an error. *Why:* makes it structurally hard to write a password to the
+  profile file or a log; `Debug` output never shows it (tested).
+- **`RowSink::finish` is the only way to build an `ExecSummary`.** *Why:* the
+  type system guarantees every adapter flushes its last batch.
+- **Separate `RowSink` (async) and `BlockingRowSink` types.** *Why:* calling
+  Tokio's `blocking_send` from async code panics; distinct types make that
+  mistake impossible instead of a runtime crash.
+- **Columns are sent lazily with the first flush**, and the `limit`-th row
+  triggers an immediate flush. *Why:* `set_columns` stays synchronous, and the
+  consumer sees every row even if the adapter stops right at the limit.
+- **Batches of 512 rows over a channel of 8 batches.** *Why:* amortises channel
+  overhead while bounding in-flight memory (~4k rows) and giving back-pressure.
+
 ### 2026-11-09 — Core: values, catalog paths, dialects
 
 - **Cargo workspace** (resolver 3, edition 2024, MSRV 1.88) with shared lints:
