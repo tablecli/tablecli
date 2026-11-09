@@ -15,6 +15,8 @@ pub(crate) static ADAPTERS: &[&dyn Adapter] = &[
     &tablecli_duckdb::DuckDbAdapter,
     #[cfg(feature = "mysql")]
     &tablecli_mysql::MySqlAdapter,
+    #[cfg(feature = "dynamodb")]
+    &tablecli_dynamodb::DynamoDbAdapter,
 ];
 
 /// Looks up an adapter by id.
@@ -53,6 +55,7 @@ static KNOWN: &[(&str, &[&str], &[&str])] = &[
     ("postgres", &["postgres", "postgresql"], &[]),
     ("duckdb", &["duckdb"], &["duckdb", "ddb"]),
     ("mysql", &["mysql", "mariadb"], &[]),
+    ("dynamodb", &["dynamodb"], &[]),
 ];
 
 /// If `target` looks like it belongs to an adapter this build lacks, its id.

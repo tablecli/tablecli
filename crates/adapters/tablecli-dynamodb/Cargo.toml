@@ -1,0 +1,22 @@
+[package]
+name = "tablecli-dynamodb"
+description = "Amazon DynamoDB adapter for tablecli (PartiQL)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+aws-config.workspace = true
+aws-sdk-dynamodb.workspace = true
+aws-smithy-http-client.workspace = true
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

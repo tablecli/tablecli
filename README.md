@@ -19,7 +19,7 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
 
 ## Features
 
-- **SQLite, PostgreSQL, DuckDB, MySQL/MariaDB** in one binary; DuckDB can query
+- **SQLite, PostgreSQL, DuckDB, MySQL/MariaDB, DynamoDB (PartiQL)** in one binary; DuckDB can query
   Parquet/CSV/JSON files directly (`select * from 'events.parquet'`).
 - **Data catalog** — lazily loaded tree of databases, schemas, tables, views,
   columns, indexes, functions; preview rows, show DDL, insert names.
@@ -50,7 +50,7 @@ Adapters are Cargo features. DuckDB is the heavy one (it compiles DuckDB from
 source and adds ~45 MB); leave it out for a ~6 MB binary:
 
 ```sh
-cargo build --release --no-default-features --features sqlite,postgres,mysql
+cargo build --release --no-default-features --features sqlite,postgres,mysql,dynamodb
 ```
 
 ## Usage
@@ -62,6 +62,7 @@ tablecli analytics.duckdb                  # DuckDB file
 tablecli duckdb:                           # in-memory DuckDB (query files)
 tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported)
 tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
+tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
 tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000)
 tablecli --adapters                        # list compiled-in adapters

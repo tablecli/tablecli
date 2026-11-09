@@ -32,7 +32,7 @@ jobs:
         run: cargo test --workspace
       - name: slim build (no DuckDB)
         if: matrix.os == 'ubuntu-latest'
-        run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql
+        run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,dynamodb
 
   postgres:
     name: postgres integration
@@ -79,3 +79,18 @@ jobs:
       - run: cargo test -p tablecli-mysql
         env:
           TABLECLI_TEST_MYSQL_URL: mysql://root:tablecli@127.0.0.1:3306/mysql?tls=disable
+
+  dynamodb:
+    name: dynamodb integration
+    runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:latest
+        ports: ["8000:8000"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p tablecli-dynamodb
+        env:
+          TABLECLI_TEST_DYNAMODB_ENDPOINT: http://localhost:8000

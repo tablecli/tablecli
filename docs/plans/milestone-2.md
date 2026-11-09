@@ -26,7 +26,7 @@ own commit(s). Status is updated here as tasks land.
 | 2.11 | Editor autocomplete (keywords + catalog) | Done |
 | 2.12 | Windows Credential Manager secret store | Done (verified in CI) |
 | 2.13 | Linux Secret Service secret store | Done (verified in CI) |
-| 2.14 | DynamoDB adapter | Planned |
+| 2.14 | DynamoDB adapter | Done |
 | 2.15 | Verify the MySQL adapter against a live server | Planned |
 
 ## 2.1 Modal keys: NORMAL / INSERT

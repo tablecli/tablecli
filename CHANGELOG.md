@@ -7,6 +7,36 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — DynamoDB adapter (milestone 2.14)
+
+- **`tablecli-dynamodb` on the official AWS SDK, with PartiQL** as the query
+  language (`SELECT * FROM "users" WHERE pk = 'a'`, plus INSERT/UPDATE/DELETE),
+  paginated through `ExecuteStatement` and stopped at the row limit. Requested
+  by the user.
+- **AWS SDK without its default TLS:** we pass an `aws-smithy-http-client`
+  built with rustls + `ring`. *Why:* the default aws-lc-rs provider needs
+  cmake/NASM to build, and every other adapter already uses ring.
+- **Credentials and region follow the standard AWS chain** (env, profiles,
+  SSO, process credentials, instance metadata); options allow a profile, a
+  region, a custom endpoint (DynamoDB Local) and static keys (secret in the
+  keychain). `tablecli dynamodb://eu-west-1?profile=dev` or `dynamodb:`. The
+  connection is checked with `ListTables` so bad credentials fail at connect.
+- **Columns for schemaless items:** key attributes first (from a cached
+  `DescribeTable` of the `FROM` table), then the other attributes of the first
+  page alphabetically. *Why:* item maps are unordered, so first-seen order
+  would be random. Attributes that first appear on later pages are not shown
+  in the grid (known limitation).
+- **Values:** `N` stays an exact `Decimal`, `M` becomes JSON, sets and lists
+  become lists, `B` bytes.
+- **Catalog:** tables → key attributes (`S partition key`, `N sort key`) and
+  an "Indexes" folder (global/local, with keys); DDL shows a table summary
+  (status, item count, size, keys, billing, indexes). Preview is
+  `SELECT * FROM "table"` (PartiQL has no `LIMIT`) or `"table"."index"`.
+- **Cooperative cancellation:** DynamoDB can't cancel server-side; the
+  statement stops while awaiting or between pages.
+- **Enabled by default.** Integration tests run against DynamoDB Local
+  (`TABLECLI_TEST_DYNAMODB_ENDPOINT`), locally and in a new CI job.
+
 ### 2026-11-09 — Continuous integration
 
 - **GitHub Actions on Ubuntu, macOS and Windows:** fmt (Ubuntu), clippy and

@@ -16,11 +16,12 @@ name = "tablecli"
 path = "src/main.rs"
 
 [features]
-default = ["sqlite", "postgres", "duckdb", "mysql"]
+default = ["sqlite", "postgres", "duckdb", "mysql", "dynamodb"]
 sqlite = ["dep:tablecli-sqlite"]
 postgres = ["dep:tablecli-postgres"]
 duckdb = ["dep:tablecli-duckdb"]
 mysql = ["dep:tablecli-mysql"]
+dynamodb = ["dep:tablecli-dynamodb"]
 
 [dependencies]
 tablecli-core.workspace = true
@@ -29,6 +30,7 @@ tablecli-sqlite = { workspace = true, optional = true }
 tablecli-postgres = { workspace = true, optional = true }
 tablecli-duckdb = { workspace = true, optional = true }
 tablecli-mysql = { workspace = true, optional = true }
+tablecli-dynamodb = { workspace = true, optional = true }
 
 clap.workspace = true
 crossterm.workspace = true
