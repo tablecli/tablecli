@@ -6,8 +6,8 @@ outside the current plan goes into the backlog below, not into the code.
 
 | # | Plan | Status |
 |---|---|---|
-| [01](01-foundation-and-core.md) | Foundation: workspace, core types, adapter API | In progress |
-| [02](02-sqlite-adapter.md) | SQLite adapter (reference implementation) | Planned |
+| [01](01-foundation-and-core.md) | Foundation: workspace, core types, adapter API | Done |
+| [02](02-sqlite-adapter.md) | SQLite adapter (reference implementation) | In progress |
 | [03](03-tui-shell.md) | TUI shell: layout, focus, editor, results grid | Planned |
 | [04](04-catalog.md) | Data catalog: lazy tree, preview, DDL | Planned |
 | [05](05-postgres-adapter.md) | Postgres adapter | Planned |

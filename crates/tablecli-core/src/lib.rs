@@ -1,8 +1,20 @@
 //! # tablecli-core
 //!
-//! The UI-free core of [tablecli](https://github.com/tgdn/tablecli).
+//! The UI-free core of [tablecli](https://github.com/tgdn/tablecli): the
+//! contract between database adapters and the application.
+//!
+//! - [`Adapter`] / [`Connection`]: implement these for a new database
+//!   (or [`BlockingConnection`] for blocking drivers).
+//! - [`RowSink`]: streams result rows to the UI in batches, with a row limit.
+//! - [`Value`] / [`Column`]: typed cells and column metadata.
+//! - [`ObjectPath`] / [`CatalogEntry`]: the lazily-loaded catalog tree.
+//! - [`OptionSpec`] / [`ConnectConfig`]: declarative connection options.
+//! - [`split_statements`] / [`statement_at`]: dialect-aware statement splitting.
+//!
 //! This crate must not depend on any UI or database driver crate.
 
+mod adapter;
+mod blocking;
 mod catalog;
 mod dialect;
 mod error;
@@ -10,6 +22,10 @@ mod options;
 mod sink;
 mod value;
 
+pub use adapter::{
+    Adapter, AdapterInfo, Cancel, Canceller, Capabilities, Connection, ParsedTarget,
+};
+pub use blocking::{BlockingConnection, spawn_blocking_connection};
 pub use catalog::{CatalogEntry, ObjectKind, ObjectPath, PathSegment};
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};
@@ -19,3 +35,7 @@ pub use sink::{
     RowSink,
 };
 pub use value::{Column, Row, Value};
+
+/// Re-exported so adapters use the same versions as core.
+pub use async_trait::async_trait;
+pub use secrecy;

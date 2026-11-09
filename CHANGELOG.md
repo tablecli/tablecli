@@ -7,6 +7,25 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Core: adapter traits and the blocking bridge
+
+- **`Adapter` (static metadata + `connect`) and `Connection` (`execute`,
+  `children`, optional `ddl`, `canceller`, `close`) via `async-trait`.**
+  *Why:* the registry needs `dyn Adapter`; native async-fn-in-trait is not
+  dyn-compatible yet. One box per call is negligible next to I/O.
+- **Connections are `Arc<dyn Connection>` with `&self` methods.** *Why:* the UI
+  runs a query and loads catalog nodes concurrently from different tasks.
+- **Small `Capabilities` struct** (`cancel`, `ddl`) instead of another terminal SQL IDE's long
+  flag list. *Why:* start minimal; optional trait methods with defaults cover
+  the rest, flags are added when the UI needs them.
+- **`Adapter::preview_sql` and `describe` have dialect-based defaults.** *Why:*
+  most adapters get "preview rows" and a status-bar label for free.
+- **`spawn_blocking_connection` opens the connection *on* its worker thread.**
+  *Why:* the driver connection never crosses threads, so it need not be `Send`
+  (proved by a test using `Rc`). The thread exits when the last handle drops.
+- **`Canceller::from_fn`** wraps a synchronous interrupt (SQLite/DuckDB);
+  async cancellation (Postgres cancel token) implements `Cancel` directly.
+
 ### 2026-11-09 — Core: connection options and the streaming row sink
 
 - **`OptionSpec` as `const` data** with a builder (`.required()`, `.default()`,
