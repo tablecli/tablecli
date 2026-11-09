@@ -15,6 +15,66 @@ pub(crate) fn cmd(key: &KeyEvent) -> bool {
         .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER)
 }
 
+/// ⌘ (Super) is held. App-level shortcuts that would collide with terminal
+/// editing keys (`Ctrl+W`, `Ctrl+T`, …) use ⌘ only.
+pub(crate) fn super_key(key: &KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::SUPER)
+}
+
+/// Readline-style editing for single-line inputs (filters, form fields,
+/// rename): typing, `Backspace`/`Ctrl+H`, `Ctrl+W` delete word, `Ctrl+U`
+/// clear. Returns whether the key was consumed.
+pub(crate) fn edit_line(text: &mut String, key: &KeyEvent) -> bool {
+    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    match key.code {
+        KeyCode::Backspace => {
+            text.pop();
+        }
+        KeyCode::Char('h') if ctrl => {
+            text.pop();
+        }
+        KeyCode::Char('w') if ctrl => {
+            let trimmed = text.trim_end_matches(char::is_whitespace).len();
+            text.truncate(trimmed);
+            let word_start = text
+                .char_indices()
+                .rev()
+                .find(|(_, c)| c.is_whitespace())
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            text.truncate(word_start);
+        }
+        KeyCode::Char('u') if ctrl => text.clear(),
+        KeyCode::Char(c) if !ctrl && !super_key(key) => text.push(c),
+        _ => return false,
+    }
+    true
+}
+
+/// Readline fixes for the editor: `Ctrl+U` deletes to the line start (the
+/// widget would undo), `Ctrl+Z` undoes, `Ctrl+Shift+Z` redoes.
+pub(crate) fn readline_edit(textarea: &mut TextArea<'_>, key: &KeyEvent) -> bool {
+    if !key.modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
+    let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+    match key.code {
+        KeyCode::Char('u') => {
+            textarea.delete_line_by_head();
+        }
+        KeyCode::Char('z' | 'Z') if shift => {
+            textarea.redo();
+        }
+        KeyCode::Char('Z') => {
+            textarea.redo();
+        }
+        KeyCode::Char('z') => {
+            textarea.undo();
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// Applies macOS-style ⌘ editing shortcuts to a text area. Returns `false`
 /// when the key is not a ⌘ shortcut (the caller then passes it on).
 pub(crate) fn mac_edit(textarea: &mut TextArea<'_>, key: &KeyEvent) -> bool {
@@ -61,6 +121,43 @@ mod tests {
         assert!(cmd(&KeyEvent::new(KeyCode::Enter, KeyModifiers::SUPER)));
         assert!(cmd(&KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)));
         assert!(!cmd(&KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)));
+    }
+
+    #[test]
+    fn line_editing_is_readline_like() {
+        let mut s = "select  some words ".to_owned();
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        assert!(edit_line(&mut s, &ctrl('w')));
+        assert_eq!(s, "select  some ");
+        assert!(edit_line(&mut s, &ctrl('w')));
+        assert_eq!(s, "select  ");
+        assert!(edit_line(&mut s, &ctrl('u')));
+        assert_eq!(s, "");
+        assert!(edit_line(
+            &mut s,
+            &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE)
+        ));
+        assert_eq!(s, "x");
+        assert!(!edit_line(
+            &mut s,
+            &KeyEvent::new(KeyCode::Char('t'), KeyModifiers::SUPER)
+        ));
+    }
+
+    #[test]
+    fn ctrl_u_deletes_to_line_start_in_the_editor() {
+        let mut t = TextArea::new(vec!["select 1".into()]);
+        t.move_cursor(CursorMove::End);
+        assert!(readline_edit(
+            &mut t,
+            &KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)
+        ));
+        assert_eq!(t.lines(), [""]);
+        assert!(readline_edit(
+            &mut t,
+            &KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)
+        ));
+        assert_eq!(t.lines(), ["select 1"]);
     }
 
     #[test]

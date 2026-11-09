@@ -162,7 +162,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::Connections, S::Global, "c", "Connections", false),
     a(A::NewConnection, S::Global, "n", "New connection", false),
     a(A::History, S::Global, "H", "History", false),
-    a(A::Run, S::Global, "⌘⏎ ^⏎ ^R", "Run (any mode)", false),
+    a(A::Run, S::Global, "⌘⏎ ^⏎ ⌥⏎", "Run (any mode)", false),
     a(
         A::Cancel,
         S::Global,
@@ -176,7 +176,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(
         A::ToggleCatalog,
         S::Global,
-        "^B",
+        "B ⌘B",
         "Show / hide catalog",
         false,
     ),

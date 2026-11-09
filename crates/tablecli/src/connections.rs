@@ -628,18 +628,14 @@ impl App {
         if let Some(f) = filter {
             match key.code {
                 KeyCode::Esc => *filter = None,
-                KeyCode::Backspace => {
-                    f.pop();
-                    *selected = 0;
-                }
                 KeyCode::Up => *selected = selected.saturating_sub(1),
                 KeyCode::Down => *selected += 1,
                 KeyCode::Enter => self.open_connection_row(None),
-                KeyCode::Char(c) if !crate::keys::cmd(&key) => {
-                    f.push(c);
-                    *selected = 0;
+                _ => {
+                    if crate::keys::edit_line(f, &key) {
+                        *selected = 0;
+                    }
                 }
-                _ => {}
             }
             return;
         }

@@ -76,15 +76,17 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 
 | Where | Keys |
 |---|---|
-| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab · `T` rename tab · `[` `]` switch tabs · `Esc` cancel running query |
-| Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` / `Ctrl+J` / `Ctrl+R` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `Ctrl+B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
-| Editor (INSERT) | `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
+| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `Esc` cancel running query |
+| Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `⌘B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
+| Editor (INSERT) | readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
 | Catalog | `j k` move · `Enter`/`o`/double-click open table in a new tab · `l`/`Space` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
 | Results | `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |
-| Connection form | `↑ ↓` field · `← →` choose · `Ctrl+T` test · `Ctrl+S` save · `Esc` cancel |
+| Connection form | `↑ ↓` field · `← →` choose · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
 
-`⌘` works wherever `Ctrl` does, and `Ctrl+Enter`/`⌘↵` are distinguishable
+Terminal editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`, …) are never taken over,
+so they behave as in your shell — also over SSH. `⌘` is used for app
+shortcuts, and `Ctrl+Enter`/`⌘↵` are distinguishable
 from Enter, in terminals that support the kitty keyboard protocol (kitty,
 WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
 

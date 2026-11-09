@@ -597,18 +597,24 @@ impl App {
                 self.should_quit = true;
                 return;
             }
+            // Ctrl+Enter is only distinguishable in kitty-protocol terminals;
+            // Alt+Enter and ⌘↵ cover the rest. No other Ctrl letters here:
+            // Ctrl+W/U/A/E/B/F/T/J/R are terminal (readline) editing keys.
             KeyCode::Enter if ctrl || alt => return self.run_selection(),
-            KeyCode::Char('j') if ctrl => return self.run_selection(),
-            KeyCode::Char('r') if ctrl => return self.run_selection(),
-            KeyCode::Char('c') if ctrl && self.tabs[self.tab].running.is_some() => {
+            KeyCode::Char('c')
+                if key.modifiers.contains(KeyModifiers::CONTROL)
+                    && self.tabs[self.tab].running.is_some() =>
+            {
                 return self.cancel();
             }
-            KeyCode::Char('b') if ctrl => return self.toggle_catalog(),
-            KeyCode::Char('t') if ctrl => {
+            KeyCode::Char('b') if crate::keys::super_key(&key) => return self.toggle_catalog(),
+            KeyCode::Char('t') if crate::keys::super_key(&key) => {
                 self.new_tab(None);
                 return;
             }
-            KeyCode::Char('w') if ctrl => return self.request_close_tab(self.tab),
+            KeyCode::Char('w') if crate::keys::super_key(&key) => {
+                return self.request_close_tab(self.tab);
+            }
             KeyCode::Char(c @ '1'..='9') if key.modifiers.contains(KeyModifiers::SUPER) => {
                 return self.select_tab(c as usize - '1' as usize);
             }
@@ -648,7 +654,8 @@ impl App {
                 if self.tabs[self.tab].session.is_none() {
                     self.tabs[self.tab].session = self.active;
                 }
-                if !crate::keys::mac_edit(&mut self.tabs[self.tab].editor.textarea, &key) {
+                let t = &mut self.tabs[self.tab].editor.textarea;
+                if !crate::keys::mac_edit(t, &key) && !crate::keys::readline_edit(t, &key) {
                     self.tabs[self.tab].editor.input(key);
                 }
                 let typed = matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace) && !ctrl;
@@ -682,6 +689,7 @@ impl App {
                 });
             }
             KeyCode::Char('H') => self.open_history(),
+            KeyCode::Char('B') => self.toggle_catalog(),
             KeyCode::Char('t') => {
                 self.new_tab(None);
             }
@@ -821,10 +829,6 @@ impl App {
             }
             KeyCode::Down => *selected += 1,
             KeyCode::Up => *selected = selected.saturating_sub(1),
-            KeyCode::Backspace => {
-                filter.pop();
-                *selected = 0;
-            }
             KeyCode::Enter => {
                 let (f, i) = (filter.clone(), *selected);
                 let entries = self.keys_entries(&f);
@@ -836,11 +840,11 @@ impl App {
                     self.perform(action);
                 }
             }
-            KeyCode::Char(c) if !crate::keys::cmd(&key) => {
-                filter.push(c);
-                *selected = 0;
+            _ => {
+                if crate::keys::edit_line(filter, &key) {
+                    *selected = 0;
+                }
             }
-            _ => {}
         }
     }
 
@@ -953,11 +957,6 @@ impl App {
             }
             KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
             KeyCode::Up => *selected = selected.saturating_sub(1),
-            KeyCode::Backspace => refilter = filter.pop().is_some(),
-            KeyCode::Char(c) if !crate::keys::cmd(&key) => {
-                filter.push(c);
-                refilter = true;
-            }
             KeyCode::Enter => {
                 let sql = items.get(*selected).map(|e| e.sql.clone());
                 self.overlay = None;
@@ -973,7 +972,7 @@ impl App {
                 }
                 return;
             }
-            _ => {}
+            _ => refilter = crate::keys::edit_line(filter, &key),
         }
         if refilter {
             let f = filter.clone();
@@ -1011,12 +1010,9 @@ impl App {
                         self.tabs[i].name = name;
                     }
                 }
-                KeyCode::Backspace => {
-                    text.pop();
+                _ => {
+                    crate::keys::edit_line(text, &key);
                 }
-                KeyCode::Char('u') if crate::keys::cmd(&key) => text.clear(),
-                KeyCode::Char(c) if !crate::keys::cmd(&key) => text.push(c),
-                _ => {}
             }
             return;
         }
@@ -1649,6 +1645,24 @@ mod tests {
         press(&mut a, KeyCode::Esc);
         assert!(a.completion.is_none());
         assert!(a.is_inserting());
+    }
+
+    #[test]
+    fn ctrl_w_and_ctrl_u_edit_text_instead_of_closing_tabs() {
+        let mut a = app();
+        a.new_tab(None);
+        for c in "select some words".chars() {
+            press(&mut a, KeyCode::Char(c));
+        }
+        a.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+        assert_eq!(a.tabs.len(), 2, "Ctrl+W must not close the tab");
+        assert_eq!(a.tabs[a.tab].editor.text(), "select some ");
+        a.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(a.tabs[a.tab].editor.text(), "");
+        a.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(a.tabs.len(), 2, "Ctrl+T must not open a tab");
+        a.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::SUPER));
+        assert_eq!(a.tabs.len(), 1, "⌘W closes the (empty) tab");
     }
 
     #[test]

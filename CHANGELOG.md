@@ -7,6 +7,24 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Terminal editing keys are left alone (milestone 3.1)
+
+- **Removed app shortcuts on `Ctrl+W` (close tab), `Ctrl+T` (new tab),
+  `Ctrl+B` (catalog), `Ctrl+J`/`Ctrl+R` (run).** *Why:* they are readline
+  editing keys people use everywhere, especially over SSH (user feedback).
+  The ⌘ versions stay (⌘ is never a terminal editing key), NORMAL mode has
+  letters (`t`, `W`, `B`, `r`), and running uses `⌘↵`, `Ctrl+↵` (kitty
+  protocol) or `Alt+↵`.
+- **`Ctrl+U` deletes to the line start in the editor** (the widget used it for
+  undo); undo is `Ctrl+Z`/`⌘Z`, redo `Ctrl+⇧Z`/`⌘⇧Z`. The rest of the
+  readline set (`Ctrl+W`/`K`/`A`/`E`/`B`/`F`/`D`/`H`) already worked.
+- **All single-line inputs** (form fields, filters, tab rename) share one
+  readline-style editor: `Ctrl+W` deletes a word, `Ctrl+U` clears,
+  `Ctrl+H`/Backspace delete a character.
+- The form's "test connection" moved from `Ctrl+T` to `⌘T` (`Ctrl+S` stays:
+  raw mode disables XON/XOFF flow control, so it is free).
+- `F`-keys still work as aliases.
+
 ### 2026-11-09 — Milestone 3 planned
 
 - **`docs/plans/milestone-3.md`** splits the latest feedback into 11 tasks:

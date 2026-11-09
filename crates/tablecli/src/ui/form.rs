@@ -168,11 +168,13 @@ impl ConnectionForm {
     }
 
     pub(crate) fn on_key(&mut self, key: KeyEvent) -> FormAction {
+        // Ctrl+S is safe (raw mode disables flow control); test is ⌘T only,
+        // since Ctrl+T is readline's transpose.
         let ctrl = crate::keys::cmd(&key);
         match key.code {
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('s') if ctrl => return FormAction::Save,
-            KeyCode::Char('t') if ctrl => return FormAction::Test,
+            KeyCode::Char('t') if crate::keys::super_key(&key) => return FormAction::Test,
             KeyCode::Down | KeyCode::Tab => self.focus = (self.focus + 1) % self.rows(),
             KeyCode::Up | KeyCode::BackTab => {
                 self.focus = (self.focus + self.rows() - 1) % self.rows();
@@ -188,22 +190,11 @@ impl ConnectionForm {
                 self.cycle(forward);
             }
             KeyCode::Char(' ') if self.is_choice() => self.cycle(true),
-            KeyCode::Char('u') if ctrl => {
+            _ => {
                 if let Some(text) = self.text_mut() {
-                    text.clear();
+                    crate::keys::edit_line(text, &key);
                 }
             }
-            KeyCode::Backspace => {
-                if let Some(text) = self.text_mut() {
-                    text.pop();
-                }
-            }
-            KeyCode::Char(c) if !ctrl => {
-                if let Some(text) = self.text_mut() {
-                    text.push(c);
-                }
-            }
-            _ => {}
         }
         self.message = None;
         FormAction::None
@@ -387,7 +378,7 @@ impl ConnectionForm {
                     .title_bottom(Line::from(vec![
                         Span::styled(" ⌘/^S", theme.key),
                         Span::styled(" save  ", theme.dim),
-                        Span::styled("⌘/^T", theme.key),
+                        Span::styled("⌘T", theme.key),
                         Span::styled(" test  ", theme.dim),
                         Span::styled("←→", theme.key),
                         Span::styled(" choose  ", theme.dim),
