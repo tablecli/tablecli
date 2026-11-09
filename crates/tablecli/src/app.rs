@@ -543,6 +543,13 @@ impl App {
                 if let Some(f) = hit {
                     self.set_focus(f);
                 }
+                if hit == Some(Focus::Results)
+                    && let Some(target) = self.tabs[self.tab].results.click(mouse.column, mouse.row)
+                    && self.is_double_click(mouse.column, mouse.row)
+                    && matches!(target, crate::ui::results::Hit::Cell(..))
+                {
+                    self.view_cell();
+                }
                 if hit == Some(Focus::Catalog) && self.catalog.click(mouse.column, mouse.row) {
                     if let Some(sel) = self.catalog.selection() {
                         self.active = Some(sel.session);
@@ -562,6 +569,24 @@ impl App {
                     }
                 }
             }
+            MouseEventKind::ScrollDown
+                if hit == Some(Focus::Results) && mouse.modifiers.contains(KeyModifiers::SHIFT) =>
+            {
+                self.tabs[self.tab].results.move_by(0, 1);
+            }
+            MouseEventKind::ScrollUp
+                if hit == Some(Focus::Results) && mouse.modifiers.contains(KeyModifiers::SHIFT) =>
+            {
+                self.tabs[self.tab].results.move_by(0, -1);
+            }
+            MouseEventKind::ScrollRight if hit == Some(Focus::Results) => {
+                self.tabs[self.tab].results.move_by(0, 1);
+            }
+            MouseEventKind::ScrollLeft if hit == Some(Focus::Results) => {
+                self.tabs[self.tab].results.move_by(0, -1);
+            }
+            MouseEventKind::ScrollDown if hit == Some(Focus::Catalog) => self.catalog.move_by(3),
+            MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => self.catalog.move_by(-3),
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => {
                 self.tabs[self.tab].results.move_by(3, 0)
             }
@@ -1437,6 +1462,7 @@ pub(crate) fn fmt_duration(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tablecli_core::Value;
 
     #[test]
     fn durations_format_compactly() {
@@ -1664,6 +1690,37 @@ mod tests {
         assert_eq!(a.tabs.len(), 2, "Ctrl+T must not open a tab");
         a.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::SUPER));
         assert_eq!(a.tabs.len(), 1, "⌘W closes the (empty) tab");
+    }
+
+    #[test]
+    fn double_click_opens_the_clicked_cell() {
+        use crossterm::event::{MouseButton, MouseEvent};
+        use ratatui::buffer::Buffer;
+        let mut a = app();
+        let r = &mut a.tabs[0].results;
+        r.set_columns(vec![tablecli_core::Column::new("n", "")]);
+        r.append(
+            (0..20)
+                .map(|i| vec![Value::Int(i)].into_boxed_slice())
+                .collect(),
+        );
+        let pane = Rect::new(32, 5, 68, 17);
+        let inner = Rect::new(33, 6, 66, 15);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 22));
+        r.render(inner, &mut buf, &Theme::default());
+        a.areas.results = pane;
+        let click = MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 34,
+            row: 13,
+            modifiers: KeyModifiers::NONE,
+        };
+        a.on_event(Event::Mouse(click));
+        a.on_event(Event::Mouse(click));
+        match &a.overlay {
+            Some(Overlay::Cell { text, .. }) => assert_eq!(text, "5"),
+            other => panic!("expected the cell viewer, got {other:?}"),
+        }
     }
 
     #[test]

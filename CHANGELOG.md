@@ -7,6 +7,14 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Mouse in the results grid (milestone 3.5)
+
+- **Click a cell to select it, click a header to select its column,
+  double-click a cell to open the cell viewer.** The grid remembers where it
+  drew each column so clicks map back to cells. Requested by the user.
+- **Wheel scrolls rows; Shift+wheel (or a horizontal wheel/trackpad swipe)
+  scrolls columns.** The wheel also scrolls the catalog.
+
 ### 2026-11-09 — One Connections button (milestone 3.4)
 
 - **The top bar's `+ New` button is gone;** new connections are created from

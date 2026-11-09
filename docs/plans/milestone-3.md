@@ -9,7 +9,7 @@ with tests, a CHANGELOG entry and its own commit(s).
 | 3.2 | Tree navigation: arrows and vim keys only, no extra shortcuts | Done |
 | 3.3 | Readable contrast for the mode badge and tab names | Done |
 | 3.4 | One "Connections" button; create connections from its modal | Done |
-| 3.5 | Click result cells (select, double-click to view, wheel) | Planned |
+| 3.5 | Click result cells (select, double-click to view, wheel) | Done |
 | 3.6 | Scrollbars on results, catalog and editor | Planned |
 | 3.7 | Resizable panes (mouse drag + keys), persisted in `state.db` | Planned |
 | 3.8 | Connection form: dropdowns for database type and choices, full mouse support | Planned |

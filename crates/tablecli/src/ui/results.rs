@@ -42,6 +42,17 @@ pub(crate) struct Results {
     page: usize,
     pub(crate) summary: Option<ExecSummary>,
     pub(crate) elapsed: Option<Duration>,
+    /// Geometry of the last render, for mouse hit-testing: the grid area and
+    /// the visible columns as (column index, x, width).
+    last_area: Rect,
+    last_columns: Vec<(usize, u16, u16)>,
+}
+
+/// What a click in the grid landed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hit {
+    Header(usize),
+    Cell(usize, usize),
 }
 
 impl Results {
@@ -167,6 +178,8 @@ impl Results {
             x = x.saturating_add(w + COL_GAP);
         }
 
+        self.last_area = area;
+        self.last_columns.clone_from(&visible);
         for &(i, x, w) in &visible {
             let col = &self.columns[i];
             let selected = i == self.col;
@@ -212,6 +225,29 @@ impl Results {
                 put(buf, x, y, &text, w, style, self.numeric[i]);
             }
         }
+    }
+
+    /// Selects what is under screen position `(x, y)`.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Option<Hit> {
+        let area = self.last_area;
+        if !area.contains(ratatui::layout::Position::new(x, y)) {
+            return None;
+        }
+        let &(col, _, _) = self
+            .last_columns
+            .iter()
+            .find(|&&(_, cx, w)| x >= cx && x < cx + w + COL_GAP)?;
+        if y < area.y + HEADER_HEIGHT {
+            self.col = col;
+            return Some(Hit::Header(col));
+        }
+        let row = self.row_offset + (y - area.y - HEADER_HEIGHT) as usize;
+        if row >= self.rows.len() {
+            return None;
+        }
+        self.row = row;
+        self.col = col;
+        Some(Hit::Cell(row, col))
     }
 
     /// Rows beyond the initial sample may be wider; widen (never shrink)
@@ -407,6 +443,20 @@ mod tests {
         let mut buf = Buffer::empty(area);
         r.render(area, &mut buf, &Theme::default());
         assert_eq!(line(&buf, 4), "wide value here");
+    }
+
+    #[test]
+    fn clicks_select_cells_and_headers() {
+        let mut r = results(100);
+        let area = Rect::new(10, 5, 30, 8);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 50, 20));
+        r.render(area, &mut buf, &Theme::default());
+        // Header row of the second column ("name" starts at x = 10 + 7 + 2).
+        assert_eq!(r.click(20, 5), Some(Hit::Header(1)));
+        // Third data row, first column.
+        assert_eq!(r.click(11, 9), Some(Hit::Cell(2, 0)));
+        assert_eq!((r.row, r.col), (2, 0));
+        assert_eq!(r.click(0, 0), None, "outside the grid");
     }
 
     #[test]
