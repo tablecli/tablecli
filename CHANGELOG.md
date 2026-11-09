@@ -7,6 +7,24 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Version 0.1.0-rc.1
+
+- **Workspace version `0.1.0-rc.1`** for a test pre-release. *Why:* `dist`
+  only releases a tag that matches the package version, so `v0.1.0-rc.1` on
+  `0.1.0` was rejected. Pre-releases build every artifact but skip Homebrew
+  publishing.
+
+### 2026-11-09 — Nix flake (milestone 4.6)
+
+- **`flake.nix`**: `nix run github:tgdn/tablecli` runs tablecli without
+  installing it, and `nix profile install` installs it. `nix develop` gives
+  the contributor toolchain. It is built with `rustPlatform.buildRustPackage`
+  from `Cargo.lock`. CI (`nix.yml`) builds and runs the flake on Linux and
+  macOS when it or the dependencies change. *Why:* user request. Nix builds
+  are reproducible, and it is how tools like Herdr ship. Tests stay in the
+  main CI rather than the Nix build, which would otherwise compile
+  everything twice.
+
 ### 2026-11-09 — One label style; Disconnect
 
 - **Every button and hint reads `Label (key)`**: `Edit (e)`, `Delete (d)`,
