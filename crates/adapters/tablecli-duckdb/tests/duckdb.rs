@@ -216,3 +216,40 @@ async fn cancel_interrupts() {
         .await
         .expect("usable after cancel");
 }
+
+/// Every DuckDB type, alone, must give a value or an error — never a panic
+/// (a panic in the driver aborts the whole app in release builds).
+#[tokio::test]
+async fn no_type_panics() {
+    let conn = memory().await;
+    for sql in [
+        "SELECT NULL",
+        "SELECT NULL, 1",
+        "SELECT '101'::BIT",
+        "SELECT TIMETZ '16:15:00+02'",
+        "SELECT 12345678901234567890123456789::VARINT",
+        "SELECT union_value(num := 2)",
+        "SELECT [1, 2]::INTEGER[2]",
+        "SELECT {'a': [1, NULL]}",
+        "SELECT MAP {'k': [1]}",
+        "SELECT 1::UHUGEINT",
+        "SELECT 0.5::FLOAT",
+        "SELECT TIMESTAMP_NS '2026-11-09 16:15:00.123456789'",
+        "SELECT TIMESTAMP_S '2026-11-09 16:15:00'",
+        "SELECT 'x'::JSON",
+        "SELECT []::INTEGER[]",
+        "SELECT NULL::STRUCT(a INTEGER)",
+    ] {
+        match run(&conn, sql, None).await {
+            Ok((_, cols, rows)) => {
+                assert_eq!(rows.len(), 1, "{sql}");
+                assert_eq!(rows[0].len(), cols.len(), "{sql}");
+            }
+            Err(e) => eprintln!("{sql}: error (fine): {e}"),
+        }
+    }
+    let (_, _, rows) = run(&conn, "SELECT NULL AS nothing, 2", None)
+        .await
+        .expect("null column");
+    assert_eq!(rows[0], vec![Value::Null, Value::Int(2)]);
+}

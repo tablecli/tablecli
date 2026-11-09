@@ -276,6 +276,13 @@ impl BlockingConnection for DuckConnection {
         while let Some(row) = rows.next().map_err(query_error)? {
             let mut values = Vec::with_capacity(names.len());
             for (i, &kind) in kinds.iter().enumerate() {
+                // An untyped NULL column (`select null`) has no Arrow
+                // representation duckdb-rs can read: it panics instead of
+                // erroring, so never ask it.
+                if kind == LogicalTypeId::SqlNull {
+                    values.push(Value::Null);
+                    continue;
+                }
                 let v: DuckValue = row.get(i).map_err(query_error)?;
                 values.push(convert(v, kind));
             }

@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-09 — DuckDB: no panic on untyped NULL columns
+
+- **`select null` no longer crashes the DuckDB adapter.** duckdb-rs hits
+  `unreachable!()` reading an untyped (`SQLNULL`) column, and with
+  `panic = "abort"` that kills the whole app. Such columns are now filled
+  with `NULL` without asking the driver. A new test runs every DuckDB type
+  on its own and requires a value or an error, never a panic. *Why:* found
+  by the plugin tests (milestone 6), which compare plugin results with the
+  in-process adapter.
+
 ### 2026-11-09 — Demo GIF at the top of the README
 
 - **The README opens with the VHS recording** (`docs/demo/demo.gif`) instead
