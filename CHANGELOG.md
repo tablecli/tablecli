@@ -7,6 +7,16 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Milestone 2 planned
+
+- **New task list in `docs/plans/milestone-2.md`:** modal keys
+  without F-keys, ⌘ support, clickable top bar and hint bar, actionable `?`
+  menu, a TablePlus-style connections modal at startup, recent connections,
+  tabs (open tables by double-click, rename, persisted per connection in
+  `state.db`), autocomplete, Windows/Linux secret stores, DynamoDB, MySQL
+  verification. *Why:* user feedback — F-keys need Fn on Mac laptops, actions
+  should be discoverable and clickable, and work should survive restarts.
+
 ### 2026-11-09 — State moves to SQLite (`state.db`)
 
 - **Query history now lives in `state.db` (SQLite, WAL) in the state dir;

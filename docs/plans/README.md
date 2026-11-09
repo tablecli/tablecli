@@ -16,12 +16,16 @@ outside the current plan goes into the backlog below, not into the code.
 | [08](08-saved-connections.md) | Saved connections, connection form, macOS Keychain | Done |
 | [09](09-execution-polish.md) | Cancellation, multiple statements, history, release build | Done |
 
+## Milestone 2
+
+Keyboard-first UX, tabs that survive restarts, more platforms and adapters:
+see [milestone-2.md](milestone-2.md) for the task list and status.
+
 ## Backlog (not scheduled)
 
-- **More adapters:** DynamoDB (PartiQL), SQL Server, ClickHouse, Redis, MongoDB,
+- **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
-- **Editor:** autocomplete from catalog + keywords,
-  multiple buffers/tabs, external `$EDITOR`, formatting.
+- **Editor:** external `$EDITOR`, formatting.
 - **Results:** sort, filter, cell viewer with JSON tree, copy as CSV/Markdown,
   export to CSV/JSON/Parquet, multiple result tabs.
 - **Customisation:** `settings.toml`, keymaps (named actions), themes.
