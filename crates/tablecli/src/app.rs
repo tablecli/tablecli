@@ -466,7 +466,7 @@ impl App {
     }
 
     fn on_key(&mut self, key: KeyEvent) {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let ctrl = crate::keys::cmd(&key);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
         // The connection form and overlays capture everything.
@@ -512,7 +512,7 @@ impl App {
         if self.is_inserting() {
             if key.code == KeyCode::Esc {
                 self.insert = false;
-            } else {
+            } else if !crate::keys::mac_edit(&mut self.editor.textarea, &key) {
                 self.editor.input(key);
             }
             return;
@@ -659,7 +659,7 @@ impl App {
             KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
             KeyCode::Up => *selected = selected.saturating_sub(1),
             KeyCode::Backspace => refilter = filter.pop().is_some(),
-            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+            KeyCode::Char(c) if !crate::keys::cmd(&key) => {
                 filter.push(c);
                 refilter = true;
             }
@@ -731,7 +731,7 @@ impl App {
     }
 
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let ctrl = crate::keys::cmd(&key);
         let r = &mut self.results;
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => r.move_by(1, 0),
@@ -772,7 +772,7 @@ impl App {
     }
 
     fn on_catalog_key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let ctrl = crate::keys::cmd(&key);
         let c = &mut self.catalog;
         let request = match key.code {
             KeyCode::Down | KeyCode::Char('j') => {
@@ -1161,6 +1161,15 @@ mod tests {
         press(&mut a, KeyCode::Char('2'));
         assert_eq!(a.focus, Focus::Editor);
         assert!(a.is_inserting(), "focusing the editor starts typing");
+    }
+
+    #[test]
+    fn cmd_enter_runs_like_ctrl_enter() {
+        let mut a = app();
+        a.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SUPER));
+        // No connection: the run path reports it instead of inserting a newline.
+        assert!(matches!(&a.status, Some(Outcome::Error(e)) if e.contains("Not connected")));
+        assert_eq!(a.editor.text(), "");
     }
 
     #[test]

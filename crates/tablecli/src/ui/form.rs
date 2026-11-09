@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -168,7 +168,7 @@ impl ConnectionForm {
     }
 
     pub(crate) fn on_key(&mut self, key: KeyEvent) -> FormAction {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let ctrl = crate::keys::cmd(&key);
         match key.code {
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('s') if ctrl => return FormAction::Save,
@@ -385,9 +385,9 @@ impl ConnectionForm {
                     .border_style(theme.border_focused)
                     .title(title)
                     .title_bottom(Line::from(vec![
-                        Span::styled(" ^S", theme.key),
+                        Span::styled(" ⌘/^S", theme.key),
                         Span::styled(" save  ", theme.dim),
-                        Span::styled("^T", theme.key),
+                        Span::styled("⌘/^T", theme.key),
                         Span::styled(" test  ", theme.dim),
                         Span::styled("←→", theme.key),
                         Span::styled(" choose  ", theme.dim),
@@ -448,7 +448,7 @@ fn text_value(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crossterm::event::{KeyEventKind, KeyEventState};
+    use crossterm::event::{KeyEventKind, KeyEventState, KeyModifiers};
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent {

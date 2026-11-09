@@ -15,6 +15,13 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
 use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, fmt_duration};
 
+/// How the run shortcut is shown: ⌘ on macOS, Ctrl elsewhere.
+const RUN_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘⏎"
+} else {
+    "^⏎"
+};
+
 /// Width of the catalog pane.
 const CATALOG_WIDTH: u16 = 32;
 
@@ -218,7 +225,11 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
 
     let inserting = app.is_inserting();
     let hints: &[(&str, &str)] = match (app.focus, inserting) {
-        (Focus::Editor, true) => &[("Esc", "normal mode"), ("^⏎", "run"), ("⇧Tab", "next pane")],
+        (Focus::Editor, true) => &[
+            ("Esc", "normal mode"),
+            (RUN_KEY, "run"),
+            ("⇧Tab", "next pane"),
+        ],
         (Focus::Editor, false) => &[
             ("i", "type"),
             ("r", "run"),
@@ -298,6 +309,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Ctrl+C (while running)", "Cancel the running query"),
             ("Ctrl+B", "Toggle catalog"),
+            (
+                "⌘ = Ctrl",
+                "⌘ works wherever Ctrl does (kitty-protocol terminals)",
+            ),
             ("Ctrl+Q", "Quit immediately"),
             (
                 "F1 F2 F3 F4 F5 F6 F8",

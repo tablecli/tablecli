@@ -14,7 +14,7 @@ own commit(s). Status is updated here as tasks land.
 | # | Task | Status |
 |---|---|---|
 | 2.1 | Modal keys: NORMAL / INSERT, no F-keys required | Done |
-| 2.2 | ⌘ (Cmd/Super) works like Ctrl on macOS | Planned |
+| 2.2 | ⌘ (Cmd/Super) works like Ctrl on macOS | Done |
 | 2.3 | Top bar with clickable buttons + context hint bar | Planned |
 | 2.4 | `?` opens an actionable, searchable keybindings menu | Planned |
 | 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Planned |

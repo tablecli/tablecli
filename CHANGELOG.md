@@ -7,6 +7,20 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — ⌘ works like Ctrl (milestone 2.2)
+
+- **Every Ctrl shortcut also accepts ⌘ (Super):** `⌘↵` runs, `⌘S`/`⌘T` in
+  the connection form, etc. Terminals that speak the kitty keyboard protocol
+  (kitty, WezTerm, Ghostty, iTerm2 with CSI u) report ⌘ as Super; verified by
+  sending `CSI 13;9u`. Some terminals keep shortcuts like ⌘Q/⌘C/⌘V for
+  themselves; the Ctrl versions always work. Requested by the user.
+- **macOS editing in the editor:** `⌘A` select all, `⌘Z`/`⌘⇧Z` undo/redo,
+  `⌘X`/`⌘C`/`⌘V` on the editor's own clipboard, `⌘←/→` line start/end,
+  `⌘↑/↓` top/bottom, `⌘⌫` delete to line start. *Why:* passing ⌘ through
+  as Ctrl would give emacs semantics (`Ctrl+A` = line start), which is not
+  what Mac users mean by `⌘A`.
+- Hints show `⌘⏎` on macOS and `^⏎` elsewhere.
+
 ### 2026-11-09 — Modal keys, no F-keys required (milestone 2.1)
 
 - **NORMAL / INSERT modes** like vim. INSERT: the editor gets
