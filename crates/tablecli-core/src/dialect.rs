@@ -176,12 +176,13 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
 }
 
 /// The statement the cursor (a byte offset) is in: the first statement whose
-/// terminator is at or after the cursor, else the last statement.
+/// end (just past its `;`) is at or after the cursor, else the last statement.
+/// A cursor right after `select 1;|` therefore runs `select 1`.
 pub fn statement_at(sql: &str, dialect: Dialect, cursor: usize) -> Option<Statement> {
     let statements = split_statements(sql, dialect);
     let idx = statements
         .iter()
-        .position(|s| cursor < s.end || (cursor == s.end && s.end == sql.len()))
+        .position(|s| cursor <= s.end)
         .or_else(|| statements.len().checked_sub(1))?;
     statements.into_iter().nth(idx)
 }
@@ -388,6 +389,7 @@ mod tests {
         let at = |c| statement_at(sql, Dialect::Ansi, c).map(|s| s.text(sql).to_owned());
         assert_eq!(at(0).as_deref(), Some("select 1"));
         assert_eq!(at(8).as_deref(), Some("select 1"));
+        assert_eq!(at(9).as_deref(), Some("select 1"), "right after the `;`");
         assert_eq!(at(10).as_deref(), Some("select 2"));
         assert_eq!(at(sql.len()).as_deref(), Some("select 2"));
         assert_eq!(statement_at("  ", Dialect::Ansi, 1), None);

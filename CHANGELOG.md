@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Fix: cursor right after `;` runs that statement
+
+- **`statement_at` now treats the position just past a `;` as part of the
+  statement it terminates.** *Why:* found while driving the TUI — with the
+  cursor at the end of `select 1;` the next statement ran instead, which is
+  never what you mean.
+
 ### 2026-11-09 — SQLite adapter (plan 02)
 
 - **`tablecli-sqlite` on `rusqlite` with `bundled`** (no default features, plus
