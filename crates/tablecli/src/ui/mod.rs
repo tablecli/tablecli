@@ -356,7 +356,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 /// Short form of an action label for the hint bar.
 fn short_label(label: &str) -> &str {
     match label {
-        "Expand / collapse" => "expand",
+        "Collapse / expand" => "collapse/expand",
         "Open table in a new tab (or double-click)" => "open",
         "Preview rows" => "preview",
         "Show definition (DDL)" => "ddl",

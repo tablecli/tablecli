@@ -1125,7 +1125,8 @@ impl App {
                 self.open_selected_in_tab();
                 None
             }
-            KeyCode::Enter | KeyCode::Char(' ') => c.toggle(),
+            // Enter toggles databases/schemas/folders (relations open above).
+            KeyCode::Enter => c.toggle(),
             KeyCode::Char('r') => c.refresh_selected(),
             KeyCode::Char('p') => {
                 self.preview_selected();

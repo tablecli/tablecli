@@ -7,6 +7,14 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Tree navigation is just arrows (milestone 3.2)
+
+- **The catalog moves with `↑↓←→`, and their vim equivalents `j k h l`** —
+  `←` collapses (or goes to the parent), `→` expands, like a file tree. Hints
+  and help now present `h`/`l` as the vim spelling of `←`/`→` rather than
+  extra shortcuts; the redundant `Space` toggle is gone. *Why:* user feedback
+  that a separate "collapse key" felt like one shortcut too many.
+
 ### 2026-11-09 — Terminal editing keys are left alone (milestone 3.1)
 
 - **Removed app shortcuts on `Ctrl+W` (close tab), `Ctrl+T` (new tab),

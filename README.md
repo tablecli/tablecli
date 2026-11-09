@@ -80,7 +80,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `⌘B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
 | Editor (INSERT) | readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
-| Catalog | `j k` move · `Enter`/`o`/double-click open table in a new tab · `l`/`Space` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
+| Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
 | Results | `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |
 | Connection form | `↑ ↓` field · `← →` choose · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
 

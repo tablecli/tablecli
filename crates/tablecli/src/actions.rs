@@ -120,8 +120,8 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(
         A::Toggle,
         S::Catalog,
-        "l h space",
-        "Expand / collapse",
+        "← → (h l)",
+        "Collapse / expand",
         true,
     ),
     a(A::Preview, S::Catalog, "p", "Preview rows", true),

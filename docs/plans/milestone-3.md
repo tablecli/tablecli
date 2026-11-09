@@ -6,7 +6,7 @@ with tests, a CHANGELOG entry and its own commit(s).
 | # | Task | Status |
 |---|---|---|
 | 3.1 | Don't hijack terminal/readline Ctrl keys (`Ctrl+W`, `Ctrl+U`, …) | Done |
-| 3.2 | Tree navigation: arrows and vim keys only, no extra shortcuts | Planned |
+| 3.2 | Tree navigation: arrows and vim keys only, no extra shortcuts | Done |
 | 3.3 | Readable contrast for the mode badge and tab names | Planned |
 | 3.4 | One "Connections" button; create connections from its modal | Planned |
 | 3.5 | Click result cells (select, double-click to view, wheel) | Planned |
