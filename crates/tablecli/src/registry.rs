@@ -17,6 +17,11 @@ pub(crate) static ADAPTERS: &[&dyn Adapter] = &[
     &tablecli_mysql::MySqlAdapter,
 ];
 
+/// Looks up an adapter by id.
+pub(crate) fn by_id(id: &str) -> Option<&'static dyn Adapter> {
+    ADAPTERS.iter().copied().find(|a| a.info().id == id)
+}
+
 /// Finds the adapter that understands a command-line target (URL or path).
 /// URL schemes are tried first, so `postgres://…` never falls through to a
 /// file-sniffing adapter.

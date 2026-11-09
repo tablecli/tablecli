@@ -3,6 +3,7 @@
 
 pub(crate) mod catalog;
 pub(crate) mod editor;
+pub(crate) mod form;
 pub(crate) mod results;
 pub(crate) mod theme;
 
@@ -49,7 +50,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
             text,
             scroll,
         }) => draw_cell(frame, app, title, text, *scroll),
+        Some(Overlay::Confirm { message, .. }) => draw_confirm(frame, app, message),
         None => {}
+    }
+    if let Some(form) = &app.form {
+        form.render(frame, &app.theme);
     }
 }
 
@@ -80,7 +85,7 @@ fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         app.catalog
             .render(inner, frame.buffer_mut(), &theme, focused);
     }
-    if let Some(label) = &app.connecting {
+    if let Some(label) = app.connecting() {
         let y = inner.y + inner.height.saturating_sub(1);
         frame.render_widget(
             Paragraph::new(Line::styled(
@@ -91,8 +96,10 @@ fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         );
     } else if app.catalog.is_empty() {
         frame.render_widget(
-            Paragraph::new("No connection.\nStart with a file or URL:\n  tablecli app.db")
-                .style(app.theme.dim),
+            Paragraph::new(
+                "No connections yet.\n\nPress n to add one, or start\nwith a file or URL:\n  tablecli app.db",
+            )
+            .style(app.theme.dim),
             inner,
         );
     }
@@ -165,7 +172,7 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let theme = &app.theme;
     let mut left = vec![Span::raw(" ")];
-    match (app.session(), &app.connecting) {
+    match (app.session(), app.connecting()) {
         (Some(s), _) => {
             left.push(Span::styled("● ", theme.success));
             left.push(Span::raw(s.label.clone()));
@@ -215,8 +222,9 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
         Focus::Catalog => &[
             ("⏎", "expand"),
             ("p", "preview"),
-            ("i", "insert"),
             ("s", "ddl"),
+            ("n", "new"),
+            ("e", "edit"),
             ("F1", "help"),
         ],
     };
@@ -285,6 +293,10 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("i", "Insert name into the editor"),
             ("s", "Show definition (DDL)"),
             ("r", "Refresh node"),
+            ("n / e", "New / edit saved connection"),
+            ("S", "Save an ad-hoc connection"),
+            ("D", "Delete saved connection (asks first)"),
+            ("x", "Disconnect"),
         ],
     ),
     (
@@ -339,6 +351,34 @@ fn draw_cell(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, scroll: 
                     .border_style(app.theme.border_focused)
                     .title(format!(" {title} · y copy · Esc close ")),
             ),
+        area,
+    );
+}
+
+fn draw_confirm(frame: &mut Frame<'_>, app: &App, message: &str) {
+    let lines: Vec<Line<'_>> = message
+        .lines()
+        .map(Line::raw)
+        .chain([
+            Line::raw(""),
+            Line::from(vec![
+                Span::styled("y", app.theme.key),
+                Span::raw(" confirm   "),
+                Span::styled("any other key", app.theme.key),
+                Span::raw(" cancel"),
+            ]),
+        ])
+        .collect();
+    let width = lines.iter().map(Line::width).max().unwrap_or(20) as u16 + 4;
+    let area = centered(frame.area(), width, lines.len() as u16 + 2);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(app.theme.error)
+                .title(" Confirm "),
+        ),
         area,
     );
 }

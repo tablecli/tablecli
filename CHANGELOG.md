@@ -7,6 +7,37 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Saved connections in the UI (plan 08, part 2)
+
+- **Every saved profile is a collapsed catalog root; expanding it connects.**
+  *Why:* one tree for everything, and no connection (or keychain read) happens
+  until the user asks. Several connections can be open at once; the selected
+  one receives queries.
+- **Sessions have stable ids** (deleted ones are tombstoned) so in-flight
+  background messages can never land on the wrong connection.
+- **Connection form generated from the adapter's `OptionSpec`s** (`n` new,
+  `e` edit, `S` save an ad-hoc URL/file connection): adapter choice, name,
+  then one row per option — text, ← → for choices, space for flags, masked
+  secrets. `Ctrl+T` tests the connection, `Ctrl+S` saves. Validation reuses
+  `ConnectConfig::new`, so the form and the CLI enforce the same rules.
+- **Editing never reads the keychain up front:** secret fields show "saved in
+  keychain — type to replace"; empty means keep. *Why:* reading could trigger
+  an OS prompt just for opening a form.
+- **Secrets are read/written on `spawn_blocking`**, never on the UI task
+  (keychain calls can block on a permission prompt). Without an OS keychain
+  the status bar says the password is kept for this session only.
+- **Delete (`D`) asks for confirmation** and removes the profile and its
+  keychain items; `x` disconnects. *Why:* deleting a saved connection and its
+  password is not undoable.
+- **If `connections.toml` fails to load, saving is disabled** (with the reason
+  in the status bar) instead of overwriting the user's file.
+- **`tablecli <name>` opens a saved connection**; URLs and paths still work.
+  Profiles referring to an adapter missing from the build are reported, not
+  dropped.
+- Verified end to end against Postgres with the real macOS Keychain: create →
+  test → save (file is `0600`, no password inside) → reopen by name → query
+  → delete (keychain item gone).
+
 ### 2026-11-09 — SQL syntax highlighting in the editor
 
 - **`tablecli_core::tokenize`** classifies every byte (keywords, types,

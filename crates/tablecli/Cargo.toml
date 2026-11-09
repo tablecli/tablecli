@@ -24,6 +24,7 @@ mysql = ["dep:tablecli-mysql"]
 
 [dependencies]
 tablecli-core.workspace = true
+tablecli-store.workspace = true
 tablecli-sqlite = { workspace = true, optional = true }
 tablecli-postgres = { workspace = true, optional = true }
 tablecli-duckdb = { workspace = true, optional = true }

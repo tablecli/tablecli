@@ -13,8 +13,8 @@ outside the current plan goes into the backlog below, not into the code.
 | [05](05-postgres-adapter.md) | Postgres adapter | Done |
 | [06](06-duckdb-adapter.md) | DuckDB adapter | Done |
 | [07](07-mysql-adapter.md) | MySQL / MariaDB adapter | Done (needs live-server verification) |
-| [08](08-saved-connections.md) | Saved connections, connection form, macOS Keychain | In progress |
-| [09](09-execution-polish.md) | Cancellation, multiple statements, history, release build | Planned |
+| [08](08-saved-connections.md) | Saved connections, connection form, macOS Keychain | Done |
+| [09](09-execution-polish.md) | Cancellation, multiple statements, history, release build | In progress |
 
 ## Backlog (not scheduled)
 

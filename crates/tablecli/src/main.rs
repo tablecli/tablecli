@@ -1,6 +1,7 @@
 //! tablecli — a fast, portable terminal UI for browsing databases.
 
 mod app;
+mod connections;
 mod registry;
 mod terminal;
 mod ui;
@@ -13,14 +14,17 @@ use crossterm::event::EventStream;
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
 
+use std::sync::Arc;
+
 use crate::app::App;
+use crate::connections::StartTarget;
 
 /// Fast, portable terminal UI for browsing databases.
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
 struct Cli {
-    /// Database to open: a file path (e.g. `app.db`) or a URL (e.g.
-    /// `sqlite::memory:`).
+    /// What to open: a saved connection name, a file path (e.g. `app.db`) or
+    /// a URL (e.g. `postgres://user@host/db`).
     target: Option<String>,
 
     /// Maximum rows fetched per result set (0 = unlimited).
@@ -43,20 +47,36 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let target = match cli
-        .target
-        .as_deref()
-        .map(|t| (t, registry::resolve_target(t)))
-    {
-        Some((t, None)) => {
-            eprintln!(
-                "tablecli: don't know how to open `{t}` (compiled adapters: {})",
-                registry::ids()
-            );
-            return ExitCode::FAILURE;
-        }
-        Some((_, Some(resolved))) => Some(resolved),
+    // Saved connections. A broken file disables saving rather than being
+    // overwritten; the reason is shown in the status bar.
+    let (profiles, load_error) = match tablecli_store::config_dir() {
+        Some(dir) => match tablecli_store::Profiles::load(&dir) {
+            Ok(p) => (Some(p), None),
+            Err(e) => (None, Some(e.to_string())),
+        },
+        None => (
+            None,
+            Some(tablecli_store::StoreError::NoConfigDir.to_string()),
+        ),
+    };
+
+    // A target is a saved connection name, a URL or a file path.
+    let target = match cli.target.as_deref() {
         None => None,
+        Some(t) => match profiles.as_ref().and_then(|p| p.find_by_name(t)) {
+            Some(profile) => Some(StartTarget::Profile(profile.id.clone())),
+            None => match registry::resolve_target(t) {
+                Some((adapter, parsed)) => Some(StartTarget::Adhoc(adapter, parsed)),
+                None => {
+                    eprintln!(
+                        "tablecli: don't know how to open `{t}`: not a saved connection, URL or \
+                         recognised file (compiled adapters: {})",
+                        registry::ids()
+                    );
+                    return ExitCode::FAILURE;
+                }
+            },
+        },
     };
 
     // A small runtime: the UI loop plus I/O-bound database tasks.
@@ -75,7 +95,7 @@ fn main() -> ExitCode {
     let limit = (cli.limit > 0).then_some(cli.limit);
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
-        let res = run(&mut tui, limit, target).await;
+        let res = run(&mut tui, limit, target, profiles, load_error).await;
         terminal::restore();
         res
     });
@@ -94,15 +114,19 @@ fn main() -> ExitCode {
 async fn run(
     tui: &mut terminal::Tui,
     limit: Option<u64>,
-    target: Option<(
-        &'static dyn tablecli_core::Adapter,
-        tablecli_core::ParsedTarget,
-    )>,
+    target: Option<StartTarget>,
+    profiles: Option<tablecli_store::Profiles>,
+    load_error: Option<String>,
 ) -> std::io::Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut app = App::new(tx, limit);
-    if let Some((adapter, parsed)) = target {
-        app.connect(adapter, parsed);
+    let secrets: Arc<dyn tablecli_store::SecretStore> =
+        Arc::from(tablecli_store::default_secret_store());
+    let mut app = App::new(tx, limit, profiles, secrets);
+    app.init_connections(target);
+    if let Some(e) = load_error {
+        app.status = Some(app::Outcome::Error(format!(
+            "Saved connections unavailable: {e}"
+        )));
     }
 
     let mut events = EventStream::new();

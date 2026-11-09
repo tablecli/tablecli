@@ -76,12 +76,16 @@ pub(crate) struct Catalog {
 
 impl Catalog {
     /// Adds a session root, expanded, and returns the load for its children.
+    /// Adds a session root. When `expand` is set it starts expanded and the
+    /// load for its children is returned; otherwise it waits collapsed (a saved
+    /// connection that connects on first expand).
     pub(crate) fn add_session(
         &mut self,
         session: SessionId,
         label: String,
         detail: String,
-    ) -> LoadRequest {
+        expand: bool,
+    ) -> Option<LoadRequest> {
         let idx = self.nodes.len();
         self.nodes.push(Node {
             session,
@@ -90,17 +94,66 @@ impl Catalog {
             label,
             detail: Some(detail),
             depth: 0,
-            expanded: true,
-            load: Load::Loading,
+            expanded: expand,
+            load: if expand {
+                Load::Loading
+            } else {
+                Load::NotLoaded
+            },
             children: Vec::new(),
         });
         self.roots.push(idx);
-        self.expanded.insert((session, ObjectPath::root()));
         self.rebuild();
-        LoadRequest {
-            session,
-            path: ObjectPath::root(),
+        expand.then(|| {
+            self.expanded.insert((session, ObjectPath::root()));
+            LoadRequest {
+                session,
+                path: ObjectPath::root(),
+            }
+        })
+    }
+
+    /// Selects the root of `session`.
+    pub(crate) fn select_session(&mut self, session: SessionId) {
+        if let Some(pos) = self
+            .visible
+            .iter()
+            .position(|&i| self.nodes[i].session == session && self.nodes[i].path.is_root())
+        {
+            self.selected = pos;
         }
+    }
+
+    /// Updates a session root's label and detail.
+    pub(crate) fn rename_session(&mut self, session: SessionId, label: String, detail: String) {
+        for &r in &self.roots {
+            if self.nodes[r].session == session {
+                self.nodes[r].label = label.clone();
+                self.nodes[r].detail = Some(detail.clone());
+            }
+        }
+    }
+
+    /// Collapses a session root and forgets its children (after disconnect or
+    /// when its settings changed).
+    pub(crate) fn reset_session(&mut self, session: SessionId) {
+        for &r in &self.roots {
+            let node = &mut self.nodes[r];
+            if node.session == session {
+                node.children.clear();
+                node.expanded = false;
+                node.load = Load::NotLoaded;
+            }
+        }
+        self.expanded.retain(|(s, _)| *s != session);
+        self.compact();
+    }
+
+    /// Removes a session root entirely.
+    pub(crate) fn remove_session(&mut self, session: SessionId) {
+        self.roots.retain(|&r| self.nodes[r].session != session);
+        self.expanded.retain(|(s, _)| *s != session);
+        self.compact();
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -515,7 +568,9 @@ mod tests {
 
     fn sample() -> Catalog {
         let mut c = Catalog::default();
-        let req = c.add_session(0, "app.db".into(), "sqlite".into());
+        let req = c
+            .add_session(0, "app.db".into(), "sqlite".into(), true)
+            .expect("expanded root loads");
         assert!(req.path.is_root());
         let follow = c.loaded(
             0,
@@ -603,9 +658,44 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_roots_load_on_expand_and_can_be_reset() {
+        let mut c = Catalog::default();
+        assert!(
+            c.add_session(0, "saved".into(), "postgres".into(), false)
+                .is_none()
+        );
+        assert!(
+            c.add_session(1, "other".into(), "sqlite".into(), false)
+                .is_none()
+        );
+        assert_eq!(
+            lines(&mut c),
+            vec![
+                "▸ saved               postgres",
+                "▸ other                 sqlite"
+            ]
+        );
+        let req = c.expand().expect("connect + load");
+        assert_eq!(req.session, 0);
+        c.loaded(
+            0,
+            &ObjectPath::root(),
+            Ok(entries(&[("public", ObjectKind::Schema, true)])),
+        );
+        assert_eq!(lines(&mut c).len(), 3);
+        c.reset_session(0);
+        assert_eq!(lines(&mut c).len(), 2);
+        c.rename_session(1, "renamed".into(), "sqlite".into());
+        c.remove_session(0);
+        assert_eq!(lines(&mut c), vec!["▸ renamed               sqlite"]);
+        c.select_session(1);
+        assert_eq!(c.selection().map(|s| s.session), Some(1));
+    }
+
+    #[test]
     fn load_errors_are_kept_on_the_node() {
         let mut c = Catalog::default();
-        c.add_session(0, "x".into(), "pg".into());
+        c.add_session(0, "x".into(), "pg".into(), true);
         c.loaded(0, &ObjectPath::root(), Err("permission denied".into()));
         assert_eq!(c.selected_error(), Some("permission denied"));
         assert!(lines(&mut c)[0].starts_with("✗ x"));

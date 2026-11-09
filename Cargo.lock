@@ -2546,6 +2546,7 @@ dependencies = [
  "tablecli-mysql",
  "tablecli-postgres",
  "tablecli-sqlite",
+ "tablecli-store",
  "tokio",
  "unicode-width",
 ]

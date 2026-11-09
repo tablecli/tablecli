@@ -4,20 +4,24 @@
 //! Handlers mutate state and may spawn tasks; tasks report back through the
 //! message channel. Rendering lives in `ui` and only reads state.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use ratatui::layout::Rect;
+use tablecli_core::secrecy::SecretString;
 use tablecli_core::{
-    Adapter, Canceller, CatalogEntry, ConnectConfig, Connection, Error, ExecSummary, ObjectKind,
-    ObjectPath, ParsedTarget, ResultEvent, RowSink,
+    Adapter, Canceller, CatalogEntry, Connection, Error, ExecSummary, ObjectKind, ObjectPath,
+    OptionValues, ResultEvent, RowSink,
 };
+use tablecli_store::{Profiles, SecretStore};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::terminal;
 use crate::ui::catalog::{Catalog, LoadRequest, SessionId};
 use crate::ui::editor::Editor;
+use crate::ui::form::{ConnectionForm, FormAction};
 use crate::ui::results::Results;
 use crate::ui::theme::Theme;
 
@@ -40,11 +44,21 @@ impl Focus {
     }
 }
 
-/// An open connection.
+/// A connection the app knows about: a saved profile or an ad-hoc target,
+/// connected or not. Session ids are indices into `App::sessions` and stay
+/// stable (deleted sessions are tombstoned).
 pub(crate) struct Session {
     pub(crate) adapter: &'static dyn Adapter,
-    pub(crate) conn: Arc<dyn Connection>,
     pub(crate) label: String,
+    /// Saved profile backing this session; `None` for ad-hoc targets.
+    pub(crate) profile_id: Option<String>,
+    pub(crate) values: OptionValues,
+    /// Secrets of an ad-hoc target (e.g. a password from a URL). Profile
+    /// secrets are read from the secret store when connecting.
+    pub(crate) adhoc_secrets: BTreeMap<String, SecretString>,
+    pub(crate) conn: Option<Arc<dyn Connection>>,
+    pub(crate) connecting: bool,
+    pub(crate) removed: bool,
 }
 
 impl std::fmt::Debug for Session {
@@ -59,7 +73,14 @@ impl std::fmt::Debug for Session {
 /// Messages from background tasks.
 #[derive(Debug)]
 pub(crate) enum Msg {
-    Connected(Result<Session, String>),
+    Connected {
+        session: SessionId,
+        result: Result<Arc<dyn Connection>, String>,
+    },
+    /// Result of the connection form's "test" action.
+    FormTested(Result<String, String>),
+    /// A status line from a background task.
+    Status(Outcome),
     Query {
         run: u64,
         msg: QueryMsg,
@@ -98,6 +119,16 @@ pub(crate) enum Overlay {
         text: String,
         scroll: u16,
     },
+    Confirm {
+        message: String,
+        action: ConfirmAction,
+    },
+}
+
+/// What a confirmation dialog confirms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConfirmAction {
+    DeleteSession(SessionId),
 }
 
 /// A running batch of statements.
@@ -129,7 +160,7 @@ pub(crate) struct Areas {
 
 #[derive(Debug)]
 pub(crate) struct App {
-    tx: UnboundedSender<Msg>,
+    pub(crate) tx: UnboundedSender<Msg>,
     pub(crate) theme: Theme,
     pub(crate) focus: Focus,
     pub(crate) show_catalog: bool,
@@ -138,7 +169,11 @@ pub(crate) struct App {
     /// Session queries run against.
     pub(crate) active: Option<SessionId>,
     pub(crate) catalog: Catalog,
-    pub(crate) connecting: Option<String>,
+    /// Saved profiles; `None` when they could not be loaded (saving is then
+    /// disabled so a broken file is never overwritten).
+    pub(crate) profiles: Option<Profiles>,
+    pub(crate) secrets: Arc<dyn SecretStore>,
+    pub(crate) form: Option<ConnectionForm>,
     pub(crate) editor: Editor,
     pub(crate) results: Results,
     pub(crate) outcome: Option<Outcome>,
@@ -151,7 +186,12 @@ pub(crate) struct App {
 }
 
 impl App {
-    pub(crate) fn new(tx: UnboundedSender<Msg>, limit: Option<u64>) -> Self {
+    pub(crate) fn new(
+        tx: UnboundedSender<Msg>,
+        limit: Option<u64>,
+        profiles: Option<Profiles>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
         let theme = Theme::default();
         Self {
             tx,
@@ -163,7 +203,9 @@ impl App {
             sessions: Vec::new(),
             active: None,
             catalog: Catalog::default(),
-            connecting: None,
+            profiles,
+            secrets,
+            form: None,
             results: Results::default(),
             outcome: None,
             running: None,
@@ -177,63 +219,36 @@ impl App {
 
     /// The session queries run against.
     pub(crate) fn session(&self) -> Option<&Session> {
-        self.sessions.get(self.active?)
+        self.sessions.get(self.active?).filter(|s| !s.removed)
+    }
+
+    /// Label of a session currently connecting, for the UI.
+    pub(crate) fn connecting(&self) -> Option<&str> {
+        self.sessions
+            .iter()
+            .find(|s| s.connecting && !s.removed)
+            .map(|s| s.label.as_str())
     }
 
     /// Whether a periodic redraw is needed (elapsed-time counter).
     pub(crate) fn is_busy(&self) -> bool {
-        self.running.is_some() || self.connecting.is_some()
-    }
-
-    // ----- connecting ---------------------------------------------------------
-
-    /// Connects in the background; the result arrives as [`Msg::Connected`].
-    pub(crate) fn connect(&mut self, adapter: &'static dyn Adapter, target: ParsedTarget) {
-        let label = adapter.describe(&target.values);
-        self.connecting = Some(label.clone());
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let result = async {
-                let config = ConnectConfig::new(adapter.options(), target.values, target.secrets)?;
-                adapter.connect(config).await
-            }
-            .await
-            .map(|conn| Session {
-                adapter,
-                conn,
-                label,
-            })
-            .map_err(|e| e.to_string());
-            let _ = tx.send(Msg::Connected(result));
-        });
+        self.running.is_some() || self.connecting().is_some()
     }
 
     // ----- messages -----------------------------------------------------------
 
     pub(crate) fn on_msg(&mut self, msg: Msg) {
         match msg {
-            Msg::Connected(result) => {
-                self.connecting = None;
-                match result {
-                    Ok(session) => {
-                        self.status = Some(Outcome::Info(format!(
-                            "Connected to {} ({})",
-                            session.label,
-                            session.adapter.info().name
-                        )));
-                        let id = self.sessions.len();
-                        let request = self.catalog.add_session(
-                            id,
-                            session.label.clone(),
-                            session.adapter.info().id.to_owned(),
-                        );
-                        self.sessions.push(session);
-                        self.active = Some(id);
-                        self.spawn_load(request);
-                    }
-                    Err(e) => self.status = Some(Outcome::Error(e)),
+            Msg::Connected { session, result } => self.on_connected(session, result),
+            Msg::FormTested(result) => {
+                if let Some(form) = &mut self.form {
+                    form.message = Some(match result {
+                        Ok(m) => (true, m),
+                        Err(e) => (false, e),
+                    });
                 }
             }
+            Msg::Status(outcome) => self.status = Some(outcome),
             Msg::Query { run, msg } if run == self.run_id => self.on_query_msg(msg),
             Msg::Query { .. } => {} // stale message from a previous run
             Msg::CatalogLoaded {
@@ -264,11 +279,15 @@ impl App {
     }
 
     /// Loads catalog children in the background.
-    fn spawn_load(&self, request: LoadRequest) {
+    pub(crate) fn spawn_load(&mut self, request: LoadRequest) {
         let Some(session) = self.sessions.get(request.session) else {
             return;
         };
-        let conn = session.conn.clone();
+        let Some(conn) = session.conn.clone() else {
+            // Not connected yet: connect first; the root loads afterwards.
+            self.ensure_connected(request.session);
+            return;
+        };
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let result = conn
@@ -355,6 +374,11 @@ impl App {
         match event {
             // Windows reports both press and release; act on press only.
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
+            Event::Paste(text) if self.form.is_some() => {
+                if let Some(form) = &mut self.form {
+                    form.paste(&text);
+                }
+            }
             Event::Paste(text) if self.focus == Focus::Editor && self.overlay.is_none() => {
                 self.editor.insert(&text.replace("\r\n", "\n"));
             }
@@ -390,7 +414,16 @@ impl App {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
-        // Overlays capture everything.
+        // The connection form and overlays capture everything.
+        if let Some(form) = &mut self.form {
+            match form.on_key(key) {
+                FormAction::Save => self.save_form(),
+                FormAction::Test => self.test_form(),
+                FormAction::Cancel => self.form = None,
+                FormAction::None => {}
+            }
+            return;
+        }
         if self.overlay.is_some() {
             self.on_overlay_key(key);
             return;
@@ -453,6 +486,16 @@ impl App {
     }
 
     fn on_overlay_key(&mut self, key: KeyEvent) {
+        if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
+            let action = *action;
+            self.overlay = None;
+            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                match action {
+                    ConfirmAction::DeleteSession(id) => self.delete_session(id),
+                }
+            }
+            return;
+        }
         match (&mut self.overlay, key.code) {
             (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(1) | KeyCode::Enter) => {
                 self.overlay = None;
@@ -568,6 +611,26 @@ impl App {
                 self.show_selected_ddl();
                 None
             }
+            KeyCode::Char('n') => {
+                self.open_new_form();
+                None
+            }
+            KeyCode::Char('e') => {
+                self.open_edit_form();
+                None
+            }
+            KeyCode::Char('S') => {
+                self.open_save_form();
+                None
+            }
+            KeyCode::Char('D') => {
+                self.confirm_delete();
+                None
+            }
+            KeyCode::Char('x') => {
+                self.disconnect_selected();
+                None
+            }
             KeyCode::Tab => {
                 self.focus = self.focus.next(self.show_catalog);
                 None
@@ -645,7 +708,9 @@ impl App {
             )));
             return;
         }
-        let conn = session.conn.clone();
+        let Some(conn) = session.conn.clone() else {
+            return;
+        };
         let tx = self.tx.clone();
         let title = sel.name.clone();
         tokio::spawn(async move {
@@ -691,14 +756,22 @@ impl App {
             return;
         }
         let (Some(session_id), Some(session)) = (self.active, self.session()) else {
-            self.status = Some(Outcome::Error("Not connected".into()));
+            self.status = Some(Outcome::Error(
+                "Not connected — select a connection in the catalog".into(),
+            ));
+            return;
+        };
+        let Some(conn) = session.conn.clone() else {
+            self.status = Some(Outcome::Error(format!(
+                "{} is not connected — expand it in the catalog (F2)",
+                session.label
+            )));
             return;
         };
         if statements.is_empty() {
             self.status = Some(Outcome::Error("Nothing to run".into()));
             return;
         }
-        let conn = session.conn.clone();
         self.run_id += 1;
         self.results.reset();
         self.outcome = None;
