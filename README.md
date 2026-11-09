@@ -6,24 +6,88 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
 > **Status:** early development. The name is provisional.
 
 ```
-┌ Catalog ──────────┐┌ Editor ───────────────────────────────┐
-│ ▾ local (sqlite)  ││ select * from users limit 100;        │
-│   ▾ main          │└───────────────────────────────────────┘
-│     ▸ users    t  │┌ Results · 100 rows · 3 ms ────────────┐
-│     ▸ orders   t  ││ id int │ email text  │ created_at ts  │
-│ ▸ prod (postgres) ││ 1      │ a@x.dev     │ 2026-02-01 …   │
-└───────────────────┘└───────────────────────────────────────┘
+┌ Catalog ──────────────────┐┌ Editor ─────────────────────────────────────┐
+│▾ local pg        postgres ││ 1 select email, count(*) from users         │
+│  ▾ public             sch ││ 2 group by 1 order by 2 desc limit 100;     │
+│    ▸ users              t │└─────────────────────────────────────────────┘
+│    ▸ orders             t │┌ Results · 100 rows · 3 ms ──────────────────┐
+│▸ analytics.duckdb  duckdb ││ email         count                         │
+│▸ app.db            sqlite ││ text          int8                          │
+└───────────────────────────┘│ a@x.dev          42                         │
+                             └─────────────────────────────────────────────┘
 ```
 
-## Goals
+## Features
 
-- **One binary, every database.** Adapters are compiled in; no runtime, no
-  driver installs.
-- **Fast.** Results stream in and only the visible rows are rendered.
-- **Safe.** Saved connections remember everything except secrets, which live in
-  the OS keychain (macOS first).
-- **Easy to extend.** A new database is one small crate implementing two traits —
-  see [`docs/adapters.md`](docs/adapters.md).
+- **SQLite, PostgreSQL, DuckDB, MySQL/MariaDB** in one binary; DuckDB can query
+  Parquet/CSV/JSON files directly (`select * from 'events.parquet'`).
+- **Data catalog** — lazily loaded tree of databases, schemas, tables, views,
+  columns, indexes, functions; preview rows, show DDL, insert names.
+- **Query editor** with SQL syntax highlighting; runs the statement under the
+  cursor, the selection, or the whole buffer.
+- **Streaming results** in a virtualised grid: the first rows appear
+  immediately and only visible rows are drawn. Typed values (NULLs, numbers,
+  JSON, dates, arrays…), cell viewer, copy cell/row (OSC 52, works over SSH).
+- **Cancel** running queries (Esc).
+- **Saved connections** in `~/.config/tablecli/connections.toml`;
+  **passwords in the macOS Keychain**, never in files.
+- **Query history** (F8).
+
+## Install
+
+From source (Rust 1.88+):
+
+```sh
+git clone https://github.com/tgdn/tablecli && cd tablecli
+cargo build --release          # binary at target/release/tablecli
+```
+
+Adapters are Cargo features. DuckDB is the heavy one (it compiles DuckDB from
+source and adds ~45 MB); leave it out for a ~6 MB binary:
+
+```sh
+cargo build --release --no-default-features --features sqlite,postgres,mysql
+```
+
+## Usage
+
+```sh
+tablecli                                   # saved connections only
+tablecli app.db                            # SQLite file
+tablecli analytics.duckdb                  # DuckDB file
+tablecli duckdb:                           # in-memory DuckDB (query files)
+tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported)
+tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
+tablecli "local pg"                        # a saved connection, by name
+tablecli --limit 500 app.db                # cap rows per result (default 10000)
+tablecli --adapters                        # list compiled-in adapters
+```
+
+### Keys
+
+| Where | Keys |
+|---|---|
+| Anywhere | `Ctrl+Enter` / `Alt+Enter` / `Ctrl+J` / `Ctrl+R` / `F5` run statement or selection · `F6` run all · `Esc` cancel · `F8` history · `F2` `F3` `F4` focus catalog/editor/results · `Shift+Tab` next pane · `Ctrl+B` toggle catalog · `F1` help · `Ctrl+Q` quit |
+| Catalog | `j k` move · `l`/`Enter` expand · `h` collapse · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
+| Results | `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |
+| Connection form | `↑ ↓` field · `← →` choose · `Ctrl+T` test · `Ctrl+S` save · `Esc` cancel |
+
+`Ctrl+Enter` needs a terminal that supports the kitty keyboard protocol
+(kitty, WezTerm, Ghostty, iTerm2 with CSI u); the other bindings work
+everywhere.
+
+### Where things are stored
+
+| What | Where |
+|---|---|
+| Saved connections (no secrets) | `$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else `~/.config/tablecli/connections.toml` |
+| Passwords | macOS Keychain, service `tablecli` (other platforms: memory only, for now) |
+| Query history | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/history.toml` |
+
+## Adding a database
+
+A new database is one small crate implementing two traits — see
+[`docs/adapters.md`](docs/adapters.md). The SQLite adapter is the reference.
 
 Inspired by a terminal SQL IDE,
 other tools and
@@ -34,7 +98,7 @@ simple browsers.
 - [Architecture](docs/architecture.md)
 - [Plans and backlog](docs/plans/README.md)
 - [Decision records](docs/decisions/README.md)
-- [Changelog](CHANGELOG.md)
+- [Changelog](CHANGELOG.md) — every change and the reason for it
 
 ## License
 
