@@ -1,0 +1,36 @@
+name: Nix
+
+# Builds the flake (`nix build`, `nix run`) on Linux and macOS when the
+# package definition or dependencies change.
+on:
+  push:
+    branches: [main]
+    paths: [flake.nix, flake.lock, Cargo.lock, "**/Cargo.toml", .github/workflows/nix.yml]
+  pull_request:
+    paths: [flake.nix, flake.lock, Cargo.lock, "**/Cargo.toml", .github/workflows/nix.yml]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: nix build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: lock (creates flake.lock if missing)
+        run: nix flake lock
+      - name: check
+        run: nix flake check --no-build
+      - name: build
+        run: nix build -L
+      - name: run
+        run: nix run . -- --version
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: flake.lock
+          path: flake.lock
