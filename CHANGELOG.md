@@ -7,6 +7,35 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — SQLite adapter (plan 02)
+
+- **`tablecli-sqlite` on `rusqlite` with `bundled`** (no default features, plus
+  `column_decltype`). *Why:* SQLite compiled into the binary — no system
+  library, same version everywhere; default features (statement cache, wasm
+  shim) are unused.
+- **Implemented as a `BlockingConnection`**, opened with `SQLITE_OPEN_NO_MUTEX`
+  because only its worker thread touches it; 5 s busy timeout so another
+  process holding a lock doesn't fail queries instantly.
+- **Missing files are not created unless "Create if missing" is set.** *Why:*
+  SQLite's default silently creates an empty database on a typo'd path, which
+  then looks like "all my tables are gone".
+- **Target detection:** `sqlite:`/`sqlite3:` URLs, known extensions, or the
+  16-byte `SQLite format 3` header for extension-less files.
+- **Declared column types refine dynamic values:** `BOOL*` integers 0/1 →
+  `Bool`, `DATE` → `Date`, `DATETIME`/`TIMESTAMP` → `Timestamp`, `JSON` → `Json`.
+  *Why:* SQLite stores these as integers/text; the declaration carries intent.
+- **Rows affected via `total_changes()` difference**, reported only when > 0.
+  *Why:* `changes()` keeps the last DML count across DDL statements, which would
+  report bogus numbers for `CREATE TABLE`.
+- **Catalog:** databases (`pragma_database_list`) → tables/views (internal
+  `sqlite_%` hidden) → columns (`pragma_table_xinfo`, includes generated
+  columns) + an "Indexes" folder. Table-valued pragmas are used so names are
+  bound as parameters, never interpolated.
+- **Cancellation through `InterruptHandle`**; `SQLITE_INTERRUPT` maps to
+  `Error::Cancelled` and the connection stays usable (tested).
+- **`docs/adapters.md`:** step-by-step guide for writing an adapter, based on
+  this crate.
+
 ### 2026-11-09 — Core: adapter traits and the blocking bridge
 
 - **`Adapter` (static metadata + `connect`) and `Connection` (`execute`,

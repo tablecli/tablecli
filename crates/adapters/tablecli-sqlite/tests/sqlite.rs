@@ -1,0 +1,205 @@
+//! Integration tests for the SQLite adapter, against temporary databases.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tablecli_core::{
+    Adapter, Column, ConnectConfig, Connection, Error, ExecSummary, ObjectKind, ObjectPath,
+    OptionValues, ResultEvent, RowSink, Value,
+};
+use tablecli_sqlite::SqliteAdapter;
+
+async fn open(path: &str) -> Arc<dyn Connection> {
+    let mut values = OptionValues::new();
+    values.insert("path".into(), path.into());
+    let config =
+        ConnectConfig::new(SqliteAdapter.options(), values, BTreeMap::new()).expect("config");
+    SqliteAdapter.connect(config).await.expect("connect")
+}
+
+async fn memory() -> Arc<dyn Connection> {
+    let conn = open(":memory:").await;
+    for sql in [
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL, active BOOLEAN, \
+         born DATE, avatar BLOB)",
+        "CREATE INDEX users_email ON users(email)",
+        "CREATE VIEW active_users AS SELECT * FROM users WHERE active",
+        "INSERT INTO users (email, active, born, avatar) VALUES \
+         ('a@x.dev', 1, '1990-01-02', x'cafe'), ('b@x.dev', 0, NULL, NULL), \
+         ('c@x.dev', 1, NULL, NULL)",
+    ] {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    conn
+}
+
+/// Runs `sql`, collecting everything the sink delivered.
+async fn run(
+    conn: &Arc<dyn Connection>,
+    sql: &str,
+    limit: Option<u64>,
+) -> Result<(ExecSummary, Vec<Column>, Vec<Vec<Value>>), Error> {
+    let (sink, mut rx) = RowSink::channel(limit);
+    let collector = tokio::spawn(async move {
+        let (mut cols, mut rows) = (Vec::new(), Vec::new());
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                ResultEvent::Columns(c) => cols = c,
+                ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
+            }
+        }
+        (cols, rows)
+    });
+    let summary = conn.execute(sql, sink).await?;
+    let (cols, rows) = collector.await.expect("collector");
+    Ok((summary, cols, rows))
+}
+
+#[tokio::test]
+async fn select_streams_typed_values() {
+    let conn = memory().await;
+    let (summary, cols, rows) = run(&conn, "SELECT * FROM users ORDER BY id", None)
+        .await
+        .expect("select");
+    assert!(summary.has_result_set);
+    assert_eq!(summary.rows, 3);
+    assert_eq!(cols[0], Column::new("id", "INTEGER"));
+    assert_eq!(cols[2].type_name, "BOOLEAN");
+    assert_eq!(rows[0][0], Value::Int(1));
+    assert_eq!(rows[0][1], Value::text("a@x.dev"));
+    assert_eq!(rows[0][2], Value::Bool(true));
+    assert_eq!(rows[0][3], Value::Date("1990-01-02".into()));
+    assert_eq!(rows[0][4], Value::Bytes(vec![0xca, 0xfe].into()));
+    assert_eq!(rows[1][3], Value::Null);
+}
+
+#[tokio::test]
+async fn limit_truncates() {
+    let conn = memory().await;
+    let (summary, _, rows) = run(&conn, "SELECT * FROM users", Some(2))
+        .await
+        .expect("select");
+    assert!(summary.truncated);
+    assert_eq!(rows.len(), 2);
+}
+
+#[tokio::test]
+async fn dml_reports_affected_rows() {
+    let conn = memory().await;
+    let (summary, _, _) = run(&conn, "UPDATE users SET active = 1", None)
+        .await
+        .expect("update");
+    assert!(!summary.has_result_set);
+    assert_eq!(summary.rows_affected, Some(3));
+
+    let (summary, cols, rows) = run(
+        &conn,
+        "INSERT INTO users (email) VALUES ('d@x.dev') RETURNING id",
+        None,
+    )
+    .await
+    .expect("insert returning");
+    assert_eq!(cols[0].name, "id");
+    assert_eq!(rows, vec![vec![Value::Int(4)]]);
+    assert_eq!(summary.rows_affected, Some(1));
+}
+
+#[tokio::test]
+async fn errors_are_reported() {
+    let conn = memory().await;
+    let err = run(&conn, "SELECT * FROM nope", None)
+        .await
+        .expect_err("missing table");
+    assert!(err.to_string().contains("no such table"), "{err}");
+}
+
+#[tokio::test]
+async fn catalog_tree() {
+    let conn = memory().await;
+    let root = conn.children(&ObjectPath::root()).await.expect("root");
+    assert_eq!(root[0].name, "main");
+    assert_eq!(root[0].kind, ObjectKind::Database);
+
+    let main = ObjectPath::root().child(ObjectKind::Database, "main");
+    let relations = conn.children(&main).await.expect("relations");
+    let names: Vec<_> = relations
+        .iter()
+        .map(|e| (e.kind, e.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            (ObjectKind::Table, "users"),
+            (ObjectKind::View, "active_users")
+        ]
+    );
+
+    let users = main.child(ObjectKind::Table, "users");
+    let cols = conn.children(&users).await.expect("columns");
+    assert_eq!(cols[0].name, "id");
+    assert_eq!(cols[0].detail.as_deref(), Some("integer pk"));
+    assert_eq!(cols[1].detail.as_deref(), Some("text not null"));
+    let folder = cols.last().expect("indexes folder");
+    assert_eq!(
+        (folder.kind, folder.name.as_str()),
+        (ObjectKind::Folder, "Indexes")
+    );
+
+    let idx = conn
+        .children(&users.child(ObjectKind::Folder, "Indexes"))
+        .await
+        .expect("indexes");
+    assert_eq!(idx[0].name, "users_email");
+}
+
+#[tokio::test]
+async fn ddl_and_preview() {
+    let conn = memory().await;
+    let users = ObjectPath::root()
+        .child(ObjectKind::Database, "main")
+        .child(ObjectKind::Table, "users");
+    let ddl = conn.ddl(&users).await.expect("ddl").expect("some ddl");
+    assert!(ddl.starts_with("CREATE TABLE users"), "{ddl}");
+    assert!(ddl.ends_with(';'));
+
+    let preview = SqliteAdapter.preview_sql(&users, 10).expect("preview");
+    let (_, _, rows) = run(&conn, &preview, None).await.expect("preview runs");
+    assert_eq!(rows.len(), 3);
+}
+
+#[tokio::test]
+async fn cancel_interrupts_long_query() {
+    let conn = memory().await;
+    let canceller = conn.canceller().expect("sqlite can cancel");
+    let long = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) \
+                SELECT count(*) FROM c";
+    let task = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, long, None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("query stops after cancel")
+        .expect("task");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    // The connection is still usable afterwards.
+    run(&conn, "SELECT 1", None)
+        .await
+        .expect("usable after cancel");
+}
+
+#[tokio::test]
+async fn missing_file_is_not_created_by_default() {
+    let dir = std::env::temp_dir().join(format!("tablecli-test-{}", std::process::id()));
+    let path = dir.join("missing.db");
+    let mut values = OptionValues::new();
+    values.insert("path".into(), path.to_string_lossy().into_owned());
+    let config =
+        ConnectConfig::new(SqliteAdapter.options(), values, BTreeMap::new()).expect("config");
+    let err = SqliteAdapter.connect(config).await.expect_err("missing");
+    assert!(err.to_string().contains("does not exist"));
+    assert!(!path.exists());
+}

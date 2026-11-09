@@ -1,0 +1,156 @@
+# Adding an adapter
+
+An adapter teaches tablecli to talk to one kind of database. It is a small crate
+that implements two traits from `tablecli-core`. The SQLite adapter
+(`crates/adapters/tablecli-sqlite`) is the reference implementation — copy it.
+
+## 1. Create the crate
+
+```
+crates/adapters/tablecli-<name>/
+  Cargo.toml        # depends on tablecli-core + the driver, nothing else
+  src/lib.rs
+  tests/<name>.rs   # integration tests
+```
+
+Add the crate to `[workspace.dependencies]` in the root `Cargo.toml`. The
+workspace picks up members under `crates/adapters/*` automatically.
+
+## 2. Describe the adapter
+
+```rust
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MyAdapter;
+
+static INFO: AdapterInfo = AdapterInfo {
+    id: "mydb",                       // used in profiles and on the CLI
+    name: "MyDB",
+    dialect: Dialect::Ansi,           // quoting + statement splitting
+    capabilities: Capabilities { cancel: true, ddl: false },
+    url_schemes: &["mydb"],
+    file_extensions: &[],
+};
+
+static OPTIONS: &[OptionSpec] = &[
+    OptionSpec::new("host", "Host", OptionKind::Text).default("localhost"),
+    OptionSpec::new("port", "Port", OptionKind::Port).default("1234"),
+    OptionSpec::new("user", "User", OptionKind::Text).required(),
+    OptionSpec::new("password", "Password", OptionKind::Secret),
+];
+```
+
+Options drive the connection form, validation and secret storage. Anything
+marked `OptionKind::Secret` goes to the OS keychain and is never written to disk.
+
+## 3. Implement `Adapter`
+
+```rust
+#[async_trait]
+impl Adapter for MyAdapter {
+    fn info(&self) -> &'static AdapterInfo { &INFO }
+    fn options(&self) -> &'static [OptionSpec] { OPTIONS }
+
+    // Optional: accept URLs / paths on the command line.
+    fn parse_target(&self, target: &str) -> Option<ParsedTarget> { ... }
+
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
+        let host = config.require("host")?;
+        let port: u16 = config.parse("port")?.unwrap_or(1234);
+        let password = config.secret_str("password");
+        ...
+    }
+}
+```
+
+`ConnectConfig::new` has already applied defaults and validated values against
+your specs before `connect` runs.
+
+## 4. Implement the connection
+
+Pick one:
+
+- **Async driver** (tokio-based): implement `Connection` directly.
+- **Blocking driver**: implement `BlockingConnection` (plain `&mut self`
+  synchronous methods) and return
+  `spawn_blocking_connection("mydb", move || MyConn::open(..)).await`.
+  The connection lives on its own thread and need not be `Send`.
+
+### `execute(sql, sink)`
+
+`sql` is always a single statement (the UI splits the buffer).
+
+```rust
+sink.set_columns(columns);           // only if the statement returns rows
+for row in driver_rows {
+    if sink.push(values).await.is_break() {   // limit reached / user went away
+        break;                                // stop fetching!
+    }
+}
+Ok(sink.finish(rows_affected).await)  // the only way to build ExecSummary
+```
+
+Decide "returns rows" from the driver's column metadata, never by parsing the
+SQL. Map driver errors with `Error::query(e)` and cancellation to
+`Error::Cancelled`.
+
+### Values
+
+Convert driver values to `tablecli_core::Value`. Use the most specific variant:
+`Int`/`UInt`/`Float` for numbers, `Decimal` for exact numerics (formatted),
+`Date`/`Time`/`Timestamp`/`TimestampTz` as ISO strings, `Json`, `Uuid`, `Bytes`,
+`List`. Fall back to `Other(String)` rather than failing.
+
+### `children(path)`
+
+Return the catalog children of `path`. Match on the segments:
+
+```rust
+match parent.segments() {
+    [] => list_databases_or_schemas(),
+    [db] if db.kind == ObjectKind::Database => list_relations(&db.name),
+    [db, rel] if rel.kind.is_relation() => list_columns(&db.name, &rel.name),
+    _ => Ok(vec![]),
+}
+```
+
+Use `CatalogEntry::branch` for expandable nodes and `CatalogEntry::leaf` for
+leaves, with `.with_detail(..)` for dimmed extras like column types. Use
+`ObjectKind::Folder` to group (e.g. "Indexes"). Always bind names as query
+parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
+
+### Optional
+
+- `ddl(path)`: definition text; set `capabilities.ddl = true`.
+- `canceller()`: a `Canceller` that interrupts the running statement; set
+  `capabilities.cancel = true`.
+- `Adapter::preview_sql` / `describe`: override if the dialect defaults don't fit.
+
+## 5. Register it
+
+In `crates/tablecli/Cargo.toml` add an optional dependency and a feature, and add
+the feature to `default` if it should ship by default:
+
+```toml
+[features]
+mydb = ["dep:tablecli-mydb"]
+```
+
+In `crates/tablecli/src/registry.rs` add one line:
+
+```rust
+#[cfg(feature = "mydb")]
+&tablecli_mydb::MyAdapter,
+```
+
+## 6. Test it
+
+- Unit tests for target parsing and value conversion.
+- Integration tests for execute (types, truncation, DML), catalog, DDL and
+  cancellation. Embedded databases run in memory; servers are read from a
+  `TABLECLI_TEST_<NAME>_URL` env var and skipped when it is unset.
+- Never commit real hostnames or credentials (the repository is public).
+
+## 7. Document it
+
+Add a CHANGELOG entry explaining the driver choice and any non-obvious mapping
+decisions; add an ADR if there was a real trade-off.

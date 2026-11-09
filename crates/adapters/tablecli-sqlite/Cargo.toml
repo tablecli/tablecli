@@ -1,0 +1,20 @@
+[package]
+name = "tablecli-sqlite"
+description = "SQLite adapter for tablecli (reference adapter implementation)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+# `bundled` compiles SQLite into the binary: no system library needed.
+rusqlite = { workspace = true, features = ["bundled", "column_decltype"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

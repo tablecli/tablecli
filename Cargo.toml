@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/tablecli-core"]
+members = ["crates/tablecli-core", "crates/adapters/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,8 +12,10 @@ authors = ["Thomas Gak-Deluen and tablecli contributors"]
 
 [workspace.dependencies]
 tablecli-core = { path = "crates/tablecli-core" }
+tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }
 
 async-trait = "0.1.89"
+rusqlite = { version = "0.41", default-features = false }
 secrecy = "0.10.3"
 thiserror = "2.0.17"
 tokio = { version = "1.48", default-features = false }
