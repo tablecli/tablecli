@@ -15,8 +15,8 @@ own commit(s). Status is updated here as tasks land.
 |---|---|---|
 | 2.1 | Modal keys: NORMAL / INSERT, no F-keys required | Done |
 | 2.2 | ⌘ (Cmd/Super) works like Ctrl on macOS | Done |
-| 2.3 | Top bar with clickable buttons + context hint bar | Planned |
-| 2.4 | `?` opens an actionable, searchable keybindings menu | Planned |
+| 2.3 | Top bar with clickable buttons + context hint bar | Done |
+| 2.4 | `?` opens an actionable, searchable keybindings menu | Done |
 | 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Planned |
 | 2.6 | Recent connections in `state.db` | Planned |
 | 2.7 | Tabs: each tab owns an editor + results | Planned |

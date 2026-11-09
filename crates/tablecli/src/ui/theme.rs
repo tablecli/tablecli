@@ -22,6 +22,10 @@ pub(crate) struct Theme {
     pub(crate) success: Style,
     pub(crate) accent: Style,
     pub(crate) key: Style,
+    pub(crate) top_bar: Style,
+    pub(crate) top_bar_title: Style,
+    pub(crate) top_bar_connected: Style,
+    pub(crate) button: Style,
     pub(crate) badge_normal: Style,
     pub(crate) badge_insert: Style,
     pub(crate) syntax: Syntax,
@@ -80,6 +84,13 @@ impl Default for Theme {
             success: Style::new().fg(Color::Green),
             accent: Style::new().fg(Color::Yellow),
             key: Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            top_bar: Style::new().bg(Color::Indexed(235)).fg(Color::Gray),
+            top_bar_title: Style::new()
+                .bg(Color::Indexed(235))
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+            top_bar_connected: Style::new().bg(Color::Indexed(235)).fg(Color::Green),
+            button: Style::new().bg(Color::Indexed(238)).fg(Color::White),
             badge_normal: Style::new()
                 .fg(Color::White)
                 .bg(Color::Blue)

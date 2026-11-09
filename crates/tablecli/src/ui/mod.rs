@@ -26,8 +26,15 @@ const RUN_KEY: &str = if cfg!(target_os = "macos") {
 const CATALOG_WIDTH: u16 = 32;
 
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
-    let [main, status] =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(frame.area());
+    let [top, main, status] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+    app.areas.clickable.clear();
+    app.areas.menu_rows.clear();
+    draw_top_bar(frame, app, top);
 
     let (catalog_area, center) = if app.show_catalog {
         let width = CATALOG_WIDTH.min(main.width / 3);
@@ -51,7 +58,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_status(frame, app, status);
 
     match &app.overlay {
-        Some(Overlay::Help) => draw_help(frame, app),
+        Some(Overlay::Keys { filter, selected }) => {
+            let (filter, selected) = (filter.clone(), *selected);
+            draw_keys(frame, app, &filter, selected);
+        }
         Some(Overlay::Cell {
             title,
             text,
@@ -88,7 +98,7 @@ fn pane<'a>(app: &App, title: impl Into<Line<'a>>, focus: Focus) -> Block<'a> {
 }
 
 fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    let block = pane(app, " Catalog ", Focus::Catalog);
+    let block = pane(app, " [1] Catalog ", Focus::Catalog);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let focused = app.focus == Focus::Catalog && app.overlay.is_none();
@@ -118,7 +128,7 @@ fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 }
 
 fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    let block = pane(app, " Editor ", Focus::Editor);
+    let block = pane(app, " [2] Editor ", Focus::Editor);
     let focused = app.focus == Focus::Editor && app.overlay.is_none();
     let textarea = &mut app.editor.textarea;
     textarea.set_block(block);
@@ -139,7 +149,7 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
-    let mut title = vec![Span::raw(" Results ")];
+    let mut title = vec![Span::raw(" [3] Results ")];
     if app.results.has_result_set() {
         let n = app.results.row_count();
         let truncated = app.results.summary.as_ref().is_some_and(|s| s.truncated);
@@ -181,27 +191,70 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     frame.render_widget(message.wrap(Wrap { trim: false }), inner);
 }
 
-fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
-    let theme = &app.theme;
-    let badge = if app.is_inserting() {
+/// Top bar: app name, clickable buttons with underlined shortcut letters,
+/// and the active connection on the right.
+fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    buf.set_style(area, theme.top_bar);
+    let mut x = area.x;
+    let (nx, _) = buf.set_stringn(
+        x,
+        area.y,
+        " tablecli ",
+        area.width as usize,
+        theme.top_bar_title,
+    );
+    x = nx + 1;
+    for &(action, label, underline) in crate::actions::TOP_BAR {
+        let width = label.chars().count() as u16 + 2;
+        if x + width > area.right() {
+            break;
+        }
+        let rect = Rect::new(x, area.y, width, 1);
+        buf.set_style(rect, theme.button);
+        for (i, ch) in label.chars().enumerate() {
+            let style = if i == underline {
+                theme.button.add_modifier(
+                    ratatui::style::Modifier::UNDERLINED | ratatui::style::Modifier::BOLD,
+                )
+            } else {
+                theme.button
+            };
+            buf.set_stringn(x + 1 + i as u16, area.y, ch.to_string(), 1, style);
+        }
+        app.areas.clickable.push((rect, action));
+        x += width + 1;
+    }
+    // Active connection, right-aligned.
+    let conn = match (app.session(), app.connecting()) {
+        (Some(s), _) if s.conn.is_some() => format!("● {} ({}) ", s.label, s.adapter.info().name),
+        (_, Some(label)) => format!("◌ connecting to {label}… "),
+        (Some(s), None) => format!("○ {} ", s.label),
+        (None, None) => "○ not connected ".to_owned(),
+    };
+    let w = unicode_width::UnicodeWidthStr::width(conn.as_str()) as u16;
+    if x + w <= area.right() {
+        let style = if conn.starts_with('●') {
+            theme.top_bar_connected
+        } else {
+            theme.top_bar
+        };
+        buf.set_stringn(area.right() - w, area.y, &conn, w as usize, style);
+    }
+}
+
+/// Bottom bar: mode badge, status or running query, and clickable key hints
+/// for the focused pane.
+fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let theme = app.theme.clone();
+    let inserting = app.is_inserting();
+    let badge = if inserting {
         Span::styled(" INSERT ", theme.badge_insert)
     } else {
         Span::styled(" NORMAL ", theme.badge_normal)
     };
     let mut left = vec![badge, Span::raw(" ")];
-    match (app.session(), app.connecting()) {
-        (Some(s), _) => {
-            left.push(Span::styled("● ", theme.success));
-            left.push(Span::raw(s.label.clone()));
-            left.push(Span::styled(
-                format!(" ({})", s.adapter.info().name),
-                theme.dim,
-            ));
-        }
-        (None, Some(_)) => left.push(Span::styled("◌ connecting", theme.accent)),
-        (None, None) => left.push(Span::styled("○ not connected", theme.dim)),
-    }
-    left.push(Span::raw("  "));
     if let Some(r) = &app.running {
         let progress = if r.total > 1 {
             format!("statement {}/{} ", r.current + 1, r.total)
@@ -223,49 +276,68 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
         }
     }
 
-    let inserting = app.is_inserting();
-    let hints: &[(&str, &str)] = match (app.focus, inserting) {
-        (Focus::Editor, true) => &[
-            ("Esc", "normal mode"),
-            (RUN_KEY, "run"),
-            ("⇧Tab", "next pane"),
-        ],
-        (Focus::Editor, false) => &[
-            ("i", "type"),
-            ("r", "run"),
-            ("R", "run all"),
-            ("H", "history"),
-            ("?", "keys"),
-            ("q", "quit"),
-        ],
-        (Focus::Results, _) => &[
-            ("hjkl", "move"),
-            ("⏎", "view"),
-            ("y", "copy"),
-            ("?", "keys"),
-            ("q", "quit"),
-        ],
-        (Focus::Catalog, _) => &[
-            ("⏎", "expand"),
-            ("p", "preview"),
-            ("n", "new conn"),
-            ("e", "edit"),
-            ("?", "keys"),
-            ("q", "quit"),
-        ],
+    // Hints: (keys, label, action to run on click).
+    let hints: Vec<(&str, &str, Option<crate::actions::Action>)> = if inserting {
+        vec![
+            ("Esc", "normal mode", None),
+            (RUN_KEY, "run", Some(crate::actions::Action::Run)),
+            ("⇧Tab", "next pane", None),
+        ]
+    } else {
+        crate::actions::hints(app.focus)
+            .map(|i| (i.keys, short_label(i.label), Some(i.action)))
+            .collect()
     };
-    // Leading gap keeps a long status message from running into the hints.
-    let mut right = vec![Span::raw("   ")];
-    for (key, label) in hints {
-        right.push(Span::styled(*key, theme.key));
-        right.push(Span::styled(format!(" {label}  "), theme.dim));
-    }
-    let right = Line::from(right);
-    let right_width = right.width() as u16;
-    let [l, r] =
-        Layout::horizontal([Constraint::Min(0), Constraint::Length(right_width)]).areas(area);
+    let width: u16 = hints
+        .iter()
+        .map(|(k, l, _)| unicode_width::UnicodeWidthStr::width(*k) as u16 + l.len() as u16 + 3)
+        .sum::<u16>()
+        + 1;
+    let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(width)]).areas(area);
     frame.render_widget(Paragraph::new(Line::from(left)), l);
-    frame.render_widget(Paragraph::new(right), r);
+    let buf = frame.buffer_mut();
+    let mut x = r.x + 1;
+    for (keys, label, action) in hints {
+        let start = x;
+        let (nx, _) = buf.set_stringn(
+            x,
+            r.y,
+            keys,
+            r.right().saturating_sub(x) as usize,
+            theme.key,
+        );
+        let (nx, _) = buf.set_stringn(
+            nx,
+            r.y,
+            format!(" {label}"),
+            r.right().saturating_sub(nx) as usize,
+            theme.dim,
+        );
+        if let Some(action) = action {
+            app.areas
+                .clickable
+                .push((Rect::new(start, r.y, nx - start, 1), action));
+        }
+        x = nx + 2;
+    }
+}
+
+/// Short form of an action label for the hint bar.
+fn short_label(label: &str) -> &str {
+    match label {
+        "Expand / collapse" => "expand",
+        "Preview rows" => "preview",
+        "Show definition (DDL)" => "ddl",
+        "Edit connection" => "edit",
+        "Type (INSERT mode)" => "type",
+        "Run statement / selection" => "run",
+        "Run all statements" => "run all",
+        "View cell" => "view",
+        "Copy cell" => "copy",
+        "Keys" => "keys",
+        "Quit" => "quit",
+        other => other,
+    }
 }
 
 /// A centred rectangle of at most `w`×`h` inside `area`.
@@ -280,107 +352,77 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
     )
 }
 
-const HELP: &[(&str, &[(&str, &str)])] = &[
-    (
-        "Modes",
-        &[
-            ("Esc", "Leave typing (INSERT) for commands (NORMAL)"),
-            ("i, Enter (editor), click", "Start typing in the editor"),
-        ],
-    ),
-    (
-        "Anywhere (NORMAL)",
-        &[
-            ("1 / 2 / 3", "Focus catalog / editor / results"),
-            ("Tab / Shift+Tab", "Next pane"),
-            ("H", "Query history (type to filter, Enter inserts)"),
-            ("n", "New connection"),
-            ("?", "This help"),
-            ("q", "Quit (asks first; q or Enter confirms)"),
-            ("Esc (while running)", "Cancel the running query"),
-        ],
-    ),
-    (
-        "Anywhere (any mode)",
-        &[
-            (
-                "Ctrl+Enter, Alt+Enter, Ctrl+J, Ctrl+R",
-                "Run statement / selection",
-            ),
-            ("Ctrl+C (while running)", "Cancel the running query"),
-            ("Ctrl+B", "Toggle catalog"),
-            (
-                "⌘ = Ctrl",
-                "⌘ works wherever Ctrl does (kitty-protocol terminals)",
-            ),
-            ("Ctrl+Q", "Quit immediately"),
-            (
-                "F1 F2 F3 F4 F5 F6 F8",
-                "Aliases: help, panes, run, run all, history",
-            ),
-        ],
-    ),
-    (
-        "Editor (NORMAL)",
-        &[
-            ("r / R", "Run statement / run all"),
-            ("h j k l, w b, 0 $, g G", "Move the cursor"),
-            ("i / a / o", "Type here / after / on a new line"),
-            ("u", "Undo"),
-        ],
-    ),
-    (
-        "Catalog",
-        &[
-            ("j k, arrows", "Move"),
-            ("l / h, Enter, Space", "Expand / collapse"),
-            ("p", "Preview rows (SELECT * … LIMIT)"),
-            ("i", "Insert name into the editor"),
-            ("s", "Show definition (DDL)"),
-            ("r", "Refresh node"),
-            ("n / e", "New / edit saved connection"),
-            ("S", "Save an ad-hoc connection"),
-            ("D", "Delete saved connection (asks first)"),
-            ("x", "Disconnect"),
-        ],
-    ),
-    (
-        "Results",
-        &[
-            ("h j k l, arrows", "Move"),
-            ("PgUp / PgDn, Ctrl+U / Ctrl+D", "Page"),
-            ("g / G, Home / End", "First / last row"),
-            ("0 / $", "First / last column"),
-            ("Enter, v", "View cell"),
-            ("y / Y", "Copy cell / row (OSC 52)"),
-        ],
-    ),
-];
-
-fn draw_help(frame: &mut Frame<'_>, app: &App) {
-    let theme = &app.theme;
-    let mut lines = Vec::new();
-    for (section, keys) in HELP {
-        lines.push(Line::styled(*section, theme.header));
-        for (key, what) in *keys {
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<42}"), theme.key),
-                Span::raw(*what),
-            ]));
-        }
-        lines.push(Line::raw(""));
-    }
-    let area = centered(frame.area(), 90, lines.len() as u16 + 2);
+/// The `?` menu: filterable list of actions; Enter or a click runs one.
+fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize) {
+    let theme = app.theme.clone();
+    let entries = app.keys_entries(filter);
+    let selected = selected.min(entries.len().saturating_sub(1));
+    let area = centered(frame.area(), 70, entries.len() as u16 + 8);
     frame.render_widget(Clear, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" Keys · Esc to close "),
-        ),
-        area,
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme.border_focused)
+        .title(" Keys · type to filter · ⏎ run · Esc close ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let buf = frame.buffer_mut();
+    buf.set_stringn(
+        inner.x + 1,
+        inner.y,
+        format!("filter: {filter}▏"),
+        inner.width as usize,
+        theme.dim,
     );
+    let mut y = inner.y + 2;
+    let mut last_scope = None;
+    for (i, e) in entries.iter().enumerate() {
+        if y >= inner.bottom() {
+            break;
+        }
+        if last_scope != Some(e.scope) {
+            if last_scope.is_some() {
+                y += 1;
+                if y >= inner.bottom() {
+                    break;
+                }
+            }
+            buf.set_stringn(
+                inner.x + 1,
+                y,
+                e.scope.title(),
+                inner.width as usize,
+                theme.header,
+            );
+            last_scope = Some(e.scope);
+            y += 1;
+            if y >= inner.bottom() {
+                break;
+            }
+        }
+        let row = Rect::new(inner.x, y, inner.width, 1);
+        if i == selected {
+            buf.set_style(row, theme.cursor_line);
+        }
+        buf.set_stringn(inner.x + 3, y, format!("{:<14}", e.keys), 14, theme.key);
+        buf.set_stringn(
+            inner.x + 18,
+            y,
+            e.label,
+            inner.width.saturating_sub(19) as usize,
+            Style::default(),
+        );
+        app.areas.menu_rows.push((row, i));
+        y += 1;
+    }
+    if y + 1 < inner.bottom() {
+        buf.set_stringn(
+            inner.x + 1,
+            inner.bottom() - 1,
+            "Editor (NORMAL): hjkl w b 0 $ g G move · a o type · u undo",
+            inner.width as usize,
+            theme.dim,
+        );
+    }
 }
 
 fn draw_cell(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, scroll: u16) {

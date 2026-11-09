@@ -1,5 +1,6 @@
 //! tablecli — a fast, portable terminal UI for browsing databases.
 
+mod actions;
 mod app;
 mod connections;
 mod keys;

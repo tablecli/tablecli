@@ -1,0 +1,261 @@
+//! Named actions: one registry for what the app can do, its keys and labels.
+//!
+//! The top bar, the hint bar and the `?` menu all render from [`ACTIONS`], and
+//! clicks / menu selections run through [`App::perform`]. Key handling still
+//! matches keys in code; the `keys` column here is what users see. This is the
+//! groundwork for user-configurable keymaps (which will make the registry the
+//! source of truth for dispatch too).
+
+use crate::app::{App, ConfirmAction, Focus, Overlay};
+
+/// Where an action applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Global,
+    Catalog,
+    Editor,
+    Results,
+}
+
+impl Scope {
+    pub(crate) fn of(focus: Focus) -> Self {
+        match focus {
+            Focus::Catalog => Self::Catalog,
+            Focus::Editor => Self::Editor,
+            Focus::Results => Self::Results,
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Global => "Anywhere",
+            Self::Catalog => "Catalog",
+            Self::Editor => "Editor",
+            Self::Results => "Results",
+        }
+    }
+}
+
+/// Everything a button, hint or menu entry can trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    Connections,
+    NewConnection,
+    History,
+    Run,
+    RunAll,
+    Cancel,
+    Keys,
+    Quit,
+    FocusCatalog,
+    FocusEditor,
+    FocusResults,
+    ToggleCatalog,
+    // Catalog
+    Toggle,
+    Preview,
+    ShowDdl,
+    InsertName,
+    Refresh,
+    EditConnection,
+    SaveConnection,
+    DeleteConnection,
+    Disconnect,
+    // Editor
+    StartTyping,
+    // Results
+    ViewCell,
+    CopyCell,
+    CopyRow,
+}
+
+/// Registry entry.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ActionInfo {
+    pub(crate) action: Action,
+    pub(crate) scope: Scope,
+    /// Keys as shown to users.
+    pub(crate) keys: &'static str,
+    pub(crate) label: &'static str,
+    /// Shown in the hint bar when its scope is focused (NORMAL mode).
+    pub(crate) hint: bool,
+}
+
+const fn a(
+    action: Action,
+    scope: Scope,
+    keys: &'static str,
+    label: &'static str,
+    hint: bool,
+) -> ActionInfo {
+    ActionInfo {
+        action,
+        scope,
+        keys,
+        label,
+        hint,
+    }
+}
+
+use Action as A;
+use Scope as S;
+
+pub(crate) static ACTIONS: &[ActionInfo] = &[
+    // Catalog
+    a(A::Toggle, S::Catalog, "⏎ l h", "Expand / collapse", true),
+    a(A::Preview, S::Catalog, "p", "Preview rows", true),
+    a(A::ShowDdl, S::Catalog, "s", "Show definition (DDL)", true),
+    a(
+        A::InsertName,
+        S::Catalog,
+        "i",
+        "Insert name into the editor",
+        false,
+    ),
+    a(A::Refresh, S::Catalog, "r", "Refresh", false),
+    a(A::EditConnection, S::Catalog, "e", "Edit connection", true),
+    a(
+        A::SaveConnection,
+        S::Catalog,
+        "S",
+        "Save ad-hoc connection",
+        false,
+    ),
+    a(
+        A::DeleteConnection,
+        S::Catalog,
+        "D",
+        "Delete connection",
+        false,
+    ),
+    a(A::Disconnect, S::Catalog, "x", "Disconnect", false),
+    // Editor
+    a(A::StartTyping, S::Editor, "i", "Type (INSERT mode)", true),
+    a(A::Run, S::Editor, "r", "Run statement / selection", true),
+    a(A::RunAll, S::Editor, "R", "Run all statements", true),
+    // Results
+    a(A::ViewCell, S::Results, "⏎", "View cell", true),
+    a(A::CopyCell, S::Results, "y", "Copy cell", true),
+    a(A::CopyRow, S::Results, "Y", "Copy row", false),
+    // Global
+    a(A::Connections, S::Global, "c", "Connections", false),
+    a(A::NewConnection, S::Global, "n", "New connection", false),
+    a(A::History, S::Global, "H", "History", false),
+    a(A::Run, S::Global, "⌘⏎ ^⏎ ^R", "Run (any mode)", false),
+    a(
+        A::Cancel,
+        S::Global,
+        "Esc ^C",
+        "Cancel running query",
+        false,
+    ),
+    a(A::FocusCatalog, S::Global, "1", "Focus catalog", false),
+    a(A::FocusEditor, S::Global, "2", "Focus editor", false),
+    a(A::FocusResults, S::Global, "3", "Focus results", false),
+    a(
+        A::ToggleCatalog,
+        S::Global,
+        "^B",
+        "Show / hide catalog",
+        false,
+    ),
+    a(A::Keys, S::Global, "?", "Keys", true),
+    a(A::Quit, S::Global, "q", "Quit", true),
+];
+
+/// Buttons in the top bar: action, label, index of the underlined character.
+pub(crate) static TOP_BAR: &[(Action, &str, usize)] = &[
+    (A::Connections, "Connections", 0),
+    (A::NewConnection, "+ New", 2),
+    (A::History, "History", 0),
+    (A::Run, "▶ Run", 2),
+    (A::Keys, "? Keys", 0),
+];
+
+/// Actions for the `?` menu: focused pane first, then global ones.
+pub(crate) fn menu_entries(focus: Focus) -> Vec<&'static ActionInfo> {
+    let scope = Scope::of(focus);
+    ACTIONS
+        .iter()
+        .filter(|i| i.scope == scope)
+        .chain(ACTIONS.iter().filter(|i| i.scope == Scope::Global))
+        .collect()
+}
+
+/// Hint-bar entries for the focused pane.
+pub(crate) fn hints(focus: Focus) -> impl Iterator<Item = &'static ActionInfo> {
+    let scope = Scope::of(focus);
+    ACTIONS
+        .iter()
+        .filter(move |i| i.hint && i.scope == scope)
+        .chain(
+            ACTIONS
+                .iter()
+                .filter(|i| i.hint && i.scope == Scope::Global),
+        )
+}
+
+impl App {
+    /// Runs an action (from a click, the `?` menu, or a key handler).
+    pub(crate) fn perform(&mut self, action: Action) {
+        match action {
+            A::Connections => self.open_connections(),
+            A::NewConnection => self.open_new_form(),
+            A::History => self.open_history(),
+            A::Run => self.run_selection(),
+            A::RunAll => self.run_all(),
+            A::Cancel => self.cancel(),
+            A::Keys => self.open_keys(),
+            A::Quit => {
+                self.overlay = Some(Overlay::Confirm {
+                    message: "Quit tablecli?".into(),
+                    action: ConfirmAction::Quit,
+                });
+            }
+            A::FocusCatalog => self.set_focus(Focus::Catalog),
+            A::FocusEditor => self.set_focus(Focus::Editor),
+            A::FocusResults => self.set_focus(Focus::Results),
+            A::ToggleCatalog => self.toggle_catalog(),
+            A::Toggle => {
+                if let Some(request) = self.catalog.toggle() {
+                    self.spawn_load(request);
+                }
+            }
+            A::Preview => self.preview_selected(),
+            A::ShowDdl => self.show_selected_ddl(),
+            A::InsertName => self.insert_selected_name(),
+            A::Refresh => {
+                if let Some(request) = self.catalog.refresh_selected() {
+                    self.spawn_load(request);
+                }
+            }
+            A::EditConnection => self.open_edit_form(),
+            A::SaveConnection => self.open_save_form(),
+            A::DeleteConnection => self.confirm_delete(),
+            A::Disconnect => self.disconnect_selected(),
+            A::StartTyping => self.set_focus(Focus::Editor),
+            A::ViewCell => self.view_cell(),
+            A::CopyCell => self.copy_cell(),
+            A::CopyRow => self.copy_row(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn top_bar_underlines_are_in_range() {
+        for (_, label, i) in TOP_BAR {
+            assert!(label.chars().nth(*i).is_some(), "{label}");
+        }
+    }
+
+    #[test]
+    fn menu_lists_pane_actions_first() {
+        let entries = menu_entries(Focus::Results);
+        assert_eq!(entries[0].scope, Scope::Results);
+        assert!(entries.iter().any(|e| e.action == Action::Quit));
+    }
+}

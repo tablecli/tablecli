@@ -113,7 +113,8 @@ pub(crate) enum QueryMsg {
 /// Modal overlays drawn above the panes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Overlay {
-    Help,
+    /// The `?` menu: actions for the focused pane, then global ones.
+    Keys { filter: String, selected: usize },
     Cell {
         title: String,
         text: String,
@@ -163,11 +164,15 @@ pub(crate) enum Outcome {
 }
 
 /// Screen areas from the last render, for mouse hit-testing.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct Areas {
     pub(crate) catalog: Rect,
     pub(crate) editor: Rect,
     pub(crate) results: Rect,
+    /// Buttons and hints drawn this frame.
+    pub(crate) clickable: Vec<(Rect, crate::actions::Action)>,
+    /// Rows of the `?` menu drawn this frame (index into its entries).
+    pub(crate) menu_rows: Vec<(Rect, usize)>,
 }
 
 #[derive(Debug)]
@@ -444,6 +449,30 @@ impl App {
 
     fn on_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
         let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+        if let MouseEventKind::Down(_) = mouse.kind {
+            // `?` menu rows, then buttons/hints (only without an overlay).
+            if let Some(Overlay::Keys { filter, .. }) = &self.overlay {
+                let filter = filter.clone();
+                if let Some(&(_, i)) = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos)) {
+                    let pick = self.keys_entries(&filter).get(i).map(|e| e.action);
+                    self.overlay = None;
+                    if let Some(action) = pick {
+                        self.perform(action);
+                    }
+                } else {
+                    self.overlay = None;
+                }
+                return;
+            }
+            if self.overlay.is_none()
+                && self.form.is_none()
+                && let Some(&(_, action)) =
+                    self.areas.clickable.iter().find(|(r, _)| r.contains(pos))
+            {
+                self.perform(action);
+                return;
+            }
+        }
         let hit = if self.areas.editor.contains(pos) {
             Some(Focus::Editor)
         } else if self.areas.results.contains(pos) {
@@ -497,7 +526,7 @@ impl App {
             KeyCode::Char('b') if ctrl => return self.toggle_catalog(),
             KeyCode::BackTab => return self.cycle_focus(),
             // Function keys stay as aliases; nothing requires them.
-            KeyCode::F(1) => return self.open_help(),
+            KeyCode::F(1) => return self.open_keys(),
             KeyCode::F(2) => return self.set_focus(Focus::Catalog),
             KeyCode::F(3) => return self.set_focus(Focus::Editor),
             KeyCode::F(4) => return self.set_focus(Focus::Results),
@@ -531,7 +560,7 @@ impl App {
         match key.code {
             KeyCode::Char(c @ '1'..='3') => self.focus_number(c),
             KeyCode::Tab => self.cycle_focus(),
-            KeyCode::Char('?') => self.open_help(),
+            KeyCode::Char('?') => self.open_keys(),
             KeyCode::Char('q') => {
                 self.overlay = Some(Overlay::Confirm {
                     message: "Quit tablecli?".into(),
@@ -539,6 +568,7 @@ impl App {
                 });
             }
             KeyCode::Char('H') => self.open_history(),
+            KeyCode::Char('c') => self.open_connections(),
             KeyCode::Char('n') => self.open_new_form(),
             KeyCode::Esc if self.running.is_some() => self.cancel(),
             _ => {}
@@ -563,15 +593,93 @@ impl App {
         self.set_focus(next);
     }
 
-    fn toggle_catalog(&mut self) {
+    pub(crate) fn toggle_catalog(&mut self) {
         self.show_catalog = !self.show_catalog;
         if !self.show_catalog && self.focus == Focus::Catalog {
             self.set_focus(Focus::Editor);
         }
     }
 
-    pub(crate) fn open_help(&mut self) {
-        self.overlay = Some(Overlay::Help);
+    pub(crate) fn open_keys(&mut self) {
+        self.overlay = Some(Overlay::Keys {
+            filter: String::new(),
+            selected: 0,
+        });
+    }
+
+    /// Entries of the `?` menu matching its filter.
+    pub(crate) fn keys_entries(&self, filter: &str) -> Vec<&'static crate::actions::ActionInfo> {
+        let needle = filter.to_lowercase();
+        crate::actions::menu_entries(self.focus)
+            .into_iter()
+            .filter(|e| {
+                needle.is_empty()
+                    || e.label.to_lowercase().contains(&needle)
+                    || e.keys.to_lowercase().contains(&needle)
+            })
+            .collect()
+    }
+
+    fn on_keys_menu_key(&mut self, key: KeyEvent) {
+        let Some(Overlay::Keys { filter, selected }) = &mut self.overlay else {
+            return;
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('?') if filter.is_empty() || key.code == KeyCode::Esc => {
+                self.overlay = None;
+            }
+            KeyCode::Down => *selected += 1,
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Backspace => {
+                filter.pop();
+                *selected = 0;
+            }
+            KeyCode::Enter => {
+                let (f, i) = (filter.clone(), *selected);
+                let entries = self.keys_entries(&f);
+                let pick = entries
+                    .get(i.min(entries.len().saturating_sub(1)))
+                    .map(|e| e.action);
+                self.overlay = None;
+                if let Some(action) = pick {
+                    self.perform(action);
+                }
+            }
+            KeyCode::Char(c) if !crate::keys::cmd(&key) => {
+                filter.push(c);
+                *selected = 0;
+            }
+            _ => {}
+        }
+    }
+
+    /// Placeholder until the connections modal: focus the catalog.
+    pub(crate) fn open_connections(&mut self) {
+        self.set_focus(Focus::Catalog);
+    }
+
+    pub(crate) fn view_cell(&mut self) {
+        let r = &self.results;
+        if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
+            self.overlay = Some(Overlay::Cell {
+                title: c.name.clone(),
+                text: v.to_string(),
+                scroll: 0,
+            });
+        }
+    }
+
+    pub(crate) fn copy_cell(&mut self) {
+        if let Some(v) = self.results.selected_value() {
+            let text = v.to_string();
+            self.copy(&text, "cell");
+        }
+    }
+
+    pub(crate) fn copy_row(&mut self) {
+        if let Some(text) = self.results.selected_row_tsv() {
+            self.copy(&text, "row");
+        }
     }
 
     pub(crate) fn open_history(&mut self) {
@@ -696,6 +804,10 @@ impl App {
             self.on_history_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::Keys { .. })) {
+            self.on_keys_menu_key(key);
+            return;
+        }
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
             let action = *action;
             self.overlay = None;
@@ -746,26 +858,9 @@ impl App {
             KeyCode::End | KeyCode::Char('G') => r.last_row(),
             KeyCode::Char('0' | '^') => r.first_col(),
             KeyCode::Char('$') => r.last_col(),
-            KeyCode::Enter | KeyCode::Char('v') => {
-                if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
-                    self.overlay = Some(Overlay::Cell {
-                        title: c.name.clone(),
-                        text: v.to_string(),
-                        scroll: 0,
-                    });
-                }
-            }
-            KeyCode::Char('y') => {
-                if let Some(v) = r.selected_value() {
-                    let text = v.to_string();
-                    self.copy(&text, "cell");
-                }
-            }
-            KeyCode::Char('Y') => {
-                if let Some(text) = r.selected_row_tsv() {
-                    self.copy(&text, "row");
-                }
-            }
+            KeyCode::Enter | KeyCode::Char('v') => self.view_cell(),
+            KeyCode::Char('y') => self.copy_cell(),
+            KeyCode::Char('Y') => self.copy_row(),
             _ => return false,
         }
         true
@@ -862,7 +957,7 @@ impl App {
     }
 
     /// Runs `SELECT * … LIMIT` for the selected relation.
-    fn preview_selected(&mut self) {
+    pub(crate) fn preview_selected(&mut self) {
         let Some(sel) = self.catalog.selection() else {
             return;
         };
@@ -881,7 +976,7 @@ impl App {
 
     /// Inserts the selected object's name at the editor cursor: qualified and
     /// quoted for relations, the bare (quoted if needed) name otherwise.
-    fn insert_selected_name(&mut self) {
+    pub(crate) fn insert_selected_name(&mut self) {
         let Some(sel) = self.catalog.selection() else {
             return;
         };
@@ -902,7 +997,7 @@ impl App {
     }
 
     /// Fetches and shows the selected object's definition.
-    fn show_selected_ddl(&mut self) {
+    pub(crate) fn show_selected_ddl(&mut self) {
         let Some(sel) = self.catalog.selection() else {
             return;
         };
@@ -936,7 +1031,7 @@ impl App {
 
     // ----- running queries ----------------------------------------------------
 
-    fn run_selection(&mut self) {
+    pub(crate) fn run_selection(&mut self) {
         let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
@@ -945,7 +1040,7 @@ impl App {
         self.run(statements);
     }
 
-    fn run_all(&mut self) {
+    pub(crate) fn run_all(&mut self) {
         let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
@@ -1008,7 +1103,7 @@ impl App {
         ));
     }
 
-    fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         let Some(running) = &self.running else {
             return;
         };
@@ -1156,7 +1251,7 @@ mod tests {
         press(&mut a, KeyCode::Char('3'));
         assert_eq!(a.focus, Focus::Results);
         press(&mut a, KeyCode::Char('?'));
-        assert_eq!(a.overlay, Some(Overlay::Help));
+        assert!(matches!(a.overlay, Some(Overlay::Keys { .. })));
         press(&mut a, KeyCode::Esc);
         press(&mut a, KeyCode::Char('2'));
         assert_eq!(a.focus, Focus::Editor);

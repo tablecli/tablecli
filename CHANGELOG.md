@@ -7,6 +7,25 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Top bar, hint bar and actionable keys menu (milestone 2.3, 2.4)
+
+- **Named-action registry (`actions.rs`):** one table of actions with their
+  scope, displayed keys and labels; buttons, hints and the `?` menu render from
+  it and run through `App::perform`. *Why:* one place to keep labels and keys
+  consistent, and the basis for configurable keymaps later.
+- **Top bar** with clickable buttons and underlined shortcut letters —
+  `Connections` (c), `+ New` (n), `History` (H), `▶ Run` (r), `? Keys` — and
+  the active connection on the right. *Why:* the user asked for visible
+  buttons for connections, history and running; discoverability throughout.
+- **Hint bar** at the bottom: mode badge, status, and the focused pane's keys,
+  each hint clickable.
+- **Pane titles are numbered** (`[1] Catalog`, `[2] Editor`, `[3] Results`)
+  to match the `1` `2` `3` focus keys.
+- **`?` opens an actionable keys menu** (replaces the static help): the focused
+  pane's actions, then global ones; type to filter, `↑↓`, `Enter` or a click
+  runs the action, `Esc` closes.
+- `c` focuses the catalog until the connections modal lands (2.5).
+
 ### 2026-11-09 — ⌘ works like Ctrl (milestone 2.2)
 
 - **Every Ctrl shortcut also accepts ⌘ (Super):** `⌘↵` runs, `⌘S`/`⌘T` in
