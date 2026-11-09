@@ -7,6 +7,28 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Store: saved profiles and the macOS Keychain (plan 08, part 1)
+
+- **New `tablecli-store` crate** (UI-free) for `connections.toml` and secrets.
+- **Config dir resolved by hand** per ADR 0006 (`TABLECLI_CONFIG_DIR` →
+  absolute `XDG_CONFIG_HOME` → `~/.config/tablecli`; `%APPDATA%` on Windows).
+  Relative `XDG_CONFIG_HOME` is ignored, as the XDG spec requires.
+- **`connections.toml`:** `version = 1`, `[[connection]]` tables with `id`,
+  `name`, `adapter`, `[connection.options]`; a header comment says secrets are
+  not stored there. Files from a newer format version are refused rather than
+  silently rewritten. Names are unique (case-insensitive).
+- **Atomic, private writes:** temp file in the same directory created with
+  `0600`, `sync_all`, then `rename`. *Why:* a crash or full disk never leaves a
+  truncated file, and other local users can't read hostnames/usernames.
+- **Profile ids are 128-bit random hex from `RandomState`'s OS-seeded keys.**
+  *Why:* no `uuid`/`rand` dependency for one id per saved connection.
+- **`SecretStore` trait with `KeychainStore` (macOS login keychain via
+  `keyring-core` + `apple-native-keyring-store` `keychain`) and `MemoryStore`
+  (session-only fallback).** Items: service `tablecli`, account
+  `<profile id>/<option key>`. Keychain dependencies are target-gated to macOS.
+  Verified locally against the real Keychain (ignored test, run with
+  `--ignored`).
+
 ### 2026-11-09 — MySQL / MariaDB adapter (plan 07)
 
 - **`mysql_async` with `default-rustls-ring`** (rustls + ring, webpki roots,

@@ -1,0 +1,23 @@
+[package]
+name = "tablecli-store"
+description = "Saved connection profiles and OS keychain secret storage for tablecli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring-core.workspace = true
+apple-native-keyring-store.workspace = true
+
+[lints]
+workspace = true
