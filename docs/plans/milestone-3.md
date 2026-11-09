@@ -15,7 +15,7 @@ with tests, a CHANGELOG entry and its own commit(s).
 | 3.8 | Connection form: dropdowns for database type and choices, full mouse support | Done |
 | 3.9 | Autocomplete tables, schemas and columns without expanding the catalog | Done |
 | 3.10 | Secrets on headless Linux: kernel keyring fallback + `password_command` | Done |
-| 3.11 | Memory: measure it and cap result memory (avoid another terminal SQL IDE-style OOM) | Planned |
+| 3.11 | Memory: measure it and cap result memory (avoid another terminal SQL IDE-style OOM) | Done |
 
 ## 3.1 Terminal-safe keys
 

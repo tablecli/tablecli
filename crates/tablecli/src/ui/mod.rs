@@ -194,12 +194,12 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let mut title = vec![Span::raw(" [3] Results ")];
     if app.tabs[app.tab].results.has_result_set() {
         let n = app.tabs[app.tab].results.row_count();
-        let truncated = app.tabs[app.tab]
-            .results
-            .summary
-            .as_ref()
-            .is_some_and(|s| s.truncated);
-        let rows = if truncated {
+        let summary = app.tabs[app.tab].results.summary.as_ref();
+        let truncated = summary.is_some_and(|s| s.truncated);
+        let memory = summary.is_some_and(|s| s.memory_capped);
+        let rows = if memory {
+            format!("{n}+ rows (memory cap) ")
+        } else if truncated {
             format!("{n}+ rows (limit) ")
         } else {
             format!("{n} row{} ", if n == 1 { "" } else { "s" })
@@ -284,6 +284,11 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         (_, Some(label)) => format!("◌ connecting to {label}… "),
         (Some(s), None) => format!("○ {} ", s.label),
         (None, None) => "○ not connected ".to_owned(),
+    };
+    // Resident memory of the process (helps spot heavy results).
+    let conn = match app.resident_memory() {
+        Some(bytes) => format!("{} · {conn}", fmt_bytes(bytes)),
+        None => conn,
     };
     let w = unicode_width::UnicodeWidthStr::width(conn.as_str()) as u16;
     if x + w <= area.right() {
@@ -814,4 +819,15 @@ fn scrollbar(
         Rect::new(pane.right() - 1, area.y, 1, area.height)
     };
     app.areas.scrollbars.push((track, target, total));
+}
+
+/// `12 MB`, `1.4 GB`.
+fn fmt_bytes(b: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    let mb = b as f64 / MB;
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
 }

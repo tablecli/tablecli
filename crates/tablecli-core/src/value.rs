@@ -57,6 +57,27 @@ impl Value {
         matches!(self, Self::Null)
     }
 
+    /// Approximate memory this value uses, in bytes (the 24-byte value itself
+    /// plus heap payload). Used to cap result memory.
+    pub fn heap_size(&self) -> usize {
+        let payload = match self {
+            Self::Decimal(s)
+            | Self::Text(s)
+            | Self::Date(s)
+            | Self::Time(s)
+            | Self::Timestamp(s)
+            | Self::TimestampTz(s)
+            | Self::Interval(s)
+            | Self::Uuid(s)
+            | Self::Json(s)
+            | Self::Other(s) => s.len(),
+            Self::Bytes(b) => b.len(),
+            Self::List(items) => items.iter().map(Self::heap_size).sum(),
+            _ => 0,
+        };
+        std::mem::size_of::<Self>() + payload
+    }
+
     /// `true` for numeric kinds, which the UI right-aligns.
     pub fn is_numeric(&self) -> bool {
         matches!(

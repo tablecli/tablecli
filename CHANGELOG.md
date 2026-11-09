@@ -7,6 +7,21 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Memory: measured and capped (milestone 3.11)
+
+- **The top bar shows the process' resident memory** (`75 MB · ● conn`),
+  sampled at most once a second with the small cross-platform `memory-stats`
+  crate.
+- **Per-result memory cap, default 256 MiB (`--max-result-mb`, 0 = off).**
+  `RowSink` estimates each row's size (`Value::heap_size`) and stops the
+  adapter once the budget would be exceeded; the result keeps what arrived
+  and its title says `(memory cap)`. *Why:* another terminal SQL IDE can be OOM-killed on
+  large results (an upstream issue); the row limit alone doesn't protect
+  against wide rows or huge cells, and `--limit 0` removes it.
+- **Measured:** an unlimited 10-million-row SQLite query with ~500-byte rows
+  (≈5 GB if materialised) stopped at 118,987 rows under a 64 MiB cap, with the
+  whole process at 75 MB RSS. A core test checks the cap stops early.
+
 ### 2026-11-09 — Secrets on headless Linux, and `password_command` (milestone 3.10)
 
 - **Linux fallback chain: Secret Service → kernel keyring → memory.** The

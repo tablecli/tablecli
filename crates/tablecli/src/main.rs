@@ -34,6 +34,11 @@ struct Cli {
     #[arg(long, default_value_t = 10_000)]
     limit: u64,
 
+    /// Maximum memory a result set may use, in MiB (0 = unlimited). Past it
+    /// the query stops and the result is marked truncated.
+    #[arg(long, default_value_t = 256)]
+    max_result_mb: u64,
+
     /// List compiled-in adapters and exit.
     #[arg(long)]
     adapters: bool,
@@ -104,9 +109,20 @@ fn main() -> ExitCode {
     };
 
     let limit = (cli.limit > 0).then_some(cli.limit);
+    let max_result_bytes = (cli.max_result_mb > 0).then(|| {
+        usize::try_from(cli.max_result_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX)
+    });
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
-        let res = run(&mut tui, limit, target, profiles, load_error).await;
+        let res = run(
+            &mut tui,
+            limit,
+            max_result_bytes,
+            target,
+            profiles,
+            load_error,
+        )
+        .await;
         terminal::restore();
         res
     });
@@ -125,6 +141,7 @@ fn main() -> ExitCode {
 async fn run(
     tui: &mut terminal::Tui,
     limit: Option<u64>,
+    max_result_bytes: Option<usize>,
     target: Option<StartTarget>,
     profiles: Option<tablecli_store::Profiles>,
     load_error: Option<String>,
@@ -133,6 +150,7 @@ async fn run(
     let secrets: Arc<dyn tablecli_store::SecretStore> =
         Arc::from(tablecli_store::default_secret_store());
     let mut app = App::new(tx, limit, profiles, secrets);
+    app.max_result_bytes = max_result_bytes;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
             app.state = Some(db);

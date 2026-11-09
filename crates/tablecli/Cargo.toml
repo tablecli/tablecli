@@ -35,6 +35,7 @@ tablecli-dynamodb = { workspace = true, optional = true }
 clap.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
+memory-stats.workspace = true
 ratatui.workspace = true
 ratatui-textarea.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }

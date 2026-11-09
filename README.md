@@ -30,6 +30,8 @@ Postgres, DuckDB, MySQL and more. Written in Rust with [ratatui](https://ratatui
   immediately and only visible rows are drawn. Typed values (NULLs, numbers,
   JSON, dates, arrays…), cell viewer, copy cell/row (OSC 52, works over SSH).
 - **Cancel** running queries (Esc).
+- **Bounded memory:** results stop at a row limit and a memory cap instead of
+  exhausting RAM; current memory use is shown in the top bar.
 - **Saved connections** in `~/.config/tablecli/connections.toml`;
   **passwords in the OS keychain** (macOS, Windows, Linux), never in files.
 - **Tabs**: each with its own query and results; queries keep running in
@@ -65,6 +67,7 @@ tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
 tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000)
+tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)
 tablecli --adapters                        # list compiled-in adapters
 ```
 

@@ -280,6 +280,10 @@ pub(crate) struct App {
     /// Last mouse click (time, column, row), to detect double-clicks.
     last_click: Option<(Instant, u16, u16)>,
     limit: Option<u64>,
+    /// Memory cap per result set (estimated), from `--max-result-mb`.
+    pub(crate) max_result_bytes: Option<usize>,
+    /// Resident memory of the process and when it was sampled.
+    pub(crate) rss: Option<(Instant, u64)>,
     /// Global counter for query runs (unique across tabs).
     next_run_id: u64,
     pub(crate) should_quit: bool,
@@ -318,6 +322,8 @@ impl App {
             areas: Areas::default(),
             last_click: None,
             limit,
+            max_result_bytes: Some(256 * 1024 * 1024),
+            rss: None,
             next_run_id: 0,
             should_quit: false,
         };
@@ -336,6 +342,17 @@ impl App {
             .iter()
             .find(|s| s.connecting && !s.removed)
             .map(|s| s.label.as_str())
+    }
+
+    /// Resident memory (RSS) in bytes, sampled at most once a second.
+    pub(crate) fn resident_memory(&mut self) -> Option<u64> {
+        let stale = self
+            .rss
+            .is_none_or(|(t, _)| t.elapsed() >= Duration::from_secs(1));
+        if stale && let Some(m) = memory_stats::memory_stats() {
+            self.rss = Some((Instant::now(), m.physical_mem as u64));
+        }
+        self.rss.map(|(_, b)| b)
     }
 
     /// Whether a periodic redraw is needed (elapsed-time counter).
@@ -1597,6 +1614,7 @@ impl App {
             conn,
             statements,
             self.limit,
+            self.max_result_bytes,
             self.tx.clone(),
             tab_id,
             run_id,
@@ -1628,6 +1646,7 @@ async fn run_statements(
     conn: Arc<dyn Connection>,
     statements: Vec<String>,
     limit: Option<u64>,
+    max_bytes: Option<usize>,
     tx: UnboundedSender<Msg>,
     tab: u64,
     run: u64,
@@ -1639,6 +1658,7 @@ async fn run_statements(
         }
         let started = Instant::now();
         let (sink, mut rx) = RowSink::channel(limit);
+        let sink = sink.with_max_bytes(max_bytes);
         let exec = conn.execute(sql, sink);
         tokio::pin!(exec);
         let result = loop {

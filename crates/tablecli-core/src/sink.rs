@@ -40,6 +40,9 @@ pub struct ExecSummary {
     pub truncated: bool,
     /// Rows inserted/updated/deleted, when the driver reports it.
     pub rows_affected: Option<u64>,
+    /// `true` when the result stopped because it hit the memory cap
+    /// (`truncated` is then also set).
+    pub memory_capped: bool,
 }
 
 /// Shared state behind both sink flavours.
@@ -54,6 +57,10 @@ struct SinkState {
     rows: u64,
     truncated: bool,
     disconnected: bool,
+    /// Memory budget for the delivered rows, and what they use so far.
+    max_bytes: Option<usize>,
+    bytes: usize,
+    memory_capped: bool,
 }
 
 /// What to do after accepting a row.
@@ -78,6 +85,9 @@ impl SinkState {
             rows: 0,
             truncated: false,
             disconnected: false,
+            max_bytes: None,
+            bytes: 0,
+            memory_capped: false,
         }
     }
 
@@ -90,6 +100,15 @@ impl SinkState {
             self.truncated = true;
             return Accept::Stop;
         }
+        let size = std::mem::size_of::<Row>() + row.iter().map(Value::heap_size).sum::<usize>();
+        if self.max_bytes.is_some_and(|max| self.bytes + size > max) {
+            // Over the memory budget: stop instead of growing until the
+            // process is killed (keeps what was delivered so far).
+            self.truncated = true;
+            self.memory_capped = true;
+            return Accept::Stop;
+        }
+        self.bytes += size;
         self.buffer.push(row.into_boxed_slice());
         self.rows += 1;
         if self.limit.is_some_and(|limit| self.rows >= limit) {
@@ -127,6 +146,7 @@ impl SinkState {
             rows: self.rows,
             truncated: self.truncated,
             rows_affected,
+            memory_capped: self.memory_capped,
         }
     }
 
@@ -160,6 +180,14 @@ impl RowSink {
         Self {
             state: SinkState::new(tx, limit, batch_size),
         }
+    }
+
+    /// Caps the memory the delivered rows may use (estimated); `None` means
+    /// no cap.
+    #[must_use]
+    pub fn with_max_bytes(mut self, max_bytes: Option<usize>) -> Self {
+        self.state.max_bytes = max_bytes;
+        self
     }
 
     /// Creates a sink and the receiver for its events.
@@ -331,6 +359,40 @@ mod tests {
         let mut sink = RowSink::with_batch_size(tx, None, 1);
         sink.set_columns(vec![]);
         assert!(sink.push(row(1)).await.is_break());
+    }
+
+    #[tokio::test]
+    async fn memory_cap_stops_the_result() {
+        let (sink, rx) = RowSink::channel(None);
+        let mut sink = sink.with_max_bytes(Some(64 * 1024));
+        sink.set_columns(vec![Column::new("blob", "text")]);
+        let consumer = tokio::spawn(collect_count(rx));
+        let mut pushed = 0;
+        for _ in 0..10_000 {
+            pushed += 1;
+            // ~1 KiB per row: the 64 KiB cap stops after ~60 rows.
+            if sink
+                .push(vec![Value::text("x".repeat(1024))])
+                .await
+                .is_break()
+            {
+                break;
+            }
+        }
+        let summary = sink.finish(None).await;
+        assert!(summary.memory_capped && summary.truncated);
+        assert!(pushed < 100, "stopped early: {pushed}");
+        assert_eq!(consumer.await.expect("consumer") as u64, summary.rows);
+    }
+
+    async fn collect_count(mut rx: mpsc::Receiver<ResultEvent>) -> usize {
+        let mut n = 0;
+        while let Some(ev) = rx.recv().await {
+            if let ResultEvent::Rows(r) = ev {
+                n += r.len();
+            }
+        }
+        n
     }
 
     #[test]
