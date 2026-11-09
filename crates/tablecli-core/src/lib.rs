@@ -10,6 +10,7 @@
 //! - [`ObjectPath`] / [`CatalogEntry`]: the lazily-loaded catalog tree.
 //! - [`OptionSpec`] / [`ConnectConfig`]: declarative connection options.
 //! - [`split_statements`] / [`statement_at`]: dialect-aware statement splitting.
+//! - [`ServerUrl`]: parses `scheme://user:pass@host:port/db?k=v` targets.
 //!
 //! This crate must not depend on any UI or database driver crate.
 
@@ -20,6 +21,7 @@ mod dialect;
 mod error;
 mod options;
 mod sink;
+mod url;
 mod value;
 
 pub use adapter::{
@@ -34,6 +36,7 @@ pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,
     RowSink,
 };
+pub use url::ServerUrl;
 pub use value::{Column, Row, Value};
 
 /// Re-exported so adapters use the same versions as core.

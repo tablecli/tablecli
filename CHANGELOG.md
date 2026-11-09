@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Core: server URL parser
+
+- **`ServerUrl::parse`** for `scheme://user:pass@host:port/db?k=v`, with
+  percent-decoding, IPv6 brackets and "last `@` wins" for unencoded passwords.
+  *Why:* every server adapter needs it; the `url` crate would add IDNA tables
+  for features we don't use. Error messages never echo the password (tested).
+
 ### 2026-11-09 — Data catalog (plan 04)
 
 - **Catalog tree as a pure state machine** that returns `LoadRequest`s; the app
