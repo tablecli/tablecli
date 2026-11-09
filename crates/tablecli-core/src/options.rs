@@ -221,6 +221,11 @@ impl ConnectConfig {
     pub fn values(&self) -> &OptionValues {
         &self.values
     }
+
+    /// All secrets, by option key (e.g. to hand them to a plugin process).
+    pub fn secrets(&self) -> &BTreeMap<String, SecretString> {
+        &self.secrets
+    }
 }
 
 #[cfg(test)]

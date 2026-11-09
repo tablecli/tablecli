@@ -190,6 +190,11 @@ impl RowSink {
         self
     }
 
+    /// The row limit (`None` = unlimited), e.g. to pass on to a plugin.
+    pub fn limit(&self) -> Option<u64> {
+        self.state.limit
+    }
+
     /// Creates a sink and the receiver for its events.
     pub fn channel(limit: Option<u64>) -> (Self, mpsc::Receiver<ResultEvent>) {
         let (tx, rx) = mpsc::channel(DEFAULT_CHANNEL_CAPACITY);

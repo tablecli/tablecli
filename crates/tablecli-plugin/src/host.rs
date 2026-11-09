@@ -1,0 +1,496 @@
+//! The host side: a plugin executable presented as an ordinary [`Adapter`].
+//!
+//! Probing (`hello`) and `parse_target` use short-lived blocking sessions
+//! (they run at startup, before the UI). Connections use a long-lived child
+//! process driven asynchronously: one writer channel, one reader task that
+//! routes responses to the waiting request by id.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value as Json, json};
+use tablecli_core::secrecy::{ExposeSecret, SecretString};
+use tablecli_core::{
+    Adapter, AdapterInfo, Canceller, CatalogEntry, ConnectConfig, Connection, Error, ExecSummary,
+    ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, RowSink, async_trait,
+};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+use crate::wire::{self, PLUGIN_ARG, PROTOCOL};
+
+/// How long a plugin may take to answer `hello` or `parse_target`.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// An adapter implemented by an external executable.
+#[derive(Debug)]
+pub struct PluginAdapter {
+    exe: PathBuf,
+    info: &'static AdapterInfo,
+    options: &'static [OptionSpec],
+    /// `label` from `hello`: how to name a connection, e.g.
+    /// `"{user}@{host}/{database}"` or `"{path:file}"`.
+    label: Option<String>,
+}
+
+impl PluginAdapter {
+    /// Starts `exe`, asks for its description and returns the adapter (leaked:
+    /// adapters live for the whole process, like the built-in ones).
+    pub fn probe(exe: &Path) -> std::result::Result<&'static Self, String> {
+        let replies = blocking_session(exe, &[])?;
+        let hello = replies.into_iter().next().ok_or("no reply to hello")?;
+        let adapter = hello.get("adapter").ok_or("hello reply without adapter")?;
+        let (info, options) = wire::adapter_from_json(adapter)?;
+        Ok(Box::leak(Box::new(Self {
+            exe: exe.to_owned(),
+            info,
+            options,
+            label: adapter
+                .get("label")
+                .and_then(Json::as_str)
+                .map(str::to_owned),
+        })))
+    }
+
+    /// The plugin executable.
+    pub fn path(&self) -> &Path {
+        &self.exe
+    }
+
+    /// Whether `target` looks like ours (URL scheme or file extension), so
+    /// the plugin is only started for targets it may accept.
+    fn may_accept(&self, target: &str) -> bool {
+        let scheme = target.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+        let ext = Path::new(target)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        scheme.is_some_and(|s| self.info.url_schemes.contains(&s.as_str()))
+            || ext.is_some_and(|e| self.info.file_extensions.contains(&e.as_str()))
+    }
+}
+
+#[async_trait]
+impl Adapter for PluginAdapter {
+    fn info(&self) -> &'static AdapterInfo {
+        self.info
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        self.options
+    }
+
+    /// Called by the UI on every frame, so it can't ask the plugin: uses the
+    /// plugin's `label` template, else the file name of the first path
+    /// option, else the first required option, else the adapter name.
+    fn describe(&self, values: &OptionValues) -> String {
+        let value = |key: &str| {
+            values.get(key).map(String::as_str).or_else(|| {
+                self.options
+                    .iter()
+                    .find(|o| o.key == key)
+                    .and_then(|o| o.default)
+            })
+        };
+        if let Some(template) = &self.label {
+            return render_label(template, &value);
+        }
+        let file_name = |p: &str| {
+            Path::new(p)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(p)
+                .to_owned()
+        };
+        self.options
+            .iter()
+            .find(|o| o.kind == OptionKind::Path)
+            .and_then(|o| value(o.key))
+            .map(file_name)
+            .or_else(|| {
+                self.options
+                    .iter()
+                    .find(|o| o.required && !o.is_secret())
+                    .and_then(|o| value(o.key))
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| self.info.name.to_owned())
+    }
+
+    fn parse_target(&self, target: &str) -> Option<ParsedTarget> {
+        if !self.may_accept(target) {
+            return None;
+        }
+        let request = json!({ "method": "parse_target", "params": { "target": target } });
+        let replies = blocking_session(&self.exe, &[request]).ok()?;
+        let parsed = replies.get(1)?;
+        if parsed.is_null() {
+            return None;
+        }
+        Some(ParsedTarget {
+            values: wire::string_map_from_json(parsed.get("values")),
+            secrets: wire::string_map_from_json(parsed.get("secrets"))
+                .into_iter()
+                .map(|(k, v)| (k, SecretString::from(v)))
+                .collect(),
+        })
+    }
+
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
+        let client = Client::spawn(&self.exe, self.info.id)?;
+        let hello = client
+            .request("hello", json!({ "protocol": PROTOCOL }))
+            .await?;
+        if hello.get("protocol").and_then(Json::as_u64) != Some(PROTOCOL) {
+            return Err(Error::Connect(
+                "plugin speaks another protocol version".into(),
+            ));
+        }
+        let values = wire::string_map_to_json(config.values().iter().map(|(k, v)| (k, v.as_str())));
+        let secrets =
+            wire::string_map_to_json(config.secrets().iter().map(|(k, v)| (k, v.expose_secret())));
+        client
+            .request("connect", json!({ "values": values, "secrets": secrets }))
+            .await?;
+        Ok(Arc::new(PluginConnection {
+            client: Arc::new(client),
+            cancel: self.info.capabilities.cancel,
+        }))
+    }
+}
+
+/// Fills `{key}` (the value) and `{key:file}` (its file name) in a label
+/// template; unknown or empty keys become `?`.
+fn render_label<'a>(template: &str, value: &dyn Fn(&str) -> Option<&'a str>) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start..].find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let field = &rest[start + 1..start + end];
+        let (key, file) = match field.strip_suffix(":file") {
+            Some(k) => (k, true),
+            None => (field, false),
+        };
+        let v = value(key).filter(|v| !v.is_empty()).unwrap_or("?");
+        if file {
+            out.push_str(
+                Path::new(v)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(v),
+            );
+        } else {
+            out.push_str(v);
+        }
+        rest = &rest[start + end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Runs `hello` plus `requests` (ids assigned here) in a fresh plugin
+/// process, then closes it. Returns the results in order, `hello` first.
+fn blocking_session(exe: &Path, requests: &[Json]) -> std::result::Result<Vec<Json>, String> {
+    let mut child = std::process::Command::new(exe)
+        .arg(PLUGIN_ARG)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("cannot start: {e}"))?;
+    let mut lines = vec![json!({ "id": 0, "method": "hello", "params": { "protocol": PROTOCOL } })];
+    lines.extend(requests.iter().enumerate().map(|(i, r)| {
+        let mut r = r.clone();
+        r["id"] = json!(i + 1);
+        r
+    }));
+    let count = lines.len();
+    if let Some(mut stdin) = child.stdin.take() {
+        for l in &lines {
+            writeln!(stdin, "{l}").map_err(|e| format!("cannot write to plugin: {e}"))?;
+        }
+        // Dropping stdin closes it: the plugin exits after answering.
+    }
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut results: Vec<Option<std::result::Result<Json, String>>> = vec![None; count];
+        for line in BufReader::new(stdout)
+            .lines()
+            .map_while(std::result::Result::ok)
+        {
+            let Ok(msg) = serde_json::from_str::<Json>(&line) else {
+                continue;
+            };
+            let Some(i) = msg.get("id").and_then(Json::as_u64).map(|i| i as usize) else {
+                continue;
+            };
+            if let Some(slot) = results.get_mut(i) {
+                *slot = Some(match (msg.get("result"), msg.get("error")) {
+                    (Some(r), _) => Ok(r.clone()),
+                    (_, Some(e)) => Err(wire::error_from_json(e).to_string()),
+                    _ => Err("malformed reply".into()),
+                });
+            }
+            if results.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        let _ = tx.send(results);
+    });
+    let outcome = rx.recv_timeout(PROBE_TIMEOUT);
+    let _ = child.kill();
+    let _ = child.wait();
+    let results = outcome.map_err(|_| "no answer in time".to_owned())?;
+    results
+        .into_iter()
+        .map(|r| r.unwrap_or_else(|| Err("no reply".into())))
+        .collect()
+}
+
+/// A running plugin process with request routing.
+#[derive(Debug)]
+struct Client {
+    out: mpsc::UnboundedSender<String>,
+    pending: Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<Json>>>>,
+    next_id: AtomicU64,
+    closed: Arc<AtomicBool>,
+    /// Killed when the client is dropped (`kill_on_drop`); taken by
+    /// [`Client::shutdown`].
+    child: Mutex<Option<tokio::process::Child>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Client {
+    fn spawn(exe: &Path, id: &'static str) -> Result<Self> {
+        let mut child = tokio::process::Command::new(exe)
+            .arg(PLUGIN_ARG)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| Error::Connect(format!("cannot start plugin {}: {e}", exe.display())))?;
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(Error::Connect("plugin pipes unavailable".into()));
+        };
+
+        let (out, mut out_rx) = mpsc::unbounded_channel::<String>();
+        tokio::spawn(async move {
+            let mut stdin = stdin;
+            while let Some(line) = out_rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let pending: Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<Json>>>> = Arc::default();
+        let closed = Arc::new(AtomicBool::new(false));
+        {
+            let pending = Arc::clone(&pending);
+            let closed = Arc::clone(&closed);
+            tokio::spawn(async move {
+                let mut lines = tokio::io::BufReader::new(stdout).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let Ok(msg) = serde_json::from_str::<Json>(&line) else {
+                        tracing::warn!(plugin = id, "ignoring non-protocol output: {line}");
+                        continue;
+                    };
+                    let Some(rid) = msg.get("id").and_then(Json::as_u64) else {
+                        continue;
+                    };
+                    let done = msg.get("result").is_some() || msg.get("error").is_some();
+                    let mut map = lock(&pending);
+                    if let Some(tx) = map.get(&rid) {
+                        let _ = tx.send(msg);
+                    }
+                    if done {
+                        map.remove(&rid);
+                    }
+                }
+                // Process gone: fail everything still waiting.
+                closed.store(true, Ordering::SeqCst);
+                lock(&pending).clear();
+            });
+        }
+        // Plugin diagnostics go to the tablecli log, never the screen.
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::debug!(plugin = id, "{line}");
+            }
+        });
+
+        Ok(Self {
+            out,
+            pending,
+            next_id: AtomicU64::new(1),
+            closed,
+            child: Mutex::new(Some(child)),
+        })
+    }
+
+    fn send(&self, msg: &Json) {
+        let _ = self.out.send(format!("{msg}\n"));
+    }
+
+    /// Sends a request; its replies (events, then result or error) arrive on
+    /// the returned channel.
+    fn start(&self, method: &str, params: Json) -> Result<(u64, mpsc::UnboundedReceiver<Json>)> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(Error::Closed);
+        }
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::unbounded_channel();
+        lock(&self.pending).insert(id, tx);
+        self.send(&json!({ "id": id, "method": method, "params": params }));
+        Ok((id, rx))
+    }
+
+    /// Asks the plugin to close, then waits for the process to exit (so
+    /// files it held, e.g. a DuckDB database lock, are released); kills it
+    /// if it doesn't exit in time.
+    async fn shutdown(&self) {
+        let _ =
+            tokio::time::timeout(Duration::from_secs(2), self.request("close", json!({}))).await;
+        let child = lock(&self.child).take();
+        if let Some(mut child) = child
+            && tokio::time::timeout(Duration::from_secs(2), child.wait())
+                .await
+                .is_err()
+        {
+            let _ = child.kill().await;
+        }
+    }
+
+    async fn request(&self, method: &str, params: Json) -> Result<Json> {
+        let (_, mut rx) = self.start(method, params)?;
+        while let Some(msg) = rx.recv().await {
+            if let Some(r) = msg.get("result") {
+                return Ok(r.clone());
+            }
+            if let Some(e) = msg.get("error") {
+                return Err(wire::error_from_json(e));
+            }
+        }
+        Err(Error::Closed)
+    }
+}
+
+/// A connection served by a plugin process.
+#[derive(Debug)]
+struct PluginConnection {
+    client: Arc<Client>,
+    cancel: bool,
+}
+
+fn protocol_error(e: String) -> Error {
+    Error::Query(format!("plugin protocol error: {e}"))
+}
+
+#[async_trait]
+impl Connection for PluginConnection {
+    async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+        let (id, mut rx) = self
+            .client
+            .start("execute", json!({ "sql": sql, "limit": sink.limit() }))?;
+        let mut stopped = false;
+        while let Some(msg) = rx.recv().await {
+            match msg.get("event").and_then(Json::as_str) {
+                Some("columns") if !stopped => {
+                    let cols = wire::columns_from_json(&msg["columns"]).map_err(protocol_error)?;
+                    sink.set_columns(cols);
+                }
+                Some("rows") if !stopped => {
+                    for row in msg["rows"].as_array().into_iter().flatten() {
+                        let row = wire::row_from_json(row).map_err(protocol_error)?;
+                        if sink.push(row).await.is_break() {
+                            // Limit or memory cap reached here: tell the plugin.
+                            self.client
+                                .send(&json!({ "method": "stop", "params": { "id": id } }));
+                            stopped = true;
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {}
+                None => {
+                    if let Some(e) = msg.get("error") {
+                        return Err(wire::error_from_json(e));
+                    }
+                    let theirs = wire::summary_from_json(msg.get("result").unwrap_or(&Json::Null));
+                    let mut summary = sink.finish(theirs.rows_affected).await;
+                    summary.truncated |= theirs.truncated;
+                    return Ok(summary);
+                }
+            }
+        }
+        Err(Error::Closed)
+    }
+
+    async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        let r = self
+            .client
+            .request("children", json!({ "path": wire::path_to_json(parent) }))
+            .await?;
+        wire::entries_from_json(&r).map_err(protocol_error)
+    }
+
+    async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
+        let r = self
+            .client
+            .request("ddl", json!({ "path": wire::path_to_json(path) }))
+            .await?;
+        Ok(r.as_str().map(str::to_owned))
+    }
+
+    fn canceller(&self) -> Option<Canceller> {
+        if !self.cancel {
+            return None;
+        }
+        let client = Arc::clone(&self.client);
+        Some(Canceller::from_fn(move || {
+            client.send(&json!({ "method": "cancel" }));
+        }))
+    }
+
+    async fn close(&self) -> Result<()> {
+        self.client.shutdown().await;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_label;
+
+    #[test]
+    fn label_templates() {
+        let v = |k: &str| match k {
+            "user" => Some("bob"),
+            "host" => Some("db.example.com"),
+            "path" => Some("/data/sales.csv"),
+            "empty" => Some(""),
+            _ => None,
+        };
+        assert_eq!(render_label("{user}@{host}", &v), "bob@db.example.com");
+        assert_eq!(render_label("{path:file}", &v), "sales.csv");
+        assert_eq!(render_label("{missing}/{empty}", &v), "?/?");
+        assert_eq!(render_label("open {brace", &v), "open {brace");
+    }
+}

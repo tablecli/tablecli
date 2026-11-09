@@ -3562,6 +3562,7 @@ dependencies = [
  "tablecli-duckdb",
  "tablecli-dynamodb",
  "tablecli-mysql",
+ "tablecli-plugin",
  "tablecli-postgres",
  "tablecli-sqlite",
  "tablecli-store",
@@ -3609,6 +3610,16 @@ dependencies = [
  "mysql_async",
  "tablecli-core",
  "tokio",
+]
+
+[[package]]
+name = "tablecli-plugin"
+version = "0.1.0-rc.2"
+dependencies = [
+ "serde_json",
+ "tablecli-core",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

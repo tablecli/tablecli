@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/tablecli", "crates/tablecli-core", "crates/tablecli-store", "crates/adapters/*"]
+members = ["crates/tablecli", "crates/tablecli-core", "crates/tablecli-store", "crates/tablecli-plugin", "crates/adapters/*"]
 
 [workspace.package]
 version = "0.1.0-rc.2"
@@ -19,6 +19,7 @@ tablecli-mysql = { path = "crates/adapters/tablecli-mysql" }
 tablecli-postgres = { path = "crates/adapters/tablecli-postgres" }
 tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }
 tablecli-store = { path = "crates/tablecli-store" }
+tablecli-plugin = { path = "crates/tablecli-plugin" }
 
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 async-trait = "0.1.89"
@@ -51,6 +52,7 @@ unicode-width = "0.2"
 rusqlite = { version = "0.41", default-features = false }
 secrecy = "0.10.3"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2.0.17"
 # Logging to a file (off by default). No `env-filter`: it pulls a regex
 # engine; `Targets` parses the same `info,crate=debug` syntax.
