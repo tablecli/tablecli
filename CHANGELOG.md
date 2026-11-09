@@ -3,9 +3,29 @@
 Every change and every decision is recorded here, newest first, with the reason
 behind it. Larger decisions link to a record in [`docs/decisions/`](docs/decisions/).
 Format loosely follows [Keep a Changelog](https://keepachangelog.com); versions
-follow [SemVer](https://semver.org) once releases start.
+follow [SemVer](https://semver.org).
+
+Each release has a short `## [x.y.z]` summary, which becomes the GitHub
+release notes. The detailed decision log follows under `## Decision log`:
+new entries go at its top as `### date — title`.
 
 ## [Unreleased]
+
+## [0.1.0-rc.1] - 2026-11-09
+
+First pre-release, for testing.
+
+- Terminal database browser: catalog, SQL editor with highlighting and
+  autocomplete, streaming results grid, tabs saved per connection.
+- Adapters: SQLite, PostgreSQL, DuckDB, MySQL/MariaDB, DynamoDB.
+- Saved connections, with secrets in the OS keychain (macOS Keychain, Windows
+  Credential Manager, Linux Secret Service or kernel keyring) or from a
+  `password_command`.
+- Mouse support throughout, resizable panes, and a memory cap on results.
+- Binaries for macOS (Apple silicon, Intel), Linux (x86_64, arm64) and
+  Windows; a Nix flake.
+
+## Decision log
 
 ### 2026-11-09 — Version 0.1.0-rc.1
 
@@ -13,6 +33,11 @@ follow [SemVer](https://semver.org) once releases start.
   only releases a tag that matches the package version, so `v0.1.0-rc.1` on
   `0.1.0` was rejected. Pre-releases build every artifact but skip Homebrew
   publishing.
+- **Release notes come from a short `## [version]` section**, with the
+  decision log under its own heading. *Why:* without a version heading,
+  `dist` used the whole log as release notes. The log contains an example URL
+  with credentials, which GitHub's runner masks, and the masking discarded
+  the build plan, so no binaries were built.
 
 ### 2026-11-09 — Nix flake (milestone 4.6)
 

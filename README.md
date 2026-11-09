@@ -51,6 +51,10 @@ brew install tgdn/tap/tablecli
 # macOS / Linux installer
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.sh | sh
 
+# Nix (Linux, macOS): run without installing, or install
+nix run github:tgdn/tablecli
+nix profile install github:tgdn/tablecli
+
 # Windows (PowerShell)
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
 ```

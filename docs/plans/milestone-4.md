@@ -10,7 +10,8 @@ Windows, and every release is reproducible from a git tag.
 | 4.3 | Homebrew tap `tgdn/homebrew-tap`, formula published by the release job | Blocked: repo must be public, tap repo + `HOMEBREW_TAP_TOKEN` secret |
 | 4.4 | crates.io: `cargo install tablecli` (publish core, store, adapters, binary) | Blocked: final name |
 | 4.5 | First release `v0.1.0`: CHANGELOG `[Unreleased]` → `0.1.0`, tag, verify installs | Pending |
-| 4.6 | Later: homebrew-core, Scoop, AUR, Nix, winget | Backlog |
+| 4.6 | Nix flake: `nix run github:tgdn/tablecli`, `nix develop`; CI builds it on Linux and macOS | Done |
+| 4.7 | Later: nixpkgs, homebrew-core, Scoop, AUR, winget | Backlog |
 
 ## 4.1 Release pipeline
 
@@ -56,3 +57,13 @@ main repository must be public first. homebrew-core needs notability
 be published (`tablecli-core`, `tablecli-store`, the adapters, then
 `tablecli`). Published names are permanent, so this waits until the name is
 final.
+
+## 4.6 Nix
+
+`flake.nix` packages the binary with nixpkgs' `rustPlatform.buildRustPackage`
+(from `Cargo.lock`; no extra system libraries, since drivers are pure Rust
+or bundled C/C++), exposes it as the default app, and has a dev shell with
+cargo, clippy, rustfmt and rust-analyzer. `.github/workflows/nix.yml` builds
+and runs it on Linux and macOS whenever the flake or dependencies change.
+Getting into nixpkgs itself (`nix-env -iA nixpkgs.tablecli`) comes after the
+first stable release.
