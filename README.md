@@ -65,15 +65,20 @@ and Windows are attached to each [release](https://github.com/tgdn/tablecli/rele
 From source (Rust 1.88+):
 
 ```sh
+cargo install --locked --git https://github.com/tgdn/tablecli tablecli
+# or, from a clone:
 git clone https://github.com/tgdn/tablecli && cd tablecli
-cargo build --release          # binary at target/release/tablecli
+cargo build --release --locked  # binary at target/release/tablecli
 ```
+
+`--locked` builds with the exact dependency versions in `Cargo.lock`, the
+ones that are tested.
 
 Adapters are Cargo features. DuckDB is the heavy one (it compiles DuckDB from
 source and adds ~45 MB); leave it out for a ~6 MB binary:
 
 ```sh
-cargo build --release --no-default-features --features sqlite,postgres,mysql,dynamodb
+cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,dynamodb
 ```
 
 ## Usage
