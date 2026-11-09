@@ -173,6 +173,43 @@ pub(crate) enum Outcome {
     Error(String),
 }
 
+/// Resizable pane sizes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Layout {
+    /// Catalog width in columns.
+    pub(crate) catalog_width: u16,
+    /// Editor share of the centre column, in percent.
+    pub(crate) editor_percent: u16,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            catalog_width: 32,
+            editor_percent: 40,
+        }
+    }
+}
+
+impl Layout {
+    const CATALOG: (u16, u16) = (16, 120);
+    const EDITOR: (u16, u16) = (15, 85);
+
+    fn clamp(self) -> Self {
+        Self {
+            catalog_width: self.catalog_width.clamp(Self::CATALOG.0, Self::CATALOG.1),
+            editor_percent: self.editor_percent.clamp(Self::EDITOR.0, Self::EDITOR.1),
+        }
+    }
+}
+
+/// A draggable border.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Split {
+    Catalog,
+    Editor,
+}
+
 /// Which content a scrollbar scrolls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScrollTarget {
@@ -206,6 +243,10 @@ pub(crate) struct App {
     /// Editor INSERT mode (keys are text) vs NORMAL (keys are commands).
     pub(crate) insert: bool,
     pub(crate) show_catalog: bool,
+    /// Pane sizes (resizable, remembered in `state.db`).
+    pub(crate) layout: Layout,
+    /// Border being dragged with the mouse.
+    dragging: Option<Split>,
     pub(crate) overlay: Option<Overlay>,
     pub(crate) sessions: Vec<Session>,
     /// Session queries run against.
@@ -250,6 +291,8 @@ impl App {
             focus: Focus::Editor,
             insert: true,
             show_catalog: true,
+            layout: Layout::default(),
+            dragging: None,
             overlay: None,
             sessions: Vec::new(),
             active: None,
@@ -498,6 +541,53 @@ impl App {
 
     fn on_mouse(&mut self, mouse: crossterm::event::MouseEvent) {
         let pos = ratatui::layout::Position::new(mouse.column, mouse.row);
+        // Resizing: drag the editor's left border (catalog width) or the
+        // editor/results border (split), like Herdr's split handles.
+        match mouse.kind {
+            MouseEventKind::Down(_) if self.overlay.is_none() && self.form.is_none() => {
+                let center_x = self.areas.editor.x;
+                let on_vertical = self.show_catalog
+                    && mouse.column == center_x
+                    && mouse.row >= self.areas.editor.y
+                    && mouse.row < self.areas.results.bottom();
+                let on_horizontal = (mouse.row + 1 == self.areas.editor.bottom()
+                    || mouse.row == self.areas.results.y)
+                    && mouse.column > center_x
+                    && mouse.column < self.areas.editor.right().saturating_sub(1);
+                if on_vertical {
+                    self.dragging = Some(Split::Catalog);
+                    return;
+                }
+                if on_horizontal && mouse.row + 1 == self.areas.editor.bottom() {
+                    self.dragging = Some(Split::Editor);
+                    return;
+                }
+            }
+            MouseEventKind::Drag(_) if self.dragging.is_some() => {
+                match self.dragging {
+                    Some(Split::Catalog) => {
+                        self.layout.catalog_width =
+                            mouse.column.saturating_sub(self.areas.catalog.x);
+                    }
+                    Some(Split::Editor) => {
+                        let top = self.areas.editor.y;
+                        let total = self.areas.results.bottom().saturating_sub(top).max(1);
+                        let rows = mouse.row.saturating_sub(top) + 1;
+                        self.layout.editor_percent =
+                            (u32::from(rows) * 100 / u32::from(total)) as u16;
+                    }
+                    None => {}
+                }
+                self.layout = self.layout.clamp();
+                return;
+            }
+            MouseEventKind::Up(_) if self.dragging.is_some() => {
+                self.dragging = None;
+                self.save_layout();
+                return;
+            }
+            _ => {}
+        }
         if let MouseEventKind::Down(_) = mouse.kind {
             // `?` menu rows, then buttons/hints (only without an overlay).
             if let Some(Overlay::Keys { filter, .. }) = &self.overlay {
@@ -734,6 +824,10 @@ impl App {
             }
             KeyCode::Char('H') => self.open_history(),
             KeyCode::Char('B') => self.toggle_catalog(),
+            KeyCode::Char('<') => self.resize(-2, 0),
+            KeyCode::Char('>') => self.resize(2, 0),
+            KeyCode::Char('+' | '=') => self.resize(0, 5),
+            KeyCode::Char('-' | '_') => self.resize(0, -5),
             KeyCode::Char('t') => {
                 self.new_tab(None);
             }
@@ -768,6 +862,49 @@ impl App {
                     u16::try_from(index).unwrap_or(u16::MAX),
                     0,
                 ));
+            }
+        }
+    }
+
+    /// Changes pane sizes by a delta and remembers them.
+    fn resize(&mut self, catalog: i16, editor: i16) {
+        self.layout.catalog_width = self.layout.catalog_width.saturating_add_signed(catalog);
+        self.layout.editor_percent = self.layout.editor_percent.saturating_add_signed(editor);
+        self.layout = self.layout.clamp();
+        self.save_layout();
+    }
+
+    /// Restores pane sizes from `state.db`.
+    pub(crate) fn load_layout(&mut self) {
+        let Some(db) = &self.state else {
+            return;
+        };
+        let get = |k: &str| db.setting(k).ok().flatten().and_then(|v| v.parse().ok());
+        let mut layout = self.layout;
+        if let Some(w) = get("layout.catalog_width") {
+            layout.catalog_width = w;
+        }
+        if let Some(p) = get("layout.editor_percent") {
+            layout.editor_percent = p;
+        }
+        self.layout = layout.clamp();
+    }
+
+    fn save_layout(&mut self) {
+        if let Some(db) = &self.state {
+            let res = db
+                .set_setting(
+                    "layout.catalog_width",
+                    &self.layout.catalog_width.to_string(),
+                )
+                .and_then(|()| {
+                    db.set_setting(
+                        "layout.editor_percent",
+                        &self.layout.editor_percent.to_string(),
+                    )
+                });
+            if let Err(e) = res {
+                self.status = Some(Outcome::Error(format!("Could not save layout: {e}")));
             }
         }
     }

@@ -23,9 +23,6 @@ const RUN_KEY: &str = if cfg!(target_os = "macos") {
     "^⏎"
 };
 
-/// Width of the catalog pane.
-const CATALOG_WIDTH: u16 = 32;
-
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let [top, main, status] = Layout::vertical([
         Constraint::Length(1),
@@ -39,7 +36,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_top_bar(frame, app, top);
 
     let (catalog_area, center) = if app.show_catalog {
-        let width = CATALOG_WIDTH.min(main.width / 3);
+        // Leave the centre column at least 30 columns.
+        let width = app
+            .layout
+            .catalog_width
+            .min(main.width.saturating_sub(30))
+            .max(10);
         let [c, rest] =
             Layout::horizontal([Constraint::Length(width), Constraint::Min(10)]).areas(main);
         (c, rest)
@@ -48,8 +50,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     };
     let [tabs_area, center] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(4)]).areas(center);
-    let [editor_area, results_area] =
-        Layout::vertical([Constraint::Percentage(40), Constraint::Percentage(60)]).areas(center);
+    let editor_pct = app.layout.editor_percent;
+    let [editor_area, results_area] = Layout::vertical([
+        Constraint::Percentage(editor_pct),
+        Constraint::Percentage(100 - editor_pct),
+    ])
+    .areas(center);
     draw_tab_bar(frame, app, tabs_area);
     app.areas.catalog = catalog_area;
     app.areas.editor = editor_area;

@@ -63,6 +63,13 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX tabs_connection ON tabs (connection_key, position);
 ",
+    "
+    -- UI preferences the app remembers by itself (pane sizes, …).
+    CREATE TABLE settings (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+",
 ];
 
 /// One executed statement.
@@ -318,6 +325,28 @@ impl StateDb {
         Ok(out)
     }
 
+    /// A remembered setting.
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db_error)
+    }
+
+    /// Remembers a setting.
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     /// Tabs saved for a connection, in order.
     pub fn load_tabs(&self, key: &str) -> Result<Vec<SavedTab>> {
         let mut stmt = self
@@ -537,6 +566,19 @@ mod tests {
         );
         db.forget_profile("a").expect("forget");
         assert!(db.load_tabs("profile:a").expect("load").is_empty());
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let db = StateDb::in_memory().expect("open");
+        assert_eq!(db.setting("layout.catalog_width").expect("get"), None);
+        db.set_setting("layout.catalog_width", "40").expect("set");
+        db.set_setting("layout.catalog_width", "44")
+            .expect("replace");
+        assert_eq!(
+            db.setting("layout.catalog_width").expect("get").as_deref(),
+            Some("44")
+        );
     }
 
     #[test]

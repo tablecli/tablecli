@@ -76,7 +76,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 
 | Where | Keys |
 |---|---|
-| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `Esc` cancel running query |
+| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `<` `>` `+` `-` resize panes (or drag the borders) · `Esc` cancel running query |
 | Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `⌘B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
 | Editor (INSERT) | readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |

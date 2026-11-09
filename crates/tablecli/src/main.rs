@@ -134,7 +134,10 @@ async fn run(
         Arc::from(tablecli_store::default_secret_store());
     let mut app = App::new(tx, limit, profiles, secrets);
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
-        Some(Ok(db)) => app.state = Some(db),
+        Some(Ok(db)) => {
+            app.state = Some(db);
+            app.load_layout();
+        }
         Some(Err(e)) => {
             app.status = Some(app::Outcome::Error(format!("History disabled: {e}")));
         }

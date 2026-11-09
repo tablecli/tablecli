@@ -7,6 +7,17 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Resizable panes (milestone 3.7)
+
+- **Drag the editor's left border to resize the catalog, and the editor's
+  bottom border to split editor/results** — Herdr-style split handles; the
+  catalog's own right border keeps its scrollbar. **Keys (NORMAL):** `<` `>`
+  catalog width, `+` `-` editor height. Sizes are clamped (catalog 16–120
+  columns, editor 15–85 %, centre column ≥ 30 columns). Requested by the user.
+- **Remembered in `state.db`** (schema v4: a `settings` key/value table) and
+  restored at startup. ratatui has no built-in resizing; the app tracks the
+  drag itself from mouse down/drag/up events.
+
 ### 2026-11-09 — Scrollbars (milestone 3.6)
 
 - **Thin scrollbars on the pane borders** — results (rows on the right,
