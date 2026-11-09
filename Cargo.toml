@@ -33,6 +33,7 @@ duckdb = { version = "=1.20000.1", default-features = false }
 fallible-iterator = "0.2"
 futures-util = { version = "0.3", default-features = false }
 windows-native-keyring-store = { version = "1", default-features = false }
+linux-keyutils-keyring-store = "1"
 # Pure-Rust Secret Service client (zbus + async-io, rust crypto): no libdbus/OpenSSL.
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 keyring-core = "1"

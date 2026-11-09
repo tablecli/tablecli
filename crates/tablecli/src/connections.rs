@@ -25,6 +25,32 @@ pub(crate) enum StartTarget {
     Adhoc(&'static dyn Adapter, ParsedTarget),
 }
 
+/// Runs a `password_command` through the user's shell and returns its first
+/// line of output as the secret. Errors never include the output.
+fn run_password_command(cmd: &str) -> Result<SecretString, String> {
+    let output = if cfg!(windows) {
+        std::process::Command::new("cmd").args(["/C", cmd]).output()
+    } else {
+        std::process::Command::new("sh").args(["-c", cmd]).output()
+    }
+    .map_err(|e| format!("password command could not run: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "password command failed ({}): {}",
+            output.status,
+            stderr.lines().next().unwrap_or("").trim()
+        ));
+    }
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|_| "password command printed invalid UTF-8".to_owned())?;
+    let line = stdout.lines().next().unwrap_or("").to_owned();
+    if line.is_empty() {
+        return Err("password command printed nothing".into());
+    }
+    Ok(SecretString::from(line))
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -77,6 +103,7 @@ impl App {
                     removed: false,
                     tabs_restored: false,
                     prefetched: 0,
+                    password_command: profile.password_command.clone(),
                 },
                 wanted,
             );
@@ -99,6 +126,7 @@ impl App {
                         removed: false,
                         tabs_restored: false,
                         prefetched: 0,
+                        password_command: None,
                     },
                     true,
                 );
@@ -146,9 +174,18 @@ impl App {
         let values = s.values.clone();
         let mut secrets = clone_secrets(&s.adhoc_secrets);
         let profile_id = s.profile_id.clone();
+        let password_command = s.password_command.clone();
         tokio::spawn(async move {
             let result = async {
-                if let Some(pid) = profile_id {
+                if let Some(cmd) = password_command {
+                    // The command's output is the password; nothing is stored.
+                    let secret = tokio::task::spawn_blocking(move || run_password_command(&cmd))
+                        .await
+                        .map_err(|e| e.to_string())??;
+                    if let Some(key) = secret_keys(adapter).first() {
+                        secrets.insert((*key).to_owned(), secret);
+                    }
+                } else if let Some(pid) = profile_id {
                     let keys = secret_keys(adapter);
                     let fetched = tokio::task::spawn_blocking(move || {
                         keys.into_iter()
@@ -265,11 +302,15 @@ impl App {
         // Which secrets exist is not known without a (possibly prompting)
         // keychain read; assume they are saved — empty means "keep".
         let saved = secret_keys(s.adapter);
+        let mut values = s.values.clone();
+        if let Some(cmd) = &s.password_command {
+            values.insert(crate::ui::form::PASSWORD_COMMAND.to_owned(), cmd.clone());
+        }
         let mut form = ConnectionForm::prefilled(
             registry::ADAPTERS,
             s.adapter.info().id,
             &s.label,
-            &s.values,
+            &values,
             &saved,
             &BTreeMap::new(),
         );
@@ -332,9 +373,12 @@ impl App {
     }
 
     pub(crate) fn test_form(&mut self) {
-        let Some((adapter, values, mut secrets, kept)) = self.form_config() else {
+        let Some((adapter, mut values, mut secrets, kept)) = self.form_config() else {
             return;
         };
+        let password_command = values
+            .remove(crate::ui::form::PASSWORD_COMMAND)
+            .filter(|c| !c.trim().is_empty());
         let profile_id = self.form.as_ref().and_then(|f| f.profile_id.clone());
         if let Some(form) = &mut self.form {
             form.message = Some((true, "Testing…".into()));
@@ -343,7 +387,14 @@ impl App {
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let result = async {
-                if let (Some(pid), false) = (profile_id, kept.is_empty()) {
+                if let Some(cmd) = password_command {
+                    let secret = tokio::task::spawn_blocking(move || run_password_command(&cmd))
+                        .await
+                        .map_err(|e| e.to_string())??;
+                    if let Some(key) = secret_keys(adapter).first() {
+                        secrets.insert((*key).to_owned(), secret);
+                    }
+                } else if let (Some(pid), false) = (profile_id, kept.is_empty()) {
                     let fetched = tokio::task::spawn_blocking(move || {
                         kept.into_iter()
                             .map(|k| store.get(&pid, k).map(|v| (k, v)))
@@ -390,11 +441,16 @@ impl App {
         };
         let profile_id = form.profile_id.clone().unwrap_or_else(new_profile_id);
         let editing = form.editing;
+        let mut values = values;
+        let password_command = values
+            .remove(crate::ui::form::PASSWORD_COMMAND)
+            .filter(|c| !c.trim().is_empty());
         let profile = Profile {
             id: profile_id.clone(),
             name: name.clone(),
             adapter: adapter.info().id.to_owned(),
             options: values.clone(),
+            password_command: password_command.clone(),
         };
         let mut updated = profiles.clone();
         if let Err(e) = updated.upsert(profile).and_then(|()| updated.save()) {
@@ -435,6 +491,7 @@ impl App {
                         s.values != values || s.adapter.info().id != adapter.info().id;
                     s.label = name.clone();
                     s.values = values;
+                    s.password_command = password_command;
                     s.profile_id = Some(profile_id);
                     s.adhoc_secrets.clear();
                     self.catalog
@@ -457,6 +514,7 @@ impl App {
                         removed: false,
                         tabs_restored: false,
                         prefetched: 0,
+                        password_command,
                     },
                     false,
                 );
@@ -718,6 +776,7 @@ impl App {
                             removed: false,
                             tabs_restored: false,
                             prefetched: 0,
+                            password_command: None,
                         },
                         false,
                     ),
@@ -730,5 +789,24 @@ impl App {
         }
         self.active = Some(id);
         self.set_focus(crate::app::Focus::Editor);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::run_password_command;
+    use tablecli_core::secrecy::ExposeSecret;
+
+    #[test]
+    fn password_command_output_and_errors() {
+        let ok = run_password_command("printf 's3cret\\nignored'").expect("runs");
+        assert_eq!(ok.expose_secret(), "s3cret", "first line only");
+        let err = run_password_command("echo leaked >&2; exit 3").expect_err("fails");
+        assert!(err.contains("failed") && err.contains("leaked"), "{err}");
+        assert!(
+            run_password_command("true")
+                .expect_err("empty")
+                .contains("nothing")
+        );
     }
 }

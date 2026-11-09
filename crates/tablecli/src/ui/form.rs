@@ -16,6 +16,14 @@ use tablecli_core::{Adapter, OptionKind, OptionSpec, OptionValues};
 
 use super::theme::Theme;
 
+/// Key of the extra "password command" row (not an adapter option).
+pub(crate) const PASSWORD_COMMAND: &str = "password_command";
+
+static PASSWORD_COMMAND_SPEC: OptionSpec =
+    OptionSpec::new(PASSWORD_COMMAND, "Password command", OptionKind::Text)
+        .placeholder("pass show db/prod")
+        .help("Optional: a command printing the password (pass, op, vault…); nothing is stored");
+
 /// What the user asked the form to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormAction {
@@ -157,6 +165,19 @@ impl ConnectionForm {
                 }
             })
             .collect();
+        // Adapters with a secret also get an optional password command.
+        if self.fields.iter().any(|f| f.spec.is_secret()) {
+            let value = values
+                .get(PASSWORD_COMMAND)
+                .cloned()
+                .or_else(|| previous.get(PASSWORD_COMMAND).cloned())
+                .unwrap_or_default();
+            self.fields.push(Field {
+                spec: PASSWORD_COMMAND_SPEC,
+                value,
+                has_saved_secret: false,
+            });
+        }
     }
 
     /// Non-secret values (empty ones omitted so defaults apply).

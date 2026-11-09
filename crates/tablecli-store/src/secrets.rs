@@ -97,6 +97,7 @@ impl SecretStore for MemoryStore {
 pub struct OsKeyringStore {
     store: std::sync::Arc<keyring_core::CredentialStore>,
     name: &'static str,
+    persistent: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -122,11 +123,47 @@ impl OsKeyringStore {
             "Windows Credential Manager",
         );
         #[cfg(target_os = "linux")]
-        let (store, name): (std::sync::Arc<keyring_core::CredentialStore>, _) = (
-            zbus_secret_service_keyring_store::Store::new().map_err(err)?,
-            "Secret Service",
-        );
-        Ok(Self { store, name })
+        {
+            // Desktop Linux: the Secret Service (GNOME Keyring, KWallet). A
+            // VPS over SSH usually has no session D-Bus or keyring daemon, so
+            // probe it and fall back to the kernel keyring (keyutils), which
+            // needs no daemon but is cleared on reboot.
+            if let Ok(store) = zbus_secret_service_keyring_store::Store::new() {
+                let candidate = Self {
+                    store,
+                    name: "Secret Service",
+                    persistent: true,
+                };
+                if candidate.probe() {
+                    return Ok(candidate);
+                }
+            }
+            let candidate = Self {
+                store: linux_keyutils_keyring_store::Store::new().map_err(err)?,
+                name: "Linux kernel keyring (until reboot)",
+                persistent: false,
+            };
+            if candidate.probe() {
+                return Ok(candidate);
+            }
+            Err(StoreError::Secret("no usable Linux keyring".into()))
+        }
+        #[cfg(not(target_os = "linux"))]
+        Ok(Self {
+            store,
+            name,
+            persistent: true,
+        })
+    }
+
+    /// A store "works" if reading a missing item says "not found" rather
+    /// than failing (no daemon, locked keyring, no session bus…).
+    #[cfg(target_os = "linux")]
+    fn probe(&self) -> bool {
+        match self.entry("tablecli-probe", "probe") {
+            Ok(e) => matches!(e.get_password(), Ok(_) | Err(keyring_core::Error::NoEntry)),
+            Err(_) => false,
+        }
     }
 
     fn entry(&self, profile_id: &str, key: &str) -> Result<keyring_core::Entry> {
@@ -143,7 +180,7 @@ impl SecretStore for OsKeyringStore {
     }
 
     fn is_persistent(&self) -> bool {
-        true
+        self.persistent
     }
 
     fn get(&self, profile_id: &str, key: &str) -> Result<Option<SecretString>> {

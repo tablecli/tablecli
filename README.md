@@ -95,7 +95,7 @@ WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
 | What | Where |
 |---|---|
 | Saved connections (no secrets) | `$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else `~/.config/tablecli/connections.toml` |
-| Passwords | OS credential store, service `tablecli`: macOS Keychain, Windows Credential Manager, Linux Secret Service (memory-only fallback when none is available) |
+| Passwords | OS credential store, service `tablecli`: macOS Keychain, Windows Credential Manager, Linux Secret Service — or the Linux kernel keyring on headless servers (cleared on reboot). Or set a **password command** on the connection (`pass show db/prod`, `op read …`) and nothing is stored |
 | Query history and other state | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/state.db` (SQLite) |
 
 ## Adding a database

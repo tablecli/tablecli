@@ -7,6 +7,25 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Secrets on headless Linux, and `password_command` (milestone 3.10)
+
+- **Linux fallback chain: Secret Service → kernel keyring → memory.** The
+  Secret Service (GNOME Keyring/KWallet) needs a session D-Bus and a keyring
+  daemon, which an Ubuntu VPS over SSH usually lacks. Each store is *probed*
+  (reading a missing item must say "not found"), and if it doesn't work we use
+  the **kernel keyring** via `linux-keyutils-keyring-store`: always available,
+  no daemon, survives logouts (persistent keyring) but **is cleared on
+  reboot** — the UI says so. Asked by the user.
+- **`password_command` on saved connections** (all platforms): a command
+  whose first output line is the password, run at connect time
+  (`pass show db/prod`, `op read op://vault/db/password`,
+  `vault kv get -field=password secret/db`, `aws secretsmanager …`). Nothing is
+  stored; errors show the command's stderr, never its output. It's an extra,
+  optional row in the connection form, saved in `connections.toml` (the
+  command is not secret; its output is). *Why:* the durable, auditable answer
+  for servers and teams that already use a password manager. Verified against
+  Postgres with password authentication.
+
 ### 2026-11-09 — Autocomplete knows tables and columns up front (milestone 3.9)
 
 - **Schemas and their tables are prefetched in the background after

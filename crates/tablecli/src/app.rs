@@ -61,6 +61,8 @@ pub(crate) struct Session {
     pub(crate) tabs_restored: bool,
     /// Catalog nodes loaded in the background for autocomplete.
     pub(crate) prefetched: usize,
+    /// Shell command printing the password (saved connections).
+    pub(crate) password_command: Option<String>,
 }
 
 /// Background catalog loads per session for autocomplete (databases and
@@ -1855,6 +1857,7 @@ mod tests {
                 removed: false,
                 tabs_restored: false,
                 prefetched: 0,
+                password_command: None,
             }
         };
         {

@@ -32,4 +32,7 @@ in a dotfile. other tools uses the Python `keyring` library with account
 ## Consequences
 - macOS may prompt the user to allow keychain access the first time.
 - Windows (Credential Manager) and Linux (Secret Service via zbus) were added
-  later behind the same `OsKeyringStore`, each target-gated.
+  later behind the same `OsKeyringStore`, each target-gated. On Linux without a
+  working Secret Service (headless servers) the kernel keyring is used, which
+  is cleared on reboot; `password_command` covers durable headless setups by
+  delegating to an existing password manager.

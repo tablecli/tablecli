@@ -29,6 +29,7 @@ windows-native-keyring-store.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store.workspace = true
+linux-keyutils-keyring-store.workspace = true
 
 [lints]
 workspace = true

@@ -41,6 +41,10 @@ pub struct Profile {
     /// Non-secret option values.
     #[serde(default)]
     pub options: OptionValues,
+    /// Command whose output is the password (e.g. `pass show db/prod`);
+    /// used instead of a stored secret. Nothing is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_command: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -218,6 +222,7 @@ mod tests {
             name: name.into(),
             adapter: "postgres".into(),
             options,
+            password_command: None,
         }
     }
 
