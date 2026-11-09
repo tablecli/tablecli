@@ -55,6 +55,8 @@ pub(crate) struct ConnectionForm {
     pub(crate) editing: Option<usize>,
     /// Profile id being edited, if any.
     pub(crate) profile_id: Option<String>,
+    /// Saving a recent (unsaved) entry: it leaves the recent list once saved.
+    pub(crate) replaces_recent: Option<Box<tablecli_store::RecentConnection>>,
     /// Message shown under the fields (errors, test results).
     pub(crate) message: Option<(bool, String)>,
     /// Open dropdown for the focused choice row.
@@ -91,6 +93,7 @@ impl ConnectionForm {
             focus: 1,
             editing: None,
             profile_id: None,
+            replaces_recent: None,
             message: None,
             dropdown: None,
             geometry: Geometry::default(),
@@ -525,8 +528,10 @@ impl ConnectionForm {
             Some((false, m)) => lines.push(Line::styled(format!("  {m}"), theme.error)),
             None => lines.push(Line::raw("")),
         }
-        let title = if self.editing.is_some() {
+        let title = if self.profile_id.is_some() {
             " Edit connection "
+        } else if self.editing.is_some() || self.replaces_recent.is_some() {
+            " Save connection "
         } else {
             " New connection "
         };

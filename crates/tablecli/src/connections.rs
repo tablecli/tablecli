@@ -279,7 +279,7 @@ impl App {
     // ----- form ---------------------------------------------------------------
 
     pub(crate) fn open_new_form(&mut self) {
-        self.form = Some(ConnectionForm::new(registry::ADAPTERS));
+        self.show_form(ConnectionForm::new(registry::ADAPTERS));
     }
 
     /// Edits the selected saved connection.
@@ -316,14 +316,18 @@ impl App {
         );
         form.editing = Some(id);
         form.profile_id = Some(profile_id);
-        self.form = Some(form);
+        self.show_form(form);
     }
 
     /// Saves the selected ad-hoc connection as a profile.
     pub(crate) fn open_save_form(&mut self) {
-        let Some(id) = self.selected_session() else {
-            return;
-        };
+        if let Some(id) = self.selected_session() {
+            self.open_save_form_for(id);
+        }
+    }
+
+    /// Saves ad-hoc session `id` as a profile (the form starts prefilled).
+    pub(crate) fn open_save_form_for(&mut self, id: SessionId) {
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -340,7 +344,15 @@ impl App {
             &s.adhoc_secrets,
         );
         form.editing = Some(id);
-        self.form = Some(form);
+        // Once saved, its unsaved entry leaves the recent list.
+        form.replaces_recent = Some(Box::new(tablecli_store::RecentConnection {
+            profile_id: None,
+            adapter: s.adapter.info().id.to_owned(),
+            label: s.label.clone(),
+            options: s.values.clone(),
+            opened_at: 0,
+        }));
+        self.show_form(form);
     }
 
     /// Validates the form; returns the adapter, values and secrets to use for
@@ -522,7 +534,31 @@ impl App {
                 self.set_focus(crate::app::Focus::Catalog);
             }
         }
-        self.form = None;
+        let saved = editing.unwrap_or(self.sessions.len().saturating_sub(1));
+        if let (Some(r), Some(state)) = (
+            self.form.as_mut().and_then(|f| f.replaces_recent.take()),
+            &self.state,
+        ) {
+            let _ = state.forget_recent(&r);
+        }
+        self.close_form();
+        self.select_in_connections(saved);
+    }
+
+    /// Moves the connections list's selection to session `id`, if the list
+    /// is open (e.g. after saving it from the list).
+    fn select_in_connections(&mut self, id: SessionId) {
+        let Some(Overlay::Connections { filter, .. }) = &self.overlay else {
+            return;
+        };
+        let rows = self.connection_rows(filter.as_deref());
+        if let Some(i) = rows
+            .iter()
+            .position(|r| matches!(r.item, ConnItem::Saved(s) if s == id))
+            && let Some(Overlay::Connections { selected, .. }) = &mut self.overlay
+        {
+            *selected = i;
+        }
     }
 
     // ----- delete -------------------------------------------------------------
@@ -545,7 +581,7 @@ impl App {
         } else {
             format!("Close \"{}\"? (it is not saved)", s.label)
         };
-        self.overlay = Some(Overlay::Confirm {
+        self.push_overlay(Overlay::Confirm {
             message,
             action: ConfirmAction::DeleteSession(id),
         });
@@ -682,47 +718,161 @@ impl App {
 
     pub(crate) fn on_connections_key(&mut self, key: crossterm::event::KeyEvent) {
         use crossterm::event::KeyCode;
+        let Some(Overlay::Connections { filter, .. }) = &self.overlay else {
+            return;
+        };
+        let filtering = filter.is_some();
+        let last = self
+            .connection_rows(filter.clone().as_deref())
+            .len()
+            .saturating_sub(1);
         let Some(Overlay::Connections { filter, selected }) = &mut self.overlay else {
             return;
         };
-        // While filtering, keys are text.
-        if let Some(f) = filter {
-            match key.code {
-                KeyCode::Esc => *filter = None,
-                KeyCode::Up => *selected = selected.saturating_sub(1),
-                KeyCode::Down => *selected += 1,
-                KeyCode::Enter => self.open_connection_row(None),
-                _ => {
-                    if crate::keys::edit_line(f, &key) {
-                        *selected = 0;
-                    }
+        // Moving never goes past the last row.
+        match key.code {
+            KeyCode::Up => *selected = selected.saturating_sub(1).min(last),
+            KeyCode::Down => *selected = (*selected + 1).min(last),
+            KeyCode::Char('k') if !filtering => {
+                *selected = selected.saturating_sub(1).min(last);
+            }
+            KeyCode::Char('j') if !filtering => {
+                *selected = (*selected + 1).min(last);
+            }
+            KeyCode::Home | KeyCode::Char('g') if !filtering => *selected = 0,
+            KeyCode::End | KeyCode::Char('G') if !filtering => *selected = last,
+            // While filtering, other keys are text.
+            KeyCode::Esc if filtering => *filter = None,
+            KeyCode::Enter if filtering => self.open_connection_row(None),
+            _ if filtering => {
+                if let Some(f) = filter
+                    && crate::keys::edit_line(f, &key)
+                {
+                    *selected = 0;
                 }
             }
-            return;
-        }
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'c') => self.overlay = None,
-            KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => *selected += 1,
+            KeyCode::Esc | KeyCode::Char('q' | 'c') => self.close_overlay(),
             KeyCode::Char('/') => *filter = Some(String::new()),
             KeyCode::Enter | KeyCode::Char('o') => self.open_connection_row(None),
-            KeyCode::Char('n') => {
-                self.overlay = None;
-                self.open_new_form();
-            }
-            KeyCode::Char('e') => {
-                if let Some(ConnItem::Saved(id)) = self.selected_conn_row().map(|r| r.item) {
-                    self.overlay = None;
-                    self.open_edit_form_for(id);
-                }
-            }
-            KeyCode::Char('D') => {
-                if let Some(ConnItem::Saved(id)) = self.selected_conn_row().map(|r| r.item) {
-                    self.confirm_delete_for(id);
-                }
-            }
+            KeyCode::Char('n') => self.open_new_form(),
+            KeyCode::Char('e') => self.edit_connection_row(),
+            KeyCode::Char('d' | 'D') | KeyCode::Delete => self.delete_connection_row(),
             _ => {}
         }
+    }
+
+    /// `e` in the list: edit a saved connection, or save a recent one.
+    pub(crate) fn edit_connection_row(&mut self) {
+        match self.selected_conn_row().map(|r| r.item) {
+            Some(ConnItem::Saved(id)) => self.open_edit_form_for(id),
+            Some(ConnItem::Recent(r)) => {
+                // An open session for it is converted; otherwise the form
+                // starts from the entry without opening anything.
+                if let Some(id) = self.find_recent_session(&r) {
+                    self.open_save_form_for(id);
+                } else if let Some(adapter) = registry::by_id(&r.adapter) {
+                    let mut form = ConnectionForm::prefilled(
+                        registry::ADAPTERS,
+                        adapter.info().id,
+                        &r.label,
+                        &r.options,
+                        &[],
+                        &BTreeMap::new(),
+                    );
+                    form.replaces_recent = Some(Box::new(r));
+                    self.show_form(form);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// An open ad-hoc session for a recent entry's target.
+    fn find_recent_session(&self, r: &tablecli_store::RecentConnection) -> Option<SessionId> {
+        self.sessions.iter().position(|s| {
+            !s.removed
+                && s.profile_id.is_none()
+                && s.adapter.info().id == r.adapter
+                && s.values == r.options
+        })
+    }
+
+    /// `d` in the list: delete a saved connection or forget a recent entry,
+    /// after a confirmation shown above the list.
+    pub(crate) fn delete_connection_row(&mut self) {
+        match self.selected_conn_row().map(|r| r.item) {
+            Some(ConnItem::Saved(id)) => self.confirm_delete_for(id),
+            Some(ConnItem::Recent(r)) => {
+                let message = format!(
+                    "Remove \"{}\" from recent connections?\nThe file or database itself is not touched.",
+                    r.label
+                );
+                self.push_overlay(Overlay::Confirm {
+                    message,
+                    action: ConfirmAction::ForgetRecent(Box::new(r)),
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// Removes a recent entry (confirmed).
+    pub(crate) fn forget_recent(&mut self, r: &tablecli_store::RecentConnection) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        match state.forget_recent(r) {
+            Ok(()) => {
+                self.status = Some(Outcome::Info(format!(
+                    "Removed \"{}\" from recent",
+                    r.label
+                )))
+            }
+            Err(e) => self.status = Some(Outcome::Error(e.to_string())),
+        }
+        self.clamp_connections_selection();
+    }
+
+    /// Keeps the list's selection on a row after rows disappear.
+    pub(crate) fn clamp_connections_selection(&mut self) {
+        let Some(Overlay::Connections { filter, .. }) = &self.overlay else {
+            return;
+        };
+        let last = self
+            .connection_rows(filter.clone().as_deref())
+            .len()
+            .saturating_sub(1);
+        if let Some(Overlay::Connections { selected, .. }) = &mut self.overlay {
+            *selected = (*selected).min(last);
+        }
+    }
+
+    /// The session for a recent (unsaved) entry: an open one for the same
+    /// target, or a new, not yet connected one.
+    fn session_for_recent(&mut self, r: tablecli_store::RecentConnection) -> SessionId {
+        if let Some(id) = self.find_recent_session(&r) {
+            return id;
+        }
+        let Some(adapter) = registry::by_id(&r.adapter) else {
+            // Rows are only built for compiled adapters.
+            return self.sessions.len();
+        };
+        self.add_session(
+            Session {
+                adapter,
+                label: r.label,
+                profile_id: None,
+                values: r.options,
+                adhoc_secrets: BTreeMap::new(),
+                conn: None,
+                connecting: false,
+                removed: false,
+                tabs_restored: false,
+                prefetched: 0,
+                password_command: None,
+            },
+            false,
+        )
     }
 
     fn selected_conn_row(&self) -> Option<ConnRow> {
@@ -749,38 +899,14 @@ impl App {
         let Some(row) = row else {
             return;
         };
-        self.overlay = None;
+        self.dismiss_overlays();
         let id = match row.item {
             ConnItem::Saved(id) => id,
             ConnItem::Recent(r) => {
-                let Some(adapter) = registry::by_id(&r.adapter) else {
+                if registry::by_id(&r.adapter).is_none() {
                     return;
-                };
-                // Reuse an open session for the same target.
-                match self.sessions.iter().position(|s| {
-                    !s.removed
-                        && s.profile_id.is_none()
-                        && s.adapter.info().id == r.adapter
-                        && s.values == r.options
-                }) {
-                    Some(id) => id,
-                    None => self.add_session(
-                        Session {
-                            adapter,
-                            label: r.label,
-                            profile_id: None,
-                            values: r.options,
-                            adhoc_secrets: BTreeMap::new(),
-                            conn: None,
-                            connecting: false,
-                            removed: false,
-                            tabs_restored: false,
-                            prefetched: 0,
-                            password_command: None,
-                        },
-                        false,
-                    ),
                 }
+                self.session_for_recent(r)
             }
         };
         self.catalog.select_session(id);

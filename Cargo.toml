@@ -42,7 +42,7 @@ keyring-core = "1"
 # rustls + ring (same TLS stack as Postgres), pure-Rust compression.
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
 postgres-protocol = "0.6.12"
-ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 ratatui-textarea = { version = "0.9", default-features = false, features = ["crossterm"] }
 # ring instead of aws-lc-rs: no cmake/NASM toolchain needed, smaller binary.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

@@ -213,7 +213,7 @@ impl App {
         if tab.editor.text().trim().is_empty() {
             self.close_tab(index);
         } else {
-            self.overlay = Some(Overlay::Confirm {
+            self.push_overlay(Overlay::Confirm {
                 message: format!("Close \"{}\"? Its query text is discarded.", tab.name),
                 action: ConfirmAction::CloseTab(tab.id),
             });

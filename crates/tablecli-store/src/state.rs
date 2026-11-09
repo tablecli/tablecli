@@ -396,6 +396,19 @@ impl StateDb {
         tx.commit().map_err(db_error)
     }
 
+    /// Removes an entry from the recent connections (and its saved tabs).
+    /// The file or server itself is untouched.
+    pub fn forget_recent(&self, recent: &RecentConnection) -> Result<()> {
+        let key = recent.key();
+        self.conn
+            .execute("DELETE FROM recent_connections WHERE key = ?1", [&key])
+            .map_err(db_error)?;
+        self.conn
+            .execute("DELETE FROM tabs WHERE connection_key = ?1", [&key])
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     /// Forgets a saved connection's recency (when it is deleted).
     pub fn forget_profile(&self, profile_id: &str) -> Result<()> {
         self.conn
@@ -539,6 +552,14 @@ mod tests {
             .insert("path".into(), "/elsewhere/a.db".into());
         db.record_opened(&other).expect("same label, other path");
         assert_eq!(db.recent_connections(10).expect("list").len(), 2);
+
+        db.forget_recent(&adhoc).expect("forget one");
+        let list = db.recent_connections(10).expect("list");
+        assert_eq!(list.len(), 1, "only that path is forgotten");
+        assert_eq!(
+            list[0].options.get("path").map(String::as_str),
+            Some("/elsewhere/a.db")
+        );
     }
 
     #[test]

@@ -150,9 +150,11 @@ pub(crate) enum Overlay {
 }
 
 /// What a confirmation dialog confirms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmAction {
     DeleteSession(SessionId),
+    /// Remove an entry from the recent connections list.
+    ForgetRecent(Box<tablecli_store::RecentConnection>),
     CloseTab(u64),
     Quit,
 }
@@ -256,6 +258,10 @@ pub(crate) struct App {
     /// Border being dragged with the mouse.
     dragging: Option<Split>,
     pub(crate) overlay: Option<Overlay>,
+    /// Overlays underneath the current one (or underneath the form), e.g.
+    /// the connections list under its edit form or delete confirmation.
+    /// Closing the top one returns to the one below.
+    pub(crate) overlay_stack: Vec<Overlay>,
     pub(crate) sessions: Vec<Session>,
     /// Session queries run against.
     pub(crate) active: Option<SessionId>,
@@ -306,6 +312,7 @@ impl App {
             layout: Layout::default(),
             dragging: None,
             overlay: None,
+            overlay_stack: Vec::new(),
             sessions: Vec::new(),
             active: None,
             catalog: Catalog::default(),
@@ -580,7 +587,7 @@ impl App {
                 match form.on_click(mouse.column, mouse.row) {
                     FormAction::Save => self.save_form(),
                     FormAction::Test => self.test_form(),
-                    FormAction::Cancel => self.form = None,
+                    FormAction::Cancel => self.close_form(),
                     FormAction::None => {}
                 }
             }
@@ -639,12 +646,12 @@ impl App {
                 let filter = filter.clone();
                 if let Some(&(_, i)) = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos)) {
                     let pick = self.keys_entries(&filter).get(i).map(|e| e.action);
-                    self.overlay = None;
+                    self.dismiss_overlays();
                     if let Some(action) = pick {
                         self.perform(action);
                     }
                 } else {
-                    self.overlay = None;
+                    self.close_overlay();
                 }
                 return;
             }
@@ -656,13 +663,21 @@ impl App {
                 self.scroll_to(rect, target, total, mouse.column, mouse.row);
                 return;
             }
-            if matches!(self.overlay, Some(Overlay::Connections { .. })) {
-                if let Some(&(_, i)) = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos)) {
-                    self.open_connection_row(Some(i));
+            // Other overlays: their rows and buttons; clicks elsewhere are
+            // ignored rather than reaching the panes underneath.
+            if self.overlay.is_some() {
+                let row = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos));
+                if let (Some(&(_, i)), Some(Overlay::Connections { selected, .. })) =
+                    (row, &mut self.overlay)
+                {
+                    // Click selects (so Edit/Delete apply to it); double-click opens.
+                    *selected = i;
+                    if self.is_double_click(mouse.column, mouse.row) {
+                        self.open_connection_row(Some(i));
+                    }
                 } else if let Some(&(_, action)) =
                     self.areas.clickable.iter().find(|(r, _)| r.contains(pos))
                 {
-                    self.overlay = None;
                     self.perform(action);
                 }
                 return;
@@ -769,7 +784,7 @@ impl App {
             match form.on_key(key) {
                 FormAction::Save => self.save_form(),
                 FormAction::Test => self.test_form(),
-                FormAction::Cancel => self.form = None,
+                FormAction::Cancel => self.close_form(),
                 FormAction::None => {}
             }
             return;
@@ -871,7 +886,7 @@ impl App {
             KeyCode::Tab => self.cycle_focus(),
             KeyCode::Char('?') => self.open_keys(),
             KeyCode::Char('q') => {
-                self.overlay = Some(Overlay::Confirm {
+                self.push_overlay(Overlay::Confirm {
                     message: "Quit tablecli?".into(),
                     action: ConfirmAction::Quit,
                 });
@@ -1107,9 +1122,15 @@ impl App {
         };
         match key.code {
             KeyCode::Esc | KeyCode::Char('?') if filter.is_empty() || key.code == KeyCode::Esc => {
-                self.overlay = None;
+                self.close_overlay();
             }
-            KeyCode::Down => *selected += 1,
+            KeyCode::Down => {
+                let f = filter.clone();
+                let last = self.keys_entries(&f).len().saturating_sub(1);
+                if let Some(Overlay::Keys { selected, .. }) = &mut self.overlay {
+                    *selected = (*selected + 1).min(last);
+                }
+            }
             KeyCode::Up => *selected = selected.saturating_sub(1),
             KeyCode::Enter => {
                 let (f, i) = (filter.clone(), *selected);
@@ -1117,7 +1138,7 @@ impl App {
                 let pick = entries
                     .get(i.min(entries.len().saturating_sub(1)))
                     .map(|e| e.action);
-                self.overlay = None;
+                self.dismiss_overlays();
                 if let Some(action) = pick {
                     self.perform(action);
                 }
@@ -1234,14 +1255,14 @@ impl App {
         let mut refilter = false;
         match key.code {
             KeyCode::Esc | KeyCode::F(8) => {
-                self.overlay = None;
+                self.close_overlay();
                 return;
             }
             KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
             KeyCode::Up => *selected = selected.saturating_sub(1),
             KeyCode::Enter => {
                 let sql = items.get(*selected).map(|e| e.sql.clone());
-                self.overlay = None;
+                self.dismiss_overlays();
                 if let Some(sql) = sql {
                     // Insert rather than replace: the buffer may hold work.
                     let at_line_start = self.tabs[self.tab].editor.textarea.cursor().1 == 0;
@@ -1269,7 +1290,43 @@ impl App {
         }
     }
 
-    fn on_overlay_key(&mut self, key: KeyEvent) {
+    /// Opens `overlay` on top of the current one, which comes back when it
+    /// closes.
+    pub(crate) fn push_overlay(&mut self, overlay: Overlay) {
+        if let Some(below) = self.overlay.take() {
+            self.overlay_stack.push(below);
+        }
+        self.overlay = Some(overlay);
+    }
+
+    /// Closes the top overlay, returning to the one underneath (if any).
+    pub(crate) fn close_overlay(&mut self) {
+        self.overlay = self.overlay_stack.pop();
+    }
+
+    /// Closes every overlay (e.g. after picking something that leaves them).
+    pub(crate) fn dismiss_overlays(&mut self) {
+        self.overlay = None;
+        self.overlay_stack.clear();
+    }
+
+    /// Shows the connection form above the current overlay.
+    pub(crate) fn show_form(&mut self, form: crate::ui::form::ConnectionForm) {
+        if let Some(below) = self.overlay.take() {
+            self.overlay_stack.push(below);
+        }
+        self.form = Some(form);
+    }
+
+    /// Closes the connection form, returning to the overlay it was opened from.
+    pub(crate) fn close_form(&mut self) {
+        self.form = None;
+        if self.overlay.is_none() {
+            self.overlay = self.overlay_stack.pop();
+        }
+    }
+
+    pub(crate) fn on_overlay_key(&mut self, key: KeyEvent) {
         if matches!(self.overlay, Some(Overlay::History { .. })) {
             self.on_history_key(key);
             return;
@@ -1284,10 +1341,10 @@ impl App {
         }
         if let Some(Overlay::RenameTab { tab, text }) = &mut self.overlay {
             match key.code {
-                KeyCode::Esc => self.overlay = None,
+                KeyCode::Esc => self.close_overlay(),
                 KeyCode::Enter => {
                     let (id, name) = (*tab, text.trim().to_owned());
-                    self.overlay = None;
+                    self.close_overlay();
                     if let (Some(i), false) = (self.tab_index(id), name.is_empty()) {
                         self.tabs[i].name = name;
                     }
@@ -1299,8 +1356,9 @@ impl App {
             return;
         }
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
-            let action = *action;
-            self.overlay = None;
+            let action = action.clone();
+            // Back to whatever was underneath (e.g. the connections list).
+            self.close_overlay();
             // Quitting also accepts Enter and a second `q`;
             // destructive actions require an explicit `y`.
             let yes = matches!(key.code, KeyCode::Char('y' | 'Y'))
@@ -1309,6 +1367,7 @@ impl App {
             if yes {
                 match action {
                     ConfirmAction::DeleteSession(id) => self.delete_session(id),
+                    ConfirmAction::ForgetRecent(r) => self.forget_recent(&r),
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
                 }
@@ -1317,15 +1376,23 @@ impl App {
         }
         match (&mut self.overlay, key.code) {
             (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(1) | KeyCode::Enter) => {
-                self.overlay = None;
+                self.close_overlay();
             }
             (Some(Overlay::Cell { scroll, .. }), KeyCode::Down | KeyCode::Char('j')) => {
+                // Clamped when drawn (the wrapped height depends on the width).
                 *scroll = scroll.saturating_add(1);
             }
             (Some(Overlay::Cell { scroll, .. }), KeyCode::Up | KeyCode::Char('k')) => {
                 *scroll = scroll.saturating_sub(1);
             }
-            (Some(Overlay::Cell { text, .. }), KeyCode::Char('y')) => {
+            (Some(Overlay::Cell { scroll, .. }), KeyCode::PageDown | KeyCode::Char(' ')) => {
+                *scroll = scroll.saturating_add(10);
+            }
+            (Some(Overlay::Cell { scroll, .. }), KeyCode::PageUp) => {
+                *scroll = scroll.saturating_sub(10);
+            }
+            (Some(Overlay::Cell { scroll, .. }), KeyCode::Home | KeyCode::Char('g')) => *scroll = 0,
+            (Some(Overlay::Cell { text, .. }), KeyCode::Char('c' | 'y')) => {
                 let text = text.clone();
                 self.copy(&text, "value");
             }
@@ -1997,5 +2064,101 @@ mod tests {
     fn focus_cycles_skipping_hidden_catalog() {
         assert_eq!(Focus::Results.next(true), Focus::Catalog);
         assert_eq!(Focus::Results.next(false), Focus::Editor);
+    }
+
+    /// An app with two saved connections and one recent file in the list.
+    fn app_with_connections() -> App {
+        let mut a = app();
+        a.state = Some(tablecli_store::StateDb::in_memory().expect("db"));
+        for name in ["one", "two"] {
+            let mut values = OptionValues::new();
+            values.insert("path".into(), format!("/tmp/{name}.db"));
+            a.sessions.push(Session {
+                adapter: crate::registry::by_id("sqlite").expect("sqlite adapter"),
+                label: name.into(),
+                profile_id: Some(format!("id-{name}")),
+                values,
+                adhoc_secrets: BTreeMap::new(),
+                conn: None,
+                connecting: false,
+                removed: false,
+                tabs_restored: false,
+                prefetched: 0,
+                password_command: None,
+            });
+        }
+        let mut options = OptionValues::new();
+        options.insert("path".into(), "/tmp/recent.db".into());
+        a.state
+            .as_ref()
+            .expect("state")
+            .record_opened(&tablecli_store::RecentConnection {
+                profile_id: None,
+                adapter: "sqlite".into(),
+                label: "recent.db".into(),
+                options,
+                opened_at: 1,
+            })
+            .expect("recent");
+        press(&mut a, KeyCode::Esc); // NORMAL mode
+        a.open_connections();
+        a
+    }
+
+    fn selected(a: &App) -> usize {
+        match a.overlay {
+            Some(Overlay::Connections { selected, .. }) => selected,
+            _ => panic!("connections list not open: {:?}", a.overlay.is_some()),
+        }
+    }
+
+    #[test]
+    fn connections_selection_stops_at_the_ends() {
+        let mut a = app_with_connections();
+        for _ in 0..10 {
+            press(&mut a, KeyCode::Down);
+        }
+        assert_eq!(selected(&a), 2, "three rows: stops on the last");
+        press(&mut a, KeyCode::Up);
+        assert_eq!(selected(&a), 1, "one press moves back up");
+    }
+
+    #[test]
+    fn edit_and_delete_open_above_the_list() {
+        let mut a = app_with_connections();
+        press(&mut a, KeyCode::Char('e'));
+        assert!(a.form.is_some(), "edit form opens");
+        press(&mut a, KeyCode::Esc);
+        assert!(a.form.is_none());
+        assert_eq!(selected(&a), 0, "back to the list");
+
+        press(&mut a, KeyCode::Char('d'));
+        assert!(matches!(
+            a.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::DeleteSession(_),
+                ..
+            })
+        ));
+        press(&mut a, KeyCode::Esc);
+        assert_eq!(selected(&a), 0, "cancel returns to the list");
+        assert_eq!(a.connection_rows(None).len(), 3, "nothing deleted");
+
+        // Recent entries: `d` removes them from the list after confirming.
+        press(&mut a, KeyCode::Char('G'));
+        press(&mut a, KeyCode::Char('d'));
+        press(&mut a, KeyCode::Char('y'));
+        assert_eq!(a.connection_rows(None).len(), 2, "recent entry removed");
+        assert_eq!(selected(&a), 1, "selection stays on a row");
+    }
+
+    #[test]
+    fn modal_buttons_act_like_their_keys() {
+        let mut a = app_with_connections();
+        a.perform(crate::actions::Action::OverlayKey('e'));
+        assert!(a.form.is_some());
+        a.close_form();
+        a.perform(crate::actions::Action::OverlayKey('\u{1b}'));
+        assert!(a.overlay.is_none(), "Esc button closes the list");
     }
 }

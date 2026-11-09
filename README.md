@@ -102,6 +102,8 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
 | Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect |
 | Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |
+| Connections list | `↑↓` (`j k`) select · click selects, double-click opens · `Enter`/`o` open · `e` edit (save, for a recent file) · `d` delete (remove, for a recent file; asks first) · `n` new · `/` filter · `Esc` close — or use the buttons |
+| Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close |
 | Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
 
 Terminal editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`, …) are never taken over,

@@ -7,6 +7,32 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Modal fixes: stacked dialogs, buttons, list cursor
+
+- **Dialogs stack.** Edit/New from the connections list opens the form *above*
+  the list, and Delete opens a confirmation above it. Closing either returns
+  to the list. The list stays visible but dimmed underneath (`App::overlay_stack`).
+  *Why:* user feedback. `e` used to replace the list, so it looked like nothing
+  happened.
+- **The connections list stops at its ends.** Pressing `↓` on the last row
+  used to keep counting invisibly, so `↑` needed as many presses to come back.
+  The selected row now uses a strong highlight (`theme.list_selected`), and so
+  do the `?` menu and history.
+- **`d` deletes in the connections list** (`D` still works), and recent files
+  can be acted on: `e` saves one as a connection (it then leaves the recent
+  list), and `d` removes it from the list (`StateDb::forget_recent`). Neither
+  touches the file. A click selects a row; double-click opens it.
+- **Modals have clickable buttons**, e.g. `⏎ Open`, `e Edit`, `d Delete`,
+  `n New`, `/ Filter`, `Esc Close` (`Action::OverlayKey`). The confirm dialog
+  has `y Delete` / `Esc Cancel`. Clicks outside a modal no longer reach the
+  panes behind it.
+- **Cell viewer:** `c` copies (`y` still works, as in vim), it has Copy/Close
+  buttons, and scrolling stops at the end with a "lines 31–50 of 50"
+  indicator. The ratatui feature `unstable-rendered-line-info` provides the
+  wrapped line count.
+- While a modal is open, the hint bar shows only "Esc close" instead of the
+  hints for the pane behind it.
+
 ### 2026-11-09 — Release pipeline (milestone 4.1–4.2)
 
 - **Releases are built by [`dist`](https://opensource.axo.dev/cargo-dist/)**

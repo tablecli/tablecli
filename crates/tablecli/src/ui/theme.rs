@@ -16,6 +16,9 @@ pub(crate) struct Theme {
     pub(crate) number: Style,
     pub(crate) boolean: Style,
     pub(crate) cursor_line: Style,
+    /// The selected row of a modal list (connections, `?` menu, history):
+    /// clearly visible on light and dark themes.
+    pub(crate) list_selected: Style,
     pub(crate) cursor_cell: Style,
     pub(crate) selection: Style,
     pub(crate) error: Style,
@@ -81,6 +84,10 @@ impl Default for Theme {
             number: Style::new().fg(Color::Cyan),
             boolean: Style::new().fg(Color::Magenta),
             cursor_line: Style::new().bg(Color::Indexed(236)),
+            list_selected: Style::new()
+                .bg(Color::Indexed(24))
+                .fg(Color::Indexed(231))
+                .add_modifier(Modifier::BOLD),
             cursor_cell: Style::new().add_modifier(Modifier::REVERSED),
             selection: Style::new().bg(Color::Indexed(238)),
             error: Style::new().fg(Color::Red),

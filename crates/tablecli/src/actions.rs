@@ -60,6 +60,9 @@ pub(crate) enum Action {
     SelectTab(usize),
     /// Close tab N (its × button or a middle-click).
     CloseTabAt(usize),
+    /// A modal's button: acts as if this key was pressed in the top overlay
+    /// (`\u{1b}` is Esc, `\r` is Enter).
+    OverlayKey(char),
     // Catalog
     Toggle,
     OpenInTab,
@@ -240,7 +243,7 @@ impl App {
             A::Cancel => self.cancel(),
             A::Keys => self.open_keys(),
             A::Quit => {
-                self.overlay = Some(Overlay::Confirm {
+                self.push_overlay(Overlay::Confirm {
                     message: "Quit tablecli?".into(),
                     action: ConfirmAction::Quit,
                 });
@@ -258,6 +261,15 @@ impl App {
             A::PrevTab => self.prev_tab(),
             A::SelectTab(i) => self.select_tab(i),
             A::CloseTabAt(i) => self.request_close_tab(i),
+            A::OverlayKey(c) => {
+                use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+                let code = match c {
+                    '\u{1b}' => KeyCode::Esc,
+                    '\r' => KeyCode::Enter,
+                    c => KeyCode::Char(c),
+                };
+                self.on_overlay_key(KeyEvent::new(code, KeyModifiers::NONE));
+            }
             A::Toggle => {
                 if let Some(request) = self.catalog.toggle() {
                     self.spawn_load(request);
