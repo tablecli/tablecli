@@ -120,11 +120,19 @@ expanded state and cached nodes survive refreshes. `ObjectKind` covers relationa
 objects (database, schema, table, view, column, index, function, sequence...) plus
 `Collection`/`Other` for non-relational stores such as DynamoDB.
 
-### Statement splitting
+### Statement splitting and tokens
 
 `split_statements(sql, dialect)` is a small hand-written lexer that respects
 quotes, identifiers, `--` and `/* */` comments, and Postgres `$tag$` bodies. It
 returns byte ranges, so the editor can run "the statement under the cursor".
+`tokenize(sql, dialect)` shares those rules and classifies every byte
+(keyword, type, function, string, number, comment, parameter...) for syntax
+highlighting.
+
+### Other helpers
+
+- `ServerUrl::parse` — `scheme://user:pass@host:port/db?k=v` for server adapters.
+- `temporal` — date/time/interval formatting without a date-time crate.
 
 ## Store (`tablecli-store`)
 
@@ -136,6 +144,8 @@ returns byte ranges, so the editor can run "the statement under the cursor".
   login Keychain (service `tablecli`, account `<profile id>/<option key>`). A
   memory store is the fallback. Windows/Linux stores slot in behind the same trait.
   See [ADR 0005](decisions/0005-secrets-in-os-keychain.md).
+- **History** is appended to `history.toml` in the state directory
+  (`~/.local/state/tablecli` by default) as `[[query]]` blocks.
 
 ## Binary (`tablecli`)
 
@@ -148,6 +158,11 @@ returns byte ranges, so the editor can run "the statement under the cursor".
 - **Elm-style updates.** Components (`Catalog`, `Editor`, `Results`, overlays)
   turn key events into `Action`s; `App::update` applies them and spawns tasks;
   task results come back as `Msg`s. No component mutates another directly.
+- **Sessions.** Every saved profile and ad-hoc target is a session with a
+  stable id and a catalog root; it connects on first expand. Connection
+  management lives in `connections.rs`, the form in `ui/form.rs`.
+- **Editor highlighting** is an overlay: `ratatui-textarea` renders, then the
+  visible cells' foreground colours are patched from `tokenize`.
 - **Results grid** renders only the visible window and computes column widths from
   a sample, capped, so a million-row result costs the same per frame as ten rows.
 - **Terminal hygiene.** Draws to stderr, restores the terminal from a panic hook,
