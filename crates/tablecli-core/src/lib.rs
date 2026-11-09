@@ -21,6 +21,7 @@ mod dialect;
 mod error;
 mod options;
 mod sink;
+pub mod temporal;
 mod url;
 mod value;
 

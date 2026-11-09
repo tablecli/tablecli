@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 
 use fallible_iterator::FallibleIterator;
 use postgres_protocol::types as pg;
-use tablecli_core::Value;
+use tablecli_core::{Value, temporal};
 use tokio_postgres::types::{FromSql, Kind, Type};
 
 type DecodeResult<T> = Result<T, Box<dyn StdError + Sync + Send>>;
@@ -34,10 +34,9 @@ impl<'a> FromSql<'a> for Cell {
     }
 }
 
-/// Microseconds between 1970-01-01 and 2000-01-01 (the Postgres epoch).
+/// Days between 1970-01-01 and 2000-01-01 (the Postgres epoch).
 const DAYS_1970_TO_2000: i64 = 10_957;
-const USEC_PER_SEC: i64 = 1_000_000;
-const USEC_PER_DAY: i64 = 86_400 * USEC_PER_SEC;
+const USEC_PER_DAY: i64 = 86_400 * 1_000_000;
 
 pub(crate) fn decode(ty: &Type, raw: &[u8]) -> DecodeResult<Value> {
     Ok(match *ty {
@@ -74,13 +73,13 @@ pub(crate) fn decode(ty: &Type, raw: &[u8]) -> DecodeResult<Value> {
         }
         Type::UUID => Value::Uuid(uuid(pg::uuid_from_sql(raw)?).into()),
         Type::DATE => Value::Date(date(pg::date_from_sql(raw)?).into()),
-        Type::TIME => Value::Time(time_of_day(pg::time_from_sql(raw)?).into()),
+        Type::TIME => Value::Time(temporal::format_time(pg::time_from_sql(raw)?).into()),
         Type::TIMETZ => {
             // 8-byte time + 4-byte zone offset in seconds *west* of UTC.
             let (t, z) = raw.split_at_checked(8).ok_or("invalid timetz")?;
             let micros = pg::time_from_sql(t)?;
             let west = pg::int4_from_sql(z)?;
-            Value::Time(format!("{}{}", time_of_day(micros), offset(-west)).into())
+            Value::Time(format!("{}{}", temporal::format_time(micros), offset(-west)).into())
         }
         Type::TIMESTAMP => Value::Timestamp(timestamp(pg::timestamp_from_sql(raw)?, false).into()),
         Type::TIMESTAMPTZ => {
@@ -201,55 +200,12 @@ fn uuid(b: [u8; 16]) -> String {
     s
 }
 
-/// Proleptic Gregorian date from days since 1970-01-01 (Howard Hinnant's
-/// `civil_from_days`).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d)
-}
-
-fn format_date(days_since_1970: i64) -> String {
-    let (y, m, d) = civil_from_days(days_since_1970);
-    if y <= 0 {
-        // Year 0 is 1 BC in Postgres output.
-        format!("{:04}-{m:02}-{d:02} BC", 1 - y)
-    } else {
-        format!("{y:04}-{m:02}-{d:02}")
-    }
-}
-
 fn date(days_since_2000: i32) -> String {
     match days_since_2000 {
         i32::MAX => "infinity".into(),
         i32::MIN => "-infinity".into(),
-        d => format_date(i64::from(d) + DAYS_1970_TO_2000),
+        d => temporal::format_date(i64::from(d) + DAYS_1970_TO_2000),
     }
-}
-
-/// `HH:MM:SS[.ffffff]` with trailing fractional zeros removed.
-fn time_of_day(micros: i64) -> String {
-    let secs = micros.div_euclid(USEC_PER_SEC);
-    let frac = micros.rem_euclid(USEC_PER_SEC);
-    let mut s = format!(
-        "{:02}:{:02}:{:02}",
-        secs / 3600,
-        (secs / 60) % 60,
-        secs % 60
-    );
-    if frac > 0 {
-        let f = format!("{frac:06}");
-        s.push('.');
-        s.push_str(f.trim_end_matches('0'));
-    }
-    s
 }
 
 /// `+HH[:MM]` for an offset in seconds east of UTC.
@@ -268,46 +224,21 @@ fn offset(east: i32) -> String {
 /// UTC and rendered with a `+00` suffix.
 fn timestamp(micros: i64, tz: bool) -> String {
     match micros {
-        i64::MAX => return "infinity".into(),
-        i64::MIN => return "-infinity".into(),
-        _ => {}
+        i64::MAX => "infinity".into(),
+        i64::MIN => "-infinity".into(),
+        m => temporal::format_timestamp(m.saturating_add(DAYS_1970_TO_2000 * USEC_PER_DAY), tz),
     }
-    let days = micros.div_euclid(USEC_PER_DAY);
-    let rest = micros.rem_euclid(USEC_PER_DAY);
-    let date = format_date(days + DAYS_1970_TO_2000);
-    let (date, bc) = match date.strip_suffix(" BC") {
-        Some(d) => (d.to_owned(), " BC"),
-        None => (date, ""),
-    };
-    let zone = if tz { "+00" } else { "" };
-    format!("{date} {}{zone}{bc}", time_of_day(rest))
 }
 
-/// psql-style interval: `1 year 2 mons 3 days 04:05:06`.
+/// Binary interval: microseconds (i64), days (i32), months (i32).
 fn interval(raw: &[u8]) -> DecodeResult<String> {
     let (t, rest) = raw.split_at_checked(8).ok_or("invalid interval")?;
     let (d, m) = rest.split_at_checked(4).ok_or("invalid interval")?;
-    let micros = pg::int8_from_sql(t)?;
-    let days = pg::int4_from_sql(d)?;
-    let months = pg::int4_from_sql(m)?;
-    let mut parts = Vec::new();
-    let (years, mons) = (months / 12, months % 12);
-    let unit =
-        |n: i32, one: &str, many: &str| format!("{n} {}", if n.abs() == 1 { one } else { many });
-    if years != 0 {
-        parts.push(unit(years, "year", "years"));
-    }
-    if mons != 0 {
-        parts.push(unit(mons, "mon", "mons"));
-    }
-    if days != 0 {
-        parts.push(unit(days, "day", "days"));
-    }
-    if micros != 0 || parts.is_empty() {
-        let sign = if micros < 0 { "-" } else { "" };
-        parts.push(format!("{sign}{}", time_of_day(micros.abs())));
-    }
-    Ok(parts.join(" "))
+    Ok(temporal::format_interval(
+        pg::int4_from_sql(m)?,
+        pg::int4_from_sql(d)?,
+        pg::int8_from_sql(t)?,
+    ))
 }
 
 #[cfg(test)]
@@ -350,8 +281,8 @@ mod tests {
         assert_eq!(date(-730_119), "0001-01-01");
         assert_eq!(date(-730_120), "0001-12-31 BC");
         assert_eq!(date(i32::MAX), "infinity");
-        assert_eq!(time_of_day(3_723_000_000), "01:02:03");
-        assert_eq!(time_of_day(1_500_000), "00:00:01.5");
+        assert_eq!(temporal::format_time(3_723_000_000), "01:02:03");
+        assert_eq!(temporal::format_time(1_500_000), "00:00:01.5");
         assert_eq!(timestamp(0, false), "2000-01-01 00:00:00");
         assert_eq!(timestamp(-1, true), "1999-12-31 23:59:59.999999+00");
         assert_eq!(offset(3600 * 5 + 1800), "+05:30");

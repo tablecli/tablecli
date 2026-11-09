@@ -7,6 +7,13 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Core: shared date/time formatting
+
+- **`tablecli_core::temporal`** (`format_date`, `format_time`,
+  `format_timestamp`, `format_interval`) moved out of the Postgres decoder.
+  *Why:* DuckDB (and later MySQL) need identical psql-style output from
+  different epochs/units; one tested implementation keeps adapters consistent.
+
 ### 2026-11-09 — PostgreSQL adapter (plan 05)
 
 - **`tokio-postgres` + `tokio-postgres-rustls`, rustls with the `ring`
