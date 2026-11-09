@@ -21,6 +21,12 @@ outside the current plan goes into the backlog below, not into the code.
 Keyboard-first UX, tabs that survive restarts, more platforms and adapters:
 see [milestone-2.md](milestone-2.md) for the task list and status.
 
+## Milestone 3
+
+Feedback round — terminal-safe keys, mouse in results, scrollbars, resizable
+panes, form dropdowns, smarter autocomplete, headless Linux secrets, memory
+caps: see [milestone-3.md](milestone-3.md).
+
 ## Backlog (not scheduled)
 
 - **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,

@@ -7,6 +7,15 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Milestone 3 planned
+
+- **`docs/plans/milestone-3.md`** splits the latest feedback into 11 tasks:
+  stop hijacking terminal editing keys (`Ctrl+W`…), simpler tree navigation,
+  contrast, a single Connections button, clickable result cells, scrollbars,
+  resizable persisted panes, form dropdowns with mouse support, autocomplete
+  without expanding the catalog, secrets on headless Linux (kernel keyring,
+  `password_command`), and memory measurement/caps.
+
 ### 2026-11-09 — MySQL adapter verified against MySQL 8.4 and MariaDB 11 (milestone 2.15)
 
 - **CI runs the MySQL integration tests against MySQL 8.4 and MariaDB 11.8;**
