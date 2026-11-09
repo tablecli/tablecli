@@ -7,6 +7,16 @@ follow [SemVer](https://semver.org) once releases start.
 
 ## [Unreleased]
 
+### 2026-11-09 — Continuous integration
+
+- **GitHub Actions on Ubuntu, macOS and Windows:** fmt (Ubuntu), clippy and
+  tests with warnings as errors, plus a slim build without DuckDB. *Why:* the
+  only reliable way to verify the Windows/Linux secret stores and the
+  portability goal.
+- **Database integration jobs:** Postgres 17, MySQL 8.4 and MariaDB 11 as
+  service containers, feeding `TABLECLI_TEST_*_URL` (this also covers
+  milestone 2.15, verifying the MySQL adapter against live servers).
+
 ### 2026-11-09 — Windows and Linux secret stores (milestone 2.12, 2.13)
 
 - **`KeychainStore` became `OsKeyringStore`**, one implementation over
