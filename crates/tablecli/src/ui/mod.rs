@@ -583,7 +583,74 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             selected,
             items,
         } => draw_history(frame, app, filter, *selected, items),
+        Overlay::Saved {
+            items,
+            filter,
+            selected,
+        } => draw_saved(frame, app, filter, *selected, items),
     }
+}
+
+/// The saved queries: name, connection, the SQL on one line.
+fn draw_saved(
+    frame: &mut Frame<'_>,
+    app: &App,
+    filter: &str,
+    selected: usize,
+    items: &[tablecli_store::SavedQuery],
+) {
+    let theme = &app.theme;
+    let area = centered(frame.area(), 110, 26);
+    let selected = selected.min(items.len().saturating_sub(1));
+    let body_rows = area.height.saturating_sub(4) as usize;
+    let offset = selected.saturating_sub(body_rows.saturating_sub(1));
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" filter: ", theme.dim),
+            Span::raw(filter.to_owned()),
+            Span::styled("▏", theme.key),
+        ]),
+        Line::raw(""),
+    ];
+    if items.is_empty() {
+        lines.push(Line::styled(
+            " No saved queries. :save name keeps the editor's text.",
+            theme.dim,
+        ));
+    }
+    for (i, q) in items.iter().enumerate().skip(offset).take(body_rows) {
+        let sql: String = q.sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = Line::from(vec![
+            Span::raw(format!(" {:<24.24}  ", q.name)),
+            Span::styled(
+                format!("{:<16.16}  ", q.connection.as_deref().unwrap_or("")),
+                theme.dim,
+            ),
+            Span::styled(sql, theme.dim),
+        ]);
+        lines.push(if i == selected {
+            Line::from(
+                line.spans
+                    .into_iter()
+                    .map(|s| Span::raw(s.content))
+                    .collect::<Vec<_>>(),
+            )
+            .style(theme.list_selected)
+        } else {
+            line
+        });
+    }
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" Saved queries ")
+                .title_bottom(" Select (↑↓) · Open in a new tab (⏎) · Delete (^D) · Close (Esc) "),
+        ),
+        area,
+    );
 }
 
 /// A modal's button: label, key, and what a click does. Drawn as
@@ -813,6 +880,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::RunSql { .. } => ("Drop", "y"),
         ConfirmAction::ApplyEdits { .. } => ("Apply", "y"),
         ConfirmAction::Import(_) => ("Import", "y"),
+        ConfirmAction::DeleteSavedQuery(_) => ("Delete", "y"),
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));

@@ -185,6 +185,12 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// The saved queries (`L`).
+    Saved {
+        items: Vec<tablecli_store::SavedQuery>,
+        filter: String,
+        selected: usize,
+    },
     /// Editing a result cell (`e`); `null` while the value is NULL.
     EditCell {
         column: String,
@@ -236,6 +242,8 @@ pub(crate) enum ConfirmAction {
         session: SessionId,
         sql: String,
     },
+    /// Delete a saved query.
+    DeleteSavedQuery(String),
     /// Load a file into a table (`:import`).
     Import(Box<crate::import::Plan>),
     /// Apply reviewed edits of the grid.
@@ -1151,6 +1159,7 @@ impl App {
                 });
             }
             KeyCode::Char('H') => self.open_history(),
+            KeyCode::Char('L') => self.open_saved(),
             KeyCode::Char('M') => self.toggle_transaction_mode(),
             KeyCode::Char('B') => self.toggle_catalog(),
             KeyCode::Char('<') => self.resize(-2, 0),
@@ -1811,6 +1820,10 @@ impl App {
             self.on_connections_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::Saved { .. })) {
+            self.on_saved_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::EditCell { .. })) {
             self.on_edit_cell_key(key);
             return;
@@ -1938,6 +1951,7 @@ impl App {
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
                     ConfirmAction::Import(plan) => self.run_import(*plan),
+                    ConfirmAction::DeleteSavedQuery(name) => self.delete_saved_query(&name),
                     ConfirmAction::ApplyEdits {
                         session,
                         statements,

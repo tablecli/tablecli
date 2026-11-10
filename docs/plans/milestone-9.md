@@ -12,7 +12,7 @@ terminal. macOS first; tested locally.
 | 9.4 | Edit data in the grid, review the SQL, apply | Done |
 | 9.5 | Import CSV / JSON into a table | Done |
 | 9.6 | Readable EXPLAIN (plan as a tree) | Done |
-| 9.7 | Saved queries | Planned |
+| 9.7 | Saved queries | Done |
 | 9.8 | SQLite file tools: info, integrity check, vacuum, attach | Planned |
 
 **Order.** Structure (9.2) comes before following keys (9.3) and editing
@@ -79,7 +79,7 @@ runs the statement (refused for writes on read-only connections).
 
 `:save name` keeps the editor's text under a name in `state.db` (with the
 connection it was written for, optional). `L` lists them with a filter, like
-history; Enter opens one in a new tab, `d` deletes. Different from history:
+history; Enter opens one in a new tab, `Ctrl+D` deletes (typing filters). Different from history:
 named, kept until deleted.
 
 ## 9.8 SQLite tools

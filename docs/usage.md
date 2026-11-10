@@ -69,7 +69,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 
 | Where | Keys |
 |---|---|
-| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab (or click its `×`, or middle-click) · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `<` `>` `+` `-` resize panes (or drag the borders) · `Esc` cancel running query |
+| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `L` saved queries (`:save name` keeps the editor's text; Enter opens one in a new tab, `Ctrl+D` deletes) · `n` new connection · `t` new tab · `W` close tab (or click its `×`, or middle-click) · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `<` `>` `+` `-` resize panes (or drag the borders) · `Esc` cancel running query |
 | Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `⌘B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
 | Editor (INSERT) | `Tab`/`Shift+Tab` indent/dedent the selected lines · `Ctrl+/` toggle comment (any mode) · `⌘F` find · `⌘S` save · `⌘O` open · readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo · `/` find, then `n`/`N` next/previous (`Esc` ends the search) · `:` command: a line number, `w [file]` save, `w! file` overwrite, `e file` open in a new tab · `#` toggle comment · `F` (or `:fmt`) format the selection or the whole buffer · `X` (or `:explain`) show the statement's plan as a tree, the step doing the most work marked; `:explain analyze` runs it for real timings (reads only) · `v` edit in `$VISUAL`/`$EDITOR` |
@@ -123,7 +123,7 @@ action or key) is reported at startup and the rest still applies.
 | Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `structure` `catalog_menu` `insert_name` `refresh` `copy_name` `edit_connection` `save_connection` `delete_connection` `disconnect` |
 | Editor | `start_typing` `run` `run_all` `find` `find_next` `find_prev` `command` `save_file` `open_file` `external_editor` `toggle_comment` `format_sql` `explain` |
 | Results | `view_cell` `copy_cell` `copy_row` `copy_as` `select_range` `select_all` `sort_column` `filter_rows` `follow_key` `edit_cell` `add_row` `delete_rows` `undo_edit` `review_edits` `export` `next_result` `prev_result` |
-| Anywhere | `connections` `new_connection` `history` `cancel` `focus_catalog` `focus_editor` `focus_results` `toggle_catalog` `new_tab` `close_tab` `rename_tab` `next_tab` `prev_tab` `toggle_transaction_mode` `commit` `rollback` `keys` `about` `quit` |
+| Anywhere | `connections` `new_connection` `history` `saved_queries` `cancel` `focus_catalog` `focus_editor` `focus_results` `toggle_catalog` `new_tab` `close_tab` `rename_tab` `next_tab` `prev_tab` `toggle_transaction_mode` `commit` `rollback` `keys` `about` `quit` |
 
 ### Modeless keys
 
@@ -135,7 +135,7 @@ results. The `?` menu (`F1`) lists every key.
 
 | Where | Keys |
 |---|---|
-| Anywhere | `F1` keys · `F2` editor · `F5` results · `F6` catalog · `F8` history · `Ctrl+B`/`F9` catalog on/off · `Ctrl+N` new tab · `Ctrl+W` close tab · `Ctrl+K` next tab · `Ctrl+Enter`/`Ctrl+J` run · `Ctrl+Q` quit |
+| Anywhere | `F1` keys · `F2` editor · `F5` results · `F6` catalog · `F8` history · `Ctrl+L` saved queries · `Ctrl+B`/`F9` catalog on/off · `Ctrl+N` new tab · `Ctrl+W` close tab · `Ctrl+K` next tab · `Ctrl+Enter`/`Ctrl+J` run · `Ctrl+Q` quit |
 | Editor | `Ctrl+Z`/`Ctrl+Y` undo/redo · `Ctrl+A` select all · `Ctrl+X`/`Ctrl+C`/`Ctrl+V` cut/copy/paste (the system clipboard) · `Shift+Delete` cut line · `Shift`+arrows select · `Ctrl+←/→` word · `Ctrl+Home/End` top/bottom · `Ctrl+F` find · `F3`/`Shift+F3` next/previous match · `Ctrl+G` go to line · `F4` format · `F7` explain · `Ctrl+S` save · `Ctrl+O` open · `Alt+E` `$EDITOR` · `Tab`/`Shift+Tab` indent a selection |
 | Catalog | `.` actions menu · `Ctrl+J` insert name · `Ctrl+C` copy name · `Ctrl+R` refresh |
 | Results | `Ctrl+C` copy · `Space` view cell · `Ctrl+A` select all · `Ctrl+E` export · `j`/`k` previous/next result set |

@@ -150,6 +150,7 @@ pub(crate) const MODELESS: &[(&str, &[&str])] = &[
     ("focus_results", &["f5"]),
     ("focus_catalog", &["f6"]),
     ("history", &["f8"]),
+    ("saved_queries", &["ctrl+l"]),
     ("toggle_catalog", &["ctrl+b", "f9"]),
     ("new_tab", &["ctrl+n"]),
     ("close_tab", &["ctrl+w"]),

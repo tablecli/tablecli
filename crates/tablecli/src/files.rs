@@ -22,6 +22,8 @@ pub(crate) enum Command {
     Format,
     Commit,
     Rollback,
+    /// `:save name`.
+    Save(String),
     /// `:explain [analyze]`.
     Explain {
         analyze: bool,
@@ -53,6 +55,9 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }),
         "fmt" | "format" => Ok(Command::Format),
         "commit" => Ok(Command::Commit),
+        "save" => arg
+            .map(Command::Save)
+            .ok_or_else(|| "Name it: :save monthly report".to_owned()),
         "explain" => match arg.as_deref() {
             None => Ok(Command::Explain { analyze: false }),
             Some(a) if a.eq_ignore_ascii_case("analyze") => Ok(Command::Explain { analyze: true }),
@@ -110,6 +115,7 @@ impl App {
             Ok(Command::Rollback) => self.end_transaction(false),
             Ok(Command::Import { file, table }) => self.start_import(&file, table),
             Ok(Command::Explain { analyze }) => self.explain(analyze),
+            Ok(Command::Save(name)) => self.save_query(&name),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }
     }

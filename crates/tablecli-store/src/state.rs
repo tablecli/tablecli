@@ -70,7 +70,30 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     );
 ",
+    "
+    -- Queries saved by name (:save), kept until deleted.
+    CREATE TABLE saved_queries (
+        name       TEXT PRIMARY KEY,
+        sql        TEXT NOT NULL,
+        adapter    TEXT,                    -- the adapter it was written for
+        connection TEXT,                    -- that connection's label
+        saved_at   INTEGER NOT NULL
+    );
+",
 ];
+
+/// A query saved by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedQuery {
+    pub name: String,
+    pub sql: String,
+    /// Adapter id it was written for, if known.
+    pub adapter: Option<String>,
+    /// That connection's label, if known.
+    pub connection: Option<String>,
+    /// Unix seconds.
+    pub saved_at: u64,
+}
 
 /// One executed statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +235,60 @@ impl StateDb {
             .map_err(db_error)?;
             tx.commit().map_err(db_error)?;
         }
+        Ok(())
+    }
+
+    /// Saves (or replaces) a query by name.
+    pub fn save_query(&self, q: &SavedQuery) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO saved_queries (name, sql, adapter, connection, saved_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT (name) DO UPDATE SET sql = excluded.sql, adapter = excluded.adapter, \
+                 connection = excluded.connection, saved_at = excluded.saved_at",
+                params![
+                    q.name,
+                    q.sql,
+                    q.adapter,
+                    q.connection,
+                    i64::try_from(q.saved_at).unwrap_or(i64::MAX)
+                ],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Saved queries by name, filtered by a case-insensitive substring of
+    /// the name or SQL.
+    pub fn saved_queries(&self, filter: &str) -> Result<Vec<SavedQuery>> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name, sql, adapter, connection, saved_at FROM saved_queries \
+                 WHERE ?1 = '' OR instr(lower(name), lower(?1)) > 0 \
+                    OR instr(lower(sql), lower(?1)) > 0 \
+                 ORDER BY lower(name)",
+            )
+            .map_err(db_error)?;
+        let rows = stmt
+            .query_map(params![filter], |r| {
+                Ok(SavedQuery {
+                    name: r.get(0)?,
+                    sql: r.get(1)?,
+                    adapter: r.get(2)?,
+                    connection: r.get(3)?,
+                    saved_at: u64::try_from(r.get::<_, i64>(4)?).unwrap_or(0),
+                })
+            })
+            .map_err(db_error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+    }
+
+    /// Deletes a saved query.
+    pub fn delete_saved_query(&self, name: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM saved_queries WHERE name = ?1", params![name])
+            .map_err(db_error)?;
         Ok(())
     }
 

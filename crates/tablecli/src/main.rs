@@ -14,6 +14,7 @@ mod keymap;
 mod keys;
 mod logging;
 mod registry;
+mod saved;
 mod structure;
 mod tabs;
 mod terminal;

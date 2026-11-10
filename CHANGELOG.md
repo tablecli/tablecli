@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Saved queries
+
+`:save name` keeps the editor's text under a name; `L` (`Ctrl+L` in the
+modeless preset) lists saved queries with a filter, Enter opens one in a new
+tab, `Ctrl+D` deletes after asking.
+
+- Stored in `state.db` (a fifth migration: `saved_queries`), next to history,
+  with the adapter and connection they were written for. Saving an existing
+  name replaces it.
+- Not tied to a connection: a query opens in a tab of the active connection,
+  so the same report runs against staging and production.
+- `Ctrl+D` rather than `d` to delete, because typing filters the list.
+
 ### 2026-11-10 — Readable EXPLAIN
 
 `X` in the editor (`F7` in the modeless preset, or `:explain`) shows the
