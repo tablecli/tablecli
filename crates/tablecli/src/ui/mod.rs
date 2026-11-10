@@ -560,7 +560,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             app,
             " Command ",
             text,
-            " 12 go to line · w [file] save · w! file overwrite · e file open · fmt format",
+            " 12 go to line · w [file] save · e file open · fmt format · import file.csv [table]",
         ),
         Overlay::Password {
             session,
@@ -812,6 +812,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::ForgetRecent(_) => ("Remove", "y"),
         ConfirmAction::RunSql { .. } => ("Drop", "y"),
         ConfirmAction::ApplyEdits { .. } => ("Apply", "y"),
+        ConfirmAction::Import(_) => ("Import", "y"),
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));

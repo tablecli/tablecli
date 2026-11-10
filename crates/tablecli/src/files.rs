@@ -22,6 +22,11 @@ pub(crate) enum Command {
     Format,
     Commit,
     Rollback,
+    /// `:import file [table]`.
+    Import {
+        file: String,
+        table: Option<String>,
+    },
 }
 
 pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
@@ -44,6 +49,17 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }),
         "fmt" | "format" => Ok(Command::Format),
         "commit" => Ok(Command::Commit),
+        "import" => {
+            let arg = arg.ok_or("Which file? e.g. :import sales.csv [table]")?;
+            // The last word is the table when there are two.
+            let (file, table) = match arg.rsplit_once(char::is_whitespace) {
+                Some((f, t)) if !t.contains(['.', '/']) => {
+                    (f.trim().to_owned(), Some(t.to_owned()))
+                }
+                _ => (arg, None),
+            };
+            Ok(Command::Import { file, table })
+        }
         "rollback" => Ok(Command::Rollback),
         "e" | "edit" | "o" | "open" => arg
             .map(Command::Edit)
@@ -56,7 +72,7 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
 }
 
 /// `~/…` to the home directory.
-fn expand_home(path: &str) -> PathBuf {
+pub(crate) fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
         Some(rest) => std::env::var_os("HOME").map_or_else(
             || PathBuf::from(path),
@@ -83,6 +99,7 @@ impl App {
             Ok(Command::Format) => self.format_sql(),
             Ok(Command::Commit) => self.end_transaction(true),
             Ok(Command::Rollback) => self.end_transaction(false),
+            Ok(Command::Import { file, table }) => self.start_import(&file, table),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }
     }
@@ -248,6 +265,20 @@ mod tests {
 
     #[test]
     fn parses_commands() {
+        assert_eq!(
+            parse_command(":import ~/data/sales.csv"),
+            Ok(Command::Import {
+                file: "~/data/sales.csv".into(),
+                table: None
+            })
+        );
+        assert_eq!(
+            parse_command("import sales.csv orders"),
+            Ok(Command::Import {
+                file: "sales.csv".into(),
+                table: Some("orders".into())
+            })
+        );
         assert_eq!(parse_command("12"), Ok(Command::GoToLine(12)));
         assert_eq!(parse_command(":3"), Ok(Command::GoToLine(3)));
         assert_eq!(

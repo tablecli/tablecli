@@ -38,6 +38,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Import CSV, TSV, JSON and JSONL
+
+`:import file [table]` loads a file into a new or existing table.
+
+- **Review first:** a first pass counts rows and guesses column types; the
+  confirmation shows the `CREATE TABLE` (or the existing columns) and the row
+  count before anything runs.
+- **Streamed and atomic:** a second pass reads the file on a blocking thread
+  and sends 200-row `INSERT`s inside one transaction; `Esc` stops between
+  batches and rolls back, and so does any error. Queries on that connection
+  wait until the import ends, so they can't land inside its transaction.
+- **Types:** integers, decimals and booleans when every value is one, else
+  text; `007` stays text so codes keep their zeros. JSON keeps its own types
+  and stores nested values as JSON text.
+- A hand-written RFC 4180 reader (quotes, doubled quotes, newlines in
+  fields, CRLF, BOM) rather than a CSV crate: forty lines. JSON uses
+  `serde_json`, already in the build for plugins.
+- Found on the way: the Postgres structure queries failed for a table that
+  doesn't exist (`::regclass` raises); they use `to_regclass` now.
+
 ### 2026-11-10 — Edit rows in the grid, review the SQL, apply
 
 `e` edits a cell, `a` adds a row, `d` marks rows for deletion, `u` undoes,

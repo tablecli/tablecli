@@ -126,6 +126,14 @@ pub(crate) enum Msg {
         path: std::path::PathBuf,
         result: Result<(u64, bool), String>,
     },
+    /// An import's first pass finished.
+    ImportPlanned(Box<Result<crate::import::Plan, String>>),
+    /// An import finished (rows inserted), failed or was stopped.
+    Imported {
+        session: SessionId,
+        table: String,
+        result: Result<u64, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -223,6 +231,8 @@ pub(crate) enum ConfirmAction {
         session: SessionId,
         sql: String,
     },
+    /// Load a file into a table (`:import`).
+    Import(Box<crate::import::Plan>),
     /// Apply reviewed edits of the grid.
     ApplyEdits {
         session: SessionId,
@@ -362,6 +372,8 @@ pub(crate) struct App {
     pub(crate) next_tab_id: u64,
     /// The export being written in the background, if any.
     pub(crate) export: Option<crate::export::Job>,
+    /// A running `:import`.
+    pub(crate) import: Option<crate::import::ImportJob>,
     /// Tabs as last written to `state.db`, per connection key.
     pub(crate) saved_tabs: std::collections::HashMap<String, Vec<tablecli_store::SavedTab>>,
     pub(crate) status: Option<Outcome>,
@@ -421,6 +433,7 @@ impl App {
             tab: 0,
             next_tab_id: 0,
             export: None,
+            import: None,
             saved_tabs: std::collections::HashMap::new(),
             status: None,
             areas: Areas::default(),
@@ -523,6 +536,12 @@ impl App {
                 }
             }
             Msg::Exported { path, result } => self.on_exported(&path, result),
+            Msg::ImportPlanned(result) => self.on_import_planned(*result),
+            Msg::Imported {
+                session,
+                table,
+                result,
+            } => self.on_imported(session, &table, result),
             Msg::Structure {
                 session,
                 path,
@@ -1911,6 +1930,7 @@ impl App {
                     ConfirmAction::ForgetRecent(r) => self.forget_recent(&r),
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
+                    ConfirmAction::Import(plan) => self.run_import(*plan),
                     ConfirmAction::ApplyEdits {
                         session,
                         statements,
@@ -2268,6 +2288,17 @@ impl App {
             self.status = Some(Outcome::Error("Nothing to run".into()));
             return;
         }
+        // An import owns its connection's transaction until it ends.
+        if self
+            .import
+            .as_ref()
+            .is_some_and(|j| j.session == session_id)
+        {
+            self.status = Some(Outcome::Error(
+                "An import is running on this connection (Esc stops it)".into(),
+            ));
+            return;
+        }
         if self.read_only || session.read_only_option() {
             let dialect = session.adapter.info().dialect;
             if let Some(why) = statements
@@ -2318,6 +2349,9 @@ impl App {
     }
 
     pub(crate) fn cancel(&mut self) {
+        if self.tabs[self.tab].running.is_none() && self.cancel_import() {
+            return;
+        }
         if self.tabs[self.tab].running.is_none() && self.export.is_some() {
             self.cancel_export();
             return;

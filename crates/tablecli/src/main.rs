@@ -8,6 +8,7 @@ mod crash;
 mod edit;
 mod export;
 mod files;
+mod import;
 mod keymap;
 mod keys;
 mod logging;

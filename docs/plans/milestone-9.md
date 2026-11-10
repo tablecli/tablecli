@@ -10,7 +10,7 @@ terminal. macOS first; tested locally.
 | 9.2 | Table structure: columns, keys, indexes, foreign keys (catalog queries per dialect) | Done |
 | 9.3 | Follow a foreign key from a cell | Done |
 | 9.4 | Edit data in the grid, review the SQL, apply | Done |
-| 9.5 | Import CSV / JSON into a table | Planned |
+| 9.5 | Import CSV / JSON into a table | Done |
 | 9.6 | Readable EXPLAIN (plan as a tree) | Planned |
 | 9.7 | Saved queries | Planned |
 | 9.8 | SQLite file tools: info, integrity check, vacuum, attach | Planned |
@@ -62,7 +62,8 @@ silent writes: nothing reaches the database before the review.
 file, guesses column types (integer, real, boolean, text) from the values,
 and shows the `CREATE TABLE` (when the table doesn't exist) and the row
 count before running. Rows go in multi-row `INSERT`s inside one transaction,
-streamed from the file so large files don't fill memory. Refused on
+streamed from the file so large CSV files don't fill memory (JSON is read
+whole). Refused on
 read-only connections.
 
 ## 9.6 EXPLAIN

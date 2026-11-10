@@ -163,6 +163,23 @@ commit mode) and reads the rows again. Running another query in the tab drops
 changes not yet applied. Read-only connections, views and tables without a
 primary key can't be edited.
 
+## Importing a file
+
+`:import data.csv` loads a file into a table named after it;
+`:import data.csv orders` names the table. CSV (with a header row), TSV,
+JSON (an array of objects) and JSONL work.
+
+- A new table gets a column per field, typed from the values: integers,
+  decimals, booleans, otherwise text. Codes with leading zeros (`007`) stay
+  text; empty CSV fields are NULL; nested JSON is stored as JSON text.
+- An existing table takes the rows when every field matches one of its
+  columns (ignoring case).
+- Before anything runs, a confirmation shows the `CREATE TABLE` (or the
+  columns) and the row count. Rows go in batches inside one transaction:
+  `Esc` stops, and a failure keeps nothing.
+- CSV and TSV are streamed, so file size doesn't matter; JSON files are read
+  whole.
+
 ## Exporting results
 
 `E` in the results pane exports the shown result set. The file name's

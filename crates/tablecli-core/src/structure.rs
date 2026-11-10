@@ -341,7 +341,7 @@ pub async fn table_info(
                 dialect.quote_ident(schema),
                 dialect.quote_ident(&rel.name)
             ));
-            let rel = format!("{rel_lit}::regclass");
+            let rel = format!("to_regclass({rel_lit})");
             let columns = rows(
                 conn,
                 &format!(

@@ -3577,6 +3577,7 @@ dependencies = [
  "memory-stats",
  "ratatui",
  "ratatui-textarea",
+ "serde_json",
  "tablecli-core",
  "tablecli-duckdb",
  "tablecli-dynamodb",
