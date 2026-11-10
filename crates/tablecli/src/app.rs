@@ -147,6 +147,8 @@ pub(crate) enum Overlay {
     Export { path: String },
     /// Choosing a clipboard format for the selected cells.
     CopyAs,
+    /// Version, links and licence (a click on "tablecli").
+    About,
     /// Searching the editor (`/`).
     Find { text: String },
     /// The `:` prompt: a line number, `w [file]`, `w! file`, `e file`.
@@ -1322,6 +1324,18 @@ impl App {
         }
     }
 
+    /// Opens `url` in the browser. Over SSH (the browser would open on the
+    /// server) or when no opener works, copies it instead.
+    pub(crate) fn open_link(&mut self, url: &str) {
+        let remote =
+            std::env::var_os("SSH_CONNECTION").is_some() || std::env::var_os("SSH_TTY").is_some();
+        if !remote && crate::terminal::open_in_browser(url).is_ok() {
+            self.status = Some(Outcome::Info(format!("Opened {url}")));
+        } else {
+            self.copy(url, "link");
+        }
+    }
+
     /// `y`: the selected cells as tab-separated values, or the cursor cell.
     pub(crate) fn copy_cell(&mut self) {
         let r = self.tabs[self.tab].results();
@@ -1555,6 +1569,15 @@ impl App {
                 _ => {
                     crate::keys::edit_line(text, &key);
                 }
+            }
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::About)) {
+            match key.code {
+                KeyCode::Char('s') => self.open_link(crate::ui::about::SOURCE_URL),
+                KeyCode::Char('i') => self.open_link(&crate::ui::about::issues_url()),
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.close_overlay(),
+                _ => {}
             }
             return;
         }

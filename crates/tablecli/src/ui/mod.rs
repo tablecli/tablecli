@@ -1,6 +1,7 @@
 //! Rendering. Reads [`App`] state; never mutates anything except widget
 //! scroll positions and the hit-test areas.
 
+pub(crate) mod about;
 pub(crate) mod catalog;
 pub(crate) mod complete;
 pub(crate) mod editor;
@@ -313,6 +314,10 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         area.width as usize,
         theme.top_bar_title,
     );
+    app.areas.clickable.push((
+        Rect::new(x, area.y, nx - x, 1),
+        crate::actions::Action::About,
+    ));
     x = nx + 1;
     for &(action, label, key) in crate::actions::TOP_BAR {
         let width = button_width(label, key);
@@ -463,6 +468,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
         Overlay::Export { path } => draw_export(frame, app, path),
         Overlay::CopyAs => draw_copy_as(frame, app),
+        Overlay::About => about::draw(frame, app),
         Overlay::Find { text } => draw_prompt(
             frame,
             app,
@@ -535,7 +541,7 @@ pub(crate) fn draw_button(
 
 /// Draws buttons left to right from `x` (stopping before `right`), each
 /// clickable. Returns the x after the last one.
-fn draw_buttons(
+pub(crate) fn draw_buttons(
     buf: &mut Buffer,
     app: &mut App,
     mut x: u16,
@@ -556,7 +562,7 @@ fn draw_buttons(
     x
 }
 
-fn centered(area: Rect, w: u16, h: u16) -> Rect {
+pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width.saturating_sub(4));
     let h = h.min(area.height.saturating_sub(2));
     Rect::new(

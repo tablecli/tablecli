@@ -96,6 +96,31 @@ fn install_panic_hook() {
     }));
 }
 
+/// Opens `url` with the desktop's opener (`open`, `xdg-open`, `start`),
+/// without waiting for it.
+pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
+    let mut cmd = Command::new("open");
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = Command::new("xdg-open");
+    let mut child = cmd
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Reaped in the background so it doesn't linger as a zombie.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 /// Copies text to the system clipboard using the OSC 52 escape sequence. Works
 /// over SSH and needs no clipboard library; terminals that don't support it
 /// ignore it.

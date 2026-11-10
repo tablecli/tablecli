@@ -694,3 +694,28 @@ fn find_go_to_line_comment_and_indent() {
         "Shift+Tab with a selection stays"
     );
 }
+
+// ----- about ---------------------------------------------------------------------
+
+#[test]
+fn clicking_the_name_opens_about() {
+    let mut h = Harness::new(110, 30);
+    h.click("tablecli");
+    assert!(h.contains(" About "), "{}", h.screen());
+    for text in [
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_REPOSITORY"),
+        "MIT or Apache-2.0",
+        "┏━━━━━━┳━━━━┳━━━━━┓",
+        "Close (Esc)",
+    ] {
+        assert!(h.contains(text), "{text:?} missing:\n{}", h.screen());
+    }
+    h.key(KeyCode::Esc);
+    assert!(!h.contains(" About "));
+    // Too small for the logo: the text alone.
+    let mut h = Harness::new(70, 24);
+    h.click("tablecli");
+    assert!(h.contains(env!("CARGO_PKG_REPOSITORY")), "{}", h.screen());
+    assert!(!h.contains("┏━━"), "{}", h.screen());
+}

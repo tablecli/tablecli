@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — About dialog
+
+A click on "tablecli" in the top bar (or *About* in the `?` menu) opens a
+dialog with the logo drawn in cells (the SVG's colours, the same in both
+themes; hidden when the terminal is too small), the version, a one-line
+description, links to the source and to issues, the licence, the adapters
+found and the platform. The last two are what a bug report needs. `s`/`i`
+(or a click) open the links with the desktop's opener; over SSH, where that
+would open a browser on the server, the link is copied instead (OSC 52).
+No author name: the licence and repository say who maintains it.
+
 ### 2026-11-10 — Connections list: Connect, Edit
 
 The list's buttons now say what they do: *Connect* (was Open) and *Edit*

@@ -92,6 +92,8 @@ pub(crate) enum Action {
     SelectAll,
     /// Show result set N (from a click on its label).
     ShowResult(usize),
+    /// The About dialog.
+    About,
 }
 
 /// Registry entry.
@@ -261,6 +263,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::NextTab, S::Global, "]", "Next tab", false),
     a(A::PrevTab, S::Global, "[", "Previous tab", false),
     a(A::Keys, S::Global, "?", "Keys", true),
+    a(
+        A::About,
+        S::Global,
+        "click tablecli",
+        "About: version, links, licence",
+        false,
+    ),
     a(A::Quit, S::Global, "q", "Quit", true),
 ];
 
@@ -400,6 +409,7 @@ impl App {
             A::PrevResult => {
                 self.tabs[self.tab].switch_result(-1);
             }
+            A::About => self.push_overlay(crate::app::Overlay::About),
             A::ShowResult(i) => {
                 self.tabs[self.tab].show_result(i);
                 self.set_focus(Focus::Results);
