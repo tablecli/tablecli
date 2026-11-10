@@ -8,7 +8,7 @@ terminal. macOS first; tested locally.
 |---|---|---|
 | 9.1 | Sort and filter results | Done |
 | 9.2 | Table structure: columns, keys, indexes, foreign keys (catalog queries per dialect) | Done |
-| 9.3 | Follow a foreign key from a cell | Planned |
+| 9.3 | Follow a foreign key from a cell | Done |
 | 9.4 | Edit data in the grid, review the SQL, apply | Planned |
 | 9.5 | Import CSV / JSON into a table | Planned |
 | 9.6 | Readable EXPLAIN (plan as a tree) | Planned |

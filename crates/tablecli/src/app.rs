@@ -1958,6 +1958,7 @@ impl App {
             KeyCode::Char('C') => self.push_overlay(Overlay::CopyAs),
             KeyCode::Char('V') => r.toggle_selection(),
             KeyCode::Char('s') => self.sort_results(None),
+            KeyCode::Char('o') => self.follow_foreign_key(),
             KeyCode::Char('/') => self.open_filter(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
@@ -2096,6 +2097,7 @@ impl App {
         self.active = Some(sel.session);
         self.new_tab(Some(sel.name.clone()));
         self.tabs[self.tab].editor.set_text(&format!("{sql};"));
+        self.set_source(sel.session, sel.path.clone(), &sql);
         self.run(vec![sql]);
         self.set_focus(Focus::Results);
     }
@@ -2112,6 +2114,7 @@ impl App {
         match session.adapter.preview_sql(&sel.path, limit) {
             Some(sql) => {
                 self.active = Some(sel.session);
+                self.set_source(sel.session, sel.path.clone(), &sql);
                 self.run(vec![sql]);
             }
             None => self.status = Some(Outcome::Error("Select a table or view to preview".into())),

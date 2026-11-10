@@ -100,6 +100,7 @@ pub(crate) enum Action {
     SelectAll,
     SortColumn,
     FilterRows,
+    FollowKey,
     /// Show result set N (from a click on its label).
     ShowResult(usize),
     /// The About dialog.
@@ -271,6 +272,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "s, click a header",
         "Sort by this column (again: descending, then off)",
         true,
+    ),
+    a(
+        A::FollowKey,
+        S::Results,
+        "o",
+        "Open the row a foreign key points to (→ in the header)",
+        false,
     ),
     a(
         A::FilterRows,
@@ -495,6 +503,7 @@ impl App {
             A::SelectAll => self.tabs[self.tab].results_mut().select_all(),
             A::SortColumn => self.sort_results(None),
             A::FilterRows => self.open_filter(),
+            A::FollowKey => self.follow_foreign_key(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }

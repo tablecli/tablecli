@@ -16,9 +16,144 @@ use crate::ui::catalog::SessionId;
 pub(crate) enum StructureThen {
     /// Show it.
     Show { title: String },
+    /// Only keep it (the results grid marks keys and follows them).
+    Cache,
+}
+
+/// The table a tab's results were read from (a preview, an opened table,
+/// a followed key), valid while the result's SQL is `sql`.
+#[derive(Debug, Clone)]
+pub(crate) struct Source {
+    pub(crate) session: SessionId,
+    pub(crate) path: ObjectPath,
+    pub(crate) sql: String,
 }
 
 impl App {
+    /// The cached structure of `path` on `session`.
+    pub(crate) fn structure(&self, session: SessionId, path: &ObjectPath) -> Option<&TableInfo> {
+        self.structures.get(&(session, path.clone()))
+    }
+
+    /// Remembers that the current tab is about to show rows of `path`
+    /// read with `sql`, and loads the table's structure if needed.
+    pub(crate) fn set_source(&mut self, session: SessionId, path: ObjectPath, sql: &str) {
+        if self.structure(session, &path).is_none() {
+            self.load_structure(session, path.clone(), StructureThen::Cache);
+        }
+        self.tabs[self.tab].source = Some(Source {
+            session,
+            path,
+            sql: sql.trim().to_owned(),
+        });
+    }
+
+    /// The table the shown result came from, if it still matches.
+    pub(crate) fn result_source(&self) -> Option<&Source> {
+        let tab = &self.tabs[self.tab];
+        tab.source
+            .as_ref()
+            .filter(|s| tab.results().sql.trim() == s.sql)
+    }
+
+    /// Header marks for the shown result: `PK` and `→ table` per column.
+    pub(crate) fn column_marks(&self) -> Vec<Option<String>> {
+        let Some(src) = self.result_source() else {
+            return Vec::new();
+        };
+        let Some(info) = self.structure(src.session, &src.path) else {
+            return Vec::new();
+        };
+        let pk = info.primary_key();
+        self.tabs[self.tab]
+            .results()
+            .columns()
+            .iter()
+            .map(|c| {
+                if let Some(fk) = info.foreign_key_of(&c.name) {
+                    Some(format!("→ {}", fk.ref_table))
+                } else if pk.contains(&c.name.as_str()) {
+                    Some(format!(
+                        "PK {}",
+                        crate::ui::results::type_label(&c.type_name)
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// `o` in results: opens the row the selected foreign key points to, in
+    /// a new tab.
+    pub(crate) fn follow_foreign_key(&mut self) {
+        let Some(src) = self.result_source().cloned() else {
+            self.status = Some(Outcome::Error(
+                "Follow keys from a table's rows (preview or open a table first)".into(),
+            ));
+            return;
+        };
+        let Some(info) = self.structure(src.session, &src.path) else {
+            self.status = Some(Outcome::Info("Loading the table's keys…".into()));
+            self.load_structure(src.session, src.path, StructureThen::Cache);
+            return;
+        };
+        let results = self.tabs[self.tab].results();
+        let Some(column) = results.selected_column().map(|c| c.name.clone()) else {
+            return;
+        };
+        let Some(fk) = info.foreign_key_of(&column).cloned() else {
+            self.status = Some(Outcome::Error(format!("{column} isn't a foreign key")));
+            return;
+        };
+        let Some(row) = results.selected_row() else {
+            return;
+        };
+        // Every column of the key, by name, from the selected row.
+        let mut values = Vec::new();
+        for (col, ref_col) in fk.columns.iter().zip(&fk.ref_columns) {
+            let Some(i) = results.columns().iter().position(|c| c.name == *col) else {
+                self.status = Some(Outcome::Error(format!("{col} isn't in the result")));
+                return;
+            };
+            let value = row.get(i).cloned().unwrap_or(tablecli_core::Value::Null);
+            if value.is_null() {
+                self.status = Some(Outcome::Info(format!("{col} is NULL: no row to open")));
+                return;
+            }
+            values.push((ref_col.clone(), value));
+        }
+        if values.is_empty() {
+            return;
+        }
+        let Some(session) = self.sessions.get(src.session) else {
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        let target = referenced_path(&src.path, &fk);
+        let Some(name) = dialect.qualified_name(&target) else {
+            return;
+        };
+        let condition = values
+            .iter()
+            .map(|(c, v)| {
+                format!(
+                    "{} = {}",
+                    dialect.quote_ident(c),
+                    tablecli_core::sql_literal(dialect, v)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        let sql = format!("SELECT * FROM {name} WHERE {condition}");
+        self.active = Some(src.session);
+        self.new_tab(Some(fk.ref_table.clone()));
+        self.tabs[self.tab].editor.set_text(&format!("{sql};"));
+        self.set_source(src.session, target, &sql);
+        self.run(vec![sql]);
+        self.set_focus(crate::app::Focus::Results);
+    }
+
     /// Loads the structure of `path` on `session` in the background.
     pub(crate) fn load_structure(
         &mut self,
@@ -70,7 +205,12 @@ impl App {
                     "No structure available for {title}"
                 )));
             }
+            (Ok(Some(info)), StructureThen::Cache) => {
+                self.structures.insert((session, path), info);
+            }
             (Err(e), StructureThen::Show { .. }) => self.status = Some(Outcome::Error(e)),
+            // Background loads fail quietly: the grid just can't follow keys.
+            (_, StructureThen::Cache) => {}
         }
     }
 
@@ -89,6 +229,27 @@ impl App {
             StructureThen::Show { title: sel.name },
         );
     }
+}
+
+/// The path of the table `fk` references, next to `from` (same database,
+/// and same schema unless the key names another).
+fn referenced_path(from: &ObjectPath, fk: &tablecli_core::ForeignKey) -> ObjectPath {
+    use tablecli_core::ObjectKind;
+    let mut out = ObjectPath::root();
+    for seg in from.segments() {
+        if seg.kind.is_relation() {
+            break;
+        }
+        let name = match (seg.kind, &fk.ref_schema) {
+            // MySQL calls its databases schemas; Postgres and DuckDB name the
+            // schema. Either way the key's schema replaces the nearest one.
+            (ObjectKind::Schema, Some(s)) => s.clone(),
+            (ObjectKind::Database, Some(s)) if from.find(ObjectKind::Schema).is_none() => s.clone(),
+            _ => seg.name.clone(),
+        };
+        out = out.child(seg.kind, name);
+    }
+    out.child(ObjectKind::Table, fk.ref_table.clone())
 }
 
 fn pad(text: &str, width: usize) -> String {
@@ -261,6 +422,102 @@ mod tests {
             "key order, not column order"
         );
         assert!(!info.rowid, "WITHOUT ROWID");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Real SQLite file through the app: open `users`, the header marks
+    /// the key, `o` on `org_id` opens the referenced `orgs` row.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn follows_a_foreign_key() {
+        use crate::app::{App, Msg};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-fk-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("fk.db");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&path.display().to_string())
+            .expect("target");
+        {
+            let mut values = parsed.values.clone();
+            values.insert("create".into(), "true".into());
+            let config =
+                ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+            let conn = adapter.connect(config).await.expect("connect");
+            for sql in [
+                "create table orgs(id integer primary key, name text)",
+                "create table users(id integer primary key, org_id integer references orgs(id))",
+                "insert into orgs values (1, 'one'), (2, 'two')",
+                "insert into users values (10, 2), (11, null)",
+            ] {
+                let (sink, _rx) = RowSink::channel(None);
+                conn.execute(sql, sink).await.expect(sql);
+            }
+            conn.close().await.expect("close");
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        }
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        app.catalog.first();
+        for _ in 0..20 {
+            if app.catalog.selection().is_some_and(|s| s.name == "users") {
+                break;
+            }
+            if let Some(request) = app.catalog.expand() {
+                app.spawn_load(request);
+                pump(&mut app, &mut rx).await;
+            }
+            app.catalog.move_by(1);
+        }
+        app.open_selected_in_tab();
+        pump(&mut app, &mut rx).await;
+        let marks = app.column_marks();
+        assert!(
+            marks[0].as_deref().is_some_and(|m| m.starts_with("PK ")),
+            "{marks:?}"
+        );
+        assert_eq!(marks[1].as_deref(), Some("→ orgs"));
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        app.on_event(crossterm::event::Event::Key(key('l')));
+        app.on_event(crossterm::event::Event::Key(key('o')));
+        pump(&mut app, &mut rx).await;
+        assert_eq!(app.tabs[app.tab].name, "orgs");
+        let rows = app.tabs[app.tab].results().shown_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][1].to_string(), "two");
+        // From there, keys still work: orgs.id is its primary key.
+        assert!(
+            app.column_marks()[0]
+                .as_deref()
+                .is_some_and(|m| m.starts_with("PK "))
+        );
+        // A NULL key opens nothing.
+        app.tab -= 1;
+        app.on_event(crossterm::event::Event::Key(key('j')));
+        let tabs = app.tabs.len();
+        app.on_event(crossterm::event::Event::Key(key('o')));
+        assert_eq!(app.tabs.len(), tabs);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

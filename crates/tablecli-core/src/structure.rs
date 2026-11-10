@@ -98,6 +98,27 @@ pub fn quote_literal(dialect: Dialect, text: &str) -> String {
     out
 }
 
+/// A value as an SQL literal for `dialect`: numbers as they are, text and
+/// everything else quoted, bytes as hex.
+pub fn sql_literal(dialect: Dialect, value: &Value) -> String {
+    match value {
+        Value::Null => "NULL".into(),
+        Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+        Value::Int(i) => i.to_string(),
+        Value::UInt(u) => u.to_string(),
+        Value::Float(f) if f.is_finite() => f.to_string(),
+        Value::Decimal(d) => d.to_string(),
+        Value::Bytes(b) => {
+            let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+            match dialect {
+                Dialect::Postgres => format!("'\\x{hex}'::bytea"),
+                _ => format!("X'{hex}'"),
+            }
+        }
+        other => quote_literal(dialect, &other.to_string()),
+    }
+}
+
 /// Runs `sql` and collects every row.
 async fn rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Value>>> {
     let (sink, mut rx) = RowSink::channel(None);
@@ -560,6 +581,21 @@ mod tests {
         assert_eq!(quote_literal(Dialect::Postgres, "it's"), "'it''s'");
         assert_eq!(quote_literal(Dialect::MySql, r"a\b'"), r"'a\\b'''");
         assert_eq!(quote_literal(Dialect::Sqlite, r"a\b"), r"'a\b'");
+    }
+
+    #[test]
+    fn values_become_literals() {
+        assert_eq!(sql_literal(Dialect::Sqlite, &Value::Int(-3)), "-3");
+        assert_eq!(sql_literal(Dialect::Sqlite, &Value::text("o'k")), "'o''k'");
+        assert_eq!(sql_literal(Dialect::Sqlite, &Value::Null), "NULL");
+        assert_eq!(
+            sql_literal(Dialect::Postgres, &Value::Bytes(vec![1, 255].into())),
+            r"'\x01ff'::bytea"
+        );
+        assert_eq!(
+            sql_literal(Dialect::MySql, &Value::Bytes(vec![1].into())),
+            "X'01'"
+        );
     }
 
     #[test]

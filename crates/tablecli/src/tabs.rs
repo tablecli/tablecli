@@ -35,6 +35,8 @@ pub(crate) struct Tab {
     pub(crate) run_id: u64,
     /// The `.sql` file this tab was opened from or saved to.
     pub(crate) file: Option<std::path::PathBuf>,
+    /// The table its results come from, for keys (see `structure.rs`).
+    pub(crate) source: Option<crate::structure::Source>,
 }
 
 impl Tab {
@@ -55,6 +57,7 @@ impl Tab {
             running: None,
             run_id: 0,
             file: None,
+            source: None,
         }
     }
 

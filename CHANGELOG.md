@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Follow a foreign key
+
+When the results are a table's rows (a preview, an opened table, or a row
+reached this way), the header shows `PK type` and `→ table` instead of the
+type for key columns, and `o` on a foreign key opens the referenced row in
+a new tab (`SELECT * FROM ref WHERE key = value`, every column of a
+composite key). A NULL key says there is nothing to open.
+
+- **The tab remembers which table its rows came from, with the SQL that
+  read them;** the link holds only while the shown result's SQL is the same,
+  so editing the query into a join turns the marks off instead of guessing.
+- Values become literals through the dialect (`sql_literal`: numbers as is,
+  text quoted, bytes as hex), shared with editing next.
+
 ### 2026-11-10 — Table structure from catalog queries per dialect
 
 `I` on a table (or **Structure** in the actions menu) shows its columns

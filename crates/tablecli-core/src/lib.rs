@@ -45,7 +45,9 @@ pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,
     RowSink,
 };
-pub use structure::{ColumnInfo, ForeignKey, IndexInfo, TableInfo, quote_literal, table_info};
+pub use structure::{
+    ColumnInfo, ForeignKey, IndexInfo, TableInfo, quote_literal, sql_literal, table_info,
+};
 pub use tokens::{Token, TokenKind, keywords, tokenize, type_names};
 pub use url::ServerUrl;
 pub use value::{Column, Row, Value};

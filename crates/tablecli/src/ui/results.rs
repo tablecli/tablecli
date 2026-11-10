@@ -60,6 +60,8 @@ pub(crate) struct Results {
     filter: Option<Filter>,
     filter_text: String,
     index: Option<Vec<usize>>,
+    /// Per column, a mark shown instead of the type (keys).
+    marks: Vec<Option<String>>,
 }
 
 /// What a click in the grid landed on.
@@ -223,6 +225,16 @@ impl Results {
         self.columns.get(self.col)
     }
 
+    /// The selected row.
+    pub(crate) fn selected_row(&self) -> Option<&Row> {
+        self.row_at(self.row)
+    }
+
+    /// Marks to show instead of a column's type (`PK int`, `→ users`).
+    pub(crate) fn set_marks(&mut self, marks: Vec<Option<String>>) {
+        self.marks = marks;
+    }
+
     /// The selected row as tab-separated text.
     pub(crate) fn selected_row_tsv(&self) -> Option<String> {
         let row = self.row_at(self.row)?;
@@ -304,15 +316,18 @@ impl Results {
                 _ => col.name.clone(),
             };
             put(buf, x, area.y, &name, w, name_style, false);
-            put(
-                buf,
-                x,
-                area.y + 1,
-                type_label(&col.type_name),
-                w,
-                theme.dim,
-                false,
-            );
+            match self.marks.get(i).and_then(Option::as_ref) {
+                Some(mark) => put(buf, x, area.y + 1, mark, w, theme.accent, false),
+                None => put(
+                    buf,
+                    x,
+                    area.y + 1,
+                    type_label(&col.type_name),
+                    w,
+                    theme.dim,
+                    false,
+                ),
+            }
         }
 
         let range = self.selection();

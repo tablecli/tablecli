@@ -235,6 +235,8 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 
     if app.tabs[app.tab].results().has_result_set() {
         let grid = draw_result_sets(frame, app, inner);
+        let marks = app.column_marks();
+        app.tabs[app.tab].results_mut().set_marks(marks);
         app.tabs[app.tab]
             .results_mut()
             .render(grid, frame.buffer_mut(), &theme);
