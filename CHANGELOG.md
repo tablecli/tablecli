@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Milestone 8 plan
+
+Roadmap items 6–10 become milestone 8 ([plan](docs/plans/milestone-8.md)):
+read-only mode, query timeout, SQL formatting, catalog actions,
+transactions, keymaps, the modeless keys preset and SSH tunnels. Keymaps
+move after the features that add keys, so each key is defined once in the
+registry rather than migrated twice. SSH tunnels go through the system
+`ssh` (the user's config, keys and agent) instead of an SSH library.
+
 ### 2026-11-10 — About dialog
 
 A click on "tablecli" in the top bar (or *About* in the `?` menu) opens a

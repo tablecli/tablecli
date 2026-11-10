@@ -48,6 +48,12 @@ Feature parity, part 1 (done): coloured JSON, result sets per statement,
 export, range selection, editor basics, files and `$EDITOR`: see
 [milestone-7.md](milestone-7.md).
 
+## Milestone 8
+
+Feature parity, part 2 (in progress): read-only mode, query timeout, SQL
+formatting, catalog actions, transactions, keymaps, SSH tunnels: see
+[milestone-8.md](milestone-8.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
