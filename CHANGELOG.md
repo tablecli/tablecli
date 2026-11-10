@@ -38,6 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — SQLite file tools
+
+The actions menu on a SQLite database (or its connection) offers
+**Database info** (file, size on disk, pages and page size, free pages,
+journal mode, encoding, `user_version`), **Integrity check** and **Vacuum**
+(confirmed, not on read-only connections). DuckDB gets **Database info**
+(`PRAGMA database_size`). `:attach other.db as other` adds a second SQLite or
+DuckDB file to the connection, and the catalog shows it.
+
+- Info reads plain `PRAGMA "db".x` statements one at a time: the
+  table-valued pragma forms don't all accept a schema the same way, and
+  `pragma_journal_mode(x)` would set the mode instead of reading it.
+- The confirmation for statements run from the menu now names its action
+  (Drop, Vacuum) instead of always saying Drop.
+
+Milestone 9 is complete.
+
 ### 2026-11-10 — Saved queries
 
 `:save name` keeps the editor's text under a name; `L` (`Ctrl+L` in the

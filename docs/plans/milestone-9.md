@@ -13,7 +13,7 @@ terminal. macOS first; tested locally.
 | 9.5 | Import CSV / JSON into a table | Done |
 | 9.6 | Readable EXPLAIN (plan as a tree) | Done |
 | 9.7 | Saved queries | Done |
-| 9.8 | SQLite file tools: info, integrity check, vacuum, attach | Planned |
+| 9.8 | SQLite file tools: info, integrity check, vacuum, attach | Done |
 
 **Order.** Structure (9.2) comes before following keys (9.3) and editing
 (9.4), which need primary and foreign keys. Not planned: an ER diagram,

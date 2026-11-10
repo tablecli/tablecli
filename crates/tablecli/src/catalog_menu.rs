@@ -18,6 +18,9 @@ pub(crate) enum MenuAction {
     Structure,
     Refresh,
     Drop,
+    DatabaseInfo,
+    IntegrityCheck,
+    Vacuum,
 }
 
 impl MenuAction {
@@ -32,6 +35,9 @@ impl MenuAction {
             Self::Structure => "Structure: columns, keys, indexes",
             Self::Refresh => "Refresh",
             Self::Drop => "Drop…",
+            Self::DatabaseInfo => "Database info: size, pages, journal mode",
+            Self::IntegrityCheck => "Integrity check",
+            Self::Vacuum => "Vacuum (rebuild the file, reclaim space)…",
         }
     }
 
@@ -46,8 +52,63 @@ impl MenuAction {
             Self::Structure => 't',
             Self::Refresh => 'r',
             Self::Drop => 'd',
+            Self::DatabaseInfo => 'n',
+            Self::IntegrityCheck => 'k',
+            Self::Vacuum => 'v',
         }
     }
+}
+
+/// Reads a SQLite database's pragmas into a short report.
+async fn sqlite_info_text(
+    conn: &dyn tablecli_core::Connection,
+    db: &str,
+) -> Result<String, String> {
+    let q = tablecli_core::Dialect::Sqlite.quote_ident(db);
+    let one = async |pragma: &str| -> Result<String, String> {
+        let rows = tablecli_core::collect_rows(conn, &format!("PRAGMA {q}.{pragma}"))
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(rows
+            .first()
+            .and_then(|r| r.first())
+            .map(ToString::to_string)
+            .unwrap_or_default())
+    };
+    let page_size: u64 = one("page_size").await?.parse().unwrap_or(0);
+    let pages: u64 = one("page_count").await?.parse().unwrap_or(0);
+    let free: u64 = one("freelist_count").await?.parse().unwrap_or(0);
+    let journal = one("journal_mode").await?;
+    let encoding = one("encoding").await?;
+    let user_version = one("user_version").await?;
+    let list = tablecli_core::collect_rows(conn, "PRAGMA database_list")
+        .await
+        .map_err(|e| e.to_string())?;
+    let file = list
+        .iter()
+        .find(|r| r.get(1).is_some_and(|n| n.to_string() == db))
+        .and_then(|r| r.get(2))
+        .map(ToString::to_string)
+        .filter(|f| !f.is_empty())
+        .unwrap_or_else(|| "(in memory)".into());
+    let on_disk = std::fs::metadata(&file).map(|m| m.len()).ok();
+    let mb = |b: u64| format!("{:.1} MB", b as f64 / 1_048_576.0);
+    let mut out = format!("File          {file}\n");
+    if let Some(len) = on_disk {
+        out.push_str(&format!("Size on disk  {}\n", mb(len)));
+    }
+    out.push_str(&format!(
+        "Pages         {pages} × {page_size} bytes = {}\n",
+        mb(pages * page_size)
+    ));
+    out.push_str(&format!(
+        "Free pages    {free} ({}; Vacuum reclaims them)\n",
+        mb(free * page_size)
+    ));
+    out.push_str(&format!("Journal mode  {journal}\n"));
+    out.push_str(&format!("Encoding      {encoding}\n"));
+    out.push_str(&format!("user_version  {user_version}"));
+    Ok(out)
 }
 
 /// The `DROP` statement keyword for a kind, if tablecli offers to drop it.
@@ -61,6 +122,22 @@ fn drop_keyword(kind: ObjectKind) -> Option<&'static str> {
 }
 
 impl App {
+    /// Database info for a SQLite database (`main` or an attached one).
+    pub(crate) fn sqlite_info(&mut self, session: crate::ui::catalog::SessionId, db: &str) {
+        let Some(conn) = self.sessions.get(session).and_then(|s| s.conn.clone()) else {
+            return;
+        };
+        let tx = self.tx.clone();
+        let db = db.to_owned();
+        tokio::spawn(async move {
+            let result = sqlite_info_text(conn.as_ref(), &db).await;
+            let _ = tx.send(crate::app::Msg::Ddl {
+                title: format!("{db} — database info"),
+                result: result.map(Some),
+            });
+        });
+    }
+
     /// The actions available for the selected catalog entry.
     pub(crate) fn catalog_menu_actions(&self) -> Vec<MenuAction> {
         let Some(sel) = self.catalog.selection() else {
@@ -90,6 +167,20 @@ impl App {
             actions.push(MenuAction::ShowDdl);
         }
         actions.push(MenuAction::Refresh);
+        // File tools on a database (or the connection itself).
+        let on_database = matches!(sel.kind, None | Some(ObjectKind::Database));
+        match info.dialect {
+            tablecli_core::Dialect::Sqlite if on_database => {
+                actions.extend([MenuAction::DatabaseInfo, MenuAction::IntegrityCheck]);
+                if !(self.read_only || session.read_only_option()) {
+                    actions.push(MenuAction::Vacuum);
+                }
+            }
+            tablecli_core::Dialect::DuckDb if on_database => {
+                actions.push(MenuAction::DatabaseInfo);
+            }
+            _ => {}
+        }
         let droppable = sel.kind.and_then(drop_keyword).is_some()
             && info.dialect.qualified_name(&sel.path).is_some();
         if droppable && !(self.read_only || session.read_only_option()) {
@@ -163,6 +254,39 @@ impl App {
                 };
                 self.copy_text(&name, "name");
             }
+            MenuAction::DatabaseInfo => {
+                let db = sel
+                    .path
+                    .find(ObjectKind::Database)
+                    .unwrap_or("main")
+                    .to_owned();
+                if dialect == tablecli_core::Dialect::DuckDb {
+                    self.run(vec!["PRAGMA database_size".into()]);
+                } else {
+                    self.sqlite_info(sel.session, &db);
+                }
+            }
+            MenuAction::IntegrityCheck => {
+                let db = sel.path.find(ObjectKind::Database).unwrap_or("main");
+                self.run(vec![format!(
+                    "PRAGMA {}.integrity_check",
+                    dialect.quote_ident(db)
+                )]);
+            }
+            MenuAction::Vacuum => {
+                let db = sel.path.find(ObjectKind::Database).unwrap_or("main");
+                self.push_overlay(Overlay::Confirm {
+                    message: format!(
+                        "Vacuum {db} on {}?\nThe file is rebuilt to reclaim free pages; it can take a while\nand needs as much free disk space as the file.",
+                        session.label
+                    ),
+                    action: ConfirmAction::RunSql {
+                        session: sel.session,
+                        sql: format!("VACUUM {}", dialect.quote_ident(db)),
+                        verb: "Vacuum",
+                    },
+                });
+            }
             MenuAction::CountRows => {
                 if let Some(q) = qualified {
                     self.run(vec![format!("SELECT count(*) FROM {q}")]);
@@ -181,6 +305,7 @@ impl App {
                     action: ConfirmAction::RunSql {
                         session: sel.session,
                         sql: format!("DROP {keyword} {q}"),
+                        verb: "Drop",
                     },
                 });
             }
@@ -204,6 +329,9 @@ mod tests {
             MenuAction::Structure,
             MenuAction::Refresh,
             MenuAction::Drop,
+            MenuAction::DatabaseInfo,
+            MenuAction::IntegrityCheck,
+            MenuAction::Vacuum,
         ];
         let mut keys: Vec<char> = all.iter().map(|a| a.key()).collect();
         keys.sort_unstable();
@@ -336,6 +464,130 @@ mod tests {
         // Read-only connections don't offer it.
         app.read_only = true;
         assert!(!app.catalog_menu_actions().contains(&MenuAction::Drop));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Real SQLite files: info, integrity check and vacuum on the database
+    /// node, and `:attach` adds a second file to the catalog.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_file_tools() {
+        use std::time::Duration;
+        use tablecli_core::{ConnectConfig, RowSink};
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-tools-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        for name in ["main.db", "other.db"] {
+            let parsed = adapter
+                .parse_target(&dir.join(name).display().to_string())
+                .expect("target");
+            let mut values = parsed.values.clone();
+            values.insert("create".into(), "true".into());
+            let config =
+                ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+            let conn = adapter.connect(config).await.expect("connect");
+            let (sink, _rx) = RowSink::channel(None);
+            conn.execute("create table t(x)", sink)
+                .await
+                .expect("setup");
+            conn.close().await.expect("close");
+        }
+        let parsed = adapter
+            .parse_target(&dir.join("main.db").display().to_string())
+            .expect("target");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        async fn pump(
+            app: &mut App,
+            rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::app::Msg>,
+        ) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        }
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        app.catalog.first();
+        if let Some(request) = app.catalog.expand() {
+            app.spawn_load(request);
+            pump(&mut app, &mut rx).await;
+        }
+        // Down to the `main` database node.
+        while app.catalog.selection().is_some_and(|s| s.name != "main") {
+            app.catalog.move_by(1);
+        }
+        let actions = app.catalog_menu_actions();
+        for a in [
+            MenuAction::DatabaseInfo,
+            MenuAction::IntegrityCheck,
+            MenuAction::Vacuum,
+        ] {
+            assert!(actions.contains(&a), "{a:?} missing: {actions:?}");
+        }
+        app.run_catalog_action(MenuAction::DatabaseInfo);
+        pump(&mut app, &mut rx).await;
+        let Some(Overlay::Cell { text, .. }) = &app.overlay else {
+            panic!("info expected: {:?}", app.status);
+        };
+        assert!(
+            text.contains("main.db") && text.contains("Journal mode"),
+            "{text}"
+        );
+        app.dismiss_overlays();
+        app.run_catalog_action(MenuAction::IntegrityCheck);
+        pump(&mut app, &mut rx).await;
+        assert_eq!(
+            app.tabs[app.tab].results().shown_rows()[0][0].to_string(),
+            "ok"
+        );
+        app.run_catalog_action(MenuAction::Vacuum);
+        assert!(matches!(
+            &app.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::RunSql { verb: "Vacuum", .. },
+                ..
+            })
+        ));
+        app.on_overlay_key(KeyEvent::new(
+            KeyCode::Char('y'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        pump(&mut app, &mut rx).await;
+        assert!(
+            app.tabs[app.tab]
+                .outcome
+                .as_ref()
+                .is_some_and(|o| !matches!(o, crate::app::Outcome::Error(_))),
+            "{:?}",
+            app.tabs[app.tab].outcome
+        );
+
+        app.run_command(&format!(
+            ":attach {} as other",
+            dir.join("other.db").display()
+        ));
+        pump(&mut app, &mut rx).await;
+        app.catalog.first();
+        let mut found = false;
+        for _ in 0..10 {
+            found |= app.catalog.selection().is_some_and(|s| s.name == "other");
+            app.catalog.move_by(1);
+        }
+        assert!(found, "the attached database is in the catalog");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

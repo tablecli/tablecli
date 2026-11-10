@@ -56,7 +56,7 @@ formatting, catalog actions, transactions, keymaps, SSH tunnels: see
 
 ## Milestone 9
 
-What GUI database browsers have: sort and filter, table structure, follow
+What GUI database browsers have (done): sort and filter, table structure, follow
 foreign keys, edit data, import CSV/JSON, readable EXPLAIN, saved queries,
 SQLite tools: see [milestone-9.md](milestone-9.md).
 

@@ -877,7 +877,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::CloseTab(_) => ("Close", "y"),
         ConfirmAction::DeleteSession(_) => ("Delete", "y"),
         ConfirmAction::ForgetRecent(_) => ("Remove", "y"),
-        ConfirmAction::RunSql { .. } => ("Drop", "y"),
+        ConfirmAction::RunSql { verb, .. } => (*verb, "y"),
         ConfirmAction::ApplyEdits { .. } => ("Apply", "y"),
         ConfirmAction::Import(_) => ("Import", "y"),
         ConfirmAction::DeleteSavedQuery(_) => ("Delete", "y"),

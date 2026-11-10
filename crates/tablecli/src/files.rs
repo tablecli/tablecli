@@ -22,6 +22,11 @@ pub(crate) enum Command {
     Format,
     Commit,
     Rollback,
+    /// `:attach path [as] name`.
+    Attach {
+        path: String,
+        name: String,
+    },
     /// `:save name`.
     Save(String),
     /// `:explain [analyze]`.
@@ -55,6 +60,28 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }),
         "fmt" | "format" => Ok(Command::Format),
         "commit" => Ok(Command::Commit),
+        "attach" => {
+            let arg = arg.ok_or("Which file? :attach other.db as other")?;
+            let words: Vec<&str> = arg.split_whitespace().collect();
+            match words.as_slice() {
+                [path, "as" | "AS", name] | [path, name] => Ok(Command::Attach {
+                    path: (*path).to_owned(),
+                    name: (*name).to_owned(),
+                }),
+                [path] => {
+                    // Named after the file.
+                    let stem = std::path::Path::new(path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "other".into());
+                    Ok(Command::Attach {
+                        path: (*path).to_owned(),
+                        name: stem,
+                    })
+                }
+                _ => Err(":attach other.db as other".into()),
+            }
+        }
         "save" => arg
             .map(Command::Save)
             .ok_or_else(|| "Name it: :save monthly report".to_owned()),
@@ -116,8 +143,37 @@ impl App {
             Ok(Command::Import { file, table }) => self.start_import(&file, table),
             Ok(Command::Explain { analyze }) => self.explain(analyze),
             Ok(Command::Save(name)) => self.save_query(&name),
+            Ok(Command::Attach { path, name }) => self.attach(&path, &name),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }
+    }
+
+    /// `:attach`: a second SQLite (or DuckDB) file on the active connection.
+    pub(crate) fn attach(&mut self, path: &str, name: &str) {
+        let Some(session) = self.session() else {
+            self.status = Some(Outcome::Error("Not connected".into()));
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        if !matches!(
+            dialect,
+            tablecli_core::Dialect::Sqlite | tablecli_core::Dialect::DuckDb
+        ) {
+            self.status = Some(Outcome::Error(
+                ":attach is for SQLite and DuckDB connections".into(),
+            ));
+            return;
+        }
+        let file = expand_home(path);
+        if !file.exists() {
+            self.status = Some(Outcome::Error(format!("{} doesn't exist", file.display())));
+            return;
+        }
+        let literal = tablecli_core::quote_literal(dialect, &file.display().to_string());
+        self.run(vec![format!(
+            "ATTACH DATABASE {literal} AS {}",
+            dialect.quote_ident(name)
+        )]);
     }
 
     /// Saves the editor to `path`, or to the tab's file. Never overwrites

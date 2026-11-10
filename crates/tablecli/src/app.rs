@@ -241,6 +241,8 @@ pub(crate) enum ConfirmAction {
     RunSql {
         session: SessionId,
         sql: String,
+        /// The confirm button's label (`Drop`, `Vacuum`).
+        verb: &'static str,
     },
     /// Delete a saved query.
     DeleteSavedQuery(String),
@@ -1956,7 +1958,7 @@ impl App {
                         session,
                         statements,
                     } => self.apply_edits(session, statements),
-                    ConfirmAction::RunSql { session, sql } => {
+                    ConfirmAction::RunSql { session, sql, .. } => {
                         self.active = Some(session);
                         self.run(vec![sql]);
                     }
