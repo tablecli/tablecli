@@ -445,8 +445,18 @@ impl ConnectionForm {
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, theme: &Theme) {
         let area = frame.area();
         let label_w = 18usize;
-        let height = (self.rows() as u16 + 9).min(area.height.saturating_sub(2));
         let width = 72.min(area.width.saturating_sub(4));
+        // Long errors ("error connecting to server: failed to lookup address
+        // information: …") wrap inside the form instead of running off its
+        // edge; the form grows by the extra lines.
+        let message_lines = self.message.as_ref().map(|(ok, m)| {
+            let text_w = usize::from(width.saturating_sub(4)).max(1);
+            (*ok, wrap_words(m, text_w))
+        });
+        let extra = message_lines
+            .as_ref()
+            .map_or(0, |(_, l)| l.len().saturating_sub(1)) as u16;
+        let height = (self.rows() as u16 + 9 + extra).min(area.height.saturating_sub(2));
         let rect = Rect::new(
             area.x + (area.width - width) / 2,
             area.y + (area.height - height) / 2,
@@ -537,9 +547,15 @@ impl ConnectionForm {
         } else {
             lines.push(Line::raw(""));
         }
-        match &self.message {
-            Some((true, m)) => lines.push(Line::styled(format!("  {m}"), theme.success)),
-            Some((false, m)) => lines.push(Line::styled(format!("  {m}"), theme.error)),
+        match message_lines {
+            Some((ok, wrapped)) => {
+                let style = if ok { theme.success } else { theme.error };
+                lines.extend(
+                    wrapped
+                        .into_iter()
+                        .map(|l| Line::styled(format!("  {l}"), style)),
+                );
+            }
             None => lines.push(Line::raw("")),
         }
         let title = if self.profile_id.is_some() {
@@ -699,10 +715,59 @@ fn text_value(
     spans
 }
 
+/// Splits `text` into lines at most `width` columns wide, breaking at spaces
+/// and cutting words longer than a line. Newlines in `text` are kept.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+    let mut out = Vec::new();
+    for para in text.lines() {
+        let mut line = String::new();
+        let mut line_w = 0;
+        for word in para.split_whitespace() {
+            let word_w: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
+            if line_w > 0 && line_w + 1 + word_w <= width {
+                line.push(' ');
+                line.push_str(word);
+                line_w += 1 + word_w;
+                continue;
+            }
+            if line_w > 0 {
+                out.push(std::mem::take(&mut line));
+                line_w = 0;
+            }
+            for c in word.chars() {
+                let w = c.width().unwrap_or(0);
+                if line_w + w > width && line_w > 0 {
+                    out.push(std::mem::take(&mut line));
+                    line_w = 0;
+                }
+                line.push(c);
+                line_w += w;
+            }
+        }
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crossterm::event::{KeyEventKind, KeyEventState, KeyModifiers};
+
+    #[test]
+    fn wrap_words_breaks_long_errors() {
+        let msg = "shop db: connection failed: error connecting to server: failed to lookup address information: Temporary failure in name resolution";
+        let lines = wrap_words(msg, 40);
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|l| l.chars().count() <= 40), "{lines:?}");
+        assert_eq!(lines.join(" "), msg);
+        assert_eq!(wrap_words("abcdefgh", 3), ["abc", "def", "gh"]);
+        assert_eq!(wrap_words("", 10), [""]);
+    }
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent {

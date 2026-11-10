@@ -345,6 +345,34 @@ fn edit_form_and_delete_confirm_stack_on_the_picker() {
     assert_eq!(h.app.connection_rows(None).len(), 2, "nothing deleted");
 }
 
+#[test]
+fn long_form_errors_wrap_inside_the_form() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha"]);
+    h.key(KeyCode::Esc);
+    h.keys("c");
+    h.keys("e");
+    let msg = "alpha: connection failed: error connecting to server: failed to lookup address \
+               information: Temporary failure in name resolution";
+    h.app.form.as_mut().expect("form").message = Some((false, msg.into()));
+    h.draw();
+    let screen = h.screen();
+    assert!(h.contains("Temporary failure in name"), "{screen}");
+    assert!(h.contains("resolution"), "{screen}");
+    // Every row of the form still ends with its right border.
+    let (title_x, y) = h.find("Edit connection").expect("form title");
+    let x = title_x - 2;
+    assert_eq!(h.buf()[(x, y)].symbol(), "╭");
+    let right = (x..110u16)
+        .find(|&c| h.buf()[(c, y)].symbol() == "╮")
+        .expect("top-right corner");
+    let bottom = (y..30)
+        .find(|&r| h.buf()[(x, r)].symbol() == "╰")
+        .expect("bottom border");
+    for r in y + 1..bottom {
+        assert_eq!(h.buf()[(right, r)].symbol(), "│", "row {r}:\n{screen}");
+    }
+}
+
 // ----- mouse hit areas ----------------------------------------------------------------
 
 #[test]

@@ -38,6 +38,13 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Connection form: wrap long errors
+
+A failed Test or connect showed its error on one line, so a long driver
+message ("error connecting to server: failed to lookup address information:
+…") ran past the form's border and the end was unreadable. The message now
+wraps at word boundaries to the form's width and the form grows to fit.
+
 ### 2026-11-10 — Nix: provide SQLite to the build
 
 - **`flake.nix` adds `sqlite` and `pkg-config`.** The first CI run of the
