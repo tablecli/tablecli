@@ -486,7 +486,7 @@ fn json_cells_are_coloured() {
     let mut h = Harness::new(110, 30);
     h.app.dismiss_overlays();
     let text =
-        crate::ui::json::pretty(r#"{"name":"Ada","n":42,"ok":true,"x":null}"#).expect("json");
+        crate::ui::json::pretty(r#"{"name":"Ada","n":987654,"ok":true,"x":null}"#).expect("json");
     h.app.overlay = Some(Overlay::Cell {
         title: "doc".into(),
         text,
@@ -503,7 +503,7 @@ fn json_cells_are_coloured() {
     let syntax = &h.app.theme.syntax;
     assert_eq!(Some(fg("\"name\"")), syntax.quoted_identifier.fg);
     assert_eq!(Some(fg("\"Ada\"")), syntax.string.fg);
-    assert_eq!(Some(fg("42")), syntax.number.fg);
+    assert_eq!(Some(fg("987654")), syntax.number.fg);
     assert_eq!(Some(fg("true")), h.app.theme.boolean.fg);
     assert_ne!(fg("\"name\""), fg("\"Ada\""), "keys and values differ");
 }
@@ -529,4 +529,98 @@ fn result_set_labels_show_and_switch_on_click() {
     h.app.tabs[0].begin_result_set(0, vec![Column::new("a", "")]);
     h.draw();
     assert!(!h.contains("#1 ·"));
+}
+
+// ----- range selection ----------------------------------------------------------------
+
+/// A results grid with columns a, b, c and rows of unique texts `r0c1` …
+/// `r3c3` (unique so `find` can't hit the top bar's numbers).
+fn grid_harness() -> Harness {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(
+        0,
+        vec![
+            Column::new("a", ""),
+            Column::new("b", ""),
+            Column::new("c", ""),
+        ],
+    );
+    tab.streaming().append(
+        (0..4)
+            .map(|r| {
+                (1..=3)
+                    .map(|c| Value::Text(format!("r{r}c{c}").into()))
+                    .collect::<Vec<_>>()
+                    .into()
+            })
+            .collect(),
+    );
+    h.app.focus = Focus::Results;
+    h.app.insert = false;
+    h.draw();
+    h
+}
+
+#[test]
+fn shift_arrows_v_and_a_select_ranges() {
+    let mut h = grid_harness();
+    h.key_mod(KeyCode::Down, KeyModifiers::SHIFT);
+    h.key_mod(KeyCode::Right, KeyModifiers::SHIFT);
+    assert_eq!(h.app.tabs[0].results().selection(), Some((0, 1, 0, 1)));
+    let (cols, rows) = h.app.tabs[0].results().selected_block();
+    assert_eq!((cols.len(), rows.len()), (2, 2));
+    assert_eq!(
+        crate::export::to_text(crate::export::CopyFormat::Values, &cols, &rows),
+        "r0c1\tr0c2\nr1c1\tr1c2"
+    );
+    // Esc drops the selection (and doesn't leave the results pane).
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.tabs[0].results().selection(), None);
+    assert_eq!(h.app.focus, Focus::Results);
+    // V then motions extend; V again ends it.
+    h.keys("Vjj");
+    assert_eq!(h.app.tabs[0].results().selection(), Some((1, 3, 1, 1)));
+    h.keys("V");
+    assert_eq!(h.app.tabs[0].results().selection(), None);
+    h.keys("A");
+    assert_eq!(h.app.tabs[0].results().selection(), Some((0, 3, 0, 2)));
+    // C opens the chooser; a format key closes it.
+    h.keys("C");
+    assert!(h.contains("Copy 4×3 cells as"), "{}", h.screen());
+    assert!(h.contains("Markdown (m)"));
+    h.keys("m");
+    assert!(h.app.overlay.is_none());
+}
+
+#[test]
+fn dragging_selects_and_a_click_clears() {
+    let mut h = grid_harness();
+    let (x1, y1) = h.find("r1c2").expect("cell");
+    let (x2, y2) = h.find("r3c3").expect("cell");
+    let mouse = |h: &mut Harness, kind, x, y| {
+        h.app.on_event(Event::Mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+    };
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), x1, y1);
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), x2, y2);
+    mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x2, y2);
+    h.draw();
+    assert_eq!(h.app.tabs[0].results().selection(), Some((1, 3, 1, 2)));
+    // Selected cells are drawn with the selection style, others aren't.
+    let sel_bg = h.app.theme.selection.bg;
+    let bg = |h: &Harness, s: &str| {
+        let (x, y) = h.find(s).expect("cell");
+        Some(h.buf()[(x, y)].bg)
+    };
+    assert_eq!(bg(&h, "r2c3"), sel_bg);
+    assert_ne!(bg(&h, "r2c1"), sel_bg);
+    h.click_at(x1, y1, MouseButton::Left);
+    assert_eq!(h.app.tabs[0].results().selection(), None);
 }

@@ -145,6 +145,8 @@ pub(crate) enum Overlay {
     RenameTab { tab: u64, text: String },
     /// Asking where to export the shown result set.
     Export { path: String },
+    /// Choosing a clipboard format for the selected cells.
+    CopyAs,
     /// Asking for the password of a connection whose server wants one.
     Password {
         session: SessionId,
@@ -284,6 +286,8 @@ pub(crate) struct App {
     pub(crate) layout: Layout,
     /// Border being dragged with the mouse.
     dragging: Option<Split>,
+    /// A mouse drag in the results grid is selecting cells.
+    selecting: bool,
     pub(crate) overlay: Option<Overlay>,
     /// Overlays underneath the current one (or underneath the form), e.g.
     /// the connections list under its edit form or delete confirmation.
@@ -340,6 +344,7 @@ impl App {
             show_catalog: true,
             layout: Layout::default(),
             dragging: None,
+            selecting: false,
             overlay: None,
             overlay_stack: Vec::new(),
             sessions: Vec::new(),
@@ -707,6 +712,16 @@ impl App {
                 self.layout = self.layout.clamp();
                 return;
             }
+            MouseEventKind::Drag(crossterm::event::MouseButton::Left) if self.selecting => {
+                self.tabs[self.tab]
+                    .results_mut()
+                    .drag_to(mouse.column, mouse.row);
+                return;
+            }
+            MouseEventKind::Up(_) if self.selecting => {
+                self.selecting = false;
+                return;
+            }
             MouseEventKind::Up(_) if self.dragging.is_some() => {
                 self.dragging = None;
                 self.save_layout();
@@ -795,6 +810,11 @@ impl App {
                 if let Some(f) = hit {
                     self.set_focus(f);
                 }
+                self.selecting = hit == Some(Focus::Results)
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Down(crossterm::event::MouseButton::Left)
+                    );
                 if hit == Some(Focus::Results)
                     && let Some(target) = self.tabs[self.tab]
                         .results_mut()
@@ -1248,17 +1268,44 @@ impl App {
         }
     }
 
+    /// `y`: the selected cells as tab-separated values, or the cursor cell.
     pub(crate) fn copy_cell(&mut self) {
-        if let Some(v) = self.tabs[self.tab].results_mut().selected_value() {
+        let r = self.tabs[self.tab].results();
+        if r.selection().is_some() {
+            self.copy_selection(crate::export::CopyFormat::Values);
+        } else if let Some(v) = r.selected_value() {
             let text = v.to_string();
             self.copy(&text, "cell");
         }
     }
 
+    /// `Y`: the selected rows (every column), or the cursor row.
     pub(crate) fn copy_row(&mut self) {
-        if let Some(text) = self.tabs[self.tab].results_mut().selected_row_tsv() {
+        let r = self.tabs[self.tab].results();
+        if let Some((r0, r1, _, _)) = r.selection() {
+            let rows = &r.rows()[r0..=r1.min(r.row_count().saturating_sub(1))];
+            let text = crate::export::to_text(crate::export::CopyFormat::Values, r.columns(), rows);
+            let n = rows.len();
+            self.copy(&text, &format!("{n} row{}", if n == 1 { "" } else { "s" }));
+        } else if let Some(text) = r.selected_row_tsv() {
             self.copy(&text, "row");
         }
+    }
+
+    /// Copies the selected block (or the cursor cell) in `format`.
+    pub(crate) fn copy_selection(&mut self, format: crate::export::CopyFormat) {
+        let (columns, rows) = self.tabs[self.tab].results().selected_block();
+        if columns.is_empty() {
+            return;
+        }
+        let text = crate::export::to_text(format, &columns, &rows);
+        let what = format!(
+            "{}×{} cells as {}",
+            rows.len(),
+            columns.len(),
+            format.name()
+        );
+        self.copy(&text, &what);
     }
 
     pub(crate) fn open_history(&mut self) {
@@ -1425,6 +1472,22 @@ impl App {
             self.on_connections_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::CopyAs)) {
+            use crate::export::CopyFormat;
+            let format = match key.code {
+                KeyCode::Char('t') => Some(CopyFormat::Tsv),
+                KeyCode::Char('c') => Some(CopyFormat::Csv),
+                KeyCode::Char('m') => Some(CopyFormat::Markdown),
+                KeyCode::Char('j') => Some(CopyFormat::Json),
+                KeyCode::Esc | KeyCode::Char('q') => None,
+                _ => return,
+            };
+            self.close_overlay();
+            if let Some(format) = format {
+                self.copy_selection(format);
+            }
+            return;
+        }
         if let Some(Overlay::Export { path }) = &mut self.overlay {
             match key.code {
                 KeyCode::Esc => self.close_overlay(),
@@ -1516,8 +1579,13 @@ impl App {
 
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = crate::keys::cmd(&key);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let r = self.tabs[self.tab].results_mut();
         match key.code {
+            KeyCode::Down if shift => r.extend_by(1, 0),
+            KeyCode::Up if shift => r.extend_by(-1, 0),
+            KeyCode::Right if shift => r.extend_by(0, 1),
+            KeyCode::Left if shift => r.extend_by(0, -1),
             KeyCode::Down | KeyCode::Char('j') => r.move_by(1, 0),
             KeyCode::Up | KeyCode::Char('k') => r.move_by(-1, 0),
             KeyCode::Right | KeyCode::Char('l') => r.move_by(0, 1),
@@ -1534,6 +1602,10 @@ impl App {
             KeyCode::Char('y') => self.copy_cell(),
             KeyCode::Char('Y') => self.copy_row(),
             KeyCode::Char('E') => self.prompt_export(),
+            KeyCode::Char('C') => self.push_overlay(Overlay::CopyAs),
+            KeyCode::Char('V') => r.toggle_selection(),
+            KeyCode::Char('A') => r.select_all(),
+            KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {
                 self.tabs[self.tab].switch_result(1);
             }

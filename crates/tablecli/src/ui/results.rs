@@ -32,9 +32,12 @@ pub(crate) struct Results {
     rows: Vec<Row>,
     widths: Vec<u16>,
     numeric: Vec<bool>,
-    /// Selected cell.
+    /// Selected cell (the cursor).
     row: usize,
     col: usize,
+    /// Other corner of a range selection; the range runs from here to the
+    /// cursor. `None`: only the cursor cell.
+    anchor: Option<(usize, usize)>,
     /// First visible row / column.
     row_offset: usize,
     col_offset: usize,
@@ -224,6 +227,7 @@ impl Results {
             );
         }
 
+        let range = self.selection();
         let end = (self.row_offset + body_height).min(self.rows.len());
         for (screen_row, row_idx) in (self.row_offset..end).enumerate() {
             let y = area.y + HEADER_HEIGHT + screen_row as u16;
@@ -242,9 +246,14 @@ impl Results {
                 };
                 if row_selected {
                     style = style.patch(theme.cursor_line);
-                    if i == self.col {
-                        style = style.patch(theme.cursor_cell);
-                    }
+                }
+                if range.is_some_and(|(r0, r1, c0, c1)| {
+                    (r0..=r1).contains(&row_idx) && (c0..=c1).contains(&i)
+                }) {
+                    style = style.patch(theme.selection);
+                }
+                if row_selected && i == self.col {
+                    style = style.patch(theme.cursor_cell);
                 }
                 let text = value.to_string();
                 put(buf, x, y, &text, w, style, self.numeric[i]);
@@ -291,9 +300,112 @@ impl Results {
         if row >= self.rows.len() {
             return None;
         }
+        self.anchor = None;
         self.row = row;
         self.col = col;
         Some(Hit::Cell(row, col))
+    }
+
+    /// Extends the selection to the cell under `(x, y)` while dragging from
+    /// the cursor cell. Positions outside the grid clamp to its edges.
+    pub(crate) fn drag_to(&mut self, x: u16, y: u16) {
+        let area = self.last_area;
+        if self.rows.is_empty() || area.height <= HEADER_HEIGHT {
+            return;
+        }
+        let col = self
+            .last_columns
+            .iter()
+            .find(|&&(_, cx, w)| x >= cx && x < cx + w + COL_GAP)
+            .map(|&(c, _, _)| c)
+            .or_else(|| {
+                // Left or right of the visible columns.
+                let first = self.last_columns.first()?;
+                let last = self.last_columns.last()?;
+                Some(if x < first.1 { first.0 } else { last.0 })
+            });
+        let Some(col) = col else { return };
+        let body_top = area.y + HEADER_HEIGHT;
+        let row = if y < body_top {
+            self.row_offset.saturating_sub(1)
+        } else {
+            self.row_offset + (y - body_top) as usize
+        }
+        .min(self.rows.len() - 1);
+        if (row, col) != (self.row, self.col) && self.anchor.is_none() {
+            self.anchor = Some((self.row, self.col));
+        }
+        self.row = row;
+        self.col = col;
+    }
+
+    /// Moves the cursor, starting a range selection at the current cell if
+    /// none is active (Shift+arrows, or motions after `V`).
+    pub(crate) fn extend_by(&mut self, rows: isize, cols: isize) {
+        if self.anchor.is_none() {
+            self.anchor = Some((self.row, self.col));
+        }
+        self.move_by(rows, cols);
+    }
+
+    /// Starts a range selection at the cursor, or ends it (`V`).
+    pub(crate) fn toggle_selection(&mut self) {
+        self.anchor = match self.anchor {
+            Some(_) => None,
+            None if self.columns.is_empty() => None,
+            None => Some((self.row, self.col)),
+        };
+    }
+
+    /// Selects every row and column.
+    pub(crate) fn select_all(&mut self) {
+        if self.rows.is_empty() {
+            return;
+        }
+        self.anchor = Some((0, 0));
+        self.row = self.rows.len() - 1;
+        self.col = self.columns.len().saturating_sub(1);
+    }
+
+    /// Drops the range selection; returns whether there was one.
+    pub(crate) fn clear_selection(&mut self) -> bool {
+        self.anchor.take().is_some()
+    }
+
+    /// The selected range as inclusive `(first row, last row, first column,
+    /// last column)`, or `None` without a range selection.
+    pub(crate) fn selection(&self) -> Option<(usize, usize, usize, usize)> {
+        let (ar, ac) = self.anchor?;
+        Some((
+            ar.min(self.row),
+            ar.max(self.row),
+            ac.min(self.col),
+            ac.max(self.col),
+        ))
+    }
+
+    /// The selected block (the range, or just the cursor cell) as its
+    /// columns and rows, copied out for clipboard formats.
+    pub(crate) fn selected_block(&self) -> (Vec<Column>, Vec<Row>) {
+        let (r0, r1, c0, c1) = self
+            .selection()
+            .unwrap_or((self.row, self.row, self.col, self.col));
+        if self.rows.is_empty() || self.columns.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let r1 = r1.min(self.rows.len() - 1);
+        let c1 = c1.min(self.columns.len() - 1);
+        let columns = self.columns[c0..=c1].to_vec();
+        let rows = self.rows[r0..=r1]
+            .iter()
+            .map(|row| {
+                (c0..=c1)
+                    .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice()
+            })
+            .collect();
+        (columns, rows)
     }
 
     /// Rows beyond the initial sample may be wider; widen (never shrink)

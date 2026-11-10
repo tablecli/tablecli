@@ -462,6 +462,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
     match overlay {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
         Overlay::Export { path } => draw_export(frame, app, path),
+        Overlay::CopyAs => draw_copy_as(frame, app),
         Overlay::Password {
             session,
             text,
@@ -998,6 +999,33 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
                 .title(" Rename tab · Save (⏎) · Cancel (Esc) "),
         ),
         area,
+    );
+}
+
+fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
+    let (cols, rows) = app.tabs[app.tab].results().selected_block();
+    let area = centered(frame.area(), 64, 5);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(app.theme.border_focused)
+        .title(format!(" Copy {}×{} cells as ", rows.len(), cols.len()));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let y = inner.y + inner.height / 2;
+    draw_buttons(
+        frame.buffer_mut(),
+        app,
+        inner.x + 1,
+        y,
+        inner.right(),
+        &[
+            ("TSV", "t", Action::OverlayKey('t')),
+            ("CSV", "c", Action::OverlayKey('c')),
+            ("Markdown", "m", Action::OverlayKey('m')),
+            ("JSON", "j", Action::OverlayKey('j')),
+            ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
+        ],
     );
 }
 

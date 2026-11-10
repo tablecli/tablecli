@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Range selection and copy as TSV/CSV/Markdown/JSON (milestone 7.4)
+
+Results can now select a block of cells: `Shift`+arrows, a mouse drag, or
+`V` then motions (vim's visual mode); `A` selects all, `Esc` or a click
+clears. `y` copies the block as tab-separated values, which spreadsheets
+paste as cells; `Y` copies the selected rows; `C` chooses TSV, CSV,
+Markdown or JSON with headers. *Why `V`/`A`/`C`:* `v` already opens the
+cell viewer and `c` opens connections everywhere; the shifted letters were
+free in the results pane. The formats reuse the export writer, so copy and
+export quote and type values the same way.
+
 ### 2026-11-10 — Roadmap: cross-connection queries, result diff; DuckDB stays a plugin
 
 Two roadmap items: querying across connections through the DuckDB plugin

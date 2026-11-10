@@ -83,6 +83,9 @@ pub(crate) enum Action {
     NextResult,
     PrevResult,
     Export,
+    CopyAs,
+    SelectRange,
+    SelectAll,
     /// Show result set N (from a click on its label).
     ShowResult(usize),
 }
@@ -172,8 +175,35 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::RunAll, S::Editor, "R", "Run all statements", true),
     // Results
     a(A::ViewCell, S::Results, "⏎", "View cell", true),
-    a(A::CopyCell, S::Results, "y", "Copy cell", true),
-    a(A::CopyRow, S::Results, "Y", "Copy row", false),
+    a(
+        A::CopyCell,
+        S::Results,
+        "y",
+        "Copy cell (or selection)",
+        true,
+    ),
+    a(
+        A::CopyRow,
+        S::Results,
+        "Y",
+        "Copy row (selected rows)",
+        false,
+    ),
+    a(
+        A::CopyAs,
+        S::Results,
+        "C",
+        "Copy as TSV/CSV/Markdown/JSON",
+        false,
+    ),
+    a(
+        A::SelectRange,
+        S::Results,
+        "V",
+        "Select a range (then move; Shift+arrows, drag)",
+        false,
+    ),
+    a(A::SelectAll, S::Results, "A", "Select all", false),
     a(A::Export, S::Results, "E", "Export to CSV/TSV/JSON", true),
     a(A::NextResult, S::Results, "K", "Next result set", false),
     a(A::PrevResult, S::Results, "J", "Previous result set", false),
@@ -335,6 +365,9 @@ impl App {
             A::CopyCell => self.copy_cell(),
             A::CopyRow => self.copy_row(),
             A::Export => self.prompt_export(),
+            A::CopyAs => self.push_overlay(crate::app::Overlay::CopyAs),
+            A::SelectRange => self.tabs[self.tab].results_mut().toggle_selection(),
+            A::SelectAll => self.tabs[self.tab].results_mut().select_all(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }

@@ -9,7 +9,7 @@ without giving up streaming, bounded memory or startup time.
 | 7.1 | Coloured JSON in the cell viewer | Done |
 | 7.2 | One result tab per statement when a run has several result sets | Done |
 | 7.3 | Export results to CSV, TSV, JSON/JSONL (streamed to a file, re-running the query) | Done |
-| 7.4 | Range selection in results (Shift+move, drag, select all) and copy as TSV/CSV/Markdown | |
+| 7.4 | Range selection in results (Shift+move, drag, select all) and copy as TSV/CSV/Markdown | Done |
 | 7.5 | Editor: find / find next, go to line, toggle comment, indent/dedent | |
 | 7.6 | Open/save `.sql` files; edit the buffer in `$EDITOR` | |
 
@@ -44,3 +44,13 @@ plain read (conservative keyword check): data-changing statements are never
 run twice, and export their loaded rows instead. Esc cancels and removes the
 partial file; a failure removes only a file the export created. Parquet
 later, perhaps through the DuckDB plugin.
+
+## 7.4 Range selection
+
+A selection runs from an anchor to the cursor: `Shift`+arrows or a mouse
+drag start one, `V` toggles one (then any motion extends it, as in vim's
+visual mode), `A` selects everything, `Esc` or a click clears it. `y` copies
+the selection as tab-separated values (what spreadsheets paste), `Y` the
+selected rows with every column, and `C` opens a chooser for TSV, CSV,
+Markdown or JSON with column names. The clipboard formats reuse the export
+writer.

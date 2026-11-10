@@ -241,6 +241,73 @@ pub(crate) fn is_read_only(sql: &str) -> bool {
         })
 }
 
+/// Clipboard formats for a selected block. All but plain `y` include the
+/// column names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CopyFormat {
+    /// Values only, tab-separated: pastes into spreadsheets (`y`).
+    Values,
+    Tsv,
+    Csv,
+    Markdown,
+    Json,
+}
+
+impl CopyFormat {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Values | Self::Tsv => "TSV",
+            Self::Csv => "CSV",
+            Self::Markdown => "Markdown",
+            Self::Json => "JSON",
+        }
+    }
+}
+
+/// `rows` of `columns` as text in `format`.
+pub(crate) fn to_text(format: CopyFormat, columns: &[Column], rows: &[Row]) -> String {
+    let via = |f: Format| -> String {
+        let mut out = Vec::new();
+        // Writing to a Vec cannot fail.
+        if let Ok(mut w) = Writer::new(&mut out, f, columns) {
+            let _ = w.write_rows(rows);
+            let _ = w.finish();
+        }
+        String::from_utf8(out).unwrap_or_default()
+    };
+    let mut text = match format {
+        CopyFormat::Values => rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|v| field(&plain_text(v), Format::Tsv))
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        CopyFormat::Tsv => via(Format::Tsv),
+        CopyFormat::Csv => via(Format::Csv),
+        CopyFormat::Json => via(Format::Json),
+        CopyFormat::Markdown => {
+            let cell = |s: &str| s.replace('|', "\\|").replace(['\n', '\r'], " ");
+            let mut out = String::new();
+            let header: Vec<String> = columns.iter().map(|c| cell(&c.name)).collect();
+            out.push_str(&format!("| {} |\n", header.join(" | ")));
+            out.push_str(&format!("|{}\n", " --- |".repeat(columns.len())));
+            for row in rows {
+                let cells: Vec<String> = row.iter().map(|v| cell(&plain_text(v))).collect();
+                out.push_str(&format!("| {} |\n", cells.join(" | ")));
+            }
+            out
+        }
+    };
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    text
+}
+
 /// An export running in the background.
 #[derive(Debug)]
 pub(crate) struct Job {
@@ -563,6 +630,26 @@ mod tests {
         std::fs::write(dir.join("query-1.csv"), "").expect("write");
         assert_eq!(default_path("Query 1", &dir), "query-1-2.csv");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clipboard_formats() {
+        let c = cols(&["id", "name"]);
+        let r: Vec<Row> = vec![
+            vec![Value::Int(1), Value::Text("a|b".into())].into(),
+            vec![Value::Null, Value::Text("x\ty".into())].into(),
+        ];
+        assert_eq!(to_text(CopyFormat::Values, &c, &r), "1\ta|b\n\tx y");
+        assert_eq!(to_text(CopyFormat::Tsv, &c, &r), "id\tname\n1\ta|b\n\tx y");
+        assert_eq!(to_text(CopyFormat::Csv, &c, &r), "id,name\n1,a|b\n,x\ty");
+        assert_eq!(
+            to_text(CopyFormat::Markdown, &c, &r),
+            "| id | name |\n| --- | --- |\n| 1 | a\\|b |\n|  | x\ty |"
+        );
+        assert_eq!(
+            to_text(CopyFormat::Json, &c, &r),
+            "[\n{\"id\":1,\"name\":\"a|b\"},\n{\"id\":null,\"name\":\"x\\ty\"}\n]"
+        );
     }
 
     #[test]
