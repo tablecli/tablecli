@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Query timeout (milestone 8.2)
+
+`--timeout SECONDS` or `query_timeout` in settings.toml (off by default).
+*Per statement*, like Postgres's `statement_timeout`, so a long script of
+quick statements isn't cut off. At the deadline tablecli cancels the way
+`Esc` does (server-side cancel for Postgres and MySQL, interrupt for
+SQLite); if the statement hasn't returned 5 s later, or the adapter can't
+cancel, it stops waiting. The error says "cancelled after 30 s (query
+timeout)" rather than the driver's cancel message, and the run stops
+there. Client-side rather than a server setting, so it works the same for
+every adapter.
+
 ### 2026-11-10 — Read-only mode (milestone 8.1)
 
 `--read-only` (every connection of the run) and a **Read only** checkbox

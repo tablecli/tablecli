@@ -51,6 +51,10 @@ pub struct Settings {
     /// Colour theme.
     #[serde(default)]
     pub theme: ThemeChoice,
+    /// Cancel a statement that runs longer than this many seconds (0 or
+    /// absent: no limit). `--timeout` overrides it.
+    #[serde(default)]
+    pub query_timeout: Option<u64>,
 }
 
 impl Settings {
@@ -76,6 +80,8 @@ mod tests {
     fn parses_theme_and_rejects_typos() {
         let s: Settings = toml::from_str(r#"theme = "light""#).expect("valid");
         assert_eq!(s.theme, ThemeChoice::Light);
+        let s: Settings = toml::from_str("query_timeout = 30").expect("valid");
+        assert_eq!(s.query_timeout, Some(30));
         assert_eq!(
             toml::from_str::<Settings>("").expect("empty"),
             Settings::default()

@@ -343,6 +343,8 @@ pub(crate) struct App {
     pub(crate) max_result_bytes: Option<usize>,
     /// `--read-only`: every connection of this run is read-only.
     pub(crate) read_only: bool,
+    /// Statements running longer are cancelled (`--timeout`).
+    pub(crate) query_timeout: Option<Duration>,
     /// Resident memory of the process and when it was sampled.
     pub(crate) rss: Option<(Instant, u64)>,
     /// Global counter for query runs (unique across tabs).
@@ -390,6 +392,7 @@ impl App {
             limit,
             max_result_bytes: Some(256 * 1024 * 1024),
             read_only: false,
+            query_timeout: None,
             rss: None,
             next_run_id: 0,
             should_quit: false,
@@ -2023,9 +2026,9 @@ impl App {
             statements,
             self.limit,
             self.max_result_bytes,
+            self.query_timeout,
             self.tx.clone(),
-            tab_id,
-            run_id,
+            (tab_id, run_id),
         ));
     }
 
@@ -2059,9 +2062,9 @@ async fn run_statements(
     statements: Vec<String>,
     limit: Option<u64>,
     max_bytes: Option<usize>,
+    timeout: Option<Duration>,
     tx: UnboundedSender<Msg>,
-    tab: u64,
-    run: u64,
+    (tab, run): (u64, u64),
 ) {
     let send = |msg: QueryMsg| tx.send(Msg::Query { tab, run, msg }).is_ok();
     for (index, sql) in statements.iter().enumerate() {
@@ -2073,12 +2076,37 @@ async fn run_statements(
         let sink = sink.with_max_bytes(max_bytes);
         let exec = conn.execute(sql, sink);
         tokio::pin!(exec);
+        // Far away when there is no timeout, so one loop serves both.
+        let deadline = tokio::time::sleep(timeout.unwrap_or(Duration::from_secs(86_400 * 365)));
+        tokio::pin!(deadline);
+        let mut timed_out = false;
         let result = loop {
             tokio::select! {
                 biased;
                 Some(event) = rx.recv() => { send(QueryMsg::Event(event)); }
                 result = &mut exec => break result,
+                () = &mut deadline => {
+                    // Cancel server-side once; the statement then returns.
+                    // Without a canceller, or if it doesn't return within
+                    // 5 s, stop waiting for it.
+                    let canceller = conn.canceller().filter(|_| !timed_out);
+                    timed_out = true;
+                    let Some(c) = canceller else {
+                        break Err(tablecli_core::Error::query(""));
+                    };
+                    let _ = c.cancel().await;
+                    deadline
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + Duration::from_secs(5));
+                }
             }
+        };
+        let result = match result {
+            Err(_) if timed_out => Err(tablecli_core::Error::query(format!(
+                "cancelled after {} (query timeout)",
+                fmt_duration(timeout.unwrap_or_default())
+            ))),
+            other => other,
         };
         // The sink is gone now; drain what it sent last.
         while let Some(event) = rx.recv().await {
@@ -2711,5 +2739,88 @@ mod read_only_tests {
             .expect_err("read-only file");
         assert!(err.to_string().contains("readonly"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod timeout_tests {
+    use super::*;
+    use tablecli_core::{ConnectConfig, OptionValues};
+
+    #[tokio::test]
+    async fn long_statements_are_cancelled_after_the_timeout() {
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let mut values = OptionValues::new();
+        values.insert("path".into(), ":memory:".into());
+        let config =
+            ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+        let conn = adapter.connect(config).await.expect("connect");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let endless = "with recursive c(n) as (select 1 union all select n + 1 from c) \
+                       select count(*) from c";
+        let started = Instant::now();
+        tokio::spawn(run_statements(
+            conn,
+            vec![endless.into(), "select 1".into()],
+            None,
+            None,
+            Some(Duration::from_millis(200)),
+            tx,
+            (1, 1),
+        ));
+        let mut error = None;
+        let mut ran_second = false;
+        while let Some(Msg::Query { msg, .. }) = rx.recv().await {
+            match msg {
+                QueryMsg::StatementDone { result: Err(e), .. } => error = Some(e.to_string()),
+                QueryMsg::Started { index: 1 } => ran_second = true,
+                QueryMsg::Finished => break,
+                _ => {}
+            }
+        }
+        let error = error.expect("timed out");
+        assert!(error.contains("query timeout"), "{error}");
+        assert!(!ran_second, "a run stops at the timed-out statement");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+}
+
+#[cfg(all(test, feature = "postgres"))]
+mod pg_timeout_tests {
+    use super::*;
+
+    /// Runs only with `TABLECLI_TEST_POSTGRES_URL`: the timeout cancels on the
+    /// server, and the connection stays usable.
+    #[tokio::test]
+    async fn postgres_statement_is_cancelled_server_side() {
+        let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let (adapter, parsed) = crate::registry::resolve_target(&url).expect("postgres url");
+        let config =
+            tablecli_core::ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets)
+                .expect("config");
+        let conn = adapter.connect(config).await.expect("connect");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(run_statements(
+            conn.clone(),
+            vec!["select pg_sleep(30)".into()],
+            None,
+            None,
+            Some(Duration::from_millis(300)),
+            tx,
+            (1, 1),
+        ));
+        let mut error = None;
+        while let Some(Msg::Query { msg, .. }) = rx.recv().await {
+            match msg {
+                QueryMsg::StatementDone { result: Err(e), .. } => error = Some(e.to_string()),
+                QueryMsg::Finished => break,
+                _ => {}
+            }
+        }
+        assert!(error.expect("timed out").contains("query timeout"));
+        let (sink, _rx) = RowSink::channel(None);
+        conn.execute("select 1", sink).await.expect("still usable");
     }
 }

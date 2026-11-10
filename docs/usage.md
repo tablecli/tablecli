@@ -15,6 +15,7 @@ tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000)
 tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)
 tablecli --read-only postgres://me@prod/app # refuse anything that writes (see below)
+tablecli --timeout 30 app.db               # cancel statements running longer than 30 s
 tablecli --adapters                        # list adapters: built in and plugins
 ```
 
@@ -86,10 +87,16 @@ cancels a running export and removes the partial file.
 | Debug log (only with `--log debug` or `TABLECLI_LOG=debug`) | `tablecli.log` in the state directory. It holds timings, row counts and errors, never secrets, connection settings or cell values |
 | Crash reports | `crash-<time>.txt` in the state directory; the message after a crash says which file |
 
-**Settings** live in `settings.toml` next to `connections.toml`. For now it
-has one key, `theme = "auto" | "dark" | "light"`. `auto` (the default) asks the
-terminal for its background colour, so light terminals get the light theme.
-`--theme` overrides it for one run.
+**Settings** live in `settings.toml` next to `connections.toml`:
+
+```toml
+theme = "auto"       # "auto" (default), "dark" or "light"; --theme overrides
+query_timeout = 30   # seconds; 0 or absent = no limit; --timeout overrides
+```
+
+`auto` asks the terminal for its background colour, so light terminals get
+the light theme. A statement running past `query_timeout` is cancelled like
+`Esc` does (on the server where the adapter can) and the run stops there.
 
 `tablecli --paths` prints these locations; `tablecli --version` adds the
 version and compiled adapters.

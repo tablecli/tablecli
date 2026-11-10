@@ -43,6 +43,11 @@ struct Cli {
     #[arg(long, default_value_t = 256)]
     max_result_mb: u64,
 
+    /// Cancel a statement that runs longer than this many seconds (0 = no
+    /// limit). Default: `query_timeout` in settings.toml, else no limit.
+    #[arg(long, value_name = "SECONDS")]
+    timeout: Option<u64>,
+
     /// Open every connection read-only: the database refuses writes where
     /// it can, and tablecli refuses statements that change anything.
     #[arg(long)]
@@ -218,6 +223,11 @@ fn main() -> ExitCode {
 
     let crash = cli.crash;
     let read_only = cli.read_only;
+    let query_timeout = cli
+        .timeout
+        .or(settings.query_timeout)
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs);
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
         if crash {
@@ -228,6 +238,7 @@ fn main() -> ExitCode {
             limit,
             max_result_bytes,
             read_only,
+            query_timeout,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
@@ -250,6 +261,7 @@ struct RunOptions {
     limit: Option<u64>,
     max_result_bytes: Option<usize>,
     read_only: bool,
+    query_timeout: Option<Duration>,
 }
 
 async fn run(
@@ -268,6 +280,7 @@ async fn run(
     app.set_theme(theme);
     app.max_result_bytes = options.max_result_bytes;
     app.read_only = options.read_only;
+    app.query_timeout = options.query_timeout;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
             app.state = Some(db);
