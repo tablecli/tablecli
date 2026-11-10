@@ -6,6 +6,7 @@ mod catalog_menu;
 mod connections;
 mod crash;
 mod edit;
+mod explain;
 mod export;
 mod files;
 mod import;

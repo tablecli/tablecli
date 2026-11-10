@@ -38,6 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Readable EXPLAIN
+
+`X` in the editor (`F7` in the modeless preset, or `:explain`) shows the
+plan of the statement under the cursor as a tree; `:explain analyze` runs
+it and shows real timings.
+
+- Postgres plans are read as JSON (`EXPLAIN (FORMAT JSON)`) and SQLite's
+  `EXPLAIN QUERY PLAN` rows by their parent ids; both become one tree with
+  cost and estimated rows (or time and actual rows), joins and conditions,
+  and the step whose own work (its cost minus its children's) is highest is
+  marked "◀ most work". MySQL `FORMAT=TREE` and DuckDB already print trees,
+  shown as they are.
+- `EXPLAIN ANALYZE` executes the statement, so it is refused for anything
+  but reads, on every connection (not only read-only ones). SQLite has none.
+- The plan runs on the connection directly, not through the grid, so the
+  results stay as they were.
+
 ### 2026-11-10 — Import CSV, TSV, JSON and JSONL
 
 `:import file [table]` loads a file into a new or existing table.

@@ -119,6 +119,11 @@ pub fn sql_literal(dialect: Dialect, value: &Value) -> String {
     }
 }
 
+/// Runs `sql` and collects every row (for small catalog-style results).
+pub async fn collect_rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Value>>> {
+    rows(conn, sql).await
+}
+
 /// Runs `sql` and collects every row.
 async fn rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Value>>> {
     let (sink, mut rx) = RowSink::channel(None);

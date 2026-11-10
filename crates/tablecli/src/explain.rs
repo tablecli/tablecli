@@ -1,0 +1,418 @@
+//! Readable query plans: `X` in the editor (or `:explain`) explains the
+//! statement under the cursor and shows the plan as a tree; `:explain
+//! analyze` runs it to show real timings (reads only).
+//!
+//! Postgres plans come as JSON and SQLite's as rows with parent ids: both
+//! become a tree with cost and rows, the step doing the most work marked.
+//! MySQL (`FORMAT=TREE`) and DuckDB already print trees, shown as they are.
+
+use std::fmt::Write as _;
+
+use tablecli_core::{Dialect, Value};
+
+use crate::app::{App, Msg, Outcome, Overlay};
+
+/// One step of a plan.
+#[derive(Debug, Default)]
+struct Node {
+    label: String,
+    /// Details shown after the label (cost, rows, conditions).
+    detail: String,
+    /// Work done in this step alone (cost or time minus its children's),
+    /// for marking the heaviest.
+    own: f64,
+    children: Vec<Node>,
+}
+
+fn num(v: Option<&serde_json::Value>) -> Option<f64> {
+    v.and_then(serde_json::Value::as_f64)
+}
+
+/// A Postgres plan node (`EXPLAIN (FORMAT JSON)`).
+fn pg_node(v: &serde_json::Value, analyze: bool) -> Node {
+    let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
+    let mut label = s("Node Type").unwrap_or("?").to_owned();
+    if let Some(j) = s("Join Type")
+        && label.contains("Join")
+    {
+        label = format!("{j} {label}");
+    }
+    if let Some(i) = s("Index Name") {
+        let _ = write!(label, " using {i}");
+    }
+    if let Some(r) = s("Relation Name") {
+        let _ = write!(label, " on {r}");
+        if let Some(a) = s("Alias").filter(|a| *a != r) {
+            let _ = write!(label, " {a}");
+        }
+    }
+    let mut detail = Vec::new();
+    let total = num(v.get("Total Cost")).unwrap_or(0.0);
+    let time =
+        num(v.get("Actual Total Time")).unwrap_or(0.0) * num(v.get("Actual Loops")).unwrap_or(1.0);
+    if analyze {
+        detail.push(format!("{time:.2} ms"));
+        if let Some(r) = num(v.get("Actual Rows")) {
+            detail.push(format!("{r} rows"));
+        }
+    } else {
+        detail.push(format!("cost {total:.1}"));
+        if let Some(r) = num(v.get("Plan Rows")) {
+            detail.push(format!("~{r} rows"));
+        }
+    }
+    for key in [
+        "Index Cond",
+        "Hash Cond",
+        "Merge Cond",
+        "Join Filter",
+        "Filter",
+        "Sort Key",
+    ] {
+        match v.get(key) {
+            Some(serde_json::Value::String(c)) => detail.push(format!("{key}: {c}")),
+            Some(serde_json::Value::Array(items)) => detail.push(format!(
+                "{key}: {}",
+                items
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            _ => {}
+        }
+    }
+    let children: Vec<Node> = v
+        .get("Plans")
+        .and_then(serde_json::Value::as_array)
+        .map(|plans| plans.iter().map(|p| pg_node(p, analyze)).collect())
+        .unwrap_or_default();
+    let mine = if analyze { time } else { total };
+    let below: f64 = v
+        .get("Plans")
+        .and_then(serde_json::Value::as_array)
+        .map(|plans| {
+            plans
+                .iter()
+                .map(|p| {
+                    if analyze {
+                        num(p.get("Actual Total Time")).unwrap_or(0.0)
+                            * num(p.get("Actual Loops")).unwrap_or(1.0)
+                    } else {
+                        num(p.get("Total Cost")).unwrap_or(0.0)
+                    }
+                })
+                .sum()
+        })
+        .unwrap_or(0.0);
+    Node {
+        label,
+        detail: detail.join(" · "),
+        own: (mine - below).max(0.0),
+        children,
+    }
+}
+
+/// SQLite's `EXPLAIN QUERY PLAN` rows: (id, parent, _, detail).
+fn sqlite_tree(rows: &[Vec<Value>]) -> Vec<Node> {
+    fn build(rows: &[(i64, i64, String)], parent: i64) -> Vec<Node> {
+        rows.iter()
+            .filter(|(_, p, _)| *p == parent)
+            .map(|(id, _, detail)| Node {
+                label: detail.clone(),
+                children: build(rows, *id),
+                ..Node::default()
+            })
+            .collect()
+    }
+    let int = |v: Option<&Value>| match v {
+        Some(Value::Int(i)) => *i,
+        Some(v) => v.to_string().parse().unwrap_or(0),
+        None => 0,
+    };
+    let rows: Vec<(i64, i64, String)> = rows
+        .iter()
+        .map(|r| {
+            (
+                int(r.first()),
+                int(r.get(1)),
+                r.get(3).map(ToString::to_string).unwrap_or_default(),
+            )
+        })
+        .collect();
+    build(&rows, 0)
+}
+
+/// The heaviest step's own work, to mark it.
+fn heaviest(nodes: &[Node]) -> f64 {
+    nodes
+        .iter()
+        .map(|n| n.own.max(heaviest(&n.children)))
+        .fold(0.0, f64::max)
+}
+
+fn draw(out: &mut String, nodes: &[Node], prefix: &str, top: f64) {
+    for (i, n) in nodes.iter().enumerate() {
+        let last = i + 1 == nodes.len();
+        let (branch, more) = if prefix.is_empty() && nodes.len() == 1 {
+            ("", "")
+        } else if last {
+            ("└─ ", "   ")
+        } else {
+            ("├─ ", "│  ")
+        };
+        let mark = if top > 0.0 && n.own >= top {
+            "  ◀ most work"
+        } else {
+            ""
+        };
+        let detail = if n.detail.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", n.detail)
+        };
+        let _ = writeln!(out, "{prefix}{branch}{}{detail}{mark}", n.label);
+        draw(out, &n.children, &format!("{prefix}{more}"), top);
+    }
+}
+
+fn tree_text(nodes: &[Node]) -> String {
+    let mut out = String::new();
+    draw(&mut out, nodes, "", heaviest(nodes));
+    out.trim_end().to_owned()
+}
+
+/// The `EXPLAIN` statement for `sql` in `dialect`.
+fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<String, String> {
+    Ok(match (dialect, analyze) {
+        (Dialect::Postgres, false) => format!("EXPLAIN (FORMAT JSON) {sql}"),
+        (Dialect::Postgres, true) => format!("EXPLAIN (ANALYZE, FORMAT JSON) {sql}"),
+        (Dialect::Sqlite, false) => format!("EXPLAIN QUERY PLAN {sql}"),
+        (Dialect::Sqlite, true) => return Err("SQLite has no EXPLAIN ANALYZE".into()),
+        (Dialect::MySql, false) => format!("EXPLAIN FORMAT=TREE {sql}"),
+        (Dialect::MySql | Dialect::DuckDb | Dialect::Ansi, true) => {
+            format!("EXPLAIN ANALYZE {sql}")
+        }
+        (Dialect::DuckDb | Dialect::Ansi, false) => format!("EXPLAIN {sql}"),
+    })
+}
+
+/// The plan as text from the `EXPLAIN` rows.
+fn plan_text(dialect: Dialect, rows: &[Vec<Value>], analyze: bool) -> Result<String, String> {
+    match dialect {
+        Dialect::Postgres => {
+            let json = rows
+                .first()
+                .and_then(|r| r.first())
+                .map(ToString::to_string)
+                .ok_or("no plan")?;
+            let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+            let root = v
+                .get(0)
+                .and_then(|p| p.get("Plan"))
+                .ok_or("unexpected plan format")?;
+            let mut text = tree_text(&[pg_node(root, analyze)]);
+            if let Some(t) = num(v.get(0).and_then(|p| p.get("Execution Time"))) {
+                let _ = write!(text, "\n\nExecution time: {t:.2} ms");
+            }
+            Ok(text)
+        }
+        Dialect::Sqlite => Ok(tree_text(&sqlite_tree(rows))),
+        // Trees already: the last column of each row, as printed.
+        _ => Ok(rows
+            .iter()
+            .filter_map(|r| r.last().map(ToString::to_string))
+            .collect::<Vec<_>>()
+            .join("\n")),
+    }
+}
+
+impl App {
+    /// `X` / `:explain [analyze]`: the plan of the statement under the
+    /// cursor (or the selection's first).
+    pub(crate) fn explain(&mut self, analyze: bool) {
+        let Some(id) = self.tabs[self.tab].session.or(self.active) else {
+            self.status = Some(Outcome::Error("Not connected".into()));
+            return;
+        };
+        let Some(session) = self.sessions.get(id) else {
+            return;
+        };
+        let Some(conn) = session.conn.clone() else {
+            self.status = Some(Outcome::Error(format!(
+                "{} is not connected",
+                session.label
+            )));
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        let Some(sql) = self.tabs[self.tab]
+            .editor
+            .statements_to_run(dialect)
+            .into_iter()
+            .next()
+        else {
+            self.status = Some(Outcome::Error("No statement under the cursor".into()));
+            return;
+        };
+        // ANALYZE runs the statement: reads only.
+        if analyze && tablecli_core::read_only_violation(&sql, dialect).is_some() {
+            self.status = Some(Outcome::Error(
+                "EXPLAIN ANALYZE runs the statement, so only for reads".into(),
+            ));
+            return;
+        }
+        let query = match explain_sql(dialect, &sql, analyze) {
+            Ok(q) => q,
+            Err(e) => {
+                self.status = Some(Outcome::Error(e));
+                return;
+            }
+        };
+        self.status = Some(Outcome::Info("Explaining…".into()));
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = tablecli_core::collect_rows(conn.as_ref(), &query)
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|rows| plan_text(dialect, &rows, analyze));
+            let _ = tx.send(Msg::Explained { analyze, result });
+        });
+    }
+
+    pub(crate) fn on_explained(&mut self, analyze: bool, result: Result<String, String>) {
+        match result {
+            Ok(text) => {
+                self.status = None;
+                self.overlay = Some(Overlay::Cell {
+                    title: if analyze { "Plan (analyzed)" } else { "Plan" }.into(),
+                    text,
+                    scroll: 0,
+                    json: false,
+                });
+            }
+            Err(e) => self.status = Some(Outcome::Error(format!("Explain: {e}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn postgres_plans_become_trees() {
+        let json = r#"[{"Plan": {"Node Type": "Hash Join", "Join Type": "Inner", "Total Cost": 30.0,
+            "Plan Rows": 10, "Hash Cond": "(a.id = b.a_id)", "Plans": [
+              {"Node Type": "Seq Scan", "Relation Name": "a", "Alias": "a", "Total Cost": 22.0, "Plan Rows": 1000},
+              {"Node Type": "Hash", "Total Cost": 5.0, "Plans": [
+                {"Node Type": "Index Scan", "Index Name": "b_idx", "Relation Name": "b", "Total Cost": 4.0}]}]}}]"#;
+        let text = plan_text(Dialect::Postgres, &[vec![Value::text(json)]], false).expect("plan");
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[0].starts_with(
+                "Inner Hash Join  (cost 30.0 · ~10 rows · Hash Cond: (a.id = b.a_id))"
+            ),
+            "{text}"
+        );
+        assert!(
+            lines[1].starts_with("├─ Seq Scan on a") && lines[1].ends_with("◀ most work"),
+            "{text}"
+        );
+        assert!(
+            lines[3].starts_with("   └─ Index Scan using b_idx on b"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn sqlite_rows_become_trees() {
+        let row = |id: i64, parent: i64, d: &str| {
+            vec![
+                Value::Int(id),
+                Value::Int(parent),
+                Value::Int(0),
+                Value::text(d),
+            ]
+        };
+        let text = plan_text(
+            Dialect::Sqlite,
+            &[
+                row(2, 0, "SCAN t"),
+                row(5, 0, "CORRELATED SCALAR SUBQUERY 1"),
+                row(9, 5, "SEARCH u USING INDEX u_idx (id=?)"),
+            ],
+            false,
+        )
+        .expect("plan");
+        assert_eq!(
+            text,
+            "├─ SCAN t\n└─ CORRELATED SCALAR SUBQUERY 1\n   └─ SEARCH u USING INDEX u_idx (id=?)"
+        );
+    }
+
+    #[test]
+    fn explain_statements_per_dialect() {
+        assert_eq!(
+            explain_sql(Dialect::Postgres, "select 1", true).as_deref(),
+            Ok("EXPLAIN (ANALYZE, FORMAT JSON) select 1")
+        );
+        assert!(explain_sql(Dialect::Sqlite, "select 1", true).is_err());
+        assert_eq!(
+            explain_sql(Dialect::MySql, "select 1", false).as_deref(),
+            Ok("EXPLAIN FORMAT=TREE select 1")
+        );
+    }
+
+    /// `TABLECLI_TEST_POSTGRES_URL`: a real plan, analyzed.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn explains_on_postgres() {
+        use tablecli_core::ConnectConfig;
+        let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let adapter = crate::registry::by_id("postgres").expect("pg");
+        let parsed = adapter.parse_target(&url).expect("url");
+        let config =
+            ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
+        let conn = adapter.connect(config).await.expect("connect");
+        let sql = "select * from generate_series(1, 100) g join pg_class c on c.oid = g";
+        for analyze in [false, true] {
+            let q = explain_sql(Dialect::Postgres, sql, analyze).expect("sql");
+            let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
+                .await
+                .expect("explain");
+            let text = plan_text(Dialect::Postgres, &rows, analyze).expect("plan");
+            assert!(text.contains("Function Scan"), "{text}");
+            assert!(text.contains("◀ most work"), "{text}");
+            assert_eq!(analyze, text.contains("Execution time"), "{text}");
+        }
+    }
+
+    /// Real SQLite: a plan with an index.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn explains_on_sqlite() {
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter.parse_target("sqlite::memory:").expect("target");
+        let config =
+            tablecli_core::ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets)
+                .expect("config");
+        let conn = adapter.connect(config).await.expect("connect");
+        for sql in [
+            "create table t(id integer primary key, n int)",
+            "create index t_n on t(n)",
+        ] {
+            tablecli_core::collect_rows(conn.as_ref(), sql)
+                .await
+                .expect(sql);
+        }
+        let q = explain_sql(Dialect::Sqlite, "select * from t where n = 3", false).expect("sql");
+        let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
+            .await
+            .expect("explain");
+        let text = plan_text(Dialect::Sqlite, &rows, false).expect("plan");
+        assert!(text.contains("USING") && text.contains("t_n"), "{text}");
+    }
+}

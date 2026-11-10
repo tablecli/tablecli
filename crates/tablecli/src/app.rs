@@ -126,6 +126,11 @@ pub(crate) enum Msg {
         path: std::path::PathBuf,
         result: Result<(u64, bool), String>,
     },
+    /// A query plan is ready (or failed).
+    Explained {
+        analyze: bool,
+        result: Result<String, String>,
+    },
     /// An import's first pass finished.
     ImportPlanned(Box<Result<crate::import::Plan, String>>),
     /// An import finished (rows inserted), failed or was stopped.
@@ -537,6 +542,7 @@ impl App {
             }
             Msg::Exported { path, result } => self.on_exported(&path, result),
             Msg::ImportPlanned(result) => self.on_import_planned(*result),
+            Msg::Explained { analyze, result } => self.on_explained(analyze, result),
             Msg::Imported {
                 session,
                 table,
@@ -1661,6 +1667,7 @@ impl App {
             KeyCode::Char('v') => self.request_external_edit(),
             KeyCode::Char('#') => self.tabs[self.tab].editor.toggle_comment(),
             KeyCode::Char('F') => self.format_sql(),
+            KeyCode::Char('X') => self.explain(false),
             KeyCode::Char('u') => {
                 t.undo();
             }

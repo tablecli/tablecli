@@ -46,7 +46,8 @@ pub use sink::{
     RowSink,
 };
 pub use structure::{
-    ColumnInfo, ForeignKey, IndexInfo, TableInfo, quote_literal, sql_literal, table_info,
+    ColumnInfo, ForeignKey, IndexInfo, TableInfo, collect_rows, quote_literal, sql_literal,
+    table_info,
 };
 pub use tokens::{Token, TokenKind, keywords, tokenize, type_names};
 pub use url::ServerUrl;

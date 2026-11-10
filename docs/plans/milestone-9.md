@@ -11,7 +11,7 @@ terminal. macOS first; tested locally.
 | 9.3 | Follow a foreign key from a cell | Done |
 | 9.4 | Edit data in the grid, review the SQL, apply | Done |
 | 9.5 | Import CSV / JSON into a table | Done |
-| 9.6 | Readable EXPLAIN (plan as a tree) | Planned |
+| 9.6 | Readable EXPLAIN (plan as a tree) | Done |
 | 9.7 | Saved queries | Planned |
 | 9.8 | SQLite file tools: info, integrity check, vacuum, attach | Planned |
 

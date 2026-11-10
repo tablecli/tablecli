@@ -22,6 +22,10 @@ pub(crate) enum Command {
     Format,
     Commit,
     Rollback,
+    /// `:explain [analyze]`.
+    Explain {
+        analyze: bool,
+    },
     /// `:import file [table]`.
     Import {
         file: String,
@@ -49,6 +53,11 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }),
         "fmt" | "format" => Ok(Command::Format),
         "commit" => Ok(Command::Commit),
+        "explain" => match arg.as_deref() {
+            None => Ok(Command::Explain { analyze: false }),
+            Some(a) if a.eq_ignore_ascii_case("analyze") => Ok(Command::Explain { analyze: true }),
+            Some(_) => Err(":explain or :explain analyze".into()),
+        },
         "import" => {
             let arg = arg.ok_or("Which file? e.g. :import sales.csv [table]")?;
             // The last word is the table when there are two.
@@ -100,6 +109,7 @@ impl App {
             Ok(Command::Commit) => self.end_transaction(true),
             Ok(Command::Rollback) => self.end_transaction(false),
             Ok(Command::Import { file, table }) => self.start_import(&file, table),
+            Ok(Command::Explain { analyze }) => self.explain(analyze),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }
     }
