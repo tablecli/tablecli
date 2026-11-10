@@ -354,6 +354,8 @@ pub(crate) struct App {
     pub(crate) read_only: bool,
     /// Statements running longer are cancelled (`--timeout`).
     pub(crate) query_timeout: Option<Duration>,
+    /// Extra key bindings from settings.toml.
+    pub(crate) keymap: crate::keymap::Keymap,
     /// Transaction mode and state per connection.
     pub(crate) transactions: HashMap<SessionId, crate::transactions::TxState>,
     /// Resident memory of the process and when it was sampled.
@@ -405,6 +407,7 @@ impl App {
             read_only: false,
             query_timeout: None,
             transactions: HashMap::new(),
+            keymap: crate::keymap::Keymap::default(),
             rss: None,
             next_run_id: 0,
             should_quit: false,
@@ -950,6 +953,12 @@ impl App {
         }
         if self.overlay.is_some() {
             self.on_overlay_key(key);
+            return;
+        }
+
+        // The user's own bindings come first.
+        if let Some(action) = self.keymap.lookup(&key, self.focus, self.is_inserting()) {
+            self.perform(action);
             return;
         }
 

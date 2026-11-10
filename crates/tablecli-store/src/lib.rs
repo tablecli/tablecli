@@ -19,7 +19,7 @@ mod state;
 pub use paths::{config_dir, state_dir};
 pub use profiles::{Profile, Profiles, new_profile_id};
 pub use secrets::{MemoryStore, SecretStore, default_secret_store};
-pub use settings::{Settings, ThemeChoice};
+pub use settings::{KeyList, Settings, ThemeChoice};
 pub use state::{HistoryEntry, RecentConnection, SavedTab, StateDb, connection_key};
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]

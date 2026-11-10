@@ -55,6 +55,17 @@ pub struct Settings {
     /// absent: no limit). `--timeout` overrides it.
     #[serde(default)]
     pub query_timeout: Option<u64>,
+    /// Extra key bindings: action name → key or keys (`format_sql = "="`).
+    #[serde(default)]
+    pub keys: std::collections::BTreeMap<String, KeyList>,
+}
+
+/// One key or several, as written in `[keys]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum KeyList {
+    One(String),
+    Many(Vec<String>),
 }
 
 impl Settings {
@@ -82,6 +93,14 @@ mod tests {
         assert_eq!(s.theme, ThemeChoice::Light);
         let s: Settings = toml::from_str("query_timeout = 30").expect("valid");
         assert_eq!(s.query_timeout, Some(30));
+        let s: Settings =
+            toml::from_str("[keys]\nhistory = \"ctrl+h\"\nformat_sql = [\"=\", \"alt+f\"]")
+                .expect("valid");
+        assert_eq!(s.keys["history"], KeyList::One("ctrl+h".into()));
+        assert_eq!(
+            s.keys["format_sql"],
+            KeyList::Many(vec!["=".into(), "alt+f".into()])
+        );
         assert_eq!(
             toml::from_str::<Settings>("").expect("empty"),
             Settings::default()

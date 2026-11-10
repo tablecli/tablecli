@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Your own keys (milestone 8.6)
+
+`[keys]` in settings.toml maps action names to one key or a list
+(`format_sql = ["=", "alt+f"]`). *Names* come from the action registry
+(`FormatSql` → `format_sql`), so every action in the `?` menu is bindable
+and new ones are automatically; a test keeps the list in docs/usage.md
+complete. *Additive:* user keys are checked first and built-in keys keep
+working, so a typo can't lock anyone out. *Modes:* a plain character acts
+only in NORMAL mode (typing text is never taken over); keys with
+Ctrl/Alt/⌘ and F-keys work in every mode. Bindings follow the action's
+pane. Mistakes are reported at startup and the rest applies. The `?` menu
+shows user keys before the built-in ones.
+
 ### 2026-11-10 — Transactions (milestone 8.5)
 
 `M` switches the active connection between auto-commit (default) and

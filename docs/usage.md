@@ -78,6 +78,30 @@ In Postgres a failed statement leaves the transaction unusable until
 `:rollback`, and catalog queries share the connection, so they fail too
 until then.
 
+### Your own keys
+
+Add keys in `settings.toml` under `[keys]`: an action name and one key or
+a list. They are checked before the built-in keys, which keep working, and
+the `?` menu shows them.
+
+```toml
+[keys]
+format_sql = ["=", "alt+f"]   # plain characters act in NORMAL mode only
+history = "ctrl+h"            # with Ctrl/Alt/⌘, or F-keys: in every mode
+run_all = "f9"
+```
+
+Keys are written like `ctrl+h`, `alt+enter`, `cmd+k`, `shift+tab`, `F5`,
+`H` (a capital letter is shift+h), `space`, `esc`. A mistake (unknown
+action or key) is reported at startup and the rest still applies.
+
+| Pane | Action names |
+|---|---|
+| Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `catalog_menu` `insert_name` `refresh` `edit_connection` `save_connection` `delete_connection` `disconnect` |
+| Editor | `start_typing` `run` `run_all` `find` `command` `external_editor` `toggle_comment` `format_sql` |
+| Results | `view_cell` `copy_cell` `copy_row` `copy_as` `select_range` `select_all` `export` `next_result` `prev_result` |
+| Anywhere | `connections` `new_connection` `history` `cancel` `focus_catalog` `focus_editor` `focus_results` `toggle_catalog` `new_tab` `close_tab` `rename_tab` `next_tab` `prev_tab` `toggle_transaction_mode` `commit` `rollback` `keys` `about` `quit` |
+
 ## Exporting results
 
 `E` in the results pane exports the shown result set. The file name's
@@ -107,6 +131,9 @@ cancels a running export and removes the partial file.
 ```toml
 theme = "auto"       # "auto" (default), "dark" or "light"; --theme overrides
 query_timeout = 30   # seconds; 0 or absent = no limit; --timeout overrides
+
+[keys]               # your own keys, see "Your own keys" above
+format_sql = "="
 ```
 
 `auto` asks the terminal for its background colour, so light terminals get

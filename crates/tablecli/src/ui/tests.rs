@@ -745,3 +745,28 @@ fn f_formats_the_buffer_and_undo_restores_it() {
     h.key(KeyCode::Enter);
     assert!(h.app.tabs[0].editor.text().starts_with("SELECT\n"));
 }
+
+#[test]
+fn user_keys_run_actions_and_show_in_the_menu() {
+    let mut h = Harness::new(110, 40);
+    let mut keys = BTreeMap::new();
+    keys.insert(
+        "format_sql".to_owned(),
+        tablecli_store::KeyList::One("=".into()),
+    );
+    let (map, errors) = crate::keymap::Keymap::from_settings(&keys);
+    assert!(errors.is_empty());
+    h.app.keymap = map;
+    h.app.dismiss_overlays();
+    h.app.focus = Focus::Editor;
+    h.app.tabs[0].editor.set_text("select a, b from t");
+    h.app.insert = false;
+    h.keys("=");
+    assert!(h.app.tabs[0].editor.text().starts_with("SELECT\n"));
+    // In INSERT mode `=` is just text.
+    h.keys("i=");
+    assert!(h.app.tabs[0].editor.text().contains('='));
+    h.key(KeyCode::Esc);
+    h.keys("?");
+    assert!(h.contains("=, F, :fmt"), "{}", h.screen());
+}

@@ -7,6 +7,7 @@ mod connections;
 mod crash;
 mod export;
 mod files;
+mod keymap;
 mod keys;
 mod logging;
 mod registry;
@@ -214,6 +215,7 @@ fn main() -> ExitCode {
     // Asks the terminal for its background, so before TUI mode.
     let (theme, how) = ui::theme::Theme::detect(cli.theme.unwrap_or(settings.theme));
     tracing::info!(light = theme.light, how, "theme");
+    let (keymap, key_errors) = keymap::Keymap::from_settings(&settings.keys);
     let notices: Vec<String> = [
         load_error.map(|e| format!("Saved connections unavailable: {e}")),
         log_error.map(|e| format!("Logging disabled: {e}")),
@@ -221,6 +223,7 @@ fn main() -> ExitCode {
     ]
     .into_iter()
     .flatten()
+    .chain(key_errors)
     .collect();
 
     let crash = cli.crash;
@@ -241,6 +244,7 @@ fn main() -> ExitCode {
             max_result_bytes,
             read_only,
             query_timeout,
+            keymap,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
@@ -264,6 +268,7 @@ struct RunOptions {
     max_result_bytes: Option<usize>,
     read_only: bool,
     query_timeout: Option<Duration>,
+    keymap: keymap::Keymap,
 }
 
 async fn run(
@@ -283,6 +288,7 @@ async fn run(
     app.max_result_bytes = options.max_result_bytes;
     app.read_only = options.read_only;
     app.query_timeout = options.query_timeout;
+    app.keymap = options.keymap;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
             app.state = Some(db);

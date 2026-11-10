@@ -607,10 +607,22 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
     let theme = app.theme.clone();
     let entries = app.keys_entries(filter);
     let selected = selected.min(entries.len().saturating_sub(1));
-    // Key column as wide as the widest key text (e.g. "T, double-click tab").
-    let keys_w = entries
+    // The user's own keys (settings.toml) first, then the built-in ones.
+    let key_texts: Vec<String> = entries
         .iter()
-        .map(|e| unicode_width::UnicodeWidthStr::width(e.keys))
+        .map(|e| {
+            let extra = app.keymap.keys_for(e.action);
+            if extra.is_empty() {
+                e.keys.to_owned()
+            } else {
+                format!("{}, {}", extra.join(", "), e.keys)
+            }
+        })
+        .collect();
+    // Key column as wide as the widest key text (e.g. "T, double-click tab").
+    let keys_w = key_texts
+        .iter()
+        .map(|k| unicode_width::UnicodeWidthStr::width(k.as_str()))
         .max()
         .unwrap_or(8)
         .clamp(8, 24) as u16;
@@ -660,7 +672,7 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
         if i == selected {
             buf.set_style(row, theme.list_selected);
         }
-        buf.set_stringn(inner.x + 3, y, e.keys, keys_w as usize, theme.key);
+        buf.set_stringn(inner.x + 3, y, &key_texts[i], keys_w as usize, theme.key);
         buf.set_stringn(
             inner.x + 5 + keys_w,
             y,
