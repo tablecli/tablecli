@@ -707,6 +707,7 @@ fn clicking_the_name_opens_about() {
         env!("CARGO_PKG_REPOSITORY"),
         "MIT or Apache-2.0",
         "┏━━━┳━━┳━━┓",
+        "Copy details (c)",
         "Close (Esc)",
     ] {
         assert!(h.contains(text), "{text:?} missing:\n{}", h.screen());

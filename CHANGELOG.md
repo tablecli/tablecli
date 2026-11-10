@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — About: square logo, short licence, adapters copied not shown
+
+- The logo is 8 rows (7 visible with the half-block edges) instead of 7, so
+  it looks square: a terminal cell is about twice as tall as it is wide.
+- The licence reads "MIT or Apache-2.0", the SPDX wording; "at your option"
+  added length without meaning anything more.
+- The adapters row is gone: the list grows with every plugin and would not
+  fit. A new **Copy details** button (`c`) copies the version, platform and
+  adapters for a bug report; `tablecli --adapters` still shows them in full.
+
 ### 2026-11-10 — Your own keys (milestone 8.6)
 
 `[keys]` in settings.toml maps action names to one key or a list

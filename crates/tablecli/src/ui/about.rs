@@ -16,11 +16,14 @@ pub(crate) fn issues_url() -> String {
     format!("{SOURCE_URL}/issues")
 }
 
-/// The logo (assets/logo.svg) in 15×7 cells. Each row pairs the glyphs with
-/// a colour map: `e` square's edge (half blocks in the square's colour, for
-/// rounded corners), `.` the square, `a` amber prompt, `g` grey grid.
-const LOGO: [(&str, &str); 7] = [
+/// The logo (assets/logo.svg) in 15×8 cells: the half-block edges make it
+/// 7 rows tall, square on screen since a cell is about twice as tall as it
+/// is wide. Each row pairs the glyphs with a colour map: `e` square's edge
+/// (half blocks in the square's colour, for rounded corners), `.` the
+/// square, `a` amber prompt, `g` grey grid.
+const LOGO: [(&str, &str); 8] = [
     ("▗▄▄▄▄▄▄▄▄▄▄▄▄▄▖", "eeeeeeeeeeeeeee"),
+    ("               ", "..............."),
     ("   ▀▄          ", "...aa.........."),
     ("   ▄▀ ▄▄▄      ", "...aa.aaa......"),
     ("  ┏━━━┳━━┳━━┓  ", "..ggggggggggg.."),
@@ -52,16 +55,30 @@ fn draw_logo(buf: &mut Buffer, x: u16, y: u16) {
     }
 }
 
+fn platform() -> String {
+    format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// What a bug report needs (`c` in the dialog): the version, the platform
+/// and the adapters found. The adapter list grows with plugins, so it is
+/// copied rather than shown.
+pub(crate) fn details() -> String {
+    format!(
+        "tablecli {}\nplatform: {}\nadapters: {}\n",
+        env!("CARGO_PKG_VERSION"),
+        platform(),
+        crate::registry::ids()
+    )
+}
+
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let theme = app.theme.clone();
     let issues = issues_url();
-    let platform = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-    let adapters = crate::registry::ids();
-    let rows: [(&str, &str, Option<Action>); 5] = [
+    let platform = platform();
+    let rows: [(&str, &str, Option<Action>); 4] = [
         ("Source", SOURCE_URL, Some(Action::OverlayKey('s'))),
         ("Issues", &issues, Some(Action::OverlayKey('i'))),
-        ("License", "MIT or Apache-2.0, at your option", None),
-        ("Adapters", &adapters, None),
+        ("License", "MIT or Apache-2.0", None),
         ("Platform", &platform, None),
     ];
     let text_w = rows
@@ -81,6 +98,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     } else {
         (text_w + 4, rows.len() as u16 + 7)
     };
+    // Room for the buttons too.
+    let w = w.max(54);
     let area = super::centered(full, w, h);
     frame.render_widget(Clear, area);
     let block = Block::bordered()
@@ -138,6 +157,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         &[
             ("Source", "s", Action::OverlayKey('s')),
             ("Issues", "i", Action::OverlayKey('i')),
+            ("Copy details", "c", Action::OverlayKey('c')),
             ("Close", "Esc", Action::OverlayKey('\u{1b}')),
         ],
     );
@@ -151,5 +171,14 @@ mod tests {
             assert_eq!(glyphs.chars().count(), super::LOGO_W as usize, "{glyphs}");
             assert_eq!(colours.chars().count(), super::LOGO_W as usize, "{colours}");
         }
+    }
+
+    #[test]
+    fn details_carry_what_a_bug_report_needs() {
+        let d = super::details();
+        assert!(
+            d.contains(env!("CARGO_PKG_VERSION")) && d.contains("adapters: "),
+            "{d}"
+        );
     }
 }

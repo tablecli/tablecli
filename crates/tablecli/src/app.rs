@@ -1642,6 +1642,7 @@ impl App {
             match key.code {
                 KeyCode::Char('s') => self.open_link(crate::ui::about::SOURCE_URL),
                 KeyCode::Char('i') => self.open_link(&crate::ui::about::issues_url()),
+                KeyCode::Char('c') => self.copy(&crate::ui::about::details(), "version details"),
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.close_overlay(),
                 _ => {}
             }
