@@ -332,6 +332,9 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
     // Active connection, right-aligned.
     let conn = match (app.session(), app.connecting()) {
+        (Some(s), _) if s.conn.is_some() && app.is_read_only() => {
+            format!("● {} ({}, read-only) ", s.label, s.adapter.info().name)
+        }
         (Some(s), _) if s.conn.is_some() => format!("● {} ({}) ", s.label, s.adapter.info().name),
         (_, Some(label)) => format!("◌ connecting to {label}… "),
         (Some(s), None) => format!("○ {} ", s.label),

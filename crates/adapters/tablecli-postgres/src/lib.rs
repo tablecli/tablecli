@@ -147,6 +147,10 @@ impl Adapter for PostgresAdapter {
         if let Some(pw) = config.secret_str(PASSWORD) {
             pg.password(pw);
         }
+        if config.flag(tablecli_core::READ_ONLY_OPTION) {
+            // Every transaction of the session starts read-only.
+            pg.options("-c default_transaction_read_only=on");
+        }
         let mode: SslMode = config.require(SSLMODE)?.parse()?;
         pg.ssl_mode(mode.to_driver());
 

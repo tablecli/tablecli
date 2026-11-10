@@ -10,6 +10,7 @@
 //! - [`ObjectPath`] / [`CatalogEntry`]: the lazily-loaded catalog tree.
 //! - [`OptionSpec`] / [`ConnectConfig`]: declarative connection options.
 //! - [`split_statements`] / [`statement_at`]: dialect-aware statement splitting.
+//! - [`read_only_violation`]: which statements a read-only connection refuses.
 //! - [`ServerUrl`]: parses `scheme://user:pass@host:port/db?k=v` targets.
 //!
 //! This crate must not depend on any UI or database driver crate.
@@ -19,6 +20,7 @@ mod blocking;
 mod catalog;
 mod dialect;
 mod error;
+mod guard;
 mod options;
 mod sink;
 pub mod temporal;
@@ -33,6 +35,7 @@ pub use blocking::{BlockingConnection, spawn_blocking_connection};
 pub use catalog::{CatalogEntry, ObjectKind, ObjectPath, PathSegment};
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};
+pub use guard::{READ_ONLY_OPTION, read_only_violation};
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
 pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,

@@ -6,7 +6,7 @@ keys.
 
 | # | Task | Status |
 |---|---|---|
-| 8.1 | `--read-only`: per run or per saved connection; enforced by the database where it can be, and by tablecli before a statement is sent | Planned |
+| 8.1 | `--read-only`: per run or per saved connection; enforced by the database where it can be, and by tablecli before a statement is sent | Done |
 | 8.2 | Query timeout (`--timeout`, `query_timeout` in settings.toml) | Planned |
 | 8.3 | SQL formatting (`=` in NORMAL mode, formats the selection or the buffer) | Planned |
 | 8.4 | Catalog actions menu (`m` / right-click): copy name, count rows, describe, drop (confirmed) | Planned |

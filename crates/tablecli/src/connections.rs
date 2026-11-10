@@ -196,7 +196,10 @@ impl App {
         }
         s.connecting = true;
         let adapter = s.adapter;
-        let values = s.values.clone();
+        let mut values = s.values.clone();
+        if self.read_only {
+            values.insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
+        }
         let mut secrets = clone_secrets(&s.adhoc_secrets);
         let profile_id = s.profile_id.clone();
         let password_command = s.password_command.clone();

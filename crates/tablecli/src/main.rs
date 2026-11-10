@@ -43,6 +43,11 @@ struct Cli {
     #[arg(long, default_value_t = 256)]
     max_result_mb: u64,
 
+    /// Open every connection read-only: the database refuses writes where
+    /// it can, and tablecli refuses statements that change anything.
+    #[arg(long)]
+    read_only: bool,
+
     /// List compiled-in adapters and exit.
     #[arg(long)]
     adapters: bool,
@@ -212,22 +217,19 @@ fn main() -> ExitCode {
     .collect();
 
     let crash = cli.crash;
+    let read_only = cli.read_only;
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
         if crash {
             tui.draw(|f| f.render_widget("tablecli is about to crash (--crash)", f.area()))?;
             panic!("crash requested with --crash");
         }
-        let res = run(
-            &mut tui,
+        let options = RunOptions {
             limit,
             max_result_bytes,
-            target,
-            profiles,
-            theme,
-            notices,
-        )
-        .await;
+            read_only,
+        };
+        let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
         res
     });
@@ -243,10 +245,16 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(
-    tui: &mut terminal::Tui,
+/// Command-line limits and modes for the session.
+struct RunOptions {
     limit: Option<u64>,
     max_result_bytes: Option<usize>,
+    read_only: bool,
+}
+
+async fn run(
+    tui: &mut terminal::Tui,
+    options: RunOptions,
     target: Option<StartTarget>,
     profiles: Option<tablecli_store::Profiles>,
     theme: ui::theme::Theme,
@@ -256,9 +264,10 @@ async fn run(
     let secrets: Arc<dyn tablecli_store::SecretStore> =
         Arc::from(tablecli_store::default_secret_store());
     tracing::info!(store = ?secrets, "secret store");
-    let mut app = App::new(tx, limit, profiles, secrets);
+    let mut app = App::new(tx, options.limit, profiles, secrets);
     app.set_theme(theme);
-    app.max_result_bytes = max_result_bytes;
+    app.max_result_bytes = options.max_result_bytes;
+    app.read_only = options.read_only;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
             app.state = Some(db);

@@ -24,6 +24,15 @@ static PASSWORD_COMMAND_SPEC: OptionSpec =
         .placeholder("pass show db/prod")
         .help("Optional: a command printing the password (pass, op, vault…); nothing is stored");
 
+/// Read-only checkbox for adapters that don't declare their own.
+static READ_ONLY_SPEC: OptionSpec = OptionSpec::new(
+    tablecli_core::READ_ONLY_OPTION,
+    "Read only",
+    OptionKind::Bool,
+)
+.default("false")
+.help("Refuse statements that change data or schema");
+
 /// What the user asked the form to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormAction {
@@ -183,6 +192,23 @@ impl ConnectionForm {
                 }
             })
             .collect();
+        // Every adapter can be read-only; SQLite and DuckDB declare it.
+        if !self
+            .fields
+            .iter()
+            .any(|f| f.spec.key == tablecli_core::READ_ONLY_OPTION)
+        {
+            let value = values
+                .get(tablecli_core::READ_ONLY_OPTION)
+                .or_else(|| previous.get(tablecli_core::READ_ONLY_OPTION))
+                .cloned()
+                .unwrap_or_else(|| "false".into());
+            self.fields.push(Field {
+                spec: READ_ONLY_SPEC,
+                value,
+                has_saved_secret: false,
+            });
+        }
         // Adapters with a secret also get an optional password command.
         if self.fields.iter().any(|f| f.spec.is_secret()) {
             let value = values

@@ -38,7 +38,7 @@ static INFO: AdapterInfo = AdapterInfo {
 };
 
 const PATH: &str = "path";
-const READ_ONLY: &str = "read_only";
+const READ_ONLY: &str = tablecli_core::READ_ONLY_OPTION;
 const CREATE: &str = "create";
 
 static OPTIONS: &[OptionSpec] = &[

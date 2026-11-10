@@ -135,6 +135,12 @@ impl Adapter for MySqlAdapter {
             .pass(config.secret_str(PASSWORD))
             .db_name(config.get(DATABASE))
             .prefer_socket(false);
+        // Runs on every connection the adapter opens (also the side one).
+        let base = if config.flag(tablecli_core::READ_ONLY_OPTION) {
+            base.init(vec!["SET SESSION TRANSACTION READ ONLY"])
+        } else {
+            base
+        };
         let mode = config.require(TLS)?;
         let (exec, opts) = match mode {
             "disable" => connect_with(base, None).await?,

@@ -69,6 +69,16 @@ pub(crate) struct Session {
 /// schemas whose tables we fetch without expanding them).
 const PREFETCH_BUDGET: usize = 64;
 
+impl Session {
+    /// Read-only by its own setting (a saved connection's checkbox, an
+    /// adapter option); `--read-only` is checked by [`App::is_read_only`].
+    pub(crate) fn read_only_option(&self) -> bool {
+        self.values
+            .get(tablecli_core::READ_ONLY_OPTION)
+            .is_some_and(|v| v == "true")
+    }
+}
+
 impl std::fmt::Debug for Session {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Session")
@@ -331,6 +341,8 @@ pub(crate) struct App {
     limit: Option<u64>,
     /// Memory cap per result set (estimated), from `--max-result-mb`.
     pub(crate) max_result_bytes: Option<usize>,
+    /// `--read-only`: every connection of this run is read-only.
+    pub(crate) read_only: bool,
     /// Resident memory of the process and when it was sampled.
     pub(crate) rss: Option<(Instant, u64)>,
     /// Global counter for query runs (unique across tabs).
@@ -377,6 +389,7 @@ impl App {
             last_click: None,
             limit,
             max_result_bytes: Some(256 * 1024 * 1024),
+            read_only: false,
             rss: None,
             next_run_id: 0,
             should_quit: false,
@@ -1921,6 +1934,12 @@ impl App {
 
     // ----- running queries ----------------------------------------------------
 
+    /// Whether the active connection is read-only.
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.session()
+            .is_some_and(|s| self.read_only || s.read_only_option())
+    }
+
     pub(crate) fn run_selection(&mut self) {
         let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
@@ -1964,6 +1983,17 @@ impl App {
         if statements.is_empty() {
             self.status = Some(Outcome::Error("Nothing to run".into()));
             return;
+        }
+        if self.read_only || session.read_only_option() {
+            let dialect = session.adapter.info().dialect;
+            if let Some(why) = statements
+                .iter()
+                .find_map(|s| tablecli_core::read_only_violation(s, dialect))
+            {
+                // Nothing runs, not even the statements before it.
+                self.status = Some(Outcome::Error(format!("Not run: {why}")));
+                return;
+            }
         }
         let connection_label = session.label.clone();
         let profile_id = session.profile_id.clone();
@@ -2599,5 +2629,87 @@ mod tests {
         assert_eq!(a.active, None);
         a.disconnect(0);
         assert!(!a.sessions[0].removed, "a saved connection stays listed");
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod read_only_tests {
+    use super::*;
+    use tablecli_core::{ConnectConfig, OptionValues};
+
+    /// `--read-only` reaches the adapter (SQLite opens the file read-only)
+    /// and the app refuses writes before sending them.
+    #[tokio::test]
+    async fn read_only_is_enforced_twice() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-ro-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let mut values = OptionValues::new();
+        values.insert("path".into(), dir.join("t.db").display().to_string());
+        values.insert("create".into(), "true".into());
+        {
+            let config = ConnectConfig::new(adapter.options(), values.clone(), Default::default())
+                .expect("config");
+            let conn = adapter.connect(config).await.expect("connect");
+            let (sink, _rx) = RowSink::channel(None);
+            conn.execute("create table t(n integer)", sink)
+                .await
+                .expect("setup");
+            conn.close().await.expect("close");
+        }
+        values.remove("create");
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        app.read_only = true;
+        app.sessions.push(Session {
+            adapter,
+            label: "t".into(),
+            profile_id: None,
+            values,
+            adhoc_secrets: BTreeMap::new(),
+            conn: None,
+            connecting: false,
+            removed: false,
+            tabs_restored: false,
+            prefetched: 0,
+            password_command: None,
+        });
+        app.ensure_connected(0);
+        let msg = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("connected in time")
+            .expect("message");
+        app.on_msg(msg);
+        app.active = Some(0);
+        let conn = app.sessions[0].conn.clone().expect("connected");
+
+        // The app refuses before sending anything.
+        app.run(vec!["select 1".into(), "insert into t values (1)".into()]);
+        assert!(app.tabs[0].running.is_none());
+        assert!(
+            matches!(&app.status, Some(Outcome::Error(m)) if m.contains("INSERT")),
+            "{:?}",
+            app.status
+        );
+        assert!(app.is_read_only());
+
+        // And the database itself would refuse it.
+        let (sink, _rx) = RowSink::channel(None);
+        let err = conn
+            .execute("insert into t values (1)", sink)
+            .await
+            .expect_err("read-only file");
+        assert!(err.to_string().contains("readonly"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

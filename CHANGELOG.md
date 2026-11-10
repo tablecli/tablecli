@@ -38,6 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Read-only mode (milestone 8.1)
+
+`--read-only` (every connection of the run) and a **Read only** checkbox
+on every saved connection (SQLite and DuckDB already had one; the key is
+the same, `read_only`, now `tablecli_core::READ_ONLY_OPTION`). *Two layers,
+because neither is enough alone:* the database's own mode (read-only file
+for SQLite/DuckDB, `default_transaction_read_only` as a startup option for
+Postgres, an init statement for MySQL) catches side effects tablecli can't
+see, but a session can lift it with `BEGIN READ WRITE`; tablecli's check
+(`read_only_violation` in core, on the tokenizer so strings and comments
+don't count) allows only reads by first keyword, refuses data-changing
+words anywhere (data-modifying `WITH`, `SELECT … INTO`, `FOR UPDATE`) and
+mode changes, and covers adapters with no server-side mode. Conservative
+on purpose: a column named like a write keyword is refused too. A script
+with one write runs nothing, so nothing is half-applied. The option rides
+in the connection values, so plugins receive it without a protocol change.
+
 ### 2026-11-10 — Milestone 8 plan
 
 Roadmap items 6–10 become milestone 8 ([plan](docs/plans/milestone-8.md)):

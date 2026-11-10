@@ -276,3 +276,26 @@ async fn cancel_stops_long_query() {
     assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
     run(&conn, "SELECT 1", None).await.expect("still usable");
 }
+
+#[tokio::test]
+async fn read_only_option_makes_the_session_read_only() {
+    let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+        eprintln!("skipping: TABLECLI_TEST_POSTGRES_URL is not set");
+        return;
+    };
+    let mut parsed = PostgresAdapter.parse_target(&url).expect("valid test URL");
+    parsed
+        .values
+        .insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
+    let config = ConnectConfig::new(PostgresAdapter.options(), parsed.values, parsed.secrets)
+        .expect("config");
+    let conn = PostgresAdapter.connect(config).await.expect("connect");
+    let (_, _, rows) = run(&conn, "SHOW default_transaction_read_only", None)
+        .await
+        .expect("show");
+    assert_eq!(rows, vec![vec![Value::Text("on".into())]]);
+    let err = run(&conn, "CREATE TEMP TABLE ro_check (n int)", None)
+        .await
+        .expect_err("read-only");
+    assert!(err.to_string().contains("read-only"), "{err}");
+}

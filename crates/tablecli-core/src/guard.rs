@@ -1,0 +1,206 @@
+//! Read-only mode: which statements may run on a read-only connection.
+//!
+//! The database enforces read-only mode where it can (adapters read
+//! [`READ_ONLY_OPTION`]); this check runs first in the application, so it
+//! also covers adapters without a server-side mode and closes session-level
+//! escape hatches such as `BEGIN READ WRITE`.
+
+use crate::dialect::Dialect;
+use crate::tokens::{TokenKind, tokenize};
+
+/// Option key set to `true` when a connection must not change anything.
+/// SQLite and DuckDB open the file read-only; server adapters make the
+/// session's transactions read-only.
+pub const READ_ONLY_OPTION: &str = "read_only";
+
+/// Statements that only read, by first keyword.
+const READS: &[&str] = &[
+    "select",
+    "with",
+    "values",
+    "table",
+    "show",
+    "describe",
+    "desc",
+    "explain",
+    "pragma",
+    "set",
+    "reset",
+    "use",
+    "begin",
+    "start",
+    "commit",
+    "rollback",
+    "end",
+    "abort",
+    "savepoint",
+    "release",
+    "summarize",
+];
+
+/// Words that mean a statement writes, wherever they appear (a
+/// data-modifying `WITH`, `SELECT … INTO`, `… FOR UPDATE`).
+const WRITES: &[&str] = &[
+    "insert",
+    "update",
+    "delete",
+    "merge",
+    "upsert",
+    "replace",
+    "into",
+    "create",
+    "drop",
+    "alter",
+    "truncate",
+    "grant",
+    "revoke",
+    "copy",
+    "call",
+    "exec",
+    "execute",
+    "lock",
+    "vacuum",
+    "attach",
+    "detach",
+    "install",
+    "load",
+    "import",
+    "export",
+    "checkpoint",
+    "reindex",
+    "refresh",
+];
+
+/// Words that would lift read-only mode for the session or transaction.
+const MODE_CHANGES: &[&str] = &[
+    "write",
+    "transaction",
+    "characteristics",
+    "default_transaction_read_only",
+    "transaction_read_only",
+    "session_replication_role",
+    "query_only",
+];
+
+/// Why `sql` may not run on a read-only connection, or `None` if it only
+/// reads. Conservative: a read that uses a listed word as a bare name is
+/// refused too. Comments, string literals and quoted names are ignored.
+/// Functions with side effects can't be seen here; the database's own
+/// read-only mode catches those where it has one.
+pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
+    let tokens: Vec<_> = tokenize(sql, dialect)
+        .into_iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+        .collect();
+    // Bare words, minus function calls (`replace(…)` is a string function).
+    let words: Vec<String> = tokens
+        .iter()
+        .enumerate()
+        .filter(|(i, t)| {
+            matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier)
+                && tokens
+                    .get(i + 1)
+                    .is_none_or(|n| &sql[n.range.clone()] != "(")
+        })
+        .map(|(_, t)| sql[t.range.clone()].to_ascii_lowercase())
+        .collect();
+    let first = words.first()?;
+    let refuse = |word: &str| {
+        Some(format!(
+            "read-only connection: {} isn't allowed",
+            word.to_ascii_uppercase()
+        ))
+    };
+    if !READS.contains(&first.as_str()) {
+        return refuse(first);
+    }
+    // These never execute anything (`SHOW CREATE TABLE`, `EXPLAIN DELETE`);
+    // `EXPLAIN ANALYZE` does, so it is checked like the statement itself.
+    let describes = matches!(first.as_str(), "show" | "describe" | "desc" | "summarize")
+        || first == "explain" && !words.iter().any(|w| w == "analyze" || w == "analyse");
+    if describes {
+        return None;
+    }
+    if let Some(w) = words.iter().find(|w| WRITES.contains(&w.as_str())) {
+        return refuse(w);
+    }
+    let changes_mode = matches!(
+        first.as_str(),
+        "set" | "reset" | "begin" | "start" | "pragma"
+    );
+    // `BEGIN TRANSACTION` / `START TRANSACTION` are fine on their own.
+    let begins = matches!(first.as_str(), "begin" | "start");
+    if changes_mode
+        && let Some(w) = words.iter().find(|w| {
+            MODE_CHANGES.contains(&w.as_str()) && !(begins && w.as_str() == "transaction")
+        })
+    {
+        return refuse(&format!("{first} … {w}"));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allowed(sql: &str) -> bool {
+        read_only_violation(sql, Dialect::Postgres).is_none()
+    }
+
+    #[test]
+    fn reads_pass() {
+        for sql in [
+            "select * from t",
+            "  -- note\n SELECT 1",
+            "with x as (select 1) select * from x",
+            "explain analyze select * from t",
+            "show search_path",
+            "set search_path to app",
+            "begin",
+            "start transaction read only",
+            "commit",
+            "values (1), (2)",
+            "show create table t",
+            "explain delete from t",
+            "select replace(a, 'x', 'y') from t",
+            "select 'drop table t' as s",
+            "select \"update\" from t",
+            "",
+        ] {
+            assert!(allowed(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn writes_are_refused() {
+        for sql in [
+            "insert into t values (1)",
+            "UPDATE t SET a = 1",
+            "delete from t",
+            "with d as (delete from t returning *) select * from d",
+            "select * into t2 from t",
+            "select * from t for update",
+            "drop table t",
+            "create table t (a int)",
+            "truncate t",
+            "begin read write",
+            "start transaction read write",
+            "begin transaction read write",
+            "set transaction read write",
+            "set session characteristics as transaction read write",
+            "set default_transaction_read_only = off",
+            "explain analyze delete from t",
+            "attach 'x.db' as x",
+            "pragma query_only = 0",
+            "vacuum",
+        ] {
+            let why = read_only_violation(sql, Dialect::Postgres);
+            assert!(why.is_some(), "{sql} should be refused");
+        }
+        assert_eq!(
+            read_only_violation("delete from t", Dialect::Postgres).as_deref(),
+            Some("read-only connection: DELETE isn't allowed")
+        );
+    }
+}

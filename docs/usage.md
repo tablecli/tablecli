@@ -14,8 +14,28 @@ tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC
 tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000)
 tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)
+tablecli --read-only postgres://me@prod/app # refuse anything that writes (see below)
 tablecli --adapters                        # list adapters: built in and plugins
 ```
+
+### Read-only mode
+
+`--read-only` makes every connection of the run read-only; the **Read only**
+checkbox does it for one saved connection. The top bar then says
+"read-only". Two layers protect the data:
+
+- **The database**, where it has a mode for it: SQLite and DuckDB open the
+  file read-only; Postgres sets `default_transaction_read_only`; MySQL runs
+  `SET SESSION TRANSACTION READ ONLY`.
+- **tablecli**, before sending anything: only reads run (`SELECT`, `WITH`,
+  `SHOW`, `EXPLAIN`, `VALUES`, …). A script with one write runs nothing.
+  This also blocks `BEGIN READ WRITE` and `SET TRANSACTION READ WRITE`,
+  which would otherwise lift the server's mode, and covers DynamoDB and
+  ODBC, which have no server-side mode.
+
+Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
+recognised from the SQL; for full guarantees, also connect as a database
+user that can only read.
 
 ## Keys
 
