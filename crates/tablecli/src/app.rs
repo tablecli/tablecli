@@ -172,6 +172,12 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// Editing a result cell (`e`); `null` while the value is NULL.
+    EditCell {
+        column: String,
+        null: bool,
+        text: String,
+    },
     /// Filtering result rows (`/` in results), applied as it is typed;
     /// Esc puts `before` back.
     Filter { text: String, before: String },
@@ -216,6 +222,11 @@ pub(crate) enum ConfirmAction {
     RunSql {
         session: SessionId,
         sql: String,
+    },
+    /// Apply reviewed edits of the grid.
+    ApplyEdits {
+        session: SessionId,
+        statements: Vec<String>,
     },
     /// Remove an entry from the recent connections list.
     ForgetRecent(Box<tablecli_store::RecentConnection>),
@@ -1774,6 +1785,10 @@ impl App {
             self.on_connections_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::EditCell { .. })) {
+            self.on_edit_cell_key(key);
+            return;
+        }
         if let Some(Overlay::Filter { text, before }) = &mut self.overlay {
             match key.code {
                 KeyCode::Esc => {
@@ -1896,6 +1911,10 @@ impl App {
                     ConfirmAction::ForgetRecent(r) => self.forget_recent(&r),
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
+                    ConfirmAction::ApplyEdits {
+                        session,
+                        statements,
+                    } => self.apply_edits(session, statements),
                     ConfirmAction::RunSql { session, sql } => {
                         self.active = Some(session);
                         self.run(vec![sql]);
@@ -1959,6 +1978,11 @@ impl App {
             KeyCode::Char('V') => r.toggle_selection(),
             KeyCode::Char('s') => self.sort_results(None),
             KeyCode::Char('o') => self.follow_foreign_key(),
+            KeyCode::Char('e') => self.edit_cell(),
+            KeyCode::Char('a') => self.add_row(),
+            KeyCode::Char('d') if !ctrl => self.delete_rows(),
+            KeyCode::Char('u') if !ctrl => self.undo_edit(),
+            KeyCode::Char('w') => self.review_edits(),
             KeyCode::Char('/') => self.open_filter(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}

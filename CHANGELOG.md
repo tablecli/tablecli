@@ -38,6 +38,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Edit rows in the grid, review the SQL, apply
+
+`e` edits a cell, `a` adds a row, `d` marks rows for deletion, `u` undoes,
+`w` shows the generated statements and applies them after a confirmation.
+
+- **Nothing is written before the review.** Changes live in the grid
+  (coloured; deleted rows struck through) and become `DELETE`, `UPDATE` and
+  `INSERT` statements only on `w`, quoted for the dialect.
+- **Rows are identified by the primary key only,** with its original values,
+  so editing a key column still updates the right row. Tables without a
+  primary key, views, and read-only connections refuse editing with a reason.
+  SQLite's `rowid` isn't used: `SELECT *` doesn't return it, and adding it to
+  previews would change what users see.
+- **One transaction, then a re-read.** Applying runs `BEGIN … COMMIT` (or
+  joins the open transaction in manual-commit mode, for the user to commit),
+  then the table's query again, so the grid shows what the database now has.
+  If a statement fails, the run stops and the status bar shows the open
+  transaction with Commit/Rollback, rather than tablecli deciding.
+- Added rows insert only the cells that were set, so column defaults apply.
+
 ### 2026-11-10 — Follow a foreign key
 
 When the results are a table's rows (a preview, an opened table, or a row

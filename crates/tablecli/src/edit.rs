@@ -1,0 +1,494 @@
+//! Editing rows in the grid: `e` changes a cell, `a` adds a row, `d` marks
+//! rows for deletion, `u` undoes, `w` reviews the generated SQL and applies
+//! it in one transaction. Nothing reaches the database before the review.
+//!
+//! Only rows that can be identified are editable: the results must be a
+//! table's rows (see `structure.rs`) with its whole primary key among the
+//! columns.
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tablecli_core::{Dialect, Value, sql_literal};
+
+use crate::app::{App, ConfirmAction, Outcome, Overlay};
+use crate::ui::catalog::SessionId;
+use crate::ui::results::Results;
+
+/// What edits apply to.
+pub(crate) struct Target {
+    pub(crate) session: SessionId,
+    pub(crate) dialect: Dialect,
+    /// The table's quoted, qualified name.
+    pub(crate) table: String,
+    /// Primary key columns as (result column index, name).
+    pub(crate) key: Vec<(usize, String)>,
+}
+
+/// Most statements listed in the review; the rest are counted.
+const REVIEW_LINES: usize = 12;
+
+impl App {
+    /// Whether the shown rows can be edited, and how.
+    pub(crate) fn edit_target(&self) -> Result<Target, String> {
+        let src = self
+            .result_source()
+            .ok_or("Edit a table's rows: preview or open a table first")?;
+        let session = self.sessions.get(src.session).ok_or("Not connected")?;
+        if self.read_only || session.read_only_option() {
+            return Err("Read-only connection: rows can't be edited".into());
+        }
+        if self.tabs[self.tab].running.is_some() {
+            return Err("A query is running".into());
+        }
+        let info = self
+            .structure(src.session, &src.path)
+            .ok_or("Still loading the table's keys; try again")?;
+        let dialect = session.adapter.info().dialect;
+        let table = dialect.qualified_name(&src.path).ok_or("Not a table")?;
+        if src
+            .path
+            .relation()
+            .is_some_and(|r| r.kind != tablecli_core::ObjectKind::Table)
+        {
+            return Err("Only tables can be edited, not views".into());
+        }
+        let pk = info.primary_key();
+        if pk.is_empty() {
+            return Err("This table has no primary key, so rows can't be identified".into());
+        }
+        let columns = self.tabs[self.tab].results().columns();
+        let mut key = Vec::new();
+        for name in pk {
+            let i = columns
+                .iter()
+                .position(|c| c.name == name)
+                .ok_or_else(|| format!("The key column {name} isn't in the result"))?;
+            key.push((i, name.to_owned()));
+        }
+        Ok(Target {
+            session: src.session,
+            dialect,
+            table,
+            key,
+        })
+    }
+
+    fn check_editable(&mut self) -> bool {
+        match self.edit_target() {
+            Ok(_) => true,
+            Err(e) => {
+                self.status = Some(Outcome::Error(e));
+                false
+            }
+        }
+    }
+
+    /// `e`: edit the cursor cell.
+    pub(crate) fn edit_cell(&mut self) {
+        if !self.check_editable() {
+            return;
+        }
+        let Some(value) = self.tabs[self.tab].results().selected_value() else {
+            return;
+        };
+        let text = if value.is_null() {
+            String::new()
+        } else {
+            value.to_string()
+        };
+        let column = self.tabs[self.tab]
+            .results()
+            .selected_column()
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        self.push_overlay(Overlay::EditCell {
+            column,
+            null: value.is_null(),
+            text,
+        });
+    }
+
+    pub(crate) fn on_edit_cell_key(&mut self, key: KeyEvent) {
+        let Some(Overlay::EditCell { text, null, .. }) = &mut self.overlay else {
+            return;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.close_overlay(),
+            // Ctrl+N: NULL (Enter then saves it).
+            KeyCode::Char('n') if ctrl => {
+                text.clear();
+                *null = true;
+            }
+            KeyCode::Enter => {
+                let value = if *null && text.is_empty() {
+                    Value::Null
+                } else {
+                    let r = self.tabs[self.tab].results();
+                    typed(r, text)
+                };
+                self.close_overlay();
+                self.tabs[self.tab].results_mut().set_cell(value);
+            }
+            _ => {
+                if crate::keys::edit_line(text, &key) {
+                    *null = false;
+                }
+            }
+        }
+    }
+
+    /// `a`: add a row.
+    pub(crate) fn add_row(&mut self) {
+        if self.check_editable() {
+            self.tabs[self.tab].results_mut().add_row();
+            self.status = Some(Outcome::Info(
+                "New row: e edits its cells; empty cells get the column's default".into(),
+            ));
+        }
+    }
+
+    /// `d`: mark (or unmark) rows for deletion.
+    pub(crate) fn delete_rows(&mut self) {
+        if self.check_editable() {
+            self.tabs[self.tab].results_mut().toggle_delete();
+        }
+    }
+
+    /// `u`: undo the last pending change.
+    pub(crate) fn undo_edit(&mut self) {
+        if !self.tabs[self.tab].results_mut().undo_edit() {
+            self.status = Some(Outcome::Info("No change to undo".into()));
+        }
+    }
+
+    /// `w`: review the generated statements, then apply them.
+    pub(crate) fn review_edits(&mut self) {
+        let target = match self.edit_target() {
+            Ok(t) => t,
+            Err(e) => {
+                self.status = Some(Outcome::Error(e));
+                return;
+            }
+        };
+        let statements = match edit_statements(self.tabs[self.tab].results(), &target) {
+            Ok(s) => s,
+            Err(e) => {
+                self.status = Some(Outcome::Error(e));
+                return;
+            }
+        };
+        if statements.is_empty() {
+            self.status = Some(Outcome::Info("No changes to apply".into()));
+            return;
+        }
+        let mut message = format!(
+            "Apply {} change{} to {}?\n\n",
+            statements.len(),
+            if statements.len() == 1 { "" } else { "s" },
+            target.table
+        );
+        for s in statements.iter().take(REVIEW_LINES) {
+            message.push_str(s);
+            message.push_str(";\n");
+        }
+        if statements.len() > REVIEW_LINES {
+            message.push_str(&format!("… and {} more\n", statements.len() - REVIEW_LINES));
+        }
+        message.push_str("\nThey run in one transaction; the rows are read again after.");
+        self.push_overlay(Overlay::Confirm {
+            message,
+            action: ConfirmAction::ApplyEdits {
+                session: target.session,
+                statements,
+            },
+        });
+    }
+
+    /// Runs reviewed statements: in a transaction of their own unless one is
+    /// open (or manual commit opens one), then reads the rows again.
+    pub(crate) fn apply_edits(&mut self, session: SessionId, statements: Vec<String>) {
+        let Some(source) = self.tabs[self.tab].source.clone() else {
+            return;
+        };
+        self.active = Some(session);
+        let tx = self.tx_state(session);
+        let wrap = !tx.open && !tx.manual && self.supports_transactions(session);
+        let mut run = Vec::with_capacity(statements.len() + 3);
+        if wrap {
+            run.push("BEGIN".to_owned());
+        }
+        run.extend(statements);
+        if wrap {
+            run.push("COMMIT".to_owned());
+        }
+        // Reading the rows again refreshes the grid (and drops the edits).
+        run.push(source.sql.clone());
+        self.run(run);
+    }
+}
+
+/// Text typed into a cell, as a value: numbers stay numbers when the
+/// column holds numbers.
+fn typed(r: &Results, text: &str) -> Value {
+    let numeric = r.selected_value().is_some_and(Value::is_numeric)
+        || r.selected_column()
+            .is_some_and(|c| crate::ui::results::is_numeric_type(&c.type_name));
+    if numeric {
+        if let Ok(i) = text.trim().parse::<i64>() {
+            return Value::Int(i);
+        }
+        if let Ok(f) = text.trim().parse::<f64>()
+            && f.is_finite()
+        {
+            return Value::Float(f);
+        }
+    }
+    Value::text(text)
+}
+
+/// The `INSERT`, `UPDATE` and `DELETE` statements for the pending edits.
+pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, String> {
+    let p = r.pending();
+    let columns = r.columns();
+    let ident = |i: usize| t.dialect.quote_ident(&columns[i].name);
+    let lit = |v: &Value| sql_literal(t.dialect, v);
+    let key_of = |raw: usize| -> Result<String, String> {
+        let row = r.original(raw).ok_or("row not found")?;
+        t.key
+            .iter()
+            .map(|(i, name)| {
+                let v = row.get(*i).unwrap_or(&Value::Null);
+                if v.is_null() {
+                    return Err(format!("A row has no value for its key {name}"));
+                }
+                Ok(format!("{} = {}", t.dialect.quote_ident(name), lit(v)))
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|parts| parts.join(" AND "))
+    };
+    let mut out = Vec::new();
+    // Deletions first, so a re-added key doesn't collide.
+    for &raw in p.deleted.difference(&p.inserted) {
+        out.push(format!("DELETE FROM {} WHERE {}", t.table, key_of(raw)?));
+    }
+    let mut updated: Vec<usize> = p
+        .changed
+        .keys()
+        .map(|(row, _)| *row)
+        .filter(|row| !p.inserted.contains(row) && !p.deleted.contains(row))
+        .collect();
+    updated.sort_unstable();
+    updated.dedup();
+    for raw in updated {
+        let mut cols: Vec<usize> = p
+            .changed
+            .keys()
+            .filter(|(row, _)| *row == raw)
+            .map(|(_, c)| *c)
+            .collect();
+        cols.sort_unstable();
+        let set = cols
+            .iter()
+            .map(|&c| format!("{} = {}", ident(c), lit(r.cell(raw, c))))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(format!(
+            "UPDATE {} SET {set} WHERE {}",
+            t.table,
+            key_of(raw)?
+        ));
+    }
+    for &raw in p.inserted.difference(&p.deleted) {
+        let mut cols: Vec<usize> = p
+            .changed
+            .keys()
+            .filter(|(row, _)| *row == raw)
+            .map(|(_, c)| *c)
+            .collect();
+        cols.sort_unstable();
+        if cols.is_empty() {
+            out.push(match t.dialect {
+                Dialect::MySql => format!("INSERT INTO {} () VALUES ()", t.table),
+                _ => format!("INSERT INTO {} DEFAULT VALUES", t.table),
+            });
+            continue;
+        }
+        let names = cols
+            .iter()
+            .map(|&c| ident(c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let values = cols
+            .iter()
+            .map(|&c| lit(r.cell(raw, c)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push(format!(
+            "INSERT INTO {} ({names}) VALUES ({values})",
+            t.table
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use tablecli_core::{ConnectConfig, ResultEvent, RowSink};
+
+    use crate::app::{App, Msg, Overlay};
+
+    /// Real SQLite file: edit a cell, add a row, delete one, review, apply;
+    /// the database has the changes and the grid shows them.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn edits_reach_the_database_after_review() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-edit-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("e.db");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&path.display().to_string())
+            .expect("target");
+        let mut values = parsed.values.clone();
+        values.insert("create".into(), "true".into());
+        let config =
+            ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+        let other = adapter.connect(config).await.expect("connect");
+        for sql in [
+            "create table t(id integer primary key, name text, n integer default 7)",
+            "insert into t values (1, 'ada', 1), (2, 'bob', 2), (3, 'it''s', 3)",
+        ] {
+            let (sink, _rx) = RowSink::channel(None);
+            other.execute(sql, sink).await.expect(sql);
+        }
+        let dump = async || {
+            let (sink, mut rx) = RowSink::channel(None);
+            other
+                .execute("select id, name, n from t order by id", sink)
+                .await
+                .expect("select");
+            let mut out = Vec::new();
+            while let Some(ev) = rx.recv().await {
+                if let ResultEvent::Rows(rows) = ev {
+                    for r in rows {
+                        out.push(
+                            r.iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join("|"),
+                        );
+                    }
+                }
+            }
+            out
+        };
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        }
+        let key = |app: &mut App, code: KeyCode| {
+            app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        };
+        let typing = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                app.on_event(Event::Key(KeyEvent::new(
+                    KeyCode::Char(c),
+                    KeyModifiers::NONE,
+                )));
+            }
+        };
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        app.catalog.first();
+        for _ in 0..20 {
+            if app.catalog.selection().is_some_and(|s| s.name == "t") {
+                break;
+            }
+            if let Some(request) = app.catalog.expand() {
+                app.spawn_load(request);
+                pump(&mut app, &mut rx).await;
+            }
+            app.catalog.move_by(1);
+        }
+        app.open_selected_in_tab();
+        pump(&mut app, &mut rx).await;
+
+        // Row 1: name → "o'neil" (quotes), n → NULL.
+        typing(&mut app, "le");
+        assert!(
+            matches!(app.overlay, Some(Overlay::EditCell { .. })),
+            "{:?}",
+            app.status
+        );
+        for _ in 0..3 {
+            key(&mut app, KeyCode::Backspace);
+        }
+        typing(&mut app, "o'neil");
+        key(&mut app, KeyCode::Enter);
+        typing(&mut app, "le");
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('n'),
+            KeyModifiers::CONTROL,
+        )));
+        key(&mut app, KeyCode::Enter);
+        // Row 2: deleted. Then a new row with only a name (n gets its default).
+        typing(&mut app, "jd");
+        typing(&mut app, "a");
+        typing(&mut app, "he");
+        typing(&mut app, "new");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.tabs[app.tab].results().pending().count(), 3);
+        assert_eq!(dump().await.len(), 3, "nothing written before the review");
+
+        typing(&mut app, "w");
+        let Some(Overlay::Confirm { message, .. }) = &app.overlay else {
+            panic!("review expected: {:?}", app.status);
+        };
+        assert!(
+            message.contains("DELETE FROM \"main\".\"t\" WHERE \"id\" = 2"),
+            "{message}"
+        );
+        assert!(
+            message.contains("SET \"name\" = 'o''neil', \"n\" = NULL WHERE \"id\" = 1"),
+            "{message}"
+        );
+        assert!(
+            message.contains("INSERT INTO \"main\".\"t\" (\"name\") VALUES ('new')"),
+            "{message}"
+        );
+        typing(&mut app, "y");
+        pump(&mut app, &mut rx).await;
+        assert_eq!(
+            dump().await,
+            ["1|o'neil|NULL", "3|it's|3", "4|new|7"],
+            "{:?}",
+            app.status
+        );
+        // The grid shows the table again, with no pending changes.
+        assert_eq!(app.tabs[app.tab].results().row_count(), 3);
+        assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+        assert!(!app.tx_state(app.active.expect("active")).open);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

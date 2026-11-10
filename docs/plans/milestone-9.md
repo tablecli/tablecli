@@ -9,7 +9,7 @@ terminal. macOS first; tested locally.
 | 9.1 | Sort and filter results | Done |
 | 9.2 | Table structure: columns, keys, indexes, foreign keys (catalog queries per dialect) | Done |
 | 9.3 | Follow a foreign key from a cell | Done |
-| 9.4 | Edit data in the grid, review the SQL, apply | Planned |
+| 9.4 | Edit data in the grid, review the SQL, apply | Done |
 | 9.5 | Import CSV / JSON into a table | Planned |
 | 9.6 | Readable EXPLAIN (plan as a tree) | Planned |
 | 9.7 | Saved queries | Planned |
@@ -49,7 +49,7 @@ marked in the header.
 ## 9.4 Edit data
 
 Only where a row can be identified: results from one table with a primary
-key (or SQLite's rowid). `e` edits a cell (`Ctrl+N` sets NULL), `a` adds a
+key. `e` edits a cell (`Ctrl+N` sets NULL), `a` adds a
 row, `d` marks a row for deletion; pending changes are coloured and `u`
 undoes the last one. `w` shows the generated `UPDATE`/`INSERT`/`DELETE`
 statements, with values quoted for the dialect; confirming runs them in one

@@ -62,6 +62,46 @@ pub(crate) struct Results {
     index: Option<Vec<usize>>,
     /// Per column, a mark shown instead of the type (keys).
     marks: Vec<Option<String>>,
+    pending: Pending,
+}
+
+/// Changes made in the grid, not yet sent to the database (see `edit.rs`).
+/// Row numbers are positions in the loaded rows (not the sorted view).
+#[derive(Debug, Default)]
+pub(crate) struct Pending {
+    /// New cell values: of loaded rows (an `UPDATE`) or of added rows.
+    pub(crate) changed: std::collections::HashMap<(usize, usize), Value>,
+    /// Rows added with `a` (an `INSERT` each).
+    pub(crate) inserted: std::collections::BTreeSet<usize>,
+    /// Rows marked with `d` (a `DELETE` each).
+    pub(crate) deleted: std::collections::BTreeSet<usize>,
+    undo: Vec<Undo>,
+}
+
+impl Pending {
+    /// Statements this will become (added rows, changed rows, deletions).
+    pub(crate) fn count(&self) -> usize {
+        let updated: std::collections::BTreeSet<usize> = self
+            .changed
+            .keys()
+            .map(|(r, _)| *r)
+            .filter(|r| !self.inserted.contains(r) && !self.deleted.contains(r))
+            .collect();
+        let inserted = self.inserted.difference(&self.deleted).count();
+        let deleted = self.deleted.difference(&self.inserted).count();
+        updated.len() + inserted + deleted
+    }
+}
+
+#[derive(Debug)]
+enum Undo {
+    Cell {
+        row: usize,
+        col: usize,
+        before: Option<Value>,
+    },
+    Insert(usize),
+    Delete(Vec<(usize, bool)>),
 }
 
 /// What a click in the grid landed on.
@@ -215,9 +255,10 @@ impl Results {
         self.rows.len()
     }
 
-    /// The selected cell's value.
+    /// The selected cell's value (as edited).
     pub(crate) fn selected_value(&self) -> Option<&Value> {
-        self.row_at(self.row)?.get(self.col)
+        let raw = self.raw(self.row)?;
+        (self.col < self.columns.len()).then(|| self.cell(raw, self.col))
     }
 
     /// Column name of the selected cell.
@@ -228,6 +269,136 @@ impl Results {
     /// The selected row.
     pub(crate) fn selected_row(&self) -> Option<&Row> {
         self.row_at(self.row)
+    }
+
+    /// Position in the loaded rows of shown row `i`.
+    fn raw(&self, i: usize) -> Option<usize> {
+        match &self.index {
+            Some(index) => index.get(i).copied(),
+            None => (i < self.rows.len()).then_some(i),
+        }
+    }
+
+    /// A loaded row's value, as edited.
+    pub(crate) fn cell(&self, raw: usize, col: usize) -> &Value {
+        self.pending
+            .changed
+            .get(&(raw, col))
+            .or_else(|| self.rows.get(raw).and_then(|r| r.get(col)))
+            .unwrap_or(&Value::Null)
+    }
+
+    /// A loaded row as it was read.
+    pub(crate) fn original(&self, raw: usize) -> Option<&Row> {
+        self.rows.get(raw)
+    }
+
+    pub(crate) fn pending(&self) -> &Pending {
+        &self.pending
+    }
+
+    /// Sets the cursor cell to `value` (pending).
+    pub(crate) fn set_cell(&mut self, value: Value) {
+        let (Some(row), col) = (self.raw(self.row), self.col) else {
+            return;
+        };
+        if col >= self.columns.len() {
+            return;
+        }
+        let before = self.pending.changed.get(&(row, col)).cloned();
+        let unchanged = !self.pending.inserted.contains(&row)
+            && self.rows.get(row).and_then(|r| r.get(col)) == Some(&value);
+        if unchanged {
+            self.pending.changed.remove(&(row, col));
+        } else {
+            self.pending.changed.insert((row, col), value);
+        }
+        self.pending.undo.push(Undo::Cell { row, col, before });
+    }
+
+    /// Adds an empty row at the end (pending) and moves to it.
+    pub(crate) fn add_row(&mut self) {
+        if self.columns.is_empty() {
+            return;
+        }
+        let raw = self.rows.len();
+        self.rows
+            .push(vec![Value::Null; self.columns.len()].into_boxed_slice());
+        self.pending.inserted.insert(raw);
+        self.pending.undo.push(Undo::Insert(raw));
+        if self.index.is_some() {
+            // Keep it visible: added rows go last, whatever the sort.
+            if let Some(index) = &mut self.index {
+                index.push(raw);
+            }
+        }
+        self.row = self.shown().saturating_sub(1);
+        self.anchor = None;
+    }
+
+    /// Marks the selected rows (or the cursor row) for deletion, or unmarks
+    /// them when they all are.
+    pub(crate) fn toggle_delete(&mut self) {
+        let (r0, r1) = self
+            .selection()
+            .map_or((self.row, self.row), |(a, b, _, _)| (a, b));
+        let rows: Vec<usize> = (r0..=r1).filter_map(|i| self.raw(i)).collect();
+        if rows.is_empty() {
+            return;
+        }
+        let all = rows.iter().all(|r| self.pending.deleted.contains(r));
+        let was: Vec<(usize, bool)> = rows
+            .iter()
+            .map(|&r| (r, self.pending.deleted.contains(&r)))
+            .collect();
+        for r in rows {
+            if all {
+                self.pending.deleted.remove(&r);
+            } else {
+                self.pending.deleted.insert(r);
+            }
+        }
+        self.pending.undo.push(Undo::Delete(was));
+    }
+
+    /// Undoes the last pending change; `false` when there is none.
+    pub(crate) fn undo_edit(&mut self) -> bool {
+        let Some(op) = self.pending.undo.pop() else {
+            return false;
+        };
+        match op {
+            Undo::Cell { row, col, before } => match before {
+                Some(v) => {
+                    self.pending.changed.insert((row, col), v);
+                }
+                None => {
+                    self.pending.changed.remove(&(row, col));
+                }
+            },
+            Undo::Insert(raw) => {
+                // Added rows are always last, so undo pops in order.
+                self.pending.inserted.remove(&raw);
+                self.pending.changed.retain(|(r, _), _| *r != raw);
+                self.pending.deleted.remove(&raw);
+                if raw + 1 == self.rows.len() {
+                    self.rows.pop();
+                }
+                if let Some(index) = &mut self.index {
+                    index.retain(|&r| r != raw);
+                }
+                self.row = self.row.min(self.shown().saturating_sub(1));
+            }
+            Undo::Delete(was) => {
+                for (r, deleted) in was {
+                    if deleted {
+                        self.pending.deleted.insert(r);
+                    } else {
+                        self.pending.deleted.remove(&r);
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Marks to show instead of a column's type (`PK int`, `→ users`).
@@ -334,21 +505,33 @@ impl Results {
         let end = (self.row_offset + body_height).min(self.shown());
         for (screen_row, row_idx) in (self.row_offset..end).enumerate() {
             let y = area.y + HEADER_HEIGHT + screen_row as u16;
-            let Some(row) = self.row_at(row_idx) else {
+            let Some(raw) = self.raw(row_idx) else {
                 break;
             };
+            let Some(row) = self.rows.get(raw) else {
+                break;
+            };
+            let deleted = self.pending.deleted.contains(&raw);
+            let inserted = self.pending.inserted.contains(&raw);
             let row_selected = row_idx == self.row;
             if row_selected {
                 buf.set_style(Rect::new(area.x, y, area.width, 1), theme.cursor_line);
             }
             for &(i, x, w) in &visible {
-                let value = row.get(i).unwrap_or(&Value::Null);
+                let changed = self.pending.changed.get(&(raw, i));
+                let value = changed.or_else(|| row.get(i)).unwrap_or(&Value::Null);
                 let mut style = match value {
                     Value::Null => theme.null,
                     v if v.is_numeric() => theme.number,
                     Value::Bool(_) => theme.boolean,
                     _ => Style::default(),
                 };
+                // Pending edits: changed cells, added and deleted rows.
+                if deleted {
+                    style = theme.error.add_modifier(Modifier::CROSSED_OUT);
+                } else if changed.is_some() || inserted {
+                    style = style.patch(theme.accent).add_modifier(Modifier::BOLD);
+                }
                 if row_selected {
                     style = style.patch(theme.cursor_line);
                 }
@@ -581,6 +764,16 @@ fn display_width(v: &Value) -> usize {
             .sum(),
         other => other.to_string().width(),
     }
+}
+
+/// Whether a column type holds numbers (`int`, `numeric(10,2)`, `REAL`).
+pub(crate) fn is_numeric_type(type_name: &str) -> bool {
+    let t = type_name.to_ascii_lowercase();
+    [
+        "int", "real", "float", "double", "numeric", "decimal", "serial", "number",
+    ]
+    .iter()
+    .any(|n| t.contains(n))
 }
 
 /// Compact type label for column headers (`character varying(255)` →

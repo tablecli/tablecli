@@ -222,6 +222,16 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 theme.accent,
             ));
         }
+        let changes = r.pending().count();
+        if changes > 0 {
+            title.push(Span::styled(
+                format!(
+                    "· {changes} change{} — w to review ",
+                    if changes == 1 { "" } else { "s" }
+                ),
+                theme.accent,
+            ));
+        }
         if let Some(elapsed) = app.tabs[app.tab].results().elapsed {
             title.push(Span::styled(
                 format!("· {} ", fmt_duration(elapsed)),
@@ -527,6 +537,17 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             text,
             " Enter finds the next match; then n / N in NORMAL mode, Esc ends.",
         ),
+        Overlay::EditCell { column, null, text } => draw_prompt(
+            frame,
+            app,
+            &format!(" {column} "),
+            if *null && text.is_empty() {
+                "NULL"
+            } else {
+                text
+            },
+            " Enter keeps the change (pending until w) · Ctrl+N sets NULL · Esc cancels",
+        ),
         Overlay::Filter { text, .. } => draw_prompt(
             frame,
             app,
@@ -790,6 +811,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::DeleteSession(_) => ("Delete", "y"),
         ConfirmAction::ForgetRecent(_) => ("Remove", "y"),
         ConfirmAction::RunSql { .. } => ("Drop", "y"),
+        ConfirmAction::ApplyEdits { .. } => ("Apply", "y"),
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));

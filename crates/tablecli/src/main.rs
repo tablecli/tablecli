@@ -5,6 +5,7 @@ mod app;
 mod catalog_menu;
 mod connections;
 mod crash;
+mod edit;
 mod export;
 mod files;
 mod keymap;

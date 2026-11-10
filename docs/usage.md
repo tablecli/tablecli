@@ -122,7 +122,7 @@ action or key) is reported at startup and the rest still applies.
 |---|---|
 | Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `structure` `catalog_menu` `insert_name` `refresh` `copy_name` `edit_connection` `save_connection` `delete_connection` `disconnect` |
 | Editor | `start_typing` `run` `run_all` `find` `find_next` `find_prev` `command` `save_file` `open_file` `external_editor` `toggle_comment` `format_sql` |
-| Results | `view_cell` `copy_cell` `copy_row` `copy_as` `select_range` `select_all` `sort_column` `filter_rows` `follow_key` `export` `next_result` `prev_result` |
+| Results | `view_cell` `copy_cell` `copy_row` `copy_as` `select_range` `select_all` `sort_column` `filter_rows` `follow_key` `edit_cell` `add_row` `delete_rows` `undo_edit` `review_edits` `export` `next_result` `prev_result` |
 | Anywhere | `connections` `new_connection` `history` `cancel` `focus_catalog` `focus_editor` `focus_results` `toggle_catalog` `new_tab` `close_tab` `rename_tab` `next_tab` `prev_tab` `toggle_transaction_mode` `commit` `rollback` `keys` `about` `quit` |
 
 ### Modeless keys
@@ -143,6 +143,25 @@ results. The `?` menu (`F1`) lists every key.
 The preset takes over terminal editing keys that the default keys leave
 alone (`Ctrl+W`, `Ctrl+A`, `Ctrl+K`, `Ctrl+N`). `Ctrl+C` still cancels a
 running query.
+
+## Editing rows
+
+On a table's rows (a preview, an opened table, or a followed key), with the
+table's whole primary key among the columns, the grid can change data:
+
+| Key | Does |
+|---|---|
+| `e` | edit the cell (`Ctrl+N` sets NULL) |
+| `a` | add a row (cells left empty get the column's default) |
+| `d` | mark the selected rows for deletion (again: unmark) |
+| `u` | undo the last change |
+| `w` | review the generated `UPDATE` / `INSERT` / `DELETE` statements, then apply them |
+
+Changes stay in the grid, coloured, until you review them; nothing is sent
+before. Applying runs them in one transaction (or in the open one, in manual
+commit mode) and reads the rows again. Running another query in the tab drops
+changes not yet applied. Read-only connections, views and tables without a
+primary key can't be edited.
 
 ## Exporting results
 

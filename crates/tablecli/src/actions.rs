@@ -101,6 +101,11 @@ pub(crate) enum Action {
     SortColumn,
     FilterRows,
     FollowKey,
+    EditCell,
+    AddRow,
+    DeleteRows,
+    UndoEdit,
+    ReviewEdits,
     /// Show result set N (from a click on its label).
     ShowResult(usize),
     /// The About dialog.
@@ -272,6 +277,29 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "s, click a header",
         "Sort by this column (again: descending, then off)",
         true,
+    ),
+    a(
+        A::EditCell,
+        S::Results,
+        "e",
+        "Edit the cell (a table's rows)",
+        false,
+    ),
+    a(A::AddRow, S::Results, "a", "Add a row", false),
+    a(
+        A::DeleteRows,
+        S::Results,
+        "d",
+        "Mark rows for deletion (again: unmark)",
+        false,
+    ),
+    a(A::UndoEdit, S::Results, "u", "Undo the last change", false),
+    a(
+        A::ReviewEdits,
+        S::Results,
+        "w",
+        "Review and apply changes",
+        false,
     ),
     a(
         A::FollowKey,
@@ -504,6 +532,11 @@ impl App {
             A::SortColumn => self.sort_results(None),
             A::FilterRows => self.open_filter(),
             A::FollowKey => self.follow_foreign_key(),
+            A::EditCell => self.edit_cell(),
+            A::AddRow => self.add_row(),
+            A::DeleteRows => self.delete_rows(),
+            A::UndoEdit => self.undo_edit(),
+            A::ReviewEdits => self.review_edits(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }
