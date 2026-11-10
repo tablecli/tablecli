@@ -3,7 +3,7 @@
 //! Each adapter declares its connection fields as a static list of
 //! [`OptionSpec`]s. The same declaration drives the connection form, URL
 //! parsing, validation and secret routing (secrets go to the keychain, never to
-//! the profile file). This is the idea another terminal SQL IDE and other tools share, expressed as
+//! the profile file). This is the idea other terminal database tools use, expressed as
 //! plain data.
 
 use std::collections::BTreeMap;

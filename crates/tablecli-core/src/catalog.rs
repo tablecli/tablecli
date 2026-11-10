@@ -43,7 +43,7 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
-    /// Short label shown next to the node name (like another terminal SQL IDE's type labels).
+    /// Short label shown next to the node name (e.g. a column's type).
     pub fn short_label(self) -> &'static str {
         match self {
             Self::Database => "db",

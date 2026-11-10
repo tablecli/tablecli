@@ -38,15 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
-### 2026-11-10 — Roadmap: another terminal SQL IDE parity, opt-in another terminal SQL IDE keys, coloured JSON
+### 2026-11-10 — Roadmap: feature checklist, opt-in modeless keys, coloured JSON
 
-tablecli aims to be a lighter, faster, sturdier alternative to another terminal SQL IDE, so
-the plans now carry a prioritised parity list from a gap analysis against
-another terminal SQL IDE 2.17 (result tab per statement, export, range selection, editor
-basics, files/`$EDITOR`, keymaps, transactions, formatting, catalog actions,
-production safety). A "another terminal SQL IDE keys" preset is planned, off by default:
-it needs a modeless editor and takes terminal editing keys that the default
-keys leave alone; its key list and the conflicts are in
+The goal is feature parity with the most complete terminal SQL tools, and
+beyond: as many features as possible, without giving up speed, size or
+robustness. The plans now carry a prioritised list from a feature checklist
+(result tab per statement, export, range selection, editor basics,
+files/`$EDITOR`, keymaps, transactions, formatting, catalog actions,
+production safety); the full checklist is `docs/research/feature-checklist.md`.
+A modeless key preset (GUI-editor style) is planned, off by default: it
+needs an editor without NORMAL mode and takes terminal editing keys that
+the default keys leave alone; its key list and the conflicts are in
 `docs/research/modeless-keymap.md`. Coloured JSON in the cell viewer is
 planned on top of the existing pretty-printer, without a dependency.
 
@@ -424,8 +426,8 @@ The VHS recording (milestone 5.5) surfaced these:
 - **Per-result memory cap, default 256 MiB (`--max-result-mb`, 0 = off).**
   `RowSink` estimates each row's size (`Value::heap_size`) and stops the
   adapter once the budget would be exceeded; the result keeps what arrived
-  and its title says `(memory cap)`. *Why:* another terminal SQL IDE can be OOM-killed on
-  large results (an upstream issue); the row limit alone doesn't protect
+  and its title says `(memory cap)`. *Why:* tools that load whole results can be
+  OOM-killed on large ones; the row limit alone doesn't protect
   against wide rows or huge cells, and `--limit 0` removes it.
 - **Measured:** an unlimited 10-million-row SQLite query with ~500-byte rows
   (≈5 GB if materialised) stopped at 118,987 rows under a 64 MiB cap, with the
@@ -490,8 +492,7 @@ The VHS recording (milestone 5.5) surfaced these:
 - **Thin scrollbars on the pane borders** — results (rows on the right,
   columns along the bottom), catalog and editor — drawn only when content
   overflows, with ratatui's `Scrollbar` (no arrow caps, so no space is lost).
-  Clicking the track jumps there. *Why:* another terminal SQL IDE (Textual) shows scrollbars
-  on every scrollable widget; position in a 5000-row result was otherwise
+  Clicking the track jumps there. *Why:* position in a 5000-row result was otherwise
   invisible (user request).
 
 ### 2026-11-09 — Mouse in the results grid (milestone 3.5)
@@ -798,7 +799,7 @@ The VHS recording (milestone 5.5) surfaced these:
   (`TABLECLI_STATE_DIR` → `XDG_STATE_HOME/tablecli` →
   `~/.local/state/tablecli`; `%LOCALAPPDATA%` on Windows) with time,
   connection, SQL, success and duration. *Why TOML appends instead of SQLite
-  (another terminal SQL IDE) or one file per query (other tools):* appending a `[[query]]` block
+  or one file per query (other tools):* appending a `[[query]]` block
   keeps the file valid without rewriting it, needs no extra dependency (the
   SQLite adapter is optional), and stays human-readable. Compacted to the
   newest 1000 entries once it exceeds 2000. A broken history file is ignored,
@@ -1040,8 +1041,7 @@ The VHS recording (milestone 5.5) surfaced these:
   one queries run against.
 - **Expanded paths are remembered by `(session, ObjectPath)`**, so refreshes —
   manual (`r`) or automatic after any statement without a result set (DDL/DML)
-  — reopen what the user had open. *Why:* another terminal SQL IDE refreshes after DDL too;
-  losing your place in the tree on every `CREATE TABLE` is painful.
+  — reopen what the user had open. *Why:* losing your place in the tree on every `CREATE TABLE` is painful.
 - **Keys:** `j/k` move, `l`/`→` expand (or enter), `h`/`←` collapse (or go to
   parent), `Enter`/`Space` toggle, `p` preview rows, `i` insert the name at the
   editor cursor (qualified + quoted for relations, quoted only when needed for
@@ -1073,7 +1073,7 @@ The VHS recording (milestone 5.5) surfaced these:
 - **Keyboard enhancement (CSI u) when the terminal supports it**, so
   Ctrl+Enter works in kitty/WezTerm/Ghostty/iTerm2. Because Terminal.app and
   others can't distinguish it, running is also bound to Alt+Enter, Ctrl+J,
-  Ctrl+R and F5. *Why:* another terminal SQL IDE's ^Enter-only habit fails on many terminals.
+  Ctrl+R and F5. *Why:* a Ctrl+Enter-only binding fails on many terminals.
 - **Focus keys:** F2/F3/F4 and Alt+1/2/3 jump to a pane, Shift+Tab cycles from
   anywhere, Tab cycles outside the editor (inside, it indents). Ctrl+B toggles
   the catalog. *Why:* F-keys need Fn on Mac laptops and Alt needs "Option as
@@ -1096,8 +1096,7 @@ The VHS recording (milestone 5.5) surfaced these:
   dependencies.
 - **Styles live in a `Theme` struct using ANSI colours.** *Why:* follows the
   user's terminal palette and is the hook for configurable themes later.
-- **Default row limit 10,000 (`--limit`, 0 = unlimited).** *Why:* another terminal SQL IDE
-  defaults to 100k in the viewer; 10k keeps memory small and the `+` marker
+- **Default row limit 10,000 (`--limit`, 0 = unlimited).** *Why:* 10k keeps memory small and the `+` marker
   tells the user there is more.
 
 ### 2026-11-09 — Fix: cursor right after `;` runs that statement
@@ -1144,7 +1143,7 @@ The VHS recording (milestone 5.5) surfaced these:
   dyn-compatible yet. One box per call is negligible next to I/O.
 - **Connections are `Arc<dyn Connection>` with `&self` methods.** *Why:* the UI
   runs a query and loads catalog nodes concurrently from different tasks.
-- **Small `Capabilities` struct** (`cancel`, `ddl`) instead of another terminal SQL IDE's long
+- **Small `Capabilities` struct** (`cancel`, `ddl`) instead of a long
   flag list. *Why:* start minimal; optional trait methods with defaults cover
   the rest, flags are added when the UI needs them.
 - **`Adapter::preview_sql` and `describe` have dialect-based defaults.** *Why:*
@@ -1160,7 +1159,7 @@ The VHS recording (milestone 5.5) surfaced these:
 - **`OptionSpec` as `const` data** with a builder (`.required()`, `.default()`,
   `.help()`). *Why:* adapters declare options in a `static` slice with no
   allocation; one declaration feeds forms, validation and secret routing
-  (another terminal SQL IDE/other tools idea).
+  (as in other tools).
 - **Secrets travel separately** from plain option values in `ConnectConfig` and
   are wrapped in `secrecy::SecretString`. Passing a secret inside the plain map
   is an error. *Why:* makes it structurally hard to write a password to the
@@ -1197,12 +1196,13 @@ The VHS recording (milestone 5.5) surfaced these:
   `E''` strings and nested comments; MySQL backticks, `#` comments and backslash
   escapes; SQLite `[ident]`). Unterminated constructs run to the end of input
   rather than erroring, so half-typed SQL still runs.
-- **Cursor → statement rule** copied from another terminal SQL IDE: the statement whose
+- **Cursor → statement rule:** the statement whose
   terminator is at or after the cursor, else the last one.
 
 ### 2026-11-09 — Project start
 
-- **Studied another terminal SQL IDE, other tools and simple browsers** before writing code; findings and
+- **Studied existing terminal database tools** (other tools, simple browsers, others)
+  before writing code; findings and
   what we copy/avoid are in `docs/research/reference-projects.md`.
   *Why:* the goal is to combine their best ideas, so their designs are the input.
 - **Rust + ratatui + crossterm.** *Why:* one fast, portable, self-contained

@@ -3,7 +3,7 @@
 - **Status:** Accepted (2026-11-09)
 
 ## Context
-Neither another terminal SQL IDE nor other tools streams results: both materialise up to 100k rows
+Comparable Python tools such as other tools don't stream results: they materialise up to 100k rows
 before showing anything. simple browsers runs queries on the UI thread. Some drivers are
 async (tokio-postgres, mysql_async), others blocking and `!Sync` (rusqlite, duckdb).
 

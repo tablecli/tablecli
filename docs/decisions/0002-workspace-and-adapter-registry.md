@@ -4,7 +4,7 @@
 
 ## Context
 Writing a new adapter must be easy, and supporting many databases must not make
-every build pull in every driver. another terminal SQL IDE discovers adapters at runtime via
+every build pull in every driver. Python tools discover adapters at runtime via
 Python entry points; other tools imports provider packages and installs drivers on demand.
 
 ## Decision

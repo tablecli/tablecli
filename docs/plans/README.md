@@ -42,13 +42,12 @@ light terminals, release checklist: see [milestone-5.md](milestone-5.md).
 Plugins: external adapters as processes, DuckDB shipped as a plugin, ODBC:
 see [milestone-6.md](milestone-6.md).
 
-## Roadmap: another terminal SQL IDE parity
+## Roadmap: feature parity and beyond
 
-The aim is a lighter, faster, sturdier alternative to
-a terminal SQL IDE, so feature parity matters. In priority
-order (from a gap analysis against another terminal SQL IDE 2.17, 2026-11: the full table
-is in [research/feature-checklist.md](../research/feature-checklist.md), its
-keys in [research/modeless-keymap.md](../research/modeless-keymap.md)):
+The aim is to match the most complete terminal SQL tools feature for
+feature, and add more, while staying lighter, faster and sturdier. In
+priority order (the full checklist is in
+[research/feature-checklist.md](../research/feature-checklist.md)):
 
 1. **One result tab per statement** when a script runs several (today only
    the last result set is shown).
@@ -60,8 +59,10 @@ keys in [research/modeless-keymap.md](../research/modeless-keymap.md)):
    indent/dedent.
 5. **Files:** open/save `.sql` files; edit the buffer in `$EDITOR`.
 6. **Configurable keymaps** (TOML, named actions on top of the `actions.rs`
-   registry), with an opt-in **"another terminal SQL IDE keys" preset** (off by default).
-   The preset needs a modeless editor (another terminal SQL IDE has no NORMAL mode) and
+   registry), with an opt-in **modeless keys preset** (GUI-editor style, off
+   by default; key list in
+   [research/modeless-keymap.md](../research/modeless-keymap.md)). The
+   preset needs an editor without NORMAL mode and
    gives up some terminal editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`,
    `Ctrl+K`) that tablecli's default keys deliberately leave alone.
 7. **Transactions:** Auto/Manual mode indicator, commit/rollback, as an

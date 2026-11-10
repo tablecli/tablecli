@@ -44,8 +44,7 @@ way.
 
 **Dependency rule.** `tablecli-core` depends on no driver and no UI crate.
 Adapters depend on core plus their driver. Only the binary knows about ratatui.
-This mirrors another terminal SQL IDE's import-linter contract, but it is enforced by the Cargo
-graph instead of a linter.
+This layering is enforced by the Cargo graph instead of a linter.
 
 ## Core concepts (`tablecli-core`)
 

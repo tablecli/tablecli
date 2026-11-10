@@ -15,7 +15,7 @@ with tests, a CHANGELOG entry and its own commit(s).
 | 3.8 | Connection form: dropdowns for database type and choices, full mouse support | Done |
 | 3.9 | Autocomplete tables, schemas and columns without expanding the catalog | Done |
 | 3.10 | Secrets on headless Linux: kernel keyring fallback + `password_command` | Done |
-| 3.11 | Memory: measure it and cap result memory (avoid another terminal SQL IDE-style OOM) | Done |
+| 3.11 | Memory: measure it and cap result memory (avoid running out of memory on big results) | Done |
 
 ## 3.1 Terminal-safe keys
 
@@ -58,7 +58,7 @@ rows, Shift+wheel scrolls columns; clicking a header selects the column.
 
 Thin scrollbars (ratatui `Scrollbar`) on the results (vertical and
 horizontal), catalog and editor, only when content overflows. Clicking the
-track jumps there. (another terminal SQL IDE/Textual draws scrollbars on every scrollable
+track jumps there. (Textual apps draw scrollbars on every scrollable
 widget; we follow that, kept minimal.)
 
 ## 3.7 Resizable panes
@@ -94,5 +94,5 @@ output, nothing is stored.
 - Cap the memory a result can use (default 256 MiB, `--max-result-mb`),
   estimated per value; past it the query stops and the result is marked
   truncated, instead of the process being killed by the OOM killer
-  (cf. another terminal SQL IDE#875).
+  (a known failure mode of tools that load everything).
 - A test that streams a large result and checks the cap holds.

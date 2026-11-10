@@ -4,7 +4,7 @@
 
 ## Context
 The goal is one portable, fast, lightweight terminal tool for browsing many kinds
-of databases. another terminal SQL IDE and other tools prove the concept in Python/Textual, but they
+of databases. Existing tools such as other tools prove the concept in Python/Textual, but they
 need a Python environment, start slowly and install drivers at runtime.
 
 ## Decision

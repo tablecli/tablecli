@@ -5,7 +5,7 @@
 ## Context
 Profiles must be easy to read, edit by hand and keep in dotfiles. Rust's
 `directories` crate maps macOS config to `~/Library/Application Support`, which
-terminal users rarely look at; most CLI tools (gh, another terminal SQL IDE, other tools) use
+terminal users rarely look at; most CLI tools (gh, other tools) use
 `~/.config`.
 
 ## Decision

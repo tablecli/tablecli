@@ -17,7 +17,7 @@ canonical ISO-like form. Unknown types become `Other(String)`.
 ## Alternatives
 - **chrono / time + rust_decimal:** precise arithmetic and sorting we do not need
   yet; heavier binary; every driver maps differently.
-- **Arrow arrays (as another terminal SQL IDE does):** great for analytics and export, but a large
+- **Arrow arrays (as some Python tools do):** great for analytics and export, but a large
   dependency; can be added later as an export path.
 
 ## Consequences

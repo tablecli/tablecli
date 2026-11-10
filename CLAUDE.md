@@ -35,7 +35,7 @@ The code and history are intended to be published. Therefore:
 | `docs/adapters.md` | How to add an adapter |
 | `docs/decisions/` | Decision records (ADRs) |
 | `docs/plans/` | Milestone plans and backlog |
-| `docs/research/` | Notes on the reference projects (another terminal SQL IDE, other tools, simple browsers) |
+| `docs/research/` | Notes on reference projects and feature checklists |
 
 ## Commands
 

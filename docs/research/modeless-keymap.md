@@ -1,10 +1,9 @@
-# another terminal SQL IDE's default keys
+# Modeless key preset
 
-Reference for the planned opt-in "another terminal SQL IDE keys" preset (see the roadmap in
-[plans/README.md](../plans/README.md)). Collected from another terminal SQL IDE 2.17.0's
-default `vscode` keymap
-([source]((link removed)),
-[docs]((link removed))), November 2026.
+Reference for the planned opt-in modeless key preset (see the roadmap in
+[plans/README.md](../plans/README.md)): the keys GUI-style editors and
+modeless terminal SQL tools commonly use, for users who don't want vim-like
+modes.
 
 ## Keys
 
@@ -42,17 +41,17 @@ rollback, show files, show S3, close all buffers.
 
 ## Conflicts with tablecli's model
 
-- **Modes.** another terminal SQL IDE has none: printable keys always type in the editor. The
+- **Modes.** A modeless editor has none: printable keys always type in the editor. The
   preset needs the editor always in INSERT and single-letter commands only in
-  the catalog and results, where another terminal SQL IDE uses `j`/`k` to switch tabs
+  the catalog and results, where this preset uses `j`/`k` to switch tabs
   (tablecli: move).
-- **Terminal editing keys.** tablecli leaves them alone; another terminal SQL IDE rebinds
+- **Terminal editing keys.** tablecli leaves them alone; the preset rebinds
   `ctrl+w`, `ctrl+u`, `ctrl+a`, `ctrl+k`, `ctrl+e`, `ctrl+n`, `ctrl+y`, and uses
   `ctrl+c` for copy (tablecli: cancel). The preset should say so when enabled.
-- **F-keys.** tablecli: `F2`–`F4` focus panes, `F5`/`F6` run. another terminal SQL IDE: `F2`
+- **F-keys.** tablecli: `F2`–`F4` focus panes, `F5`/`F6` run. Preset: `F2`
   editor, `F5` results, `F6` catalog, `F3` find next, `F4` format. `F1` and `F8`
   agree.
-- **Tab** cycles panes in tablecli; in another terminal SQL IDE it moves cells or indents.
-- **Esc** leaves INSERT and cancels a query in tablecli; another terminal SQL IDE only
+- **Tab** cycles panes in tablecli; in the preset it moves cells or indents.
+- **Esc** leaves INSERT and cancels a query in tablecli; the preset only
   dismisses popups.
 - `ctrl+j` (run) is free in tablecli and could be added to the default keys.

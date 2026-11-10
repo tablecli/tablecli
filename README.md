@@ -78,8 +78,7 @@ and build options (including the ODBC plugin).
 - [Plans and roadmap](docs/plans/README.md) · [Decision records](docs/decisions/README.md) ·
   [Changelog](CHANGELOG.md) (every change and the reason for it)
 
-Inspired by a terminal SQL IDE,
-other tools and
+Inspired by other tools and
 simple browsers.
 
 ## License
