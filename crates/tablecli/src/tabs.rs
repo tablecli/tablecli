@@ -33,6 +33,8 @@ pub(crate) struct Tab {
     pub(crate) running: Option<Running>,
     /// Id of the tab's latest query run; older messages are ignored.
     pub(crate) run_id: u64,
+    /// The `.sql` file this tab was opened from or saved to.
+    pub(crate) file: Option<std::path::PathBuf>,
 }
 
 impl Tab {
@@ -52,6 +54,7 @@ impl Tab {
             outcome: None,
             running: None,
             run_id: 0,
+            file: None,
         }
     }
 

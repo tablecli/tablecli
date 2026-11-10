@@ -5,6 +5,7 @@ mod app;
 mod connections;
 mod crash;
 mod export;
+mod files;
 mod keys;
 mod logging;
 mod registry;
@@ -307,6 +308,18 @@ async fn run(
             }
             _ = tick.tick(), if app.is_busy() => {}
             _ = persist.tick() => app.persist_tabs(),
+        }
+        if std::mem::take(&mut app.external_edit) {
+            // Hand the terminal to the editor: stop reading input (or the
+            // editor loses keystrokes), leave TUI mode, then come back.
+            drop(events);
+            terminal::restore();
+            let text = app.tabs[app.tab].editor.text();
+            let result = files::run_external_editor(&files::editor_command(), &text);
+            terminal::resume()?;
+            tui.clear()?;
+            events = EventStream::new();
+            app.finish_external_edit(result);
         }
     }
     app.persist_tabs();

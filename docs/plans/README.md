@@ -44,8 +44,9 @@ see [milestone-6.md](milestone-6.md).
 
 ## Milestone 7
 
-Feature parity, part 1: coloured JSON, result tabs, export, range selection,
-editor basics, files: see [milestone-7.md](milestone-7.md).
+Feature parity, part 1 (done): coloured JSON, result sets per statement,
+export, range selection, editor basics, files and `$EDITOR`: see
+[milestone-7.md](milestone-7.md).
 
 ## Roadmap: feature parity and beyond
 

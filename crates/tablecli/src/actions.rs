@@ -77,7 +77,8 @@ pub(crate) enum Action {
     // Editor
     StartTyping,
     Find,
-    GoToLine,
+    Command,
+    ExternalEditor,
     ToggleComment,
     // Results
     ViewCell,
@@ -177,7 +178,14 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::Run, S::Editor, "r", "Run statement / selection", true),
     a(A::RunAll, S::Editor, "R", "Run all statements", true),
     a(A::Find, S::Editor, "/", "Find (then n / N; ⌘F)", false),
-    a(A::GoToLine, S::Editor, ":", "Go to line", false),
+    a(
+        A::Command,
+        S::Editor,
+        ":",
+        "Go to line · :w save · :e open a file (⌘S / ⌘O)",
+        false,
+    ),
+    a(A::ExternalEditor, S::Editor, "v", "Edit in $EDITOR", false),
     a(
         A::ToggleComment,
         S::Editor,
@@ -374,9 +382,10 @@ impl App {
             A::Disconnect => self.disconnect_selected(),
             A::StartTyping => self.set_focus(Focus::Editor),
             A::Find => self.open_find(),
-            A::GoToLine => self.push_overlay(crate::app::Overlay::GoToLine {
+            A::Command => self.push_overlay(crate::app::Overlay::Command {
                 text: String::new(),
             }),
+            A::ExternalEditor => self.request_external_edit(),
             A::ToggleComment => self.tabs[self.tab].editor.toggle_comment(),
             A::ViewCell => self.view_cell(),
             A::CopyCell => self.copy_cell(),

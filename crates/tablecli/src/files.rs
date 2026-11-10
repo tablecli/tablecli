@@ -1,0 +1,348 @@
+//! `.sql` files and the external editor: the `:` command prompt (`:12`,
+//! `:w [file]`, `:w! file`, `:e file`) and `v` (edit the buffer in
+//! `$VISUAL`/`$EDITOR`).
+
+use std::path::{Path, PathBuf};
+
+use crate::app::{App, Focus, Outcome};
+
+/// Files larger than this are not opened in the editor.
+const MAX_OPEN_BYTES: u64 = 10 * 1024 * 1024;
+
+/// A parsed `:` command.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    GoToLine(usize),
+    /// Save to the tab's file, or to `path`; `force` overwrites.
+    Write {
+        path: Option<String>,
+        force: bool,
+    },
+    Edit(String),
+}
+
+pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
+    let text = text.trim().trim_start_matches(':').trim();
+    if let Ok(n) = text.parse::<usize>() {
+        return Ok(Command::GoToLine(n));
+    }
+    let (cmd, arg) = match text.split_once(char::is_whitespace) {
+        Some((c, a)) => (c, Some(a.trim().to_owned()).filter(|a| !a.is_empty())),
+        None => (text, None),
+    };
+    match cmd {
+        "w" | "write" => Ok(Command::Write {
+            path: arg,
+            force: false,
+        }),
+        "w!" | "write!" => Ok(Command::Write {
+            path: arg,
+            force: true,
+        }),
+        "e" | "edit" | "o" | "open" => arg
+            .map(Command::Edit)
+            .ok_or_else(|| "Which file? e.g. :e query.sql".to_owned()),
+        "" => Err("Type a line number, :w [file] or :e file".into()),
+        other => Err(format!(
+            "Unknown command “{other}”: use a line number, :w [file] or :e file"
+        )),
+    }
+}
+
+/// `~/…` to the home directory.
+fn expand_home(path: &str) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map_or_else(
+            || PathBuf::from(path),
+            |home| PathBuf::from(home).join(rest),
+        ),
+        None => PathBuf::from(path),
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+impl App {
+    /// Runs a `:` command typed in the prompt.
+    pub(crate) fn run_command(&mut self, text: &str) {
+        match parse_command(text) {
+            Ok(Command::GoToLine(n)) => self.tabs[self.tab].editor.go_to_line(n),
+            Ok(Command::Write { path, force }) => self.write_file(path.as_deref(), force),
+            Ok(Command::Edit(path)) => self.open_file(&path),
+            Err(e) => self.status = Some(Outcome::Error(e)),
+        }
+    }
+
+    /// Saves the editor to `path`, or to the tab's file. Never overwrites
+    /// another existing file without `force`.
+    pub(crate) fn write_file(&mut self, path: Option<&str>, force: bool) {
+        let tab = &self.tabs[self.tab];
+        let Some(target) = path.map(expand_home).or_else(|| tab.file.clone()) else {
+            self.status = Some(Outcome::Error(
+                "This tab has no file yet: :w name.sql".into(),
+            ));
+            return;
+        };
+        let own = tab.file.as_deref() == Some(target.as_path());
+        if target.exists() && !own && !force {
+            self.status = Some(Outcome::Error(format!(
+                "{} exists: :w! {} overwrites it",
+                target.display(),
+                target.display()
+            )));
+            return;
+        }
+        let mut text = tab.editor.text();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        match std::fs::write(&target, text) {
+            Ok(()) => {
+                let tab = &mut self.tabs[self.tab];
+                tab.name = file_name(&target);
+                self.status = Some(Outcome::Info(format!("Saved {}", target.display())));
+                tab.file = Some(target);
+            }
+            Err(e) => {
+                self.status = Some(Outcome::Error(format!(
+                    "Couldn't save {}: {e}",
+                    target.display()
+                )));
+            }
+        }
+    }
+
+    /// Opens `path` in a new tab named after it (the current tab is kept,
+    /// so nothing unsaved is lost).
+    pub(crate) fn open_file(&mut self, path: &str) {
+        let path = expand_home(path);
+        let read = std::fs::metadata(&path).and_then(|m| {
+            if m.len() > MAX_OPEN_BYTES {
+                Err(std::io::Error::other("larger than 10 MB"))
+            } else {
+                std::fs::read(&path)
+            }
+        });
+        let text = match read.map(String::from_utf8) {
+            Ok(Ok(text)) => text,
+            Ok(Err(_)) => {
+                self.status = Some(Outcome::Error(format!(
+                    "{} isn't UTF-8 text",
+                    path.display()
+                )));
+                return;
+            }
+            Err(e) => {
+                self.status = Some(Outcome::Error(format!(
+                    "Couldn't open {}: {e}",
+                    path.display()
+                )));
+                return;
+            }
+        };
+        let i = self.new_tab(Some(file_name(&path)));
+        let tab = &mut self.tabs[i];
+        tab.editor
+            .set_text(text.strip_suffix('\n').unwrap_or(&text));
+        tab.editor.go_to_line(1);
+        tab.file = Some(path.clone());
+        self.set_focus(Focus::Editor);
+        self.insert = false;
+        self.status = Some(Outcome::Info(format!("Opened {}", path.display())));
+    }
+
+    /// `v`: asks the main loop to run the external editor on the buffer.
+    pub(crate) fn request_external_edit(&mut self) {
+        self.external_edit = true;
+    }
+
+    /// Puts the external editor's result into the buffer (one undoable
+    /// edit), or reports why it failed.
+    pub(crate) fn finish_external_edit(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(text) => {
+                let text = text.strip_suffix('\n').unwrap_or(&text);
+                if text != self.tabs[self.tab].editor.text() {
+                    self.tabs[self.tab].editor.set_text(text);
+                    self.status = Some(Outcome::Info("Updated from the external editor".into()));
+                }
+            }
+            Err(e) => self.status = Some(Outcome::Error(e)),
+        }
+    }
+}
+
+/// The editor to run: `$VISUAL`, `$EDITOR`, else `vi` (`notepad` on Windows).
+pub(crate) fn editor_command() -> String {
+    std::env::var("VISUAL")
+        .ok()
+        .filter(|e| !e.trim().is_empty())
+        .or_else(|| {
+            std::env::var("EDITOR")
+                .ok()
+                .filter(|e| !e.trim().is_empty())
+        })
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                "notepad".into()
+            } else {
+                "vi".into()
+            }
+        })
+}
+
+/// Runs `editor` on a temporary copy of `text` and returns the edited text.
+/// The terminal must be out of TUI mode.
+pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, String> {
+    let path = std::env::temp_dir().join(format!(
+        "tablecli-{}-{}.sql",
+        std::process::id(),
+        tablecli_store::new_profile_id()
+    ));
+    // End with a newline, as editors expect; it is stripped on the way back.
+    let mut contents = text.to_owned();
+    if !contents.ends_with('\n') {
+        contents.push('\n');
+    }
+    std::fs::write(&path, contents).map_err(|e| format!("Couldn't write a temporary file: {e}"))?;
+    // Through the shell, so `code --wait` and similar values work.
+    #[cfg(unix)]
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!("{editor} \"$1\""))
+        .arg("tablecli")
+        .arg(&path)
+        .status();
+    #[cfg(windows)]
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg(format!("{editor} \"{}\"", path.display()))
+        .status();
+    let result = match status {
+        Ok(s) if s.success() => std::fs::read_to_string(&path)
+            .map_err(|e| format!("Couldn't read the edited file: {e}")),
+        Ok(s) => Err(format!("{editor} exited with {s}; the buffer is unchanged")),
+        Err(e) => Err(format!("Couldn't start {editor}: {e}")),
+    };
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_commands() {
+        assert_eq!(parse_command("12"), Ok(Command::GoToLine(12)));
+        assert_eq!(parse_command(":3"), Ok(Command::GoToLine(3)));
+        assert_eq!(
+            parse_command("w"),
+            Ok(Command::Write {
+                path: None,
+                force: false
+            })
+        );
+        assert_eq!(
+            parse_command("w! out/a b.sql"),
+            Ok(Command::Write {
+                path: Some("out/a b.sql".into()),
+                force: true
+            })
+        );
+        assert_eq!(parse_command("e q.sql"), Ok(Command::Edit("q.sql".into())));
+        assert!(parse_command("e").is_err());
+        assert!(parse_command("x").is_err());
+        assert!(parse_command("").is_err());
+    }
+
+    fn app() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        )
+    }
+
+    #[test]
+    fn save_open_and_refuse_to_overwrite() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-files-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("q.sql");
+        let mut a = app();
+        a.tabs[0].editor.set_text("select 1;");
+        // No file yet.
+        a.run_command("w");
+        assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains(":w name.sql")));
+        a.run_command(&format!("w {}", file.display()));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("saved"),
+            "select 1;\n"
+        );
+        assert_eq!(a.tabs[0].name, "q.sql");
+        // `:w` now saves to the tab's file, overwriting it.
+        a.tabs[0].editor.set_text("select 2;");
+        a.run_command("w");
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("saved"),
+            "select 2;\n"
+        );
+        // Another tab can't overwrite it without `!`.
+        a.new_tab(None);
+        a.tabs[1].editor.set_text("select 3;");
+        a.run_command(&format!("w {}", file.display()));
+        assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains(":w!")));
+        assert_eq!(std::fs::read_to_string(&file).expect("kept"), "select 2;\n");
+        a.run_command(&format!("w! {}", file.display()));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("forced"),
+            "select 3;\n"
+        );
+        // `:e` opens in a new tab.
+        let tabs = a.tabs.len();
+        a.run_command(&format!("e {}", file.display()));
+        assert_eq!(a.tabs.len(), tabs + 1);
+        assert_eq!(a.tabs[a.tab].editor.text(), "select 3;");
+        assert_eq!(a.tabs[a.tab].file.as_deref(), Some(file.as_path()));
+        a.run_command(&format!("e {}", dir.join("missing.sql").display()));
+        assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains("Couldn't open")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn external_editor_round_trip() {
+        // An "editor" that appends a line and saves, like a user would.
+        let script = std::env::temp_dir().join(format!("tablecli-ed-{}.sh", std::process::id()));
+        std::fs::write(&script, "printf 'where 1 = 1\\n' >> \"$1\"\n").expect("script");
+        let editor = format!("sh {}", script.display());
+        assert_eq!(
+            run_external_editor(&editor, "select 1").as_deref(),
+            Ok("select 1\nwhere 1 = 1\n")
+        );
+        // A failing editor leaves the buffer alone and says so.
+        let err = run_external_editor("false", "x").expect_err("fails");
+        assert!(err.contains("unchanged"), "{err}");
+        let _ = std::fs::remove_file(&script);
+
+        // The app takes the result as one edit.
+        let mut a = app();
+        a.tabs[0].editor.set_text("select 1");
+        a.finish_external_edit(Ok("select 2\n".into()));
+        assert_eq!(a.tabs[0].editor.text(), "select 2");
+        a.finish_external_edit(Err("vi exited".into()));
+        assert_eq!(a.tabs[0].editor.text(), "select 2");
+        assert!(matches!(&a.status, Some(Outcome::Error(_))));
+    }
+}

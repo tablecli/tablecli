@@ -48,6 +48,27 @@ pub(crate) fn init() -> io::Result<Tui> {
     Ok(terminal)
 }
 
+/// Re-enters TUI mode after [`restore`] (e.g. when the external editor
+/// exits), with the same settings as [`init`].
+pub(crate) fn resume() -> io::Result<()> {
+    enable_raw_mode()?;
+    let mut err = io::stderr();
+    execute!(
+        err,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste
+    )?;
+    if supports_keyboard_enhancement().unwrap_or(false) {
+        KEYBOARD_ENHANCED.store(true, Ordering::SeqCst);
+        execute!(
+            err,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )?;
+    }
+    Ok(())
+}
+
 /// Restores the terminal. Safe to call more than once.
 pub(crate) fn restore() {
     let mut err = io::stderr();

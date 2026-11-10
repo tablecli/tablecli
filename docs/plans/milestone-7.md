@@ -11,7 +11,7 @@ without giving up streaming, bounded memory or startup time.
 | 7.3 | Export results to CSV, TSV, JSON/JSONL (streamed to a file, re-running the query) | Done |
 | 7.4 | Range selection in results (Shift+move, drag, select all) and copy as TSV/CSV/Markdown | Done |
 | 7.5 | Editor: find / find next, go to line, toggle comment, indent/dedent | Done |
-| 7.6 | Open/save `.sql` files; edit the buffer in `$EDITOR` | |
+| 7.6 | Open/save `.sql` files; edit the buffer in `$EDITOR` | Done |
 
 ## 7.1 Coloured JSON
 
@@ -66,3 +66,17 @@ comments (terminals send it as Ctrl+/, Ctrl+_ or Ctrl+7). INSERT: `Tab` and
 `Shift+Tab` still cycles panes. Search is our own (the widget's search
 feature would pull in the regex engine). A multi-line edit undoes in two
 steps, because the widget records the deletion and the insertion apart.
+
+## 7.6 Files and `$EDITOR`
+
+The `:` prompt takes a line number, `w [file]` (save; the tab takes the
+file's name and later `:w` saves there), `w! file` (overwrite another
+existing file; without `!` that is refused) and `e file` (open in a new
+tab, so the current buffer is never replaced). `⌘S`/`⌘O` open the prompt
+prefilled. `v` in NORMAL mode, as in bash's vi mode, edits the buffer in
+`$VISUAL`/`$EDITOR` (else `vi`): the main loop stops reading input, leaves
+TUI mode, runs the editor through the shell (so `code --wait` works) on a
+temporary copy, then resumes and applies the result as an undoable edit.
+Verified end to end in a pseudo-terminal. Files over 10 MB or not UTF-8 are
+refused. Not yet: a "modified" marker, and remembering a tab's file across
+restarts.

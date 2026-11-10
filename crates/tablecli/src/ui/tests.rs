@@ -641,7 +641,7 @@ fn find_go_to_line_comment_and_indent() {
 
     // `/` finds; `n` repeats; Esc ends the search, then `n` is "new connection" again.
     h.keys(":");
-    assert!(h.contains("Go to line"), "{}", h.screen());
+    assert!(h.contains(" Command "), "{}", h.screen());
     h.keys("1");
     h.key(KeyCode::Enter);
     h.keys("/");

@@ -149,8 +149,8 @@ pub(crate) enum Overlay {
     CopyAs,
     /// Searching the editor (`/`).
     Find { text: String },
-    /// Jumping to a line of the editor (`:`).
-    GoToLine { text: String },
+    /// The `:` prompt: a line number, `w [file]`, `w! file`, `e file`.
+    Command { text: String },
     /// Asking for the password of a connection whose server wants one.
     Password {
         session: SessionId,
@@ -294,6 +294,8 @@ pub(crate) struct App {
     selecting: bool,
     /// The editor search that `n`/`N` repeat, until Esc ends it.
     pub(crate) last_search: Option<String>,
+    /// The main loop should run the external editor on the buffer (`v`).
+    pub(crate) external_edit: bool,
     pub(crate) overlay: Option<Overlay>,
     /// Overlays underneath the current one (or underneath the form), e.g.
     /// the connections list under its edit form or delete confirmation.
@@ -352,6 +354,7 @@ impl App {
             dragging: None,
             selecting: false,
             last_search: None,
+            external_edit: false,
             overlay: None,
             overlay_stack: Vec::new(),
             sessions: Vec::new(),
@@ -940,6 +943,15 @@ impl App {
             KeyCode::Char('f') if crate::keys::super_key(&key) && self.focus == Focus::Editor => {
                 return self.open_find();
             }
+            KeyCode::Char('s') if crate::keys::super_key(&key) && self.overlay.is_none() => {
+                return match self.tabs[self.tab].file {
+                    Some(_) => self.write_file(None, false),
+                    None => self.push_overlay(Overlay::Command { text: "w ".into() }),
+                };
+            }
+            KeyCode::Char('o') if crate::keys::super_key(&key) && self.overlay.is_none() => {
+                return self.push_overlay(Overlay::Command { text: "e ".into() });
+            }
             // Function keys stay as aliases; nothing requires them.
             KeyCode::F(1) => return self.open_keys(),
             KeyCode::F(2) => return self.set_focus(Focus::Catalog),
@@ -1382,9 +1394,10 @@ impl App {
                 self.last_search = None;
                 self.tabs[self.tab].editor.textarea.cancel_selection();
             }
-            KeyCode::Char(':') => self.push_overlay(Overlay::GoToLine {
+            KeyCode::Char(':') => self.push_overlay(Overlay::Command {
                 text: String::new(),
             }),
+            KeyCode::Char('v') => self.request_external_edit(),
             KeyCode::Char('#') => self.tabs[self.tab].editor.toggle_comment(),
             KeyCode::Char('u') => {
                 t.undo();
@@ -1526,7 +1539,7 @@ impl App {
             return;
         }
         let find = matches!(self.overlay, Some(Overlay::Find { .. }));
-        if let Some(Overlay::Find { text } | Overlay::GoToLine { text }) = &mut self.overlay {
+        if let Some(Overlay::Find { text } | Overlay::Command { text }) = &mut self.overlay {
             match key.code {
                 KeyCode::Esc => self.close_overlay(),
                 KeyCode::Enter => {
@@ -1536,12 +1549,7 @@ impl App {
                         self.last_search = (!text.is_empty()).then_some(text);
                         self.find_next(true);
                     } else {
-                        match text.trim().parse::<usize>() {
-                            Ok(n) => self.tabs[self.tab].editor.go_to_line(n),
-                            Err(_) => {
-                                self.status = Some(Outcome::Error("Type a line number".into()));
-                            }
-                        }
+                        self.run_command(&text);
                     }
                 }
                 _ => {

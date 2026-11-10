@@ -470,12 +470,12 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             text,
             " Enter finds the next match; then n / N in NORMAL mode, Esc ends.",
         ),
-        Overlay::GoToLine { text } => draw_prompt(
+        Overlay::Command { text } => draw_prompt(
             frame,
             app,
-            " Go to line ",
+            " Command ",
             text,
-            " Line number, then Enter.",
+            " 12 go to line · w [file] save · w! file overwrite · e file open",
         ),
         Overlay::Password {
             session,

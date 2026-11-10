@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Open and save .sql files; edit in $EDITOR (milestone 7.6)
+
+The `:` prompt now runs commands, vim-style: a line number, `:w [file]`,
+`:w! file`, `:e file`; `⌘S`/`⌘O` prefill it. *Safety:* `:w` never
+overwrites another existing file without `!`, and `:e` opens in a new tab so
+an unsaved buffer is never replaced. `v` (NORMAL mode) edits the buffer in
+`$VISUAL`/`$EDITOR`, as bash's vi mode does. *How:* the event stream is
+dropped while the editor runs (otherwise it would steal keystrokes), the
+terminal leaves and re-enters TUI mode, and the result comes back as one
+undoable edit. The temp file ends with a newline, as editors expect.
+Verified by driving the real binary in a pseudo-terminal. Milestone 7 is
+complete.
+
 ### 2026-11-10 — Editor: find, go to line, toggle comment, indent (milestone 7.5)
 
 `/` finds and `n`/`N` repeat (NORMAL mode), `:` goes to a line, `#` or
