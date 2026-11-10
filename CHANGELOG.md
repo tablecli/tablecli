@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Coloured JSON in the cell viewer (milestone 7.1)
+
+JSON in the cell viewer (typed `json` values, and text that pretty-prints as
+an object or array) is now coloured: keys, strings, numbers, booleans,
+`null` and punctuation each use a theme syntax style, so the light theme
+works too. A ~90-line tokenizer in `ui/json.rs` instead of a highlighting
+crate, which would add megabytes for one language; malformed input falls
+back to plain text. Milestone 7 (feature parity, part 1) is planned in
+`docs/plans/milestone-7.md`.
+
 ### 2026-11-10 — Roadmap: feature checklist, opt-in modeless keys, coloured JSON
 
 The goal is feature parity with the most complete terminal SQL tools, and

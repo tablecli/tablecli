@@ -480,3 +480,27 @@ async fn auth_failure_asks_for_a_password_and_retries() {
     h.key(KeyCode::Esc);
     assert!(h.app.overlay.is_none());
 }
+
+#[test]
+fn json_cells_are_coloured() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let text = crate::ui::json::pretty(r#"{"name":"Ada","n":42,"ok":true,"x":null}"#).expect("json");
+    h.app.overlay = Some(Overlay::Cell {
+        title: "doc".into(),
+        text,
+        scroll: 0,
+        json: true,
+    });
+    h.draw();
+    let fg = |s: &str| {
+        let (x, y) = h.find(s).unwrap_or_else(|| panic!("{s} not drawn:\n{}", h.screen()));
+        h.buf()[(x, y)].fg
+    };
+    let syntax = &h.app.theme.syntax;
+    assert_eq!(Some(fg("\"name\"")), syntax.quoted_identifier.fg);
+    assert_eq!(Some(fg("\"Ada\"")), syntax.string.fg);
+    assert_eq!(Some(fg("42")), syntax.number.fg);
+    assert_eq!(Some(fg("true")), h.app.theme.boolean.fg);
+    assert_ne!(fg("\"name\""), fg("\"Ada\""), "keys and values differ");
+}

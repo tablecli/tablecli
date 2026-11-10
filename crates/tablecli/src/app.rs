@@ -128,6 +128,8 @@ pub(crate) enum Overlay {
         title: String,
         text: String,
         scroll: u16,
+        /// Pretty-printed JSON, drawn with colours.
+        json: bool,
     },
     Confirm {
         message: String,
@@ -443,6 +445,7 @@ impl App {
                         title,
                         text,
                         scroll: 0,
+                        json: false,
                     });
                 }
                 Ok(None) => {
@@ -1197,16 +1200,18 @@ impl App {
         if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
             // JSON (typed, or stored as text) is shown indented.
             let raw = v.to_string();
-            let text = match v {
+            let pretty = match v {
                 tablecli_core::Value::Json(_) | tablecli_core::Value::Text(_) => {
-                    crate::ui::json::pretty(&raw).unwrap_or(raw)
+                    crate::ui::json::pretty(&raw)
                 }
-                _ => raw,
+                _ => None,
             };
+            let json = pretty.is_some();
             self.overlay = Some(Overlay::Cell {
                 title: c.name.clone(),
-                text,
+                text: pretty.unwrap_or(raw),
                 scroll: 0,
+                json,
             });
         }
     }

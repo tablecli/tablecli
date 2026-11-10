@@ -42,6 +42,11 @@ light terminals, release checklist: see [milestone-5.md](milestone-5.md).
 Plugins: external adapters as processes, DuckDB shipped as a plugin, ODBC:
 see [milestone-6.md](milestone-6.md).
 
+## Milestone 7
+
+Feature parity, part 1: coloured JSON, result tabs, export, range selection,
+editor basics, files: see [milestone-7.md](milestone-7.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -77,11 +82,7 @@ autocomplete that knows CTEs and aliases, a headless mode for scripts.
 
 ### Planned
 
-- **Coloured JSON** in the cell viewer (keys, strings, numbers,
-  booleans/null, punctuation in theme colours, both themes), built on the
-  existing pretty-printer in `ui/json.rs` with a small tokenizer: a few dozen
-  lines, so no dependency (`syntect` would add megabytes for one language).
-  Then a JSON tree (fold/unfold) in the viewer.
+- **JSON tree** (fold/unfold) in the cell viewer, after coloured JSON (7.1).
 
 ## Backlog (not scheduled)
 

@@ -415,7 +415,8 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             title,
             text,
             scroll,
-        } => draw_cell(frame, app, title, text, scroll),
+            json,
+        } => draw_cell(frame, app, title, text, scroll, *json),
         Overlay::Confirm { message, action } => draw_confirm(frame, app, message, action),
         Overlay::History {
             filter,
@@ -571,7 +572,14 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
     }
 }
 
-fn draw_cell(frame: &mut Frame<'_>, app: &mut App, title: &str, text: &str, scroll: &mut u16) {
+fn draw_cell(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    title: &str,
+    text: &str,
+    scroll: &mut u16,
+    json: bool,
+) {
     let area = centered(frame.area(), 100, 30);
     frame.render_widget(Clear, area);
     let block = Block::bordered()
@@ -586,7 +594,12 @@ fn draw_cell(frame: &mut Frame<'_>, app: &mut App, title: &str, text: &str, scro
         Constraint::Length(1),
     ])
     .areas(inner);
-    let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
+    let paragraph = if json {
+        Paragraph::new(json::highlight(text, &app.theme))
+    } else {
+        Paragraph::new(text)
+    }
+    .wrap(Wrap { trim: false });
     // Never scroll past the end.
     let total = paragraph.line_count(body.width) as u16;
     *scroll = (*scroll).min(total.saturating_sub(body.height));
