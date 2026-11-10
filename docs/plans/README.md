@@ -46,8 +46,9 @@ see [milestone-6.md](milestone-6.md).
 
 The aim is a lighter, faster, sturdier alternative to
 a terminal SQL IDE, so feature parity matters. In priority
-order (gap analysis against another terminal SQL IDE 2.17, 2026-11; its full keymap is in
-[research/modeless-keymap.md](../research/modeless-keymap.md)):
+order (from a gap analysis against another terminal SQL IDE 2.17, 2026-11: the full table
+is in [research/feature-checklist.md](../research/feature-checklist.md), its
+keys in [research/modeless-keymap.md](../research/modeless-keymap.md)):
 
 1. **One result tab per statement** when a script runs several (today only
    the last result set is shown).
