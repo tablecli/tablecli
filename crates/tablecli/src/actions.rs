@@ -76,6 +76,9 @@ pub(crate) enum Action {
     Disconnect,
     // Editor
     StartTyping,
+    Find,
+    GoToLine,
+    ToggleComment,
     // Results
     ViewCell,
     CopyCell,
@@ -173,6 +176,15 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::StartTyping, S::Editor, "i", "Type (INSERT mode)", true),
     a(A::Run, S::Editor, "r", "Run statement / selection", true),
     a(A::RunAll, S::Editor, "R", "Run all statements", true),
+    a(A::Find, S::Editor, "/", "Find (then n / N; ⌘F)", false),
+    a(A::GoToLine, S::Editor, ":", "Go to line", false),
+    a(
+        A::ToggleComment,
+        S::Editor,
+        "#",
+        "Toggle comment (Ctrl+/ in any mode)",
+        false,
+    ),
     // Results
     a(A::ViewCell, S::Results, "⏎", "View cell", true),
     a(
@@ -361,6 +373,11 @@ impl App {
             A::DeleteConnection => self.confirm_delete(),
             A::Disconnect => self.disconnect_selected(),
             A::StartTyping => self.set_focus(Focus::Editor),
+            A::Find => self.open_find(),
+            A::GoToLine => self.push_overlay(crate::app::Overlay::GoToLine {
+                text: String::new(),
+            }),
+            A::ToggleComment => self.tabs[self.tab].editor.toggle_comment(),
             A::ViewCell => self.view_cell(),
             A::CopyCell => self.copy_cell(),
             A::CopyRow => self.copy_row(),

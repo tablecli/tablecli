@@ -54,6 +54,174 @@ impl Editor {
         self.textarea.insert_str(text);
     }
 
+    /// Moves the cursor to `(row, col)` (char columns).
+    fn jump(&mut self, row: usize, col: usize) {
+        self.textarea
+            .move_cursor(ratatui_textarea::CursorMove::Jump(
+                u16::try_from(row).unwrap_or(u16::MAX),
+                u16::try_from(col).unwrap_or(u16::MAX),
+            ));
+    }
+
+    /// Selects `len` chars from `(row, col)`.
+    fn select(&mut self, row: usize, col: usize, end_row: usize, end_col: usize) {
+        self.textarea.cancel_selection();
+        self.jump(row, col);
+        self.textarea.start_selection();
+        self.jump(end_row, end_col);
+    }
+
+    /// Finds `query` (literal, ASCII case-insensitive) after the cursor, or
+    /// before the selection when `forward` is false, wrapping around, and
+    /// selects the match. Returns whether there was one.
+    pub(crate) fn find(&mut self, query: &str, forward: bool) -> bool {
+        let needle: Vec<char> = query.chars().map(|c| c.to_ascii_lowercase()).collect();
+        if needle.is_empty() {
+            return false;
+        }
+        let mut matches = Vec::new();
+        for (row, line) in self.textarea.lines().iter().enumerate() {
+            let hay: Vec<char> = line.chars().map(|c| c.to_ascii_lowercase()).collect();
+            if hay.len() >= needle.len() {
+                for col in 0..=hay.len() - needle.len() {
+                    if hay[col..col + needle.len()] == needle[..] {
+                        matches.push((row, col));
+                    }
+                }
+            }
+        }
+        let cursor = self.textarea.cursor();
+        let here = (cursor.0, cursor.1);
+        let start = self.textarea.selection_range().map_or(here, |(a, _)| a);
+        let found = if forward {
+            matches
+                .iter()
+                .find(|&&m| m >= here && m != start)
+                .or_else(|| matches.first())
+        } else {
+            matches
+                .iter()
+                .rev()
+                .find(|&&m| m < start)
+                .or_else(|| matches.last())
+        };
+        let Some(&(row, col)) = found else {
+            return false;
+        };
+        self.select(row, col, row, col + needle.len());
+        true
+    }
+
+    /// Moves the cursor to the start of 1-based line `line` (clamped).
+    pub(crate) fn go_to_line(&mut self, line: usize) {
+        self.textarea.cancel_selection();
+        let last = self.textarea.lines().len().saturating_sub(1);
+        self.jump(line.saturating_sub(1).min(last), 0);
+    }
+
+    /// Lines the selection touches (a selection ending at column 0 doesn't
+    /// take that line), or the cursor line.
+    fn touched_lines(&self) -> (usize, usize) {
+        match self.textarea.selection_range() {
+            Some(((r0, _), (r1, c1))) => (r0, if c1 == 0 && r1 > r0 { r1 - 1 } else { r1 }),
+            None => {
+                let c = self.textarea.cursor();
+                (c.0, c.0)
+            }
+        }
+    }
+
+    /// Replaces lines `r0..=r1` with `f` applied to them (undone in two
+    /// steps: the widget records the deletion and the insertion), and
+    /// keeps them selected when `reselect` (so Tab can be repeated).
+    fn edit_lines(
+        &mut self,
+        (r0, r1): (usize, usize),
+        reselect: bool,
+        f: impl Fn(&[String]) -> Vec<String>,
+    ) {
+        let old: Vec<String> = self.textarea.lines()[r0..=r1].to_vec();
+        let new = f(&old);
+        if new == old {
+            return;
+        }
+        let cursor = self.textarea.cursor();
+        let last_len = old[old.len() - 1].chars().count();
+        self.select(r0, 0, r1, last_len);
+        self.textarea.insert_str(new.join("\n"));
+        if reselect {
+            let end = new[new.len() - 1].chars().count();
+            self.select(r0, 0, r1, end);
+        } else {
+            let len = self.textarea.lines()[cursor.0].chars().count();
+            self.jump(cursor.0, cursor.1.min(len));
+        }
+    }
+
+    /// Comments the touched lines out with `-- `, or uncomments them if
+    /// they all are.
+    pub(crate) fn toggle_comment(&mut self) {
+        let range = self.touched_lines();
+        let reselect = self.textarea.selection_range().is_some();
+        self.edit_lines(range, reselect, |lines| {
+            let lead = |l: &str| l.chars().take_while(|c| c.is_whitespace()).count();
+            let code: Vec<&String> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
+            if code.is_empty() {
+                return lines.to_vec();
+            }
+            let commented = code.iter().all(|l| l.trim_start().starts_with("--"));
+            let indent = code.iter().map(|l| lead(l)).min().unwrap_or(0);
+            lines
+                .iter()
+                .map(|l| {
+                    if l.trim().is_empty() {
+                        return l.clone();
+                    }
+                    if commented {
+                        let n = lead(l);
+                        let rest: String = l.chars().skip(n).collect();
+                        let rest = rest
+                            .strip_prefix("-- ")
+                            .or_else(|| rest.strip_prefix("--"))
+                            .unwrap_or(&rest);
+                        format!("{}{rest}", l.chars().take(n).collect::<String>())
+                    } else {
+                        let head: String = l.chars().take(indent).collect();
+                        let tail: String = l.chars().skip(indent).collect();
+                        format!("{head}-- {tail}")
+                    }
+                })
+                .collect()
+        });
+    }
+
+    /// Indents (or dedents) the selected lines by one tab stop.
+    pub(crate) fn indent_lines(&mut self, dedent: bool) {
+        let range = self.touched_lines();
+        let width = usize::from(self.textarea.tab_length()).max(1);
+        self.edit_lines(range, true, |lines| {
+            lines
+                .iter()
+                .map(|l| {
+                    if dedent {
+                        let n = l.chars().take(width).take_while(|&c| c == ' ').count();
+                        let n = if n == 0 && l.starts_with('\t') { 1 } else { n };
+                        l.chars().skip(n).collect()
+                    } else if l.is_empty() {
+                        l.clone()
+                    } else {
+                        format!("{}{l}", " ".repeat(width))
+                    }
+                })
+                .collect()
+        });
+    }
+
+    /// Whether text is selected (multi-line edits apply to it).
+    pub(crate) fn has_selection(&self) -> bool {
+        self.textarea.selection_range().is_some()
+    }
+
     /// Inserts text at the cursor.
     pub(crate) fn insert(&mut self, text: &str) {
         self.textarea.insert_str(text);
@@ -215,6 +383,93 @@ fn byte_offset(text: &str, row: usize, col: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn editor(text: &str) -> Editor {
+        let mut e = Editor::new(&Theme::default());
+        e.set_text(text);
+        e
+    }
+
+    fn selected(e: &Editor) -> Option<String> {
+        let ((r0, c0), (r1, c1)) = e.textarea.selection_range()?;
+        assert_eq!(r0, r1, "single-line match");
+        Some(
+            e.textarea.lines()[r0]
+                .chars()
+                .skip(c0)
+                .take(c1 - c0)
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn find_selects_matches_forward_backward_and_wraps() {
+        let mut e = editor("select id\nFROM users\nwhere id = 1");
+        e.go_to_line(1);
+        assert!(e.find("ID", true));
+        assert_eq!(selected(&e).as_deref(), Some("id"));
+        assert_eq!(e.textarea.cursor().0, 0);
+        assert!(e.find("id", true));
+        assert_eq!(e.textarea.cursor().0, 2, "next match");
+        assert!(e.find("id", true));
+        assert_eq!(e.textarea.cursor().0, 0, "wrapped to the first");
+        assert!(e.find("id", false));
+        assert_eq!(e.textarea.cursor().0, 2, "backward wraps to the last");
+        assert!(e.find("from", true));
+        assert_eq!(selected(&e).as_deref(), Some("FROM"));
+        assert!(!e.find("nope", true));
+        assert!(!e.find("", true));
+    }
+
+    #[test]
+    fn go_to_line_clamps() {
+        let mut e = editor("a\nb\nc");
+        e.go_to_line(2);
+        assert_eq!(e.textarea.cursor().0, 1);
+        e.go_to_line(99);
+        assert_eq!(e.textarea.cursor().0, 2);
+        e.go_to_line(0);
+        assert_eq!(e.textarea.cursor().0, 0);
+    }
+
+    #[test]
+    fn toggle_comment_on_line_and_selection_and_undo() {
+        let mut e = editor("select 1;\n  select 2;\n\n  select 3;");
+        e.go_to_line(1);
+        e.toggle_comment();
+        assert_eq!(e.text(), "-- select 1;\n  select 2;\n\n  select 3;");
+        e.toggle_comment();
+        assert_eq!(e.text(), "select 1;\n  select 2;\n\n  select 3;");
+        // Lines 2–4: same indentation for the comment, blank lines kept.
+        e.select(1, 0, 3, 3);
+        e.toggle_comment();
+        assert_eq!(e.text(), "select 1;\n  -- select 2;\n\n  -- select 3;");
+        assert!(
+            e.has_selection(),
+            "still selected, so it can be toggled back"
+        );
+        e.toggle_comment();
+        assert_eq!(e.text(), "select 1;\n  select 2;\n\n  select 3;");
+        // The widget records "delete selection" and "insert" separately.
+        e.textarea.undo();
+        e.textarea.undo();
+        assert_eq!(e.text(), "select 1;\n  -- select 2;\n\n  -- select 3;");
+    }
+
+    #[test]
+    fn indent_and_dedent_selected_lines() {
+        let mut e = editor("a\n  b\n\nc");
+        e.select(0, 0, 3, 1);
+        e.indent_lines(false);
+        assert_eq!(e.text(), "    a\n      b\n\n    c");
+        e.indent_lines(true);
+        e.indent_lines(true);
+        assert_eq!(e.text(), "a\nb\n\nc");
+        // A selection ending at column 0 leaves that line alone.
+        e.select(0, 0, 1, 0);
+        e.indent_lines(false);
+        assert_eq!(e.text(), "    a\nb\n\nc");
+    }
     use ratatui_textarea::CursorMove;
 
     #[test]

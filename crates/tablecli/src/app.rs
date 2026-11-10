@@ -147,6 +147,10 @@ pub(crate) enum Overlay {
     Export { path: String },
     /// Choosing a clipboard format for the selected cells.
     CopyAs,
+    /// Searching the editor (`/`).
+    Find { text: String },
+    /// Jumping to a line of the editor (`:`).
+    GoToLine { text: String },
     /// Asking for the password of a connection whose server wants one.
     Password {
         session: SessionId,
@@ -288,6 +292,8 @@ pub(crate) struct App {
     dragging: Option<Split>,
     /// A mouse drag in the results grid is selecting cells.
     selecting: bool,
+    /// The editor search that `n`/`N` repeat, until Esc ends it.
+    pub(crate) last_search: Option<String>,
     pub(crate) overlay: Option<Overlay>,
     /// Overlays underneath the current one (or underneath the form), e.g.
     /// the connections list under its edit form or delete confirmation.
@@ -345,6 +351,7 @@ impl App {
             layout: Layout::default(),
             dragging: None,
             selecting: false,
+            last_search: None,
             overlay: None,
             overlay_stack: Vec::new(),
             sessions: Vec::new(),
@@ -917,7 +924,22 @@ impl App {
             KeyCode::Char(c @ '1'..='9') if key.modifiers.contains(KeyModifiers::SUPER) => {
                 return self.select_tab(c as usize - '1' as usize);
             }
+            KeyCode::BackTab
+                if self.is_inserting() && self.tabs[self.tab].editor.has_selection() =>
+            {
+                return self.tabs[self.tab].editor.indent_lines(true);
+            }
             KeyCode::BackTab => return self.cycle_focus(),
+            KeyCode::Char('/' | '_' | '7')
+                if ctrl && self.focus == Focus::Editor && self.overlay.is_none() =>
+            {
+                // Ctrl+/ arrives as Ctrl+/, Ctrl+_ or Ctrl+7 depending on
+                // the terminal.
+                return self.tabs[self.tab].editor.toggle_comment();
+            }
+            KeyCode::Char('f') if crate::keys::super_key(&key) && self.focus == Focus::Editor => {
+                return self.open_find();
+            }
             // Function keys stay as aliases; nothing requires them.
             KeyCode::F(1) => return self.open_keys(),
             KeyCode::F(2) => return self.set_focus(Focus::Catalog),
@@ -948,6 +970,8 @@ impl App {
             }
             if key.code == KeyCode::Esc {
                 self.insert = false;
+            } else if key.code == KeyCode::Tab && self.tabs[self.tab].editor.has_selection() {
+                self.tabs[self.tab].editor.indent_lines(false);
             } else {
                 // A tab belongs to the connection it was first written for.
                 if self.tabs[self.tab].session.is_none() {
@@ -1268,6 +1292,24 @@ impl App {
         }
     }
 
+    /// Opens the editor search, prefilled with the last one.
+    pub(crate) fn open_find(&mut self) {
+        let text = self.last_search.clone().unwrap_or_default();
+        self.push_overlay(Overlay::Find { text });
+    }
+
+    /// Selects the next (or previous) match of the last search.
+    pub(crate) fn find_next(&mut self, forward: bool) {
+        let Some(query) = self.last_search.clone() else {
+            return;
+        };
+        // Keep the mode: from NORMAL, `n`/`N` must keep working.
+        self.focus = Focus::Editor;
+        if !self.tabs[self.tab].editor.find(&query, forward) {
+            self.status = Some(Outcome::Error(format!("No match for “{query}”")));
+        }
+    }
+
     /// `y`: the selected cells as tab-separated values, or the cursor cell.
     pub(crate) fn copy_cell(&mut self) {
         let r = self.tabs[self.tab].results();
@@ -1333,6 +1375,17 @@ impl App {
             }
             KeyCode::Char('r') => self.run_selection(),
             KeyCode::Char('R') => self.run_all(),
+            KeyCode::Char('/') => self.open_find(),
+            KeyCode::Char('n') if self.last_search.is_some() => self.find_next(true),
+            KeyCode::Char('N') if self.last_search.is_some() => self.find_next(false),
+            KeyCode::Esc if self.last_search.is_some() => {
+                self.last_search = None;
+                self.tabs[self.tab].editor.textarea.cancel_selection();
+            }
+            KeyCode::Char(':') => self.push_overlay(Overlay::GoToLine {
+                text: String::new(),
+            }),
+            KeyCode::Char('#') => self.tabs[self.tab].editor.toggle_comment(),
             KeyCode::Char('u') => {
                 t.undo();
             }
@@ -1470,6 +1523,31 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::Connections { .. })) {
             self.on_connections_key(key);
+            return;
+        }
+        let find = matches!(self.overlay, Some(Overlay::Find { .. }));
+        if let Some(Overlay::Find { text } | Overlay::GoToLine { text }) = &mut self.overlay {
+            match key.code {
+                KeyCode::Esc => self.close_overlay(),
+                KeyCode::Enter => {
+                    let text = std::mem::take(text);
+                    self.close_overlay();
+                    if find {
+                        self.last_search = (!text.is_empty()).then_some(text);
+                        self.find_next(true);
+                    } else {
+                        match text.trim().parse::<usize>() {
+                            Ok(n) => self.tabs[self.tab].editor.go_to_line(n),
+                            Err(_) => {
+                                self.status = Some(Outcome::Error("Type a line number".into()));
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    crate::keys::edit_line(text, &key);
+                }
+            }
             return;
         }
         if matches!(self.overlay, Some(Overlay::CopyAs)) {

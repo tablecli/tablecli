@@ -10,7 +10,7 @@ without giving up streaming, bounded memory or startup time.
 | 7.2 | One result tab per statement when a run has several result sets | Done |
 | 7.3 | Export results to CSV, TSV, JSON/JSONL (streamed to a file, re-running the query) | Done |
 | 7.4 | Range selection in results (Shift+move, drag, select all) and copy as TSV/CSV/Markdown | Done |
-| 7.5 | Editor: find / find next, go to line, toggle comment, indent/dedent | |
+| 7.5 | Editor: find / find next, go to line, toggle comment, indent/dedent | Done |
 | 7.6 | Open/save `.sql` files; edit the buffer in `$EDITOR` | |
 
 ## 7.1 Coloured JSON
@@ -54,3 +54,15 @@ the selection as tab-separated values (what spreadsheets paste), `Y` the
 selected rows with every column, and `C` opens a chooser for TSV, CSV,
 Markdown or JSON with column names. The clipboard formats reuse the export
 writer.
+
+## 7.5 Editor basics
+
+NORMAL mode: `/` finds (literal, case-insensitive, wrapping; the match is
+selected), `n`/`N` repeat while a search is active and `Esc` ends it, so
+`n` is "new connection" again; `:` goes to a line; `#` toggles `-- `
+comments on the current or selected lines. Any mode: `Ctrl+/` toggles
+comments (terminals send it as Ctrl+/, Ctrl+_ or Ctrl+7). INSERT: `Tab` and
+`Shift+Tab` indent and dedent selected lines; without a selection
+`Shift+Tab` still cycles panes. Search is our own (the widget's search
+feature would pull in the regex engine). A multi-line edit undoes in two
+steps, because the widget records the deletion and the insertion apart.

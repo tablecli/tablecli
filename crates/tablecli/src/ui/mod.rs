@@ -463,6 +463,20 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
         Overlay::Export { path } => draw_export(frame, app, path),
         Overlay::CopyAs => draw_copy_as(frame, app),
+        Overlay::Find { text } => draw_prompt(
+            frame,
+            app,
+            " Find ",
+            text,
+            " Enter finds the next match; then n / N in NORMAL mode, Esc ends.",
+        ),
+        Overlay::GoToLine { text } => draw_prompt(
+            frame,
+            app,
+            " Go to line ",
+            text,
+            " Line number, then Enter.",
+        ),
         Overlay::Password {
             session,
             text,
@@ -997,6 +1011,35 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
                 .border_type(BorderType::Rounded)
                 .border_style(app.theme.border_focused)
                 .title(" Rename tab · Save (⏎) · Cancel (Esc) "),
+        ),
+        area,
+    );
+}
+
+/// A one-line text prompt with a hint under it.
+fn draw_prompt(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, hint: &str) {
+    let area = centered(frame.area(), 60, 5);
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(vec![
+                Span::raw(format!(" {text}")),
+                Span::styled("▏", app.theme.key),
+            ]),
+            Line::raw(""),
+            Line::styled(hint.to_owned(), app.theme.dim),
+        ])
+        .block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(app.theme.border_focused)
+                .title(title.to_owned())
+                .title_bottom(Line::from(vec![
+                    Span::styled(" OK ", app.theme.dim),
+                    Span::styled("(⏎)", app.theme.key),
+                    Span::styled(" · Cancel ", app.theme.dim),
+                    Span::styled("(Esc) ", app.theme.key),
+                ])),
         ),
         area,
     );

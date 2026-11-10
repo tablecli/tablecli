@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Editor: find, go to line, toggle comment, indent (milestone 7.5)
+
+`/` finds and `n`/`N` repeat (NORMAL mode), `:` goes to a line, `#` or
+`Ctrl+/` toggles `-- ` comments on the current or selected lines, `Tab` and
+`Shift+Tab` indent and dedent a selection. *Keys:* vim's, since the editor
+is modal. `n` already means "new connection"; it repeats a search only
+while one is active, and `Esc` ends the search. `Shift+Tab` dedents only
+with a selection, so it keeps cycling panes otherwise. `Ctrl+/` is matched
+as Ctrl+/, Ctrl+_ and Ctrl+7, which is how different terminals send it.
+*No regex dependency:* a literal, ASCII case-insensitive search is a few
+lines; the widget's search feature would link the regex engine.
+
 ### 2026-11-10 — Range selection and copy as TSV/CSV/Markdown/JSON (milestone 7.4)
 
 Results can now select a block of cells: `Shift`+arrows, a mouse drag, or

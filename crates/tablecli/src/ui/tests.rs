@@ -624,3 +624,73 @@ fn dragging_selects_and_a_click_clears() {
     h.click_at(x1, y1, MouseButton::Left);
     assert_eq!(h.app.tabs[0].results().selection(), None);
 }
+
+// ----- editor basics --------------------------------------------------------------------
+
+#[test]
+fn find_go_to_line_comment_and_indent() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    h.app.focus = Focus::Editor;
+    h.app.tabs[0]
+        .editor
+        .set_text("select id\nfrom users\nwhere id = 1");
+    h.app.insert = false;
+    h.draw();
+    let cursor_row = |h: &Harness| h.app.tabs[0].editor.textarea.cursor().0;
+
+    // `/` finds; `n` repeats; Esc ends the search, then `n` is "new connection" again.
+    h.keys(":");
+    assert!(h.contains("Go to line"), "{}", h.screen());
+    h.keys("1");
+    h.key(KeyCode::Enter);
+    h.keys("/");
+    assert!(h.contains(" Find "), "{}", h.screen());
+    h.keys("id");
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+    assert_eq!(cursor_row(&h), 0);
+    h.keys("n");
+    assert_eq!(cursor_row(&h), 2, "next match");
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.last_search, None);
+    h.keys("n");
+    assert!(h.app.form.is_some(), "n opens the connection form again");
+    h.app.form = None;
+    h.app.dismiss_overlays();
+
+    // `:` jumps to a line; `#` comments it.
+    h.keys(":2");
+    h.key(KeyCode::Enter);
+    assert_eq!(cursor_row(&h), 1);
+    h.keys("#");
+    assert_eq!(
+        h.app.tabs[0].editor.text(),
+        "select id\n-- from users\nwhere id = 1"
+    );
+    // Ctrl+/ toggles it back, in INSERT mode too.
+    h.keys("i");
+    h.key_mod(KeyCode::Char('/'), KeyModifiers::CONTROL);
+    assert_eq!(
+        h.app.tabs[0].editor.text(),
+        "select id\nfrom users\nwhere id = 1"
+    );
+
+    // Tab and Shift+Tab indent and dedent a selection.
+    h.app.tabs[0].editor.textarea.select_all();
+    h.key(KeyCode::Tab);
+    assert_eq!(
+        h.app.tabs[0].editor.text(),
+        "    select id\n    from users\n    where id = 1"
+    );
+    h.key_mod(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_eq!(
+        h.app.tabs[0].editor.text(),
+        "select id\nfrom users\nwhere id = 1"
+    );
+    assert_eq!(
+        h.app.focus,
+        Focus::Editor,
+        "Shift+Tab with a selection stays"
+    );
+}
