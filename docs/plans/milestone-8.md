@@ -12,7 +12,7 @@ keys.
 | 8.4 | Catalog actions menu (`m` / right-click): copy name, count rows, describe, drop (confirmed) | Done |
 | 8.5 | Transactions: Auto/Manual mode, commit, rollback, indicator | Done |
 | 8.6 | Configurable keymaps (`[keys]` in settings.toml) | Done |
-| 8.7 | Modeless keys preset (opt-in) | Planned |
+| 8.7 | Modeless keys preset (opt-in: `key_preset = "modeless"`, `--keys modeless`) | Done |
 | 8.8 | SSH tunnels (through the system `ssh`) | Planned |
 
 **Order.** Keymaps were item 6 on the roadmap; they move after the features

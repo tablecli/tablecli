@@ -97,10 +97,29 @@ action or key) is reported at startup and the rest still applies.
 
 | Pane | Action names |
 |---|---|
-| Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `catalog_menu` `insert_name` `refresh` `edit_connection` `save_connection` `delete_connection` `disconnect` |
-| Editor | `start_typing` `run` `run_all` `find` `command` `external_editor` `toggle_comment` `format_sql` |
+| Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `catalog_menu` `insert_name` `refresh` `copy_name` `edit_connection` `save_connection` `delete_connection` `disconnect` |
+| Editor | `start_typing` `run` `run_all` `find` `find_next` `find_prev` `command` `save_file` `open_file` `external_editor` `toggle_comment` `format_sql` |
 | Results | `view_cell` `copy_cell` `copy_row` `copy_as` `select_range` `select_all` `export` `next_result` `prev_result` |
 | Anywhere | `connections` `new_connection` `history` `cancel` `focus_catalog` `focus_editor` `focus_results` `toggle_catalog` `new_tab` `close_tab` `rename_tab` `next_tab` `prev_tab` `toggle_transaction_mode` `commit` `rollback` `keys` `about` `quit` |
+
+### Modeless keys
+
+`key_preset = "modeless"` in `settings.toml` (or `--keys modeless`) switches
+to keys like GUI editors: the editor has no NORMAL mode and always types,
+`Esc` only dismisses, and commands use Ctrl and function keys. Your `[keys]`
+still apply on top. Single-letter commands keep working in the catalog and
+results. The `?` menu (`F1`) lists every key.
+
+| Where | Keys |
+|---|---|
+| Anywhere | `F1` keys · `F2` editor · `F5` results · `F6` catalog · `F8` history · `Ctrl+B`/`F9` catalog on/off · `Ctrl+N` new tab · `Ctrl+W` close tab · `Ctrl+K` next tab · `Ctrl+Enter`/`Ctrl+J` run · `Ctrl+Q` quit |
+| Editor | `Ctrl+Z`/`Ctrl+Y` undo/redo · `Ctrl+A` select all · `Ctrl+X`/`Ctrl+C`/`Ctrl+V` cut/copy/paste (the system clipboard) · `Shift+Delete` cut line · `Shift`+arrows select · `Ctrl+←/→` word · `Ctrl+Home/End` top/bottom · `Ctrl+F` find · `F3`/`Shift+F3` next/previous match · `Ctrl+G` go to line · `F4` format · `Ctrl+S` save · `Ctrl+O` open · `Alt+E` `$EDITOR` · `Tab`/`Shift+Tab` indent a selection |
+| Catalog | `.` actions menu · `Ctrl+J` insert name · `Ctrl+C` copy name · `Ctrl+R` refresh |
+| Results | `Ctrl+C` copy · `Space` view cell · `Ctrl+A` select all · `Ctrl+E` export · `j`/`k` previous/next result set |
+
+The preset takes over terminal editing keys that the default keys leave
+alone (`Ctrl+W`, `Ctrl+A`, `Ctrl+K`, `Ctrl+N`). `Ctrl+C` still cancels a
+running query.
 
 ## Exporting results
 
@@ -131,6 +150,7 @@ cancels a running export and removes the partial file.
 ```toml
 theme = "auto"       # "auto" (default), "dark" or "light"; --theme overrides
 query_timeout = 30   # seconds; 0 or absent = no limit; --timeout overrides
+key_preset = "default"  # or "modeless" (see "Modeless keys"); --keys overrides
 
 [keys]               # your own keys, see "Your own keys" above
 format_sql = "="

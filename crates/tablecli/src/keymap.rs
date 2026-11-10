@@ -4,6 +4,10 @@
 //!
 //! Keys with Ctrl, Alt or ⌘, and keys like F5 or Enter, work in every mode;
 //! a plain character only in NORMAL mode, so typing text is never taken over.
+//!
+//! `key_preset = "modeless"` adds a second layer under the user's keys
+//! ([`MODELESS`]): Ctrl and function keys like GUI editors, with an editor
+//! that always types (the app checks [`Keymap::modeless`]).
 
 use std::collections::BTreeMap;
 
@@ -135,21 +139,87 @@ pub(crate) fn action_name(action: Action) -> String {
     out
 }
 
-use tablecli_store::KeyList;
+use tablecli_store::{KeyList, KeyPreset};
 
-#[derive(Debug, Default, Clone)]
+/// The modeless preset: action name → keys. Editing keys inside the editor
+/// (Ctrl+Z/Y/A/X/C/V, Shift+Delete, Ctrl+arrows) are handled by the editor
+/// itself in modeless mode, since they aren't app actions.
+pub(crate) const MODELESS: &[(&str, &[&str])] = &[
+    ("keys", &["f1"]),
+    ("focus_editor", &["f2"]),
+    ("focus_results", &["f5"]),
+    ("focus_catalog", &["f6"]),
+    ("history", &["f8"]),
+    ("toggle_catalog", &["ctrl+b", "f9"]),
+    ("new_tab", &["ctrl+n"]),
+    ("close_tab", &["ctrl+w"]),
+    ("next_tab", &["ctrl+k"]),
+    ("run", &["ctrl+enter", "ctrl+j"]),
+    ("format_sql", &["f4"]),
+    ("external_editor", &["alt+e"]),
+    ("find", &["ctrl+f"]),
+    ("find_next", &["f3"]),
+    ("find_prev", &["shift+f3"]),
+    ("command", &["ctrl+g"]),
+    ("save_file", &["ctrl+s"]),
+    ("open_file", &["ctrl+o"]),
+    ("export", &["ctrl+e"]),
+    ("refresh", &["ctrl+r"]),
+    ("catalog_menu", &["."]),
+    ("insert_name", &["ctrl+enter", "ctrl+j"]),
+    ("copy_name", &["ctrl+c"]),
+    ("copy_cell", &["ctrl+c"]),
+    ("view_cell", &["space"]),
+    ("select_all", &["ctrl+a"]),
+    ("next_result", &["k"]),
+    ("prev_result", &["j"]),
+];
+
+struct Binding {
+    chord: Chord,
+    action: Action,
+    scope: Scope,
+    /// As written, for the `?` menu.
+    text: String,
+    /// From the preset (the user's own keys win over it).
+    preset: bool,
+}
+
+impl std::fmt::Debug for Binding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} → {:?}", self.text, self.action)
+    }
+}
+
+#[derive(Debug, Default)]
 pub(crate) struct Keymap {
-    bindings: Vec<(Chord, Action, Scope, String)>,
+    bindings: Vec<Binding>,
+    modeless: bool,
+}
+
+/// The registry entry for an action name. `run` is listed for the editor
+/// and globally; the global one wins, so a key for it works everywhere.
+fn find_action(name: &str) -> Option<&'static crate::actions::ActionInfo> {
+    ACTIONS
+        .iter()
+        .filter(|i| action_name(i.action) == name)
+        .max_by_key(|i| i.scope == Scope::Global)
 }
 
 impl Keymap {
-    /// Builds the keymap; problems (unknown action, bad key) are returned as
-    /// messages and the rest still applies.
-    pub(crate) fn from_settings(keys: &BTreeMap<String, KeyList>) -> (Self, Vec<String>) {
-        let mut map = Self::default();
+    /// Builds the keymap from `[keys]` and the preset; problems (unknown
+    /// action, bad key) are returned as messages and the rest still applies.
+    pub(crate) fn from_settings(
+        keys: &BTreeMap<String, KeyList>,
+        preset: KeyPreset,
+    ) -> (Self, Vec<String>) {
+        let mut map = Self {
+            modeless: preset == KeyPreset::Modeless,
+            ..Self::default()
+        };
         let mut errors = Vec::new();
         for (name, list) in keys {
-            let Some(info) = ACTIONS.iter().find(|i| action_name(i.action) == *name) else {
+            let Some(info) = find_action(name) else {
                 errors.push(format!(
                     "[keys] unknown action “{name}” (the ? menu lists them)"
                 ));
@@ -160,36 +230,72 @@ impl Keymap {
                 KeyList::Many(ks) => ks.as_slice(),
             };
             for text in texts {
-                match parse_chord(text) {
-                    Ok(chord) => {
-                        map.bindings
-                            .push((chord, info.action, info.scope, text.trim().to_owned()))
-                    }
+                match map.add(text, info, false) {
+                    Ok(()) => {}
                     Err(e) => errors.push(format!("[keys] {name}: {e}")),
+                }
+            }
+        }
+        if map.modeless {
+            for (name, texts) in MODELESS {
+                for text in *texts {
+                    // A test checks every preset entry resolves and parses.
+                    if let Some(info) = find_action(name) {
+                        let _ = map.add(text, info, true);
+                    }
                 }
             }
         }
         (map, errors)
     }
 
-    /// The action bound to `key` for the focused pane, if any.
+    fn add(
+        &mut self,
+        text: &str,
+        info: &crate::actions::ActionInfo,
+        preset: bool,
+    ) -> Result<(), String> {
+        let chord = parse_chord(text)?;
+        self.bindings.push(Binding {
+            chord,
+            action: info.action,
+            scope: info.scope,
+            text: text.trim().to_owned(),
+            preset,
+        });
+        Ok(())
+    }
+
+    /// The modeless preset is on: the editor has no NORMAL mode.
+    pub(crate) fn modeless(&self) -> bool {
+        self.modeless
+    }
+
+    /// The action bound to `key` for the focused pane, if any. The user's
+    /// keys win over the preset's, and the pane's over global ones.
     pub(crate) fn lookup(&self, key: &KeyEvent, focus: Focus, inserting: bool) -> Option<Action> {
         let chord = Chord::from_event(key);
         let pane = Scope::of(focus);
         self.bindings
             .iter()
-            .filter(|(c, ..)| *c == chord && !(inserting && c.is_plain_char()))
-            .find(|(_, _, scope, _)| *scope == Scope::Global || *scope == pane)
-            .map(|(_, action, ..)| *action)
+            .filter(|b| b.chord == chord && !(inserting && b.chord.is_plain_char()))
+            .filter(|b| b.scope == Scope::Global || b.scope == pane)
+            .min_by_key(|b| (b.preset, b.scope == Scope::Global))
+            .map(|b| b.action)
     }
 
-    /// The user's keys for `action`, as written (for the `?` menu).
+    /// The configured keys for `action` (user's first, then the preset's),
+    /// as written, for the `?` menu.
     pub(crate) fn keys_for(&self, action: Action) -> Vec<&str> {
-        self.bindings
+        let mut found: Vec<&Binding> = self
+            .bindings
             .iter()
-            .filter(|(_, a, ..)| *a == action)
-            .map(|(.., text)| text.as_str())
-            .collect()
+            .filter(|b| b.action == action)
+            .collect();
+        found.sort_by_key(|b| b.preset);
+        let mut texts: Vec<&str> = found.iter().map(|b| b.text.as_str()).collect();
+        texts.dedup();
+        texts
     }
 }
 
@@ -257,7 +363,7 @@ mod tests {
         );
         keys.insert("nope".to_owned(), KeyList::One("x".into()));
         keys.insert("export".to_owned(), KeyList::One("ctrl+".into()));
-        let (map, errors) = Keymap::from_settings(&keys);
+        let (map, errors) = Keymap::from_settings(&keys, KeyPreset::Default);
         assert_eq!(errors.len(), 2, "{errors:?}");
         let ctrl_h = ev(KeyCode::Char('h'), KeyModifiers::CONTROL);
         assert_eq!(
@@ -285,6 +391,46 @@ mod tests {
             Some(Action::FormatSql)
         );
         assert_eq!(map.keys_for(Action::FormatSql), vec!["=", "alt+f"]);
+        assert!(!map.modeless());
+    }
+
+    #[test]
+    fn modeless_preset_resolves_and_the_user_wins() {
+        for (name, texts) in MODELESS {
+            assert!(find_action(name).is_some(), "{name}");
+            for text in *texts {
+                assert!(parse_chord(text).is_ok(), "{text}");
+            }
+        }
+        let mut keys = BTreeMap::new();
+        keys.insert("history".to_owned(), KeyList::One("ctrl+n".into()));
+        let (map, errors) = Keymap::from_settings(&keys, KeyPreset::Modeless);
+        assert!(errors.is_empty() && map.modeless());
+        let ctrl = |c| ev(KeyCode::Char(c), KeyModifiers::CONTROL);
+        // The user's ctrl+n beats the preset's (new tab).
+        assert_eq!(
+            map.lookup(&ctrl('n'), Focus::Editor, true),
+            Some(Action::History)
+        );
+        // The pane's key beats the global one: ctrl+j inserts the name in
+        // the catalog and runs elsewhere.
+        assert_eq!(
+            map.lookup(&ctrl('j'), Focus::Catalog, false),
+            Some(Action::InsertName)
+        );
+        assert_eq!(
+            map.lookup(&ctrl('j'), Focus::Results, false),
+            Some(Action::Run)
+        );
+        assert_eq!(
+            map.lookup(&ctrl('c'), Focus::Results, false),
+            Some(Action::CopyCell)
+        );
+        assert_eq!(
+            map.lookup(&ev(KeyCode::F(3), KeyModifiers::SHIFT), Focus::Editor, true),
+            Some(Action::FindPrev)
+        );
+        assert_eq!(map.keys_for(Action::History), vec!["ctrl+n", "f8"]);
     }
 }
 

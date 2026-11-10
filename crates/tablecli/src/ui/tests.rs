@@ -755,7 +755,8 @@ fn user_keys_run_actions_and_show_in_the_menu() {
         "format_sql".to_owned(),
         tablecli_store::KeyList::One("=".into()),
     );
-    let (map, errors) = crate::keymap::Keymap::from_settings(&keys);
+    let (map, errors) =
+        crate::keymap::Keymap::from_settings(&keys, tablecli_store::KeyPreset::Default);
     assert!(errors.is_empty());
     h.app.keymap = map;
     h.app.dismiss_overlays();
@@ -770,4 +771,47 @@ fn user_keys_run_actions_and_show_in_the_menu() {
     h.key(KeyCode::Esc);
     h.keys("?");
     assert!(h.contains("=, F, :fmt"), "{}", h.screen());
+}
+
+#[test]
+fn modeless_preset_types_everywhere_in_the_editor() {
+    let mut h = Harness::new(110, 40);
+    let (map, _) =
+        crate::keymap::Keymap::from_settings(&BTreeMap::new(), tablecli_store::KeyPreset::Modeless);
+    h.app.keymap = map;
+    h.app.dismiss_overlays();
+    h.app.focus = Focus::Editor;
+    h.app.insert = false;
+    // No NORMAL mode: letters type, Esc doesn't leave.
+    h.keys("select 1");
+    h.key(KeyCode::Esc);
+    h.keys(" x");
+    assert_eq!(h.app.tabs[0].editor.text(), "select 1 x");
+    assert!(
+        !h.contains(" NORMAL ") && !h.contains(" INSERT "),
+        "{}",
+        h.screen()
+    );
+    assert!(h.contains("Format (F4)"), "{}", h.screen());
+    // GUI editing keys.
+    h.key_mod(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    assert_ne!(h.app.tabs[0].editor.text(), "select 1 x");
+    h.key_mod(KeyCode::Char('y'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.tabs[0].editor.text(), "select 1 x");
+    h.key_mod(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    assert!(h.app.tabs[0].editor.has_selection());
+    h.key_mod(KeyCode::Char('x'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.tabs[0].editor.text(), "");
+    h.key_mod(KeyCode::Char('v'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.tabs[0].editor.text(), "select 1 x");
+    h.key_mod(KeyCode::Delete, KeyModifiers::SHIFT);
+    assert_eq!(h.app.tabs[0].editor.text(), "");
+    // App keys: F4 formats, ctrl+n opens a tab, F1 lists the preset's keys.
+    h.keys("select a, b from t");
+    h.key(KeyCode::F(4));
+    assert!(h.app.tabs[0].editor.text().starts_with("SELECT\n"));
+    h.key_mod(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.tabs.len(), 2);
+    h.key(KeyCode::F(1));
+    assert!(h.contains("f4, F, :fmt"), "{}", h.screen());
 }

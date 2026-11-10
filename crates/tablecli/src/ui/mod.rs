@@ -379,12 +379,14 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let inserting = app.is_inserting();
-    let badge = if inserting {
-        Span::styled(" INSERT ", theme.badge_insert)
+    // No mode badge in the modeless preset: there is only one mode.
+    let mut left = if app.keymap.modeless() {
+        vec![Span::raw(" ")]
+    } else if inserting {
+        vec![Span::styled(" INSERT ", theme.badge_insert), Span::raw(" ")]
     } else {
-        Span::styled(" NORMAL ", theme.badge_normal)
+        vec![Span::styled(" NORMAL ", theme.badge_normal), Span::raw(" ")]
     };
-    let mut left = vec![badge, Span::raw(" ")];
     // Manual commit mode and open transactions (Auto mode shows nothing
     // until a transaction is opened by hand).
     let tx = app.active.map(|id| app.tx_state(id)).unwrap_or_default();
@@ -421,6 +423,13 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         if app.overlay.is_some() || app.form.is_some() {
             // A modal is open: its own buttons say what to do.
             vec![("Esc", "Close", None)]
+        } else if inserting && app.keymap.modeless() {
+            vec![
+                (RUN_KEY, "Run", Some(crate::actions::Action::Run)),
+                ("F4", "Format", Some(crate::actions::Action::FormatSql)),
+                ("⇧Tab", "Next pane", None),
+                ("F1", "Keys", Some(crate::actions::Action::Keys)),
+            ]
         } else if inserting {
             vec![
                 ("Esc", "Normal mode", None),

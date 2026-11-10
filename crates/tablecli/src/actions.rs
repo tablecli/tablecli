@@ -71,6 +71,7 @@ pub(crate) enum Action {
     CatalogMenu,
     InsertName,
     Refresh,
+    CopyName,
     EditConnection,
     SaveConnection,
     DeleteConnection,
@@ -78,7 +79,11 @@ pub(crate) enum Action {
     // Editor
     StartTyping,
     Find,
+    FindNext,
+    FindPrev,
     Command,
+    SaveFile,
+    OpenFile,
     ExternalEditor,
     ToggleComment,
     FormatSql,
@@ -165,6 +170,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         false,
     ),
     a(A::Refresh, S::Catalog, "r", "Refresh", false),
+    a(A::CopyName, S::Catalog, "y", "Copy name", false),
     a(A::EditConnection, S::Catalog, "e", "Edit connection", true),
     a(
         A::SaveConnection,
@@ -192,13 +198,17 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::Run, S::Editor, "r", "Run statement / selection", true),
     a(A::RunAll, S::Editor, "R", "Run all statements", true),
     a(A::Find, S::Editor, "/", "Find (then n / N; ⌘F)", false),
+    a(A::FindNext, S::Editor, "n", "Next match", false),
+    a(A::FindPrev, S::Editor, "N", "Previous match", false),
     a(
         A::Command,
         S::Editor,
         ":",
-        "Go to line · :w save · :e open a file (⌘S / ⌘O)",
+        "Command: a line number, :w, :e, :fmt…",
         false,
     ),
+    a(A::SaveFile, S::Editor, "⌘S, :w", "Save to a file", false),
+    a(A::OpenFile, S::Editor, "⌘O, :e", "Open a file", false),
     a(A::ExternalEditor, S::Editor, "v", "Edit in $EDITOR", false),
     a(
         A::ToggleComment,
@@ -427,12 +437,22 @@ impl App {
                     self.spawn_load(request);
                 }
             }
+            A::CopyName => {
+                self.run_catalog_action(crate::catalog_menu::MenuAction::CopyName);
+            }
             A::EditConnection => self.open_edit_form(),
             A::SaveConnection => self.open_save_form(),
             A::DeleteConnection => self.confirm_delete(),
             A::Disconnect => self.disconnect_selected(),
             A::StartTyping => self.set_focus(Focus::Editor),
             A::Find => self.open_find(),
+            A::FindNext => self.find_next(true),
+            A::FindPrev => self.find_next(false),
+            A::SaveFile => match self.tabs[self.tab].file {
+                Some(_) => self.write_file(None, false),
+                None => self.push_overlay(Overlay::Command { text: "w ".into() }),
+            },
+            A::OpenFile => self.push_overlay(Overlay::Command { text: "e ".into() }),
             A::Command => self.push_overlay(crate::app::Overlay::Command {
                 text: String::new(),
             }),

@@ -956,7 +956,15 @@ impl App {
             return;
         }
 
-        // The user's own bindings come first.
+        // Ctrl+C cancels a running query whatever it is bound to.
+        if key.code == KeyCode::Char('c')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && self.tabs[self.tab].running.is_some()
+        {
+            return self.cancel();
+        }
+
+        // The user's own bindings come first, then the preset's.
         if let Some(action) = self.keymap.lookup(&key, self.focus, self.is_inserting()) {
             self.perform(action);
             return;
@@ -972,12 +980,6 @@ impl App {
             // Alt+Enter and ⌘↵ cover the rest. No other Ctrl letters here:
             // Ctrl+W/U/A/E/B/F/T/J/R are terminal (readline) editing keys.
             KeyCode::Enter if ctrl || alt => return self.run_selection(),
-            KeyCode::Char('c')
-                if key.modifiers.contains(KeyModifiers::CONTROL)
-                    && self.tabs[self.tab].running.is_some() =>
-            {
-                return self.cancel();
-            }
             KeyCode::Char('b') if crate::keys::super_key(&key) => return self.toggle_catalog(),
             KeyCode::Char('t') if crate::keys::super_key(&key) => {
                 self.new_tab(None);
@@ -1005,14 +1007,11 @@ impl App {
             KeyCode::Char('f') if crate::keys::super_key(&key) && self.focus == Focus::Editor => {
                 return self.open_find();
             }
-            KeyCode::Char('s') if crate::keys::super_key(&key) && self.overlay.is_none() => {
-                return match self.tabs[self.tab].file {
-                    Some(_) => self.write_file(None, false),
-                    None => self.push_overlay(Overlay::Command { text: "w ".into() }),
-                };
+            KeyCode::Char('s') if crate::keys::super_key(&key) => {
+                return self.perform(crate::actions::Action::SaveFile);
             }
-            KeyCode::Char('o') if crate::keys::super_key(&key) && self.overlay.is_none() => {
-                return self.push_overlay(Overlay::Command { text: "e ".into() });
+            KeyCode::Char('o') if crate::keys::super_key(&key) => {
+                return self.perform(crate::actions::Action::OpenFile);
             }
             // Function keys stay as aliases; nothing requires them.
             KeyCode::F(1) => return self.open_keys(),
@@ -1042,7 +1041,9 @@ impl App {
                     _ => {}
                 }
             }
-            if key.code == KeyCode::Esc {
+            if self.keymap.modeless() && self.modeless_edit(&key) {
+                self.completion = None;
+            } else if key.code == KeyCode::Esc {
                 self.insert = false;
             } else if key.code == KeyCode::Tab && self.tabs[self.tab].editor.has_selection() {
                 self.tabs[self.tab].editor.indent_lines(false);
@@ -1266,9 +1267,104 @@ impl App {
         t.insert_str(&candidate.text);
     }
 
-    /// Whether keys currently go to the editor as text.
+    /// Whether keys currently go to the editor as text. In the modeless
+    /// preset the editor always types.
     pub(crate) fn is_inserting(&self) -> bool {
-        self.insert && self.focus == Focus::Editor && self.overlay.is_none() && self.form.is_none()
+        (self.insert || self.keymap.modeless())
+            && self.focus == Focus::Editor
+            && self.overlay.is_none()
+            && self.form.is_none()
+    }
+
+    /// Editing keys of the modeless preset (GUI-editor style). Returns
+    /// whether the key was handled. Copy and cut also reach the system
+    /// clipboard.
+    fn modeless_edit(&mut self, key: &KeyEvent) -> bool {
+        use ratatui_textarea::CursorMove;
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // Esc only dismisses (completion is handled before): it cancels a
+        // running query, else clears the selection.
+        if key.code == KeyCode::Esc && self.tabs[self.tab].running.is_some() {
+            self.cancel();
+            return true;
+        }
+        let t = &mut self.tabs[self.tab].editor.textarea;
+        let mut clip = None;
+        match key.code {
+            KeyCode::Esc => t.cancel_selection(),
+            KeyCode::Char('z') if ctrl && !shift => {
+                t.undo();
+            }
+            KeyCode::Char('y' | 'Z') if ctrl => {
+                t.redo();
+            }
+            KeyCode::Char('z') if ctrl => {
+                t.redo();
+            }
+            KeyCode::Char('a') if ctrl => t.select_all(),
+            KeyCode::Char('c') if ctrl => {
+                t.copy();
+                clip = Some("selection");
+            }
+            KeyCode::Char('x') if ctrl => {
+                t.cut();
+                clip = Some("selection");
+            }
+            // The system clipboard when it can be read (macOS), else what
+            // the editor last copied.
+            KeyCode::Char('v') if ctrl => match crate::terminal::read_clipboard() {
+                Some(text) if !text.is_empty() => {
+                    t.insert_str(text.replace("\r\n", "\n"));
+                }
+                _ => {
+                    t.paste();
+                }
+            },
+            KeyCode::Insert if shift => {
+                t.paste();
+            }
+            KeyCode::Delete if shift => {
+                // Cut the whole line.
+                t.cancel_selection();
+                t.move_cursor(CursorMove::Head);
+                t.start_selection();
+                let row = t.cursor().0;
+                if row + 1 < t.lines().len() {
+                    t.move_cursor(CursorMove::Down);
+                    t.move_cursor(CursorMove::Head);
+                } else {
+                    t.move_cursor(CursorMove::End);
+                }
+                t.cut();
+                clip = Some("line");
+            }
+            KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End if ctrl => {
+                if shift {
+                    if t.selection_range().is_none() {
+                        t.start_selection();
+                    }
+                } else {
+                    t.cancel_selection();
+                }
+                t.move_cursor(match key.code {
+                    KeyCode::Left => CursorMove::WordBack,
+                    KeyCode::Right => CursorMove::WordForward,
+                    KeyCode::Home => CursorMove::Top,
+                    _ => CursorMove::Bottom,
+                });
+            }
+            KeyCode::Up if ctrl => t.scroll((-1, 0)),
+            KeyCode::Down if ctrl => t.scroll((1, 0)),
+            _ => return false,
+        }
+        if let Some(what) = clip {
+            let text = t.yank_text();
+            if !text.is_empty() {
+                self.copy(&text, what);
+            }
+        }
+        true
     }
 
     fn focus_number(&mut self, c: char) {

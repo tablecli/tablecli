@@ -75,6 +75,12 @@ struct Cli {
     #[arg(long, value_name = "THEME")]
     theme: Option<tablecli_store::ThemeChoice>,
 
+    /// Key preset: `default` (NORMAL/INSERT modes in the editor) or
+    /// `modeless` (the editor always types; Ctrl and F-keys like GUI
+    /// editors). Default: `key_preset` in settings.toml.
+    #[arg(long, value_name = "PRESET")]
+    keys: Option<tablecli_store::KeyPreset>,
+
     /// Panic right after the UI starts (tests the crash report and the
     /// terminal restore).
     #[arg(long, hide = true)]
@@ -215,7 +221,8 @@ fn main() -> ExitCode {
     // Asks the terminal for its background, so before TUI mode.
     let (theme, how) = ui::theme::Theme::detect(cli.theme.unwrap_or(settings.theme));
     tracing::info!(light = theme.light, how, "theme");
-    let (keymap, key_errors) = keymap::Keymap::from_settings(&settings.keys);
+    let preset = cli.keys.unwrap_or(settings.key_preset);
+    let (keymap, key_errors) = keymap::Keymap::from_settings(&settings.keys, preset);
     let notices: Vec<String> = [
         load_error.map(|e| format!("Saved connections unavailable: {e}")),
         log_error.map(|e| format!("Logging disabled: {e}")),

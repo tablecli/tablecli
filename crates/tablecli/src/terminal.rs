@@ -125,9 +125,27 @@ pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
 /// over SSH and needs no clipboard library; terminals that don't support it
 /// ignore it.
 pub(crate) fn copy_to_clipboard(text: &str) -> io::Result<()> {
+    // Tests would set the clipboard of the terminal running them.
+    if cfg!(test) {
+        return Ok(());
+    }
     let mut err = io::stderr();
     write!(err, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
     err.flush()
+}
+
+/// The system clipboard's text, on a local macOS session (`pbpaste`);
+/// `None` elsewhere, where terminals paste with their own key.
+pub(crate) fn read_clipboard() -> Option<String> {
+    let local =
+        std::env::var_os("SSH_CONNECTION").is_none() && std::env::var_os("SSH_TTY").is_none();
+    if cfg!(test) || !cfg!(target_os = "macos") || !local {
+        return None;
+    }
+    let out = std::process::Command::new("pbpaste").output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn base64(input: &[u8]) -> String {

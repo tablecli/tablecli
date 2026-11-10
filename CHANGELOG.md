@@ -38,6 +38,29 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Modeless keys preset
+
+`key_preset = "modeless"` (or `--keys modeless`) gives GUI-editor keys for
+people who don't want modes: the editor always types, `Esc` only dismisses,
+and commands move to Ctrl and function keys (list in docs/usage.md).
+
+- **A second keymap layer, not a second code path.** The preset is a table of
+  action names and keys (`keymap::MODELESS`) loaded under the user's
+  `[keys]`, so the user still wins and the `?` menu shows both. Lookup now
+  prefers the focused pane's binding over a global one, which lets `Ctrl+J`
+  insert a name in the catalog and run elsewhere.
+- **Editing keys stay in the editor.** Undo/redo, select all, cut/copy/paste,
+  cut line and word moves aren't app actions; the editor handles them in
+  modeless mode. Copy and cut also reach the system clipboard; `Ctrl+V` reads
+  it with `pbpaste` on a local macOS session, else pastes what the editor
+  copied.
+- **Ctrl+C cancels a running query before any binding**, so binding it to
+  copy (the preset does) never loses the way to stop a query.
+- New registry actions so the preset (and `[keys]`) can name them:
+  `find_next`, `find_prev`, `save_file`, `open_file`, `copy_name`.
+- Tests no longer write OSC 52 to the terminal running them (it set the
+  developer's clipboard).
+
 ### 2026-11-10 — About: square logo, short licence, adapters copied not shown
 
 - The logo is 8 rows (7 visible with the half-block edges) instead of 7, so
