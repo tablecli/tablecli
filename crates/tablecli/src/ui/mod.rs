@@ -921,21 +921,18 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         y += 1;
     }
 
-    // Buttons for the selected row on the last line. Recent entries are
-    // saved (not edited) and removed from the list (not deleted).
+    // Buttons for the selected row on the last line. Editing a recent entry
+    // saves it as a connection; it is removed from the list, not deleted
+    // (the file or database is never touched).
     let recent = rows
         .get(selected)
         .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Recent(_)));
     let connected = rows.get(selected).is_some_and(|r| r.connected);
     let mut buttons: Vec<Button<'_>> = Vec::new();
     if !rows.is_empty() {
-        buttons.push(("Open", "⏎", Action::OverlayKey('\r')));
-        let (edit, delete) = if recent {
-            ("Save…", "Remove")
-        } else {
-            ("Edit", "Delete")
-        };
-        buttons.push((edit, "e", Action::OverlayKey('e')));
+        buttons.push(("Connect", "⏎", Action::OverlayKey('\r')));
+        let delete = if recent { "Remove" } else { "Delete" };
+        buttons.push(("Edit", "e", Action::OverlayKey('e')));
         buttons.push((delete, "d", Action::OverlayKey('d')));
         if connected {
             buttons.push(("Disconnect", "x", Action::OverlayKey('x')));

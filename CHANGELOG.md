@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Connections list: Connect, Edit
+
+The list's buttons now say what they do: *Connect* (was Open) and *Edit*
+for every row (recent entries said "Save…"; editing one still opens the form
+titled "Save connection", since a recent entry becomes a saved connection
+when saved). Kept on purpose: *Remove* for recent entries versus *Delete*
+for saved ones (removing only takes the entry off the list, the file or
+database is never touched, while deleting erases the saved connection and
+its keychain secret) and *New* (with Connect taking ⏎, "Open" would be
+ambiguous between a file and a new connection).
+
 ### 2026-11-10 — Open and save .sql files; edit in $EDITOR (milestone 7.6)
 
 The `:` prompt now runs commands, vim-style: a line number, `:w [file]`,

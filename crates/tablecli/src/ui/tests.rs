@@ -283,7 +283,7 @@ fn connections_picker_keys_and_highlight() {
     h.keys("c");
     assert!(h.contains(" Connections "), "{}", h.screen());
     for label in [
-        "Open (⏎)",
+        "Connect (⏎)",
         "Edit (e)",
         "Delete (d)",
         "New (n)",
@@ -314,7 +314,7 @@ fn connections_picker_keys_and_highlight() {
     // A recent entry is saved/removed rather than edited/deleted.
     h.key(KeyCode::Char('G'));
     assert!(
-        h.contains("Save… (e)") && h.contains("Remove (d)"),
+        h.contains("Edit (e)") && h.contains("Remove (d)"),
         "{}",
         h.screen()
     );
