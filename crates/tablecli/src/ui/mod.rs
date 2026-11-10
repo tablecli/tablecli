@@ -8,6 +8,7 @@ pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod json;
 pub(crate) mod results;
+mod rowview;
 #[cfg(test)]
 mod tests;
 pub(crate) mod theme;
@@ -191,7 +192,7 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let mut title = vec![Span::raw(" [3] Results ")];
     if app.tabs[app.tab].results().has_result_set() {
-        let n = app.tabs[app.tab].results().row_count();
+        let n = app.tabs[app.tab].results().loaded_rows();
         let summary = app.tabs[app.tab].results().summary.as_ref();
         let truncated = summary.is_some_and(|s| s.truncated);
         let memory = summary.is_some_and(|s| s.memory_capped);
@@ -203,6 +204,10 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             format!("{n} row{} ", if n == 1 { "" } else { "s" })
         };
         title.push(Span::styled("· ", theme.dim));
+        let r = app.tabs[app.tab].results();
+        if !r.filter_text().is_empty() {
+            title.push(Span::styled(format!("{} of ", r.row_count()), theme.accent));
+        }
         title.push(Span::styled(
             rows,
             if truncated {
@@ -211,6 +216,12 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 Style::default()
             },
         ));
+        if !r.filter_text().is_empty() {
+            title.push(Span::styled(
+                format!("· / {} ", r.filter_text()),
+                theme.accent,
+            ));
+        }
         if let Some(elapsed) = app.tabs[app.tab].results().elapsed {
             title.push(Span::styled(
                 format!("· {} ", fmt_duration(elapsed)),
@@ -513,6 +524,13 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             " Find ",
             text,
             " Enter finds the next match; then n / N in NORMAL mode, Esc ends.",
+        ),
+        Overlay::Filter { text, .. } => draw_prompt(
+            frame,
+            app,
+            " Filter rows ",
+            text,
+            " text in any cell · col = 5 · col > 5 · col ~ text · col is null — Enter keeps, Esc undoes",
         ),
         Overlay::Command { text } => draw_prompt(
             frame,

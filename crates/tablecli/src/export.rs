@@ -364,7 +364,8 @@ impl App {
         let tx = self.tx.clone();
         let target = path.clone();
         let handle = match conn {
-            Some(conn) if truncated && is_read_only(&set.sql) => {
+            // A sorted or filtered grid exports what it shows.
+            Some(conn) if truncated && !set.is_viewed() && is_read_only(&set.sql) => {
                 let sql = set.sql.clone();
                 self.status = Some(Outcome::Info(format!(
                     "Exporting every row to {}… (Esc cancels)",
@@ -382,12 +383,14 @@ impl App {
                 // Everything is loaded, or the statement must not run twice:
                 // write what the grid holds.
                 let columns = set.columns().to_vec();
-                let rows = set.rows().to_vec();
+                let rows = set.shown_rows();
+                // What is shown is the whole of what was asked for.
+                let complete = !truncated || set.is_viewed();
                 tokio::task::spawn_blocking(move || {
                     let result = write_file(&target, format, &columns, &rows);
                     let _ = tx.send(Msg::Exported {
                         path: target,
-                        result: result.map(|n| (n, !truncated)),
+                        result: result.map(|n| (n, complete)),
                     });
                 })
             }

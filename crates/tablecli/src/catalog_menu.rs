@@ -305,7 +305,7 @@ mod tests {
         app.on_overlay_key(key('c'));
         assert!(app.overlay.is_none());
         pump(&mut app, &mut rx).await;
-        let rows = app.tabs[app.tab].results().rows().to_vec();
+        let rows = app.tabs[app.tab].results().shown_rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].to_vec()[0].to_string(), "3");
 

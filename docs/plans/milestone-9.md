@@ -6,7 +6,7 @@ terminal. macOS first; tested locally.
 
 | # | Task | Status |
 |---|---|---|
-| 9.1 | Sort and filter results | Planned |
+| 9.1 | Sort and filter results | Done |
 | 9.2 | Table structure: columns, keys, indexes, foreign keys (adapter API) | Planned |
 | 9.3 | Follow a foreign key from a cell | Planned |
 | 9.4 | Edit data in the grid, review the SQL, apply | Planned |

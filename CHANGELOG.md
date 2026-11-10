@@ -38,6 +38,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Sort and filter results
+
+`s` (or a click on a column name) sorts the loaded rows by that column:
+ascending, descending, then the original order. `/` filters as you type:
+plain text matches any cell; `col = 5`, `col > 5`, `col ~ text` and
+`col is null` match one column. The title shows "2 of 3 rows" and the
+filter.
+
+- **In memory, on the loaded rows,** not by re-running the query with
+  `ORDER BY`/`WHERE`: wrapping arbitrary SQL is dialect-specific and can
+  change what a statement does. When the result was cut off, the status
+  says so and suggests `ORDER BY`.
+- A column sorts as numbers only when every value is one (so `10` follows
+  `9`), else as text ignoring case; NULL is last both ways. The sort is
+  stable.
+- The grid keeps the rows and an index of shown rows, so the original order
+  comes back for free and streaming rows are placed as they arrive.
+- Copy, selection and export use the shown rows: exporting a sorted or
+  filtered grid writes what you see rather than re-running the query.
+
 ### 2026-11-10 — Milestone 9 planned: what GUI database browsers have
 
 Sort and filter, table structure, follow foreign keys, edit data in the

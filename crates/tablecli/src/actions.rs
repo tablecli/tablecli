@@ -97,6 +97,8 @@ pub(crate) enum Action {
     CopyAs,
     SelectRange,
     SelectAll,
+    SortColumn,
+    FilterRows,
     /// Show result set N (from a click on its label).
     ShowResult(usize),
     /// The About dialog.
@@ -255,6 +257,20 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         false,
     ),
     a(A::SelectAll, S::Results, "A", "Select all", false),
+    a(
+        A::SortColumn,
+        S::Results,
+        "s, click a header",
+        "Sort by this column (again: descending, then off)",
+        true,
+    ),
+    a(
+        A::FilterRows,
+        S::Results,
+        "/",
+        "Filter rows: text, col > 5, col ~ text…",
+        true,
+    ),
     a(A::Export, S::Results, "E", "Export to CSV/TSV/JSON", true),
     a(A::NextResult, S::Results, "K", "Next result set", false),
     a(A::PrevResult, S::Results, "J", "Previous result set", false),
@@ -354,6 +370,8 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::ViewCell => ("View", "⏎"),
         A::CopyCell => ("Copy", "y"),
         A::Export => ("Export", "E"),
+        A::SortColumn => ("Sort", "s"),
+        A::FilterRows => ("Filter", "/"),
         A::Keys => ("Keys", "?"),
         A::Quit => ("Quit", "q"),
         _ => (info.label, info.keys),
@@ -466,6 +484,8 @@ impl App {
             A::CopyAs => self.push_overlay(crate::app::Overlay::CopyAs),
             A::SelectRange => self.tabs[self.tab].results_mut().toggle_selection(),
             A::SelectAll => self.tabs[self.tab].results_mut().select_all(),
+            A::SortColumn => self.sort_results(None),
+            A::FilterRows => self.open_filter(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }

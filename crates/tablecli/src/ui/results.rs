@@ -12,6 +12,7 @@ use ratatui::style::{Modifier, Style};
 use tablecli_core::{Column, ExecSummary, Row, Value};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::rowview::{self, Filter};
 use super::theme::Theme;
 
 /// Rows sampled to size columns.
@@ -53,6 +54,12 @@ pub(crate) struct Results {
     /// the visible columns as (column index, x, width).
     last_area: Rect,
     last_columns: Vec<(usize, u16, u16)>,
+    /// Sort (column, descending) and filter of the loaded rows; `index`
+    /// maps shown rows to `rows` when either is set.
+    sort: Option<(usize, bool)>,
+    filter: Option<Filter>,
+    filter_text: String,
+    index: Option<Vec<usize>>,
 }
 
 /// What a click in the grid landed on.
@@ -113,6 +120,79 @@ impl Results {
             }
         }
         self.rows.extend(rows);
+        if self.index.is_some() {
+            self.rebuild_view();
+        }
+    }
+
+    /// Rows shown (after the filter).
+    fn shown(&self) -> usize {
+        self.index.as_ref().map_or(self.rows.len(), Vec::len)
+    }
+
+    /// The `i`-th shown row.
+    fn row_at(&self, i: usize) -> Option<&Row> {
+        match &self.index {
+            Some(index) => self.rows.get(*index.get(i)?),
+            None => self.rows.get(i),
+        }
+    }
+
+    /// `s`: sorts by the cursor's column, ascending, then descending, then
+    /// back to the original order.
+    pub(crate) fn cycle_sort(&mut self) {
+        self.sort_column(self.col);
+    }
+
+    pub(crate) fn sort_column(&mut self, col: usize) {
+        if col >= self.columns.len() {
+            return;
+        }
+        self.sort = match self.sort {
+            Some((c, false)) if c == col => Some((col, true)),
+            Some((c, true)) if c == col => None,
+            _ => Some((col, false)),
+        };
+        if let Some(w) = self.widths.get_mut(col) {
+            // Room for the arrow.
+            let name = self.columns[col].name.width() + 2;
+            *w = (*w).max(clamp_width(name));
+        }
+        self.rebuild_view();
+    }
+
+    /// Filters the shown rows (`/`); empty text clears the filter.
+    pub(crate) fn set_filter(&mut self, text: &str) {
+        self.filter = Filter::parse(text, &self.columns);
+        self.filter_text = if self.filter.is_some() {
+            text.trim().to_owned()
+        } else {
+            String::new()
+        };
+        self.rebuild_view();
+    }
+
+    pub(crate) fn filter_text(&self) -> &str {
+        &self.filter_text
+    }
+
+    /// Whether rows are sorted or filtered (shown rows differ from loaded).
+    pub(crate) fn is_viewed(&self) -> bool {
+        self.index.is_some()
+    }
+
+    /// The shown rows, in order (for export and copy).
+    pub(crate) fn shown_rows(&self) -> Vec<Row> {
+        (0..self.shown())
+            .filter_map(|i| self.row_at(i).cloned())
+            .collect()
+    }
+
+    fn rebuild_view(&mut self) {
+        self.index = (self.sort.is_some() || self.filter.is_some())
+            .then(|| rowview::view(&self.rows, self.sort, self.filter.as_ref()));
+        self.anchor = None;
+        self.row = self.row.min(self.shown().saturating_sub(1));
     }
 
     pub(crate) fn has_result_set(&self) -> bool {
@@ -123,17 +203,19 @@ impl Results {
         &self.columns
     }
 
-    pub(crate) fn rows(&self) -> &[Row] {
-        &self.rows
+    /// Rows shown (after a filter).
+    pub(crate) fn row_count(&self) -> usize {
+        self.shown()
     }
 
-    pub(crate) fn row_count(&self) -> usize {
+    /// Rows loaded, whatever the filter.
+    pub(crate) fn loaded_rows(&self) -> usize {
         self.rows.len()
     }
 
     /// The selected cell's value.
     pub(crate) fn selected_value(&self) -> Option<&Value> {
-        self.rows.get(self.row)?.get(self.col)
+        self.row_at(self.row)?.get(self.col)
     }
 
     /// Column name of the selected cell.
@@ -143,7 +225,7 @@ impl Results {
 
     /// The selected row as tab-separated text.
     pub(crate) fn selected_row_tsv(&self) -> Option<String> {
-        let row = self.rows.get(self.row)?;
+        let row = self.row_at(self.row)?;
         Some(
             row.iter()
                 .map(ToString::to_string)
@@ -156,7 +238,7 @@ impl Results {
         if self.rows.is_empty() && self.columns.is_empty() {
             return;
         }
-        self.row = offset(self.row, rows, self.rows.len());
+        self.row = offset(self.row, rows, self.shown());
         self.col = offset(self.col, cols, self.columns.len());
     }
 
@@ -173,7 +255,7 @@ impl Results {
     }
 
     pub(crate) fn last_row(&mut self) {
-        self.row = self.rows.len().saturating_sub(1);
+        self.row = self.shown().saturating_sub(1);
     }
 
     pub(crate) fn first_col(&mut self) {
@@ -215,7 +297,13 @@ impl Results {
             if selected {
                 name_style = name_style.add_modifier(Modifier::UNDERLINED);
             }
-            put(buf, x, area.y, &col.name, w, name_style, false);
+            let name = match self.sort {
+                Some((c, desc)) if c == i => {
+                    format!("{} {}", col.name, if desc { "▼" } else { "▲" })
+                }
+                _ => col.name.clone(),
+            };
+            put(buf, x, area.y, &name, w, name_style, false);
             put(
                 buf,
                 x,
@@ -228,10 +316,12 @@ impl Results {
         }
 
         let range = self.selection();
-        let end = (self.row_offset + body_height).min(self.rows.len());
+        let end = (self.row_offset + body_height).min(self.shown());
         for (screen_row, row_idx) in (self.row_offset..end).enumerate() {
             let y = area.y + HEADER_HEIGHT + screen_row as u16;
-            let row = &self.rows[row_idx];
+            let Some(row) = self.row_at(row_idx) else {
+                break;
+            };
             let row_selected = row_idx == self.row;
             if row_selected {
                 buf.set_style(Rect::new(area.x, y, area.width, 1), theme.cursor_line);
@@ -263,7 +353,7 @@ impl Results {
 
     /// Vertical scroll state: (total rows, first visible row, visible rows).
     pub(crate) fn row_scroll(&self) -> (usize, usize, usize) {
-        (self.rows.len(), self.row_offset, self.page)
+        (self.shown(), self.row_offset, self.page)
     }
 
     /// Horizontal scroll state: (total columns, first visible column,
@@ -274,7 +364,7 @@ impl Results {
 
     /// Jumps the selection to row `row` (scrollbar click).
     pub(crate) fn jump_row(&mut self, row: usize) {
-        self.row = row.min(self.rows.len().saturating_sub(1));
+        self.row = row.min(self.shown().saturating_sub(1));
     }
 
     /// Jumps the selection to column `col` (scrollbar click).
@@ -297,7 +387,7 @@ impl Results {
             return Some(Hit::Header(col));
         }
         let row = self.row_offset + (y - area.y - HEADER_HEIGHT) as usize;
-        if row >= self.rows.len() {
+        if row >= self.shown() {
             return None;
         }
         self.anchor = None;
@@ -310,7 +400,7 @@ impl Results {
     /// the cursor cell. Positions outside the grid clamp to its edges.
     pub(crate) fn drag_to(&mut self, x: u16, y: u16) {
         let area = self.last_area;
-        if self.rows.is_empty() || area.height <= HEADER_HEIGHT {
+        if self.shown() == 0 || area.height <= HEADER_HEIGHT {
             return;
         }
         let col = self
@@ -331,7 +421,7 @@ impl Results {
         } else {
             self.row_offset + (y - body_top) as usize
         }
-        .min(self.rows.len() - 1);
+        .min(self.shown() - 1);
         if (row, col) != (self.row, self.col) && self.anchor.is_none() {
             self.anchor = Some((self.row, self.col));
         }
@@ -359,11 +449,11 @@ impl Results {
 
     /// Selects every row and column.
     pub(crate) fn select_all(&mut self) {
-        if self.rows.is_empty() {
+        if self.shown() == 0 {
             return;
         }
         self.anchor = Some((0, 0));
-        self.row = self.rows.len() - 1;
+        self.row = self.shown() - 1;
         self.col = self.columns.len().saturating_sub(1);
     }
 
@@ -390,14 +480,14 @@ impl Results {
         let (r0, r1, c0, c1) = self
             .selection()
             .unwrap_or((self.row, self.row, self.col, self.col));
-        if self.rows.is_empty() || self.columns.is_empty() {
+        if self.shown() == 0 || self.columns.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let r1 = r1.min(self.rows.len() - 1);
+        let r1 = r1.min(self.shown() - 1);
         let c1 = c1.min(self.columns.len() - 1);
         let columns = self.columns[c0..=c1].to_vec();
-        let rows = self.rows[r0..=r1]
-            .iter()
+        let rows = (r0..=r1)
+            .filter_map(|i| self.row_at(i))
             .map(|row| {
                 (c0..=c1)
                     .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
@@ -411,13 +501,20 @@ impl Results {
     /// Rows beyond the initial sample may be wider; widen (never shrink)
     /// columns for the rows on screen so their values are not clipped.
     fn grow_widths_for_visible_rows(&mut self, body_height: usize) {
-        let end = (self.row_offset + body_height).min(self.rows.len());
-        if end <= WIDTH_SAMPLE_ROWS {
+        let end = (self.row_offset + body_height).min(self.shown());
+        if end <= WIDTH_SAMPLE_ROWS && self.index.is_none() {
             return; // already covered by the sample
         }
-        for row in &self.rows[self.row_offset.max(WIDTH_SAMPLE_ROWS)..end] {
-            for (w, value) in self.widths.iter_mut().zip(row.iter()) {
-                *w = (*w).max(clamp_width(display_width(value)));
+        let start = if self.index.is_none() {
+            self.row_offset.max(WIDTH_SAMPLE_ROWS)
+        } else {
+            self.row_offset
+        };
+        for i in start..end {
+            let Some(row) = self.row_at(i) else { break };
+            let grown: Vec<u16> = row.iter().map(|v| clamp_width(display_width(v))).collect();
+            for (w, g) in self.widths.iter_mut().zip(grown) {
+                *w = (*w).max(g);
             }
         }
     }

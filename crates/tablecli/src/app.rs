@@ -165,6 +165,9 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// Filtering result rows (`/` in results), applied as it is typed;
+    /// Esc puts `before` back.
+    Filter { text: String, before: String },
     /// The `:` prompt: a line number, `w [file]`, `w! file`, `e file`.
     Command { text: String },
     /// Asking for the password of a connection whose server wants one.
@@ -881,10 +884,19 @@ impl App {
                     && let Some(target) = self.tabs[self.tab]
                         .results_mut()
                         .click(mouse.column, mouse.row)
-                    && self.is_double_click(mouse.column, mouse.row)
-                    && matches!(target, crate::ui::results::Hit::Cell(..))
                 {
-                    self.view_cell();
+                    match target {
+                        // A click on a column's name sorts by it.
+                        crate::ui::results::Hit::Header(col) => {
+                            self.sort_results(Some(col));
+                        }
+                        crate::ui::results::Hit::Cell(..)
+                            if self.is_double_click(mouse.column, mouse.row) =>
+                        {
+                            self.view_cell();
+                        }
+                        crate::ui::results::Hit::Cell(..) => {}
+                    }
                 }
                 if hit == Some(Focus::Catalog) && self.catalog.click(mouse.column, mouse.row) {
                     if let Some(sel) = self.catalog.selection() {
@@ -1504,11 +1516,40 @@ impl App {
         }
     }
 
+    /// Sorts by `col` (or the cursor's column); a cut-off result says the
+    /// sort only sees the loaded rows.
+    pub(crate) fn sort_results(&mut self, col: Option<usize>) {
+        let r = self.tabs[self.tab].results_mut();
+        match col {
+            Some(c) => r.sort_column(c),
+            None => r.cycle_sort(),
+        }
+        if r.summary.as_ref().is_some_and(|s| s.truncated || s.memory_capped) {
+            self.status = Some(Outcome::Info(
+                "Sorted the loaded rows only; add ORDER BY to sort them all".into(),
+            ));
+        }
+    }
+
+    /// `/` in results: filter the loaded rows.
+    pub(crate) fn open_filter(&mut self) {
+        let r = self.tabs[self.tab].results();
+        if !r.has_result_set() {
+            return;
+        }
+        let before = r.filter_text().to_owned();
+        self.push_overlay(Overlay::Filter {
+            text: before.clone(),
+            before,
+        });
+    }
+
     /// `Y`: the selected rows (every column), or the cursor row.
     pub(crate) fn copy_row(&mut self) {
         let r = self.tabs[self.tab].results();
         if let Some((r0, r1, _, _)) = r.selection() {
-            let rows = &r.rows()[r0..=r1.min(r.row_count().saturating_sub(1))];
+            let shown = r.shown_rows();
+            let rows = &shown[r0..=r1.min(shown.len().saturating_sub(1))];
             let text = crate::export::to_text(crate::export::CopyFormat::Values, r.columns(), rows);
             let n = rows.len();
             self.copy(&text, &format!("{n} row{}", if n == 1 { "" } else { "s" }));
@@ -1714,6 +1755,23 @@ impl App {
             self.on_connections_key(key);
             return;
         }
+        if let Some(Overlay::Filter { text, before }) = &mut self.overlay {
+            match key.code {
+                KeyCode::Esc => {
+                    let before = std::mem::take(before);
+                    self.close_overlay();
+                    self.tabs[self.tab].results_mut().set_filter(&before);
+                }
+                KeyCode::Enter => self.close_overlay(),
+                _ => {
+                    if crate::keys::edit_line(text, &key) {
+                        let text = text.clone();
+                        self.tabs[self.tab].results_mut().set_filter(&text);
+                    }
+                }
+            }
+            return;
+        }
         let find = matches!(self.overlay, Some(Overlay::Find { .. }));
         if let Some(Overlay::Find { text } | Overlay::Command { text }) = &mut self.overlay {
             match key.code {
@@ -1880,6 +1938,8 @@ impl App {
             KeyCode::Char('E') => self.prompt_export(),
             KeyCode::Char('C') => self.push_overlay(Overlay::CopyAs),
             KeyCode::Char('V') => r.toggle_selection(),
+            KeyCode::Char('s') => self.sort_results(None),
+            KeyCode::Char('/') => self.open_filter(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {

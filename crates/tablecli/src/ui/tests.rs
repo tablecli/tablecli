@@ -815,3 +815,65 @@ fn modeless_preset_types_everywhere_in_the_editor() {
     h.key(KeyCode::F(1));
     assert!(h.contains("f4, F, :fmt"), "{}", h.screen());
 }
+
+// ----- sort and filter ------------------------------------------------------------------
+
+#[test]
+fn sort_and_filter_the_loaded_rows() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(
+        0,
+        vec![Column::new("n", "int"), Column::new("name", "text")],
+    );
+    tab.streaming().append(
+        [(3, "carol"), (10, "ada"), (2, "bob")]
+            .into_iter()
+            .map(|(n, s)| vec![Value::Int(n), Value::text(s)].into())
+            .collect(),
+    );
+    h.app.focus = Focus::Results;
+    let first = |h: &Harness| {
+        h.app.tabs[0]
+            .results()
+            .selected_value()
+            .map(ToString::to_string)
+    };
+    h.keys("s");
+    assert_eq!(first(&h).as_deref(), Some("2"), "ascending, as numbers");
+    h.draw();
+    assert!(h.contains("n ▲"), "{}", h.screen());
+    h.keys("s");
+    assert_eq!(first(&h).as_deref(), Some("10"), "descending");
+    h.keys("s");
+    assert_eq!(first(&h).as_deref(), Some("3"), "original order");
+    // Filter as you type; the title says how many are left.
+    h.keys("/n > 2");
+    assert_eq!(h.app.tabs[0].results().row_count(), 2);
+    h.key(KeyCode::Enter);
+    assert!(h.contains("2 of 3 rows"), "{}", h.screen());
+    assert!(h.contains("/ n > 2"));
+    // Esc while editing puts the previous filter back; empty clears it.
+    h.keys("/");
+    h.key(KeyCode::Backspace);
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.tabs[0].results().row_count(), 2);
+    h.keys("/");
+    for _ in 0..5 {
+        h.key(KeyCode::Backspace);
+    }
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.tabs[0].results().row_count(), 3);
+    // A click on a header sorts by it.
+    h.click("name");
+    assert_eq!(
+        h.app.tabs[0]
+            .results()
+            .selected_value()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("ada")
+    );
+}
