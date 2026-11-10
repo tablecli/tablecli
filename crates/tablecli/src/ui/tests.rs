@@ -719,3 +719,29 @@ fn clicking_the_name_opens_about() {
     assert!(h.contains(env!("CARGO_PKG_REPOSITORY")), "{}", h.screen());
     assert!(!h.contains("┏━━━┳"), "{}", h.screen());
 }
+
+#[test]
+fn f_formats_the_buffer_and_undo_restores_it() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    h.app.focus = Focus::Editor;
+    let original = "select a, b from t where a = 1 and b = 'x and y'";
+    h.app.tabs[0].editor.set_text(original);
+    h.app.insert = false;
+    h.draw();
+    h.keys("F");
+    assert_eq!(
+        h.app.tabs[0].editor.text(),
+        "SELECT\n    a,\n    b\nFROM t\nWHERE a = 1\n    AND b = 'x and y'"
+    );
+    h.keys("F");
+    assert!(
+        matches!(&h.app.status, Some(crate::app::Outcome::Info(m)) if m == "Already formatted")
+    );
+    h.keys("uu");
+    assert_eq!(h.app.tabs[0].editor.text(), original);
+    // `:fmt` does the same.
+    h.keys(":fmt");
+    h.key(KeyCode::Enter);
+    assert!(h.app.tabs[0].editor.text().starts_with("SELECT\n"));
+}

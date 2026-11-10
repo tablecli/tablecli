@@ -484,7 +484,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             app,
             " Command ",
             text,
-            " 12 go to line · w [file] save · w! file overwrite · e file open",
+            " 12 go to line · w [file] save · w! file overwrite · e file open · fmt format",
         ),
         Overlay::Password {
             session,

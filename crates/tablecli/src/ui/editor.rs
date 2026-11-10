@@ -158,6 +158,30 @@ impl Editor {
         }
     }
 
+    /// Formats the selected lines, or the whole buffer, as one edit (undone
+    /// in two steps, like other line edits). Returns whether anything
+    /// changed.
+    pub(crate) fn format(&mut self, dialect: Dialect) -> bool {
+        let (r0, r1) = if self.textarea.selection_range().is_some() {
+            self.touched_lines()
+        } else {
+            (0, self.textarea.lines().len().saturating_sub(1))
+        };
+        let old = self.textarea.lines()[r0..=r1].join("\n");
+        if old.trim().is_empty() {
+            return false;
+        }
+        let new = tablecli_core::format_sql(&old, dialect);
+        if new == old {
+            return false;
+        }
+        let last_len = self.textarea.lines()[r1].chars().count();
+        self.select(r0, 0, r1, last_len);
+        self.textarea.insert_str(&new);
+        self.jump(r0, 0);
+        true
+    }
+
     /// Comments the touched lines out with `-- `, or uncomments them if
     /// they all are.
     pub(crate) fn toggle_comment(&mut self) {

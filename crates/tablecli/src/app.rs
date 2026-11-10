@@ -1429,6 +1429,7 @@ impl App {
             }),
             KeyCode::Char('v') => self.request_external_edit(),
             KeyCode::Char('#') => self.tabs[self.tab].editor.toggle_comment(),
+            KeyCode::Char('F') => self.format_sql(),
             KeyCode::Char('u') => {
                 t.undo();
             }
@@ -1936,6 +1937,18 @@ impl App {
     }
 
     // ----- running queries ----------------------------------------------------
+
+    /// `F` / `:fmt`: formats the selection or the buffer in the dialect of
+    /// the tab's connection.
+    pub(crate) fn format_sql(&mut self) {
+        let session = self.tabs[self.tab].session.or(self.active);
+        let dialect = session
+            .and_then(|s| self.sessions.get(s))
+            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+        if !self.tabs[self.tab].editor.format(dialect) {
+            self.status = Some(Outcome::Info("Already formatted".into()));
+        }
+    }
 
     /// Whether the active connection is read-only.
     pub(crate) fn is_read_only(&self) -> bool {

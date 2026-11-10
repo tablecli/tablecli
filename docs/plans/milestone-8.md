@@ -8,7 +8,7 @@ keys.
 |---|---|---|
 | 8.1 | `--read-only`: per run or per saved connection; enforced by the database where it can be, and by tablecli before a statement is sent | Done |
 | 8.2 | Query timeout (`--timeout`, `query_timeout` in settings.toml) | Done |
-| 8.3 | SQL formatting (`=` in NORMAL mode, formats the selection or the buffer) | Planned |
+| 8.3 | SQL formatting (`F` or `:fmt` in NORMAL mode, formats the selection or the buffer) | Done |
 | 8.4 | Catalog actions menu (`m` / right-click): copy name, count rows, describe, drop (confirmed) | Planned |
 | 8.5 | Transactions: Auto/Manual mode, commit, rollback, indicator | Planned |
 | 8.6 | Configurable keymaps (`[keys]` in settings.toml) | Planned |

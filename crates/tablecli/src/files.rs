@@ -19,6 +19,7 @@ pub(crate) enum Command {
         force: bool,
     },
     Edit(String),
+    Format,
 }
 
 pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
@@ -39,12 +40,13 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
             path: arg,
             force: true,
         }),
+        "fmt" | "format" => Ok(Command::Format),
         "e" | "edit" | "o" | "open" => arg
             .map(Command::Edit)
             .ok_or_else(|| "Which file? e.g. :e query.sql".to_owned()),
-        "" => Err("Type a line number, :w [file] or :e file".into()),
+        "" => Err("Type a line number, :w [file], :e file or :fmt".into()),
         other => Err(format!(
-            "Unknown command “{other}”: use a line number, :w [file] or :e file"
+            "Unknown command “{other}”: use a line number, :w [file], :e file or :fmt"
         )),
     }
 }
@@ -74,6 +76,7 @@ impl App {
             Ok(Command::GoToLine(n)) => self.tabs[self.tab].editor.go_to_line(n),
             Ok(Command::Write { path, force }) => self.write_file(path.as_deref(), force),
             Ok(Command::Edit(path)) => self.open_file(&path),
+            Ok(Command::Format) => self.format_sql(),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }
     }
@@ -256,6 +259,7 @@ mod tests {
             })
         );
         assert_eq!(parse_command("e q.sql"), Ok(Command::Edit("q.sql".into())));
+        assert_eq!(parse_command("fmt"), Ok(Command::Format));
         assert!(parse_command("e").is_err());
         assert!(parse_command("x").is_err());
         assert!(parse_command("").is_err());

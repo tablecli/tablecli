@@ -10,6 +10,7 @@
 //! - [`ObjectPath`] / [`CatalogEntry`]: the lazily-loaded catalog tree.
 //! - [`OptionSpec`] / [`ConnectConfig`]: declarative connection options.
 //! - [`split_statements`] / [`statement_at`]: dialect-aware statement splitting.
+//! - [`format_sql`]: SQL formatting that never changes literals or comments.
 //! - [`read_only_violation`]: which statements a read-only connection refuses.
 //! - [`ServerUrl`]: parses `scheme://user:pass@host:port/db?k=v` targets.
 //!
@@ -20,6 +21,7 @@ mod blocking;
 mod catalog;
 mod dialect;
 mod error;
+mod format;
 mod guard;
 mod options;
 mod sink;
@@ -35,6 +37,7 @@ pub use blocking::{BlockingConnection, spawn_blocking_connection};
 pub use catalog::{CatalogEntry, ObjectKind, ObjectPath, PathSegment};
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};
+pub use format::format_sql;
 pub use guard::{READ_ONLY_OPTION, read_only_violation};
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
 pub use sink::{

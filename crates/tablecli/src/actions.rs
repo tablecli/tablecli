@@ -80,6 +80,7 @@ pub(crate) enum Action {
     Command,
     ExternalEditor,
     ToggleComment,
+    FormatSql,
     // Results
     ViewCell,
     CopyCell,
@@ -193,6 +194,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         S::Editor,
         "#",
         "Toggle comment (Ctrl+/ in any mode)",
+        false,
+    ),
+    a(
+        A::FormatSql,
+        S::Editor,
+        "F, :fmt",
+        "Format SQL (selection or buffer)",
         false,
     ),
     // Results
@@ -396,6 +404,7 @@ impl App {
             }),
             A::ExternalEditor => self.request_external_edit(),
             A::ToggleComment => self.tabs[self.tab].editor.toggle_comment(),
+            A::FormatSql => self.format_sql(),
             A::ViewCell => self.view_cell(),
             A::CopyCell => self.copy_cell(),
             A::CopyRow => self.copy_row(),

@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — SQL formatting (milestone 8.3)
+
+`F` in the editor's NORMAL mode (or `:fmt`) formats the selected lines, or
+the whole buffer: upper-case keywords, one clause per line, one item per
+line in lists with several items, `AND`/`OR` indented under `WHERE`,
+`HAVING` and `ON`, subqueries and CTEs indented. *Own formatter* in core
+(`format_sql`, ~300 lines on the existing tokenizer) rather than a crate:
+it can't alter string literals, quoted names or comments, because it only
+rewrites whitespace and keyword case, and tests check that the tokens are
+unchanged and that formatting twice changes nothing. Clause breaks apply
+only at the top level and in subqueries, so `OVER (PARTITION BY … ORDER
+BY …)`, `EXTRACT(… FROM …)` and `FOR UPDATE` stay on one line. *Key:* `F`
+rather than vim's `=`, which already grows the editor pane.
+
 ### 2026-11-10 — Query timeout (milestone 8.2)
 
 `--timeout SECONDS` or `query_timeout` in settings.toml (off by default).
