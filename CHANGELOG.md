@@ -38,6 +38,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — README: shorter, with a logo; details move to docs/usage.md
+
+The README had grown into a manual (every key, every path, every build
+flag), so the first screen didn't say what tablecli is. It now has a logo,
+a one-line pitch, links, the demo GIF, seven feature bullets, install and a
+quick start. The key table, file locations, settings and build options
+moved, unchanged, to `docs/usage.md`. The logo (`assets/logo.svg`) is a
+results grid under a terminal prompt: no lettering, so it survives a rename.
+
+### 2026-11-10 — ODBC stays out of releases; documented as a build feature
+
+The ODBC plugin links unixODBC, which most machines don't have, and is
+useful to fewer people than the built-in adapters. Release archives,
+Homebrew and Nix therefore don't build it (dist uses the default features,
+which don't include `odbc-plugin`). `docs/usage.md` now has an ODBC section:
+how to build it, where to put it, and how to connect. Revisit if people ask
+for it.
+
 ### 2026-11-10 — Ask for a password when the server wants one
 
 Opening `postgres://user@host/db` (no password in the URL) against a server

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="tablecli">
+  <!-- A results grid whose header row is a terminal prompt. -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#26292e"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- prompt: › _ -->
+    <path d="M30 34 l10 8 -10 8" stroke="#f5b83d" stroke-width="7"/>
+    <path d="M50 50 h16" stroke="#f5b83d" stroke-width="7"/>
+    <!-- grid -->
+    <rect x="26" y="62" width="76" height="40" rx="6" stroke="#d6d9de" stroke-width="5"/>
+    <path d="M26 82 h76 M52 62 v40 M77 62 v40" stroke="#d6d9de" stroke-width="5"/>
+  </g>
+</svg>

@@ -1,0 +1,111 @@
+# Using tablecli
+
+## Command line
+
+```sh
+tablecli                                   # opens the connections picker
+tablecli app.db                            # SQLite file
+tablecli analytics.duckdb                  # DuckDB file
+tablecli duckdb:                           # in-memory DuckDB (query files)
+tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported); asks for the password
+tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
+tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
+tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC plugin, see below)
+tablecli "local pg"                        # a saved connection, by name
+tablecli --limit 500 app.db                # cap rows per result (default 10000)
+tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)
+tablecli --adapters                        # list adapters: built in and plugins
+```
+
+## Keys
+
+tablecli is modal, like vim: in **INSERT** mode the editor takes
+text; press `Esc` for **NORMAL** mode, where single keys are commands. The
+badge in the bottom-left shows the mode, and `?` lists every key.
+
+| Where | Keys |
+|---|---|
+| Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history · `n` new connection · `t` new tab · `W` close tab (or click its `×`, or middle-click) · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `<` `>` `+` `-` resize panes (or drag the borders) · `Esc` cancel running query |
+| Any mode | `⌘↵` / `Ctrl+Enter` / `Alt+Enter` run · `Ctrl+C` cancel · `⌘T`/`⌘W` new/close tab · `⌘1`…`⌘9` jump to tab · `⌘B` toggle catalog · `Ctrl+Q` quit now · F-keys as aliases |
+| Editor (INSERT) | readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
+| Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
+| Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect (closes an unsaved one) |
+| Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row |
+| Connections list | `↑↓` (`j k`) select · click selects, double-click opens · `Enter`/`o` open · `e` edit (save, for a recent file) · `d` delete (remove, for a recent file; asks first) · `x` disconnect · `n` new · `/` filter · `Esc` close — or use the buttons |
+| Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close |
+| Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
+
+Terminal editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`, …) are never taken over,
+so they behave as in your shell — also over SSH. `⌘` is used for app
+shortcuts, and `Ctrl+Enter`/`⌘↵` are distinguishable
+from Enter, in terminals that support the kitty keyboard protocol (kitty,
+WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
+
+## Where things are stored
+
+| What | Where |
+|---|---|
+| Saved connections (no secrets) | `$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else `~/.config/tablecli/connections.toml` |
+| Passwords | OS credential store, service `tablecli`: macOS Keychain, Windows Credential Manager, Linux Secret Service — or the Linux kernel keyring on headless servers (cleared on reboot). Or set a **password command** on the connection (`pass show db/prod`, `op read …`) and nothing is stored |
+| Query history and other state | `$TABLECLI_STATE_DIR`, else `$XDG_STATE_HOME/tablecli`, else `~/.local/state/tablecli/state.db` (SQLite) |
+| Debug log (only with `--log debug` or `TABLECLI_LOG=debug`) | `tablecli.log` in the state directory. It holds timings, row counts and errors, never secrets, connection settings or cell values |
+| Crash reports | `crash-<time>.txt` in the state directory; the message after a crash says which file |
+
+**Settings** live in `settings.toml` next to `connections.toml`. For now it
+has one key, `theme = "auto" | "dark" | "light"`. `auto` (the default) asks the
+terminal for its background colour, so light terminals get the light theme.
+`--theme` overrides it for one run.
+
+`tablecli --paths` prints these locations; `tablecli --version` adds the
+version and compiled adapters.
+
+## Building from source
+
+Rust 1.88 or newer:
+
+```sh
+cargo install --locked --git https://github.com/tgdn/tablecli tablecli
+# or, from a clone:
+git clone https://github.com/tgdn/tablecli && cd tablecli
+cargo build --release --locked  # binary at target/release/tablecli
+```
+
+`--locked` builds with the exact dependency versions in `Cargo.lock`, the
+ones that are tested.
+
+This builds two binaries: `tablecli` (about 10 MB) and the DuckDB plugin
+`tablecli-duckdb` (about 50 MB, since it compiles DuckDB from source). Keep
+them in the same directory. Adapters are Cargo features:
+
+```sh
+# without DuckDB (no plugin binary)
+cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,dynamodb
+# DuckDB inside one self-contained binary instead of a plugin
+cargo build --release --locked --features duckdb
+```
+
+## ODBC
+
+The ODBC plugin reaches any database with an ODBC driver: SQL Server,
+Oracle, Db2, Snowflake, Databricks, and so on. It is **not in the release
+archives**, Homebrew or Nix, because it links unixODBC, which most people
+don't have. Build it yourself:
+
+```sh
+brew install unixodbc            # macOS
+sudo apt install unixodbc-dev    # Debian, Ubuntu (Windows has ODBC built in)
+cargo build --release --locked --features odbc-plugin
+```
+
+Put `target/release/tablecli-odbc` next to `tablecli`, or in any
+[plugin directory](plugins.md#installing), then install your database's ODBC
+driver. Connect with a DSN or a connection string:
+
+```sh
+tablecli "odbc:DSN=warehouse"
+tablecli "odbc:Driver={ODBC Driver 18 for SQL Server};Server=db;Database=app;UID=me"
+```
+
+Put the password in the form's Password field (stored in the keychain) or
+type it when asked, never in the connection string: tablecli refuses
+connection strings that contain `PWD=`.

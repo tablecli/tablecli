@@ -11,7 +11,7 @@ stop bloating the main binary, and adapters can be written in any language.
 | 6.3 | DuckDB as a first-party plugin (`tablecli-duckdb`), main binary without DuckDB | Done |
 | 6.4 | Packaging: release archives, Homebrew, Nix ship the plugin next to `tablecli` | Done |
 | 6.5 | Protocol spec (`docs/plugins.md`) and a reference plugin in Python, tested | Done |
-| 6.6 | ODBC adapter (`odbc-api`), as a plugin | Done (plugin built with `--features odbc-plugin`; not yet in release archives) |
+| 6.6 | ODBC adapter (`odbc-api`), as a plugin | Done (build with `--features odbc-plugin`; deliberately not in releases, see docs/usage.md#odbc) |
 
 ## Why processes
 
