@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Roadmap: another terminal SQL IDE parity, opt-in another terminal SQL IDE keys, coloured JSON
+
+tablecli aims to be a lighter, faster, sturdier alternative to another terminal SQL IDE, so
+the plans now carry a prioritised parity list from a gap analysis against
+another terminal SQL IDE 2.17 (result tab per statement, export, range selection, editor
+basics, files/`$EDITOR`, keymaps, transactions, formatting, catalog actions,
+production safety). A "another terminal SQL IDE keys" preset is planned, off by default:
+it needs a modeless editor and takes terminal editing keys that the default
+keys leave alone; its key list and the conflicts are in
+`docs/research/modeless-keymap.md`. Coloured JSON in the cell viewer is
+planned on top of the existing pretty-printer, without a dependency.
+
 ### 2026-11-10 — README: shorter, with a logo; details move to docs/usage.md
 
 The README had grown into a manual (every key, every path, every build
