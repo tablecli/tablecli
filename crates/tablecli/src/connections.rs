@@ -77,10 +77,15 @@ fn clone_secrets(s: &BTreeMap<String, SecretString>) -> BTreeMap<String, SecretS
 
 /// Whether a connection error means the server wants a (different)
 /// password: Postgres says "password missing" or "password authentication
-/// failed", MySQL "Access denied".
+/// failed", MySQL "Access denied". Only connect errors count (`Error::Connect`
+/// displays as "connection failed: …"): a config error that mentions the
+/// Password field, such as ODBC refusing `PWD=`, isn't fixed by a prompt.
 fn wants_password(error: &str) -> bool {
     let e = error.to_ascii_lowercase();
-    e.contains("password") || e.contains("access denied") || e.contains("authentication failed")
+    e.starts_with("connection failed:")
+        && (e.contains("password")
+            || e.contains("access denied")
+            || e.contains("authentication failed"))
 }
 
 /// Keys of the adapter's secret options.
@@ -1007,7 +1012,26 @@ impl App {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::run_password_command;
+    use super::{run_password_command, wants_password};
+
+    #[test]
+    fn password_prompt_only_for_auth_failures() {
+        assert!(wants_password(
+            "connection failed: invalid configuration: password missing"
+        ));
+        assert!(wants_password(
+            "connection failed: password authentication failed for user \"app\""
+        ));
+        assert!(wants_password(
+            "connection failed: Access denied for user 'root'@'localhost' (using password: NO)"
+        ));
+        assert!(!wants_password(
+            "connection failed: failed to lookup address information"
+        ));
+        assert!(!wants_password(
+            "invalid configuration: remove PWD= from the connection string and use the Password field"
+        ));
+    }
     use tablecli_core::secrecy::ExposeSecret;
 
     #[test]
