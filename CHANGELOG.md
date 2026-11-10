@@ -67,7 +67,7 @@ registry rather than migrated twice. SSH tunnels go through the system
 ### 2026-11-10 — About dialog
 
 A click on "tablecli" in the top bar (or *About* in the `?` menu) opens a
-dialog with the logo drawn in cells (the SVG's colours, the same in both
+dialog with the logo drawn in 15×7 cells (the SVG's colours, the same in both
 themes; hidden when the terminal is too small), the version, a one-line
 description, links to the source and to issues, the licence, the adapters
 found and the platform. The last two are what a bug report needs. `s`/`i`

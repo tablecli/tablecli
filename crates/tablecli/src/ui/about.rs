@@ -16,68 +16,19 @@ pub(crate) fn issues_url() -> String {
     format!("{SOURCE_URL}/issues")
 }
 
-/// The logo (assets/logo.svg) in 30×14 cells. Each row pairs the glyphs with
+/// The logo (assets/logo.svg) in 15×7 cells. Each row pairs the glyphs with
 /// a colour map: `e` square's edge (half blocks in the square's colour, for
 /// rounded corners), `.` the square, `a` amber prompt, `g` grey grid.
-const LOGO: [(&str, &str); 14] = [
-    (
-        "▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▖",
-        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-    ),
-    (
-        "                              ",
-        "..............................",
-    ),
-    (
-        "      ▀█▄                     ",
-        "......aaa.....................",
-    ),
-    (
-        "        ▀█▄                   ",
-        "........aaa...................",
-    ),
-    (
-        "        ▄█▀                   ",
-        "........aaa...................",
-    ),
-    (
-        "      ▄█▀   ▄▄▄▄▄             ",
-        "......aaa...aaaaa.............",
-    ),
-    (
-        "                              ",
-        "..............................",
-    ),
-    (
-        "      ┏━━━━━━┳━━━━┳━━━━━┓     ",
-        "......ggggggggggggggggggg.....",
-    ),
-    (
-        "      ┃      ┃    ┃     ┃     ",
-        "......ggggggggggggggggggg.....",
-    ),
-    (
-        "      ┣━━━━━━╋━━━━╋━━━━━┫     ",
-        "......ggggggggggggggggggg.....",
-    ),
-    (
-        "      ┃      ┃    ┃     ┃     ",
-        "......ggggggggggggggggggg.....",
-    ),
-    (
-        "      ┗━━━━━━┻━━━━┻━━━━━┛     ",
-        "......ggggggggggggggggggg.....",
-    ),
-    (
-        "                              ",
-        "..............................",
-    ),
-    (
-        "▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▘",
-        "eeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-    ),
+const LOGO: [(&str, &str); 7] = [
+    ("▗▄▄▄▄▄▄▄▄▄▄▄▄▄▖", "eeeeeeeeeeeeeee"),
+    ("   ▀▄          ", "...aa.........."),
+    ("   ▄▀ ▄▄▄      ", "...aa.aaa......"),
+    ("  ┏━━━┳━━┳━━┓  ", "..ggggggggggg.."),
+    ("  ┣━━━╋━━╋━━┫  ", "..ggggggggggg.."),
+    ("  ┗━━━┻━━┻━━┛  ", "..ggggggggggg.."),
+    ("▝▀▀▀▀▀▀▀▀▀▀▀▀▀▘", "eeeeeeeeeeeeeee"),
 ];
-const LOGO_W: u16 = 30;
+const LOGO_W: u16 = 15;
 const LOGO_H: u16 = LOGO.len() as u16;
 
 /// The logo's own colours, the same in both themes (it is a picture).
@@ -122,9 +73,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         + 2;
     let full = frame.area();
     // The logo only when it fits beside the text.
-    let with_logo = full.width >= LOGO_W + text_w + 10 && full.height >= LOGO_H + 6;
+    // Name, description, a gap and the rows.
+    let text_h = rows.len() as u16 + 3;
+    let with_logo = full.width >= LOGO_W + text_w + 10 && full.height >= text_h.max(LOGO_H) + 6;
     let (w, h) = if with_logo {
-        (LOGO_W + text_w + 5, LOGO_H + 5)
+        (LOGO_W + text_w + 5, text_h.max(LOGO_H) + 5)
     } else {
         (text_w + 4, rows.len() as u16 + 7)
     };
@@ -143,7 +96,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     if with_logo {
         draw_logo(buf, x, y);
         x += LOGO_W + 3;
-        y += 3;
     }
     let room = inner.right().saturating_sub(x + 1) as usize;
     let (nx, _) = buf.set_stringn(

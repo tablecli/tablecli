@@ -706,7 +706,7 @@ fn clicking_the_name_opens_about() {
         env!("CARGO_PKG_VERSION"),
         env!("CARGO_PKG_REPOSITORY"),
         "MIT or Apache-2.0",
-        "┏━━━━━━┳━━━━┳━━━━━┓",
+        "┏━━━┳━━┳━━┓",
         "Close (Esc)",
     ] {
         assert!(h.contains(text), "{text:?} missing:\n{}", h.screen());
@@ -717,5 +717,5 @@ fn clicking_the_name_opens_about() {
     let mut h = Harness::new(70, 24);
     h.click("tablecli");
     assert!(h.contains(env!("CARGO_PKG_REPOSITORY")), "{}", h.screen());
-    assert!(!h.contains("┏━━"), "{}", h.screen());
+    assert!(!h.contains("┏━━━┳"), "{}", h.screen());
 }
