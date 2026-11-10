@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Milestone 9 planned: what GUI database browsers have
+
+Sort and filter, table structure, follow foreign keys, edit data in the
+grid, import CSV/JSON, readable EXPLAIN, saved queries and SQLite tools
+([plan](docs/plans/milestone-9.md)). An ER diagram was considered and left
+out: drawing one in a terminal costs a lot for little; a Mermaid export is in
+the backlog. macOS is the target for now; work is tested locally.
+
 ### 2026-11-10 — SSH tunnels through the system ssh
 
 An **SSH tunnel** field on saved connections of adapters with a host and a

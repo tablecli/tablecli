@@ -54,6 +54,12 @@ Feature parity, part 2 (done): read-only mode, query timeout, SQL
 formatting, catalog actions, transactions, keymaps, SSH tunnels: see
 [milestone-8.md](milestone-8.md).
 
+## Milestone 9
+
+What GUI database browsers have: sort and filter, table structure, follow
+foreign keys, edit data, import CSV/JSON, readable EXPLAIN, saved queries,
+SQLite tools: see [milestone-9.md](milestone-9.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -104,8 +110,9 @@ autocomplete that knows CTEs and aliases, a headless mode for scripts.
 - **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
 - **Editor:** external `$EDITOR`, formatting.
-- **Results:** sort, filter, cell viewer with JSON tree, copy as CSV/Markdown,
-  export to CSV/JSON/Parquet, multiple result tabs.
+- **Results:** cell viewer with JSON tree, export to Parquet.
+- **ER diagram:** not planned as a screen (too much for a terminal); a
+  Mermaid or DOT export of the foreign keys could come after 9.2.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Connections:** Docker discovery (find databases in running containers
   and connect over their network), env-var interpolation.
