@@ -178,6 +178,11 @@ same database session and that session understands `BEGIN`, `COMMIT` and
 `ROLLBACK`: tablecli then offers manual-commit mode and sends those
 statements through `execute`. Absent means false.
 
+A table's **structure** (`I` in the catalog) needs nothing from a plugin:
+tablecli reads it with catalog queries through `execute`, chosen by the
+`dialect` (SQLite pragmas, Postgres `pg_catalog`, MySQL and others
+`information_schema`). A plugin whose engine answers those gets it for free.
+
 #### `children`
 
 `params`: `{"path": [["schema", "main"], ["table", "users"]]}`. These are the

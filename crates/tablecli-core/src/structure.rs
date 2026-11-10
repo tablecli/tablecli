@@ -1,0 +1,597 @@
+//! A table's structure (columns, primary key, indexes, foreign keys), read
+//! with catalog queries through [`Connection::execute`], one set per
+//! dialect. Working at the dialect level means every adapter of a dialect,
+//! plugins included, gets it without code of its own.
+
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::task::Poll;
+
+use crate::adapter::Connection;
+use crate::catalog::{ObjectKind, ObjectPath};
+use crate::dialect::Dialect;
+use crate::error::Result;
+use crate::sink::{ResultEvent, RowSink};
+use crate::value::Value;
+
+/// One column of a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnInfo {
+    pub name: String,
+    /// The declared type, as the database prints it.
+    pub type_name: String,
+    pub nullable: bool,
+    /// The default expression, as SQL text.
+    pub default: Option<String>,
+    /// Part of the primary key.
+    pub primary_key: bool,
+}
+
+/// An index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexInfo {
+    pub name: String,
+    /// Column names (or expressions), in index order.
+    pub columns: Vec<String>,
+    pub unique: bool,
+    /// The primary key's index.
+    pub primary: bool,
+}
+
+/// A foreign key: `columns` reference `ref_columns` of another table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignKey {
+    pub name: Option<String>,
+    pub columns: Vec<String>,
+    /// The referenced table's schema when it differs from the table's own
+    /// (Postgres, DuckDB) or its database (MySQL); `None`: the same.
+    pub ref_schema: Option<String>,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+}
+
+/// What [`table_info`] returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableInfo {
+    pub columns: Vec<ColumnInfo>,
+    pub indexes: Vec<IndexInfo>,
+    pub foreign_keys: Vec<ForeignKey>,
+    /// SQLite: rows have a `rowid` (the table isn't `WITHOUT ROWID`), so
+    /// they can be identified without a primary key.
+    pub rowid: bool,
+}
+
+impl TableInfo {
+    /// The primary key's columns, in key order.
+    pub fn primary_key(&self) -> Vec<&str> {
+        if let Some(index) = self.indexes.iter().find(|i| i.primary) {
+            return index.columns.iter().map(String::as_str).collect();
+        }
+        self.columns
+            .iter()
+            .filter(|c| c.primary_key)
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
+    /// The foreign key `column` belongs to, if any.
+    pub fn foreign_key_of(&self, column: &str) -> Option<&ForeignKey> {
+        self.foreign_keys
+            .iter()
+            .find(|fk| fk.columns.iter().any(|c| c == column))
+    }
+}
+
+/// A string literal for `dialect`.
+pub fn quote_literal(dialect: Dialect, text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        match c {
+            '\'' => out.push_str("''"),
+            // MySQL treats backslash as an escape in strings by default.
+            '\\' if dialect == Dialect::MySql => out.push_str("\\\\"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Runs `sql` and collects every row.
+async fn rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Value>>> {
+    let (sink, mut rx) = RowSink::channel(None);
+    let exec = pin!(conn.execute(sql, sink));
+    let collect = pin!(async move {
+        let mut out = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            if let ResultEvent::Rows(batch) = ev {
+                out.extend(batch.into_iter().map(|r| r.into_vec()));
+            }
+        }
+        out
+    });
+    // Both at once: the channel is bounded, so rows must be drained while
+    // the statement runs.
+    let (mut exec, mut collect) = (exec, collect);
+    let (mut done, mut got) = (None, None);
+    poll_fn(|cx| {
+        if done.is_none()
+            && let Poll::Ready(r) = exec.as_mut().poll(cx)
+        {
+            done = Some(r);
+        }
+        if got.is_none()
+            && let Poll::Ready(r) = collect.as_mut().poll(cx)
+        {
+            got = Some(r);
+        }
+        if done.is_some() && got.is_some() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    done.unwrap_or_else(|| unreachable!("polled to completion"))?;
+    Ok(got.unwrap_or_default())
+}
+
+fn text(v: Option<&Value>) -> Option<String> {
+    match v? {
+        Value::Null => None,
+        v => Some(v.to_string()),
+    }
+}
+
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Int(i)) => *i != 0,
+        Some(Value::UInt(i)) => *i != 0,
+        Some(v) => matches!(
+            v.to_string().to_ascii_lowercase().as_str(),
+            "yes" | "true" | "t" | "1"
+        ),
+        None => false,
+    }
+}
+
+/// Groups rows `(name, unique, primary, column)` into indexes, in order.
+fn group_indexes(rows: &[Vec<Value>]) -> Vec<IndexInfo> {
+    let mut out: Vec<IndexInfo> = Vec::new();
+    for r in rows {
+        let Some(name) = text(r.first()) else {
+            continue;
+        };
+        let column = text(r.get(3)).unwrap_or_else(|| "(expression)".into());
+        match out.last_mut() {
+            Some(last) if last.name == name => last.columns.push(column),
+            _ => out.push(IndexInfo {
+                name,
+                columns: vec![column],
+                unique: truthy(r.get(1)),
+                primary: truthy(r.get(2)),
+            }),
+        }
+    }
+    out
+}
+
+/// Groups rows `(name, ref schema, ref table, column, ref column)` into
+/// foreign keys, in order. `own_schema` is dropped from `ref_schema`.
+fn group_foreign_keys(rows: &[Vec<Value>], own_schema: Option<&str>) -> Vec<ForeignKey> {
+    let mut out: Vec<ForeignKey> = Vec::new();
+    for r in rows {
+        let name = text(r.first());
+        let Some(ref_table) = text(r.get(2)) else {
+            continue;
+        };
+        let ref_schema = text(r.get(1)).filter(|s| Some(s.as_str()) != own_schema);
+        let column = text(r.get(3)).unwrap_or_default();
+        let ref_column = text(r.get(4));
+        match out.last_mut() {
+            Some(last) if last.name == name && last.ref_table == ref_table => {
+                last.columns.push(column);
+                last.ref_columns.extend(ref_column);
+            }
+            _ => out.push(ForeignKey {
+                name,
+                columns: vec![column],
+                ref_schema,
+                ref_table,
+                ref_columns: ref_column.into_iter().collect(),
+            }),
+        }
+    }
+    out
+}
+
+/// The structure of the table or view at `path`, or `None` when the path
+/// isn't a relation or the dialect has no catalog queries here.
+pub async fn table_info(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    path: &ObjectPath,
+) -> Result<Option<TableInfo>> {
+    let Some(rel) = path.relation() else {
+        return Ok(None);
+    };
+    let q = |s: &str| quote_literal(dialect, s);
+    let table = q(&rel.name);
+    match dialect {
+        Dialect::Sqlite => {
+            let db = q(path.find(ObjectKind::Database).unwrap_or("main"));
+            let columns = rows(
+                conn,
+                &format!(
+                    "SELECT name, type, \"notnull\", dflt_value, pk \
+                     FROM pragma_table_info({table}, {db}) ORDER BY cid"
+                ),
+            )
+            .await?;
+            let indexes = rows(
+                conn,
+                &format!(
+                    "SELECT il.name, il.\"unique\", il.origin = 'pk', ii.name \
+                     FROM pragma_index_list({table}, {db}) il \
+                     JOIN pragma_index_info(il.name, {db}) ii \
+                     ORDER BY il.seq, ii.seqno"
+                ),
+            )
+            .await?;
+            let fks = rows(
+                conn,
+                &format!(
+                    "SELECT id, NULL, \"table\", \"from\", \"to\" \
+                     FROM pragma_foreign_key_list({table}, {db}) ORDER BY id, seq"
+                ),
+            )
+            .await?;
+            let schema_sql = rows(
+                conn,
+                &format!(
+                    "SELECT type, sql FROM {}.sqlite_master WHERE name = {table}",
+                    dialect.quote_ident(path.find(ObjectKind::Database).unwrap_or("main"))
+                ),
+            )
+            .await?;
+            let mut info = TableInfo {
+                columns: columns
+                    .iter()
+                    .map(|r| ColumnInfo {
+                        name: text(r.first()).unwrap_or_default(),
+                        type_name: text(r.get(1)).unwrap_or_default(),
+                        nullable: !truthy(r.get(2)),
+                        default: text(r.get(3)),
+                        primary_key: truthy(r.get(4)),
+                    })
+                    .collect(),
+                indexes: group_indexes(&indexes),
+                foreign_keys: group_foreign_keys(&fks, None),
+                rowid: schema_sql.first().is_some_and(|r| {
+                    text(r.first()).as_deref() == Some("table")
+                        && !text(r.get(1))
+                            .unwrap_or_default()
+                            .to_ascii_uppercase()
+                            .contains("WITHOUT ROWID")
+                }),
+            };
+            // Primary keys of the columns, in key order (pk is 1-based).
+            let mut pk: Vec<(i64, String)> = columns
+                .iter()
+                .filter_map(|r| match r.get(4) {
+                    Some(Value::Int(n)) if *n > 0 => Some((*n, text(r.first())?)),
+                    _ => None,
+                })
+                .collect();
+            pk.sort();
+            if !pk.is_empty() && !info.indexes.iter().any(|i| i.primary) {
+                info.indexes.insert(
+                    0,
+                    IndexInfo {
+                        name: "(primary key)".into(),
+                        columns: pk.into_iter().map(|(_, n)| n).collect(),
+                        unique: true,
+                        primary: true,
+                    },
+                );
+            }
+            // `REFERENCES t` without columns means t's primary key.
+            for fk in &mut info.foreign_keys {
+                if fk.ref_columns.len() < fk.columns.len() {
+                    let pk = rows(
+                        conn,
+                        &format!(
+                            "SELECT name FROM pragma_table_info({}, {db}) WHERE pk > 0 ORDER BY pk",
+                            q(&fk.ref_table)
+                        ),
+                    )
+                    .await?;
+                    fk.ref_columns = pk.iter().filter_map(|r| text(r.first())).collect();
+                }
+            }
+            Ok(Some(info))
+        }
+        Dialect::Postgres => {
+            let schema = path.find(ObjectKind::Schema).unwrap_or("public");
+            let rel_lit = q(&format!(
+                "{}.{}",
+                dialect.quote_ident(schema),
+                dialect.quote_ident(&rel.name)
+            ));
+            let rel = format!("{rel_lit}::regclass");
+            let columns = rows(
+                conn,
+                &format!(
+                    "SELECT a.attname, format_type(a.atttypid, a.atttypmod), NOT a.attnotnull, \
+                     pg_get_expr(d.adbin, d.adrelid), \
+                     coalesce(a.attnum = ANY(i.indkey), false) \
+                     FROM pg_attribute a \
+                     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+                     LEFT JOIN pg_index i ON i.indrelid = a.attrelid AND i.indisprimary \
+                     WHERE a.attrelid = {rel} AND a.attnum > 0 AND NOT a.attisdropped \
+                     ORDER BY a.attnum"
+                ),
+            )
+            .await?;
+            let indexes = rows(
+                conn,
+                &format!(
+                    "SELECT ic.relname, i.indisunique, i.indisprimary, \
+                     pg_get_indexdef(i.indexrelid, k.n, true) \
+                     FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid \
+                     CROSS JOIN LATERAL generate_series(1, i.indnkeyatts::int) k(n) \
+                     WHERE i.indrelid = {rel} ORDER BY i.indisprimary DESC, ic.relname, k.n"
+                ),
+            )
+            .await?;
+            let fks = rows(
+                conn,
+                &format!(
+                    "SELECT c.conname, rn.nspname, rc.relname, a.attname, fa.attname \
+                     FROM pg_constraint c \
+                     JOIN pg_class rc ON rc.oid = c.confrelid \
+                     JOIN pg_namespace rn ON rn.oid = rc.relnamespace \
+                     CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY k(col, ref, o) \
+                     JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col \
+                     JOIN pg_attribute fa ON fa.attrelid = c.confrelid AND fa.attnum = k.ref \
+                     WHERE c.conrelid = {rel} AND c.contype = 'f' ORDER BY c.conname, k.o"
+                ),
+            )
+            .await?;
+            Ok(Some(TableInfo {
+                columns: columns
+                    .iter()
+                    .map(|r| ColumnInfo {
+                        name: text(r.first()).unwrap_or_default(),
+                        type_name: text(r.get(1)).unwrap_or_default(),
+                        nullable: truthy(r.get(2)),
+                        default: text(r.get(3)),
+                        primary_key: truthy(r.get(4)),
+                    })
+                    .collect(),
+                indexes: group_indexes(&indexes),
+                foreign_keys: group_foreign_keys(&fks, Some(schema)),
+                rowid: false,
+            }))
+        }
+        Dialect::MySql => {
+            let db = path.find(ObjectKind::Database);
+            let schema = db.map_or_else(|| "DATABASE()".to_owned(), q);
+            let columns = rows(
+                conn,
+                &format!(
+                    "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE = 'YES', COLUMN_DEFAULT, \
+                     COLUMN_KEY = 'PRI' FROM information_schema.COLUMNS \
+                     WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {table} \
+                     ORDER BY ORDINAL_POSITION"
+                ),
+            )
+            .await?;
+            let indexes = rows(
+                conn,
+                &format!(
+                    "SELECT INDEX_NAME, NON_UNIQUE = 0, INDEX_NAME = 'PRIMARY', COLUMN_NAME \
+                     FROM information_schema.STATISTICS \
+                     WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {table} \
+                     ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
+                ),
+            )
+            .await?;
+            let fks = rows(
+                conn,
+                &format!(
+                    "SELECT CONSTRAINT_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, \
+                     COLUMN_NAME, REFERENCED_COLUMN_NAME \
+                     FROM information_schema.KEY_COLUMN_USAGE \
+                     WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {table} \
+                     AND REFERENCED_TABLE_NAME IS NOT NULL \
+                     ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION"
+                ),
+            )
+            .await?;
+            Ok(Some(TableInfo {
+                columns: columns
+                    .iter()
+                    .map(|r| ColumnInfo {
+                        name: text(r.first()).unwrap_or_default(),
+                        type_name: text(r.get(1)).unwrap_or_default(),
+                        nullable: truthy(r.get(2)),
+                        default: text(r.get(3)),
+                        primary_key: truthy(r.get(4)),
+                    })
+                    .collect(),
+                indexes: group_indexes(&indexes),
+                foreign_keys: group_foreign_keys(&fks, db),
+                rowid: false,
+            }))
+        }
+        Dialect::DuckDb | Dialect::Ansi => information_schema(conn, dialect, path, &rel.name)
+            .await
+            .map(Some),
+    }
+}
+
+/// Standard `information_schema` queries (DuckDB, ODBC databases).
+async fn information_schema(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    path: &ObjectPath,
+    name: &str,
+) -> Result<TableInfo> {
+    let q = |s: &str| quote_literal(dialect, s);
+    let mut filter = format!("c.table_name = {}", q(name));
+    let schema = path.find(ObjectKind::Schema);
+    if let Some(s) = schema {
+        filter.push_str(&format!(" AND c.table_schema = {}", q(s)));
+    }
+    if let Some(db) = path.find(ObjectKind::Database) {
+        filter.push_str(&format!(" AND c.table_catalog = {}", q(db)));
+    }
+    let columns = rows(
+        conn,
+        &format!(
+            "SELECT c.column_name, c.data_type, c.is_nullable, c.column_default \
+             FROM information_schema.columns c WHERE {filter} ORDER BY c.ordinal_position"
+        ),
+    )
+    .await?;
+    let key_filter = filter.replace("c.", "tc.");
+    let pk = rows(
+        conn,
+        &format!(
+            "SELECT tc.constraint_name, true, true, k.column_name \
+             FROM information_schema.table_constraints tc \
+             JOIN information_schema.key_column_usage k \
+               ON k.constraint_name = tc.constraint_name \
+              AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
+             WHERE {key_filter} AND tc.constraint_type = 'PRIMARY KEY' \
+             ORDER BY k.ordinal_position"
+        ),
+    )
+    .await
+    .unwrap_or_default();
+    let fks = rows(
+        conn,
+        &format!(
+            "SELECT tc.constraint_name, r.table_schema, r.table_name, k.column_name, r.column_name \
+             FROM information_schema.table_constraints tc \
+             JOIN information_schema.key_column_usage k \
+               ON k.constraint_name = tc.constraint_name \
+              AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
+             JOIN information_schema.referential_constraints rc \
+               ON rc.constraint_name = tc.constraint_name \
+              AND rc.constraint_schema = tc.table_schema \
+             JOIN information_schema.key_column_usage r \
+               ON r.constraint_name = rc.unique_constraint_name \
+              AND r.table_schema = rc.unique_constraint_schema \
+              AND r.ordinal_position = k.position_in_unique_constraint \
+             WHERE {key_filter} AND tc.constraint_type = 'FOREIGN KEY' \
+             ORDER BY tc.constraint_name, k.ordinal_position"
+        ),
+    )
+    .await
+    .unwrap_or_default();
+    let mut pk_index = group_indexes(&pk);
+    if dialect == Dialect::DuckDb {
+        // DuckDB lists an index's expressions as one string: `['"a"', b]`.
+        let mut where_ = format!("table_name = {}", q(name));
+        if let Some(s) = schema {
+            where_.push_str(&format!(" AND schema_name = {}", q(s)));
+        }
+        if let Some(db) = path.find(ObjectKind::Database) {
+            where_.push_str(&format!(" AND database_name = {}", q(db)));
+        }
+        let more = rows(
+            conn,
+            &format!(
+                "SELECT index_name, is_unique, expressions FROM duckdb_indexes() \
+                 WHERE {where_} ORDER BY index_name"
+            ),
+        )
+        .await
+        .unwrap_or_default();
+        pk_index.extend(more.iter().filter_map(|r| {
+            Some(IndexInfo {
+                name: text(r.first())?,
+                columns: vec![
+                    text(r.get(2))
+                        .unwrap_or_default()
+                        .trim_matches(['[', ']'])
+                        .to_owned(),
+                ],
+                unique: truthy(r.get(1)),
+                primary: false,
+            })
+        }));
+    }
+    let pk_cols: Vec<String> = pk_index
+        .iter()
+        .find(|i| i.primary)
+        .map(|i| i.columns.clone())
+        .unwrap_or_default();
+    Ok(TableInfo {
+        columns: columns
+            .iter()
+            .map(|r| {
+                let name = text(r.first()).unwrap_or_default();
+                ColumnInfo {
+                    primary_key: pk_cols.contains(&name),
+                    name,
+                    type_name: text(r.get(1)).unwrap_or_default(),
+                    nullable: truthy(r.get(2)),
+                    default: text(r.get(3)),
+                }
+            })
+            .collect(),
+        indexes: pk_index,
+        foreign_keys: group_foreign_keys(&fks, schema),
+        rowid: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literals_escape_quotes() {
+        assert_eq!(quote_literal(Dialect::Postgres, "it's"), "'it''s'");
+        assert_eq!(quote_literal(Dialect::MySql, r"a\b'"), r"'a\\b'''");
+        assert_eq!(quote_literal(Dialect::Sqlite, r"a\b"), r"'a\b'");
+    }
+
+    #[test]
+    fn groups_keys_in_order() {
+        let t = |s: &str| Value::text(s);
+        let idx = group_indexes(&[
+            vec![t("pk"), Value::Bool(true), Value::Bool(true), t("a")],
+            vec![t("pk"), Value::Bool(true), Value::Bool(true), t("b")],
+            vec![t("ix"), Value::Int(0), Value::Int(0), Value::Null],
+        ]);
+        assert_eq!(idx.len(), 2);
+        assert_eq!(idx[0].columns, ["a", "b"]);
+        assert!(idx[0].primary && !idx[1].unique);
+        assert_eq!(idx[1].columns, ["(expression)"]);
+        let fks = group_foreign_keys(
+            &[
+                vec![t("f"), t("public"), t("users"), t("user_id"), t("id")],
+                vec![t("g"), t("other"), t("orgs"), t("org"), t("id")],
+            ],
+            Some("public"),
+        );
+        assert_eq!(fks[0].ref_schema, None, "same schema");
+        assert_eq!(fks[1].ref_schema.as_deref(), Some("other"));
+        let info = TableInfo {
+            foreign_keys: fks,
+            indexes: idx,
+            ..TableInfo::default()
+        };
+        assert_eq!(info.primary_key(), ["a", "b"]);
+        assert_eq!(
+            info.foreign_key_of("org").map(|f| f.ref_table.as_str()),
+            Some("orgs")
+        );
+    }
+}

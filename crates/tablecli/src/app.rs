@@ -113,6 +113,13 @@ pub(crate) enum Msg {
         title: String,
         result: Result<Option<String>, String>,
     },
+    /// A table's structure loaded.
+    Structure {
+        session: SessionId,
+        path: ObjectPath,
+        result: Result<Option<tablecli_core::TableInfo>, String>,
+        then: crate::structure::StructureThen,
+    },
     /// An export finished (rows written, and whether every row was), or
     /// failed.
     Exported {
@@ -361,6 +368,8 @@ pub(crate) struct App {
     pub(crate) keymap: crate::keymap::Keymap,
     /// Transaction mode and state per connection.
     pub(crate) transactions: HashMap<SessionId, crate::transactions::TxState>,
+    /// Table structures loaded this run, per connection and table.
+    pub(crate) structures: HashMap<(SessionId, ObjectPath), tablecli_core::TableInfo>,
     /// Resident memory of the process and when it was sampled.
     pub(crate) rss: Option<(Instant, u64)>,
     /// Global counter for query runs (unique across tabs).
@@ -410,6 +419,7 @@ impl App {
             read_only: false,
             query_timeout: None,
             transactions: HashMap::new(),
+            structures: HashMap::new(),
             keymap: crate::keymap::Keymap::default(),
             rss: None,
             next_run_id: 0,
@@ -502,6 +512,12 @@ impl App {
                 }
             }
             Msg::Exported { path, result } => self.on_exported(&path, result),
+            Msg::Structure {
+                session,
+                path,
+                result,
+                then,
+            } => self.on_structure(session, path, result, then),
             Msg::Ddl { title, result } => match result {
                 Ok(Some(text)) => {
                     self.overlay = Some(Overlay::Cell {
@@ -1524,7 +1540,10 @@ impl App {
             Some(c) => r.sort_column(c),
             None => r.cycle_sort(),
         }
-        if r.summary.as_ref().is_some_and(|s| s.truncated || s.memory_capped) {
+        if r.summary
+            .as_ref()
+            .is_some_and(|s| s.truncated || s.memory_capped)
+        {
             self.status = Some(Outcome::Info(
                 "Sorted the loaded rows only; add ORDER BY to sort them all".into(),
             ));
@@ -2016,6 +2035,10 @@ impl App {
             }
             KeyCode::Char('s') => {
                 self.show_selected_ddl();
+                None
+            }
+            KeyCode::Char('I') => {
+                self.show_selected_structure();
                 None
             }
             KeyCode::Char('n') => {

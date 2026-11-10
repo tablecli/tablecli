@@ -15,6 +15,7 @@ pub(crate) enum MenuAction {
     CopyName,
     InsertName,
     ShowDdl,
+    Structure,
     Refresh,
     Drop,
 }
@@ -28,6 +29,7 @@ impl MenuAction {
             Self::CopyName => "Copy name",
             Self::InsertName => "Insert name in the editor",
             Self::ShowDdl => "Show definition (DDL)",
+            Self::Structure => "Structure: columns, keys, indexes",
             Self::Refresh => "Refresh",
             Self::Drop => "Drop…",
         }
@@ -41,6 +43,7 @@ impl MenuAction {
             Self::CopyName => 'y',
             Self::InsertName => 'i',
             Self::ShowDdl => 's',
+            Self::Structure => 't',
             Self::Refresh => 'r',
             Self::Drop => 'd',
         }
@@ -72,6 +75,9 @@ impl App {
         let mut actions = Vec::new();
         if relation {
             actions.extend([MenuAction::Open, MenuAction::Preview]);
+            if sel.kind != Some(ObjectKind::Collection) {
+                actions.push(MenuAction::Structure);
+            }
             // Collections (DynamoDB) have no `count(*)`.
             if sel.kind != Some(ObjectKind::Collection) {
                 actions.push(MenuAction::CountRows);
@@ -142,6 +148,7 @@ impl App {
             MenuAction::Preview => self.preview_selected(),
             MenuAction::InsertName => self.insert_selected_name(),
             MenuAction::ShowDdl => self.show_selected_ddl(),
+            MenuAction::Structure => self.show_selected_structure(),
             MenuAction::Refresh => {
                 if let Some(request) = self.catalog.refresh_selected() {
                     self.spawn_load(request);
@@ -194,6 +201,7 @@ mod tests {
             MenuAction::CopyName,
             MenuAction::InsertName,
             MenuAction::ShowDdl,
+            MenuAction::Structure,
             MenuAction::Refresh,
             MenuAction::Drop,
         ];

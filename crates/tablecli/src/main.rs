@@ -11,6 +11,7 @@ mod keymap;
 mod keys;
 mod logging;
 mod registry;
+mod structure;
 mod tabs;
 mod terminal;
 mod transactions;

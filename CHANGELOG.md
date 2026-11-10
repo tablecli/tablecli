@@ -38,6 +38,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Table structure from catalog queries per dialect
+
+`I` on a table (or **Structure** in the actions menu) shows its columns
+with types, nullability, defaults and keys, its indexes and its foreign
+keys, as a readable page. The structure is cached for following foreign keys
+and editing rows (next).
+
+- **Dialect queries in core, not a new adapter method.** `table_info` runs
+  catalog queries through the existing `execute`: SQLite pragmas, Postgres
+  `pg_catalog`, MySQL `information_schema`, and standard
+  `information_schema` for DuckDB and ODBC. No trait change, no plugin
+  protocol change, and every adapter of a dialect (plugins included) gets it.
+  An adapter method can still be added later for engines whose catalog SQL
+  doesn't fit a dialect.
+- Verified on SQLite (composite and `WITHOUT ROWID` keys, `REFERENCES t`
+  without columns) and Postgres (expression indexes, defaults); the DuckDB
+  queries were checked with the DuckDB CLI. MySQL is untested here (no
+  server on this machine).
+
 ### 2026-11-10 — Sort and filter results
 
 `s` (or a click on a column name) sorts the loaded rows by that column:

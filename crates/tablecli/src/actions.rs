@@ -68,6 +68,7 @@ pub(crate) enum Action {
     OpenInTab,
     Preview,
     ShowDdl,
+    Structure,
     CatalogMenu,
     InsertName,
     Refresh,
@@ -157,6 +158,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     ),
     a(A::Preview, S::Catalog, "p", "Preview rows", true),
     a(A::ShowDdl, S::Catalog, "s", "Show definition (DDL)", true),
+    a(
+        A::Structure,
+        S::Catalog,
+        "I",
+        "Structure: columns, keys, indexes",
+        false,
+    ),
     a(
         A::CatalogMenu,
         S::Catalog,
@@ -448,6 +456,7 @@ impl App {
             A::OpenInTab => self.open_selected_in_tab(),
             A::Preview => self.preview_selected(),
             A::ShowDdl => self.show_selected_ddl(),
+            A::Structure => self.show_selected_structure(),
             A::CatalogMenu => self.open_catalog_menu(),
             A::InsertName => self.insert_selected_name(),
             A::Refresh => {

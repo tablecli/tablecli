@@ -7,7 +7,7 @@ terminal. macOS first; tested locally.
 | # | Task | Status |
 |---|---|---|
 | 9.1 | Sort and filter results | Done |
-| 9.2 | Table structure: columns, keys, indexes, foreign keys (adapter API) | Planned |
+| 9.2 | Table structure: columns, keys, indexes, foreign keys (catalog queries per dialect) | Done |
 | 9.3 | Follow a foreign key from a cell | Planned |
 | 9.4 | Edit data in the grid, review the SQL, apply | Planned |
 | 9.5 | Import CSV / JSON into a table | Planned |
@@ -31,13 +31,13 @@ loaded rows. Numbers sort as numbers, NULL last.
 
 ## 9.2 Structure
 
-`Connection::table_info(path)` in core returns columns (type, nullable,
-default, primary key), indexes (columns, unique), and foreign keys (columns,
-referenced table and columns); `None` when the adapter doesn't know. A
-capability flag (`structure`) and a plugin method carry it. SQLite (pragmas),
-Postgres (pg_catalog), MySQL (information_schema) and DuckDB (`duckdb_*`
-functions) implement it. Shown from the catalog actions menu and with `S` on
-a table, as a readable page rather than DDL.
+`tablecli_core::table_info(conn, dialect, path)` returns columns (type,
+nullable, default, primary key), indexes (columns, unique), and foreign keys
+(columns, referenced table and columns). It runs catalog queries through
+`execute`, one set per dialect: SQLite pragmas, Postgres `pg_catalog`, MySQL
+`information_schema`, and standard `information_schema` for DuckDB (plus
+`duckdb_indexes()`) and ODBC databases. Shown with `I` on a table or from the
+actions menu, as a readable page rather than DDL.
 
 ## 9.3 Follow a foreign key
 
