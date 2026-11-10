@@ -472,6 +472,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         Overlay::Export { path } => draw_export(frame, app, path),
         Overlay::CopyAs => draw_copy_as(frame, app),
         Overlay::About => about::draw(frame, app),
+        Overlay::CatalogMenu { selected } => draw_catalog_menu(frame, app, *selected),
         Overlay::Find { text } => draw_prompt(
             frame,
             app,
@@ -722,6 +723,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::CloseTab(_) => ("Close", "y"),
         ConfirmAction::DeleteSession(_) => ("Delete", "y"),
         ConfirmAction::ForgetRecent(_) => ("Remove", "y"),
+        ConfirmAction::RunSql { .. } => ("Drop", "y"),
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));
@@ -1049,6 +1051,48 @@ fn draw_prompt(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, hint: 
         ),
         area,
     );
+}
+
+/// The catalog's actions menu: one row per action with its key.
+fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
+    let actions = app.catalog_menu_actions();
+    let name = app.catalog.selection().map(|s| s.name).unwrap_or_default();
+    let w = actions
+        .iter()
+        .map(|a| a.label().len() as u16 + 8)
+        .chain([name.chars().count() as u16 + 6, 30])
+        .max()
+        .unwrap_or(30);
+    let area = centered(frame.area(), w, actions.len() as u16 + 2);
+    frame.render_widget(Clear, area);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(app.theme.border_focused)
+        .title(format!(" {name} "));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    app.areas.menu_rows.clear();
+    for (i, action) in actions.iter().enumerate() {
+        let y = inner.y + i as u16;
+        if y >= inner.bottom() {
+            break;
+        }
+        let rect = Rect::new(inner.x, y, inner.width, 1);
+        let style = if *action == crate::catalog_menu::MenuAction::Drop {
+            theme.error
+        } else {
+            Style::default()
+        };
+        buf.set_stringn(inner.x + 1, y, action.label(), inner.width as usize, style);
+        let key = action.key().to_string();
+        buf.set_stringn(inner.right().saturating_sub(2), y, &key, 1, theme.key);
+        if i == selected {
+            buf.set_style(rect, theme.list_selected);
+        }
+        app.areas.menu_rows.push((rect, i));
+    }
 }
 
 fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {

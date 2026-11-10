@@ -159,6 +159,8 @@ pub(crate) enum Overlay {
     CopyAs,
     /// Version, links and licence (a click on "tablecli").
     About,
+    /// Actions for the selected catalog entry (`m`, right-click).
+    CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
     /// The `:` prompt: a line number, `w [file]`, `w! file`, `e file`.
@@ -198,6 +200,11 @@ impl std::fmt::Debug for PasswordText {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmAction {
     DeleteSession(SessionId),
+    /// Run a statement the user picked from a menu (`DROP TABLE …`).
+    RunSql {
+        session: SessionId,
+        sql: String,
+    },
     /// Remove an entry from the recent connections list.
     ForgetRecent(Box<tablecli_store::RecentConnection>),
     CloseTab(u64),
@@ -784,7 +791,13 @@ impl App {
             // ignored rather than reaching the panes underneath.
             if self.overlay.is_some() {
                 let row = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos));
-                if let (Some(&(_, i)), Some(Overlay::Connections { selected, .. })) =
+                if let (Some(&(_, i)), Some(Overlay::CatalogMenu { .. })) = (row, &self.overlay) {
+                    let pick = self.catalog_menu_actions().get(i).copied();
+                    self.close_overlay();
+                    if let Some(action) = pick {
+                        self.run_catalog_action(action);
+                    }
+                } else if let (Some(&(_, i)), Some(Overlay::Connections { selected, .. })) =
                     (row, &mut self.overlay)
                 {
                     // Click selects (so Edit/Delete apply to it); double-click opens.
@@ -855,6 +868,10 @@ impl App {
                 if hit == Some(Focus::Catalog) && self.catalog.click(mouse.column, mouse.row) {
                     if let Some(sel) = self.catalog.selection() {
                         self.active = Some(sel.session);
+                    }
+                    if let MouseEventKind::Down(crossterm::event::MouseButton::Right) = mouse.kind {
+                        self.open_catalog_menu();
+                        return;
                     }
                     // Double-click: open relations in a tab, toggle others.
                     if self.is_double_click(mouse.column, mouse.row) {
@@ -1565,6 +1582,10 @@ impl App {
             self.on_keys_menu_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::CatalogMenu { .. })) {
+            self.on_catalog_menu_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Connections { .. })) {
             self.on_connections_key(key);
             return;
@@ -1673,6 +1694,10 @@ impl App {
                     ConfirmAction::ForgetRecent(r) => self.forget_recent(&r),
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
+                    ConfirmAction::RunSql { session, sql } => {
+                        self.active = Some(session);
+                        self.run(vec![sql]);
+                    }
                 }
             }
             return;
@@ -1828,6 +1853,10 @@ impl App {
                 self.disconnect_selected();
                 None
             }
+            KeyCode::Char('m') => {
+                self.open_catalog_menu();
+                None
+            }
             _ => return false,
         };
         if let Some(request) = request {
@@ -1927,6 +1956,10 @@ impl App {
             let result = conn.ddl(&sel.path).await.map_err(|e| e.to_string());
             let _ = tx.send(Msg::Ddl { title, result });
         });
+    }
+
+    pub(crate) fn copy_text(&mut self, text: &str, what: &str) {
+        self.copy(text, what);
     }
 
     fn copy(&mut self, text: &str, what: &str) {

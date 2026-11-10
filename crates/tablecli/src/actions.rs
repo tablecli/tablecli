@@ -68,6 +68,7 @@ pub(crate) enum Action {
     OpenInTab,
     Preview,
     ShowDdl,
+    CatalogMenu,
     InsertName,
     Refresh,
     EditConnection,
@@ -146,6 +147,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     ),
     a(A::Preview, S::Catalog, "p", "Preview rows", true),
     a(A::ShowDdl, S::Catalog, "s", "Show definition (DDL)", true),
+    a(
+        A::CatalogMenu,
+        S::Catalog,
+        "m, right-click",
+        "Actions: count, copy name, drop…",
+        true,
+    ),
     a(
         A::InsertName,
         S::Catalog,
@@ -303,6 +311,7 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::Toggle => ("Expand", "←→"),
         A::Preview => ("Preview", "p"),
         A::ShowDdl => ("DDL", "s"),
+        A::CatalogMenu => ("Actions", "m"),
         A::EditConnection => ("Edit", "e"),
         A::Disconnect => ("Disconnect", "x"),
         A::StartTyping => ("Type", "i"),
@@ -387,6 +396,7 @@ impl App {
             A::OpenInTab => self.open_selected_in_tab(),
             A::Preview => self.preview_selected(),
             A::ShowDdl => self.show_selected_ddl(),
+            A::CatalogMenu => self.open_catalog_menu(),
             A::InsertName => self.insert_selected_name(),
             A::Refresh => {
                 if let Some(request) = self.catalog.refresh_selected() {

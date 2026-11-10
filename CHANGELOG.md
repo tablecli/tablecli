@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Catalog actions menu (milestone 8.4)
+
+`m` or a right-click on a catalog entry opens a menu built from what the
+entry is: open, preview, count rows, copy name (qualified and quoted),
+insert name, show DDL (when the adapter provides it), refresh, and drop
+for tables, views and materialized views. Each item has a letter, so the
+menu is also a quick key sequence (`m c` counts). *Drop* asks for an
+explicit `y`, names the object and connection, isn't offered on read-only
+connections, and runs as ordinary SQL in the current tab, so it lands in
+history and the catalog refreshes afterwards. The SQL comes from the
+adapter's dialect (quoting, qualification), so no adapter changes were
+needed; adapter-specific actions can be added the same way later.
+
 ### 2026-11-10 — SQL formatting (milestone 8.3)
 
 `F` in the editor's NORMAL mode (or `:fmt`) formats the selected lines, or
