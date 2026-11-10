@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Export results to CSV, TSV, JSON, JSONL (milestone 7.3)
+
+`E` in the results pane exports the shown result set; the file extension
+picks the format. *Full exports without the memory cap:* when the result
+was truncated, a plain read is re-run with no limit and streamed to the file
+one batch at a time. *Never runs a write twice:* re-running is decided by a
+conservative keyword check (first keyword a read, no `insert`, `update`,
+`delete`, `returning`, `into`… anywhere); otherwise only the loaded rows are
+written and the status says why. *Never overwrites:* existing paths are
+refused and the file is opened with `create_new`. Esc cancels an export and
+removes its partial file. JSON keeps numbers, booleans, nulls and JSON
+documents typed; CSV follows RFC 4180. No new dependency.
+
 ### 2026-11-10 — One result set per statement (milestone 7.2)
 
 Running a script showed only the last statement's rows. Now every statement

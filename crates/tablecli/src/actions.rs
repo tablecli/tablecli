@@ -82,6 +82,7 @@ pub(crate) enum Action {
     CopyRow,
     NextResult,
     PrevResult,
+    Export,
     /// Show result set N (from a click on its label).
     ShowResult(usize),
 }
@@ -173,6 +174,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::ViewCell, S::Results, "⏎", "View cell", true),
     a(A::CopyCell, S::Results, "y", "Copy cell", true),
     a(A::CopyRow, S::Results, "Y", "Copy row", false),
+    a(A::Export, S::Results, "E", "Export to CSV/TSV/JSON", true),
     a(A::NextResult, S::Results, "K", "Next result set", false),
     a(A::PrevResult, S::Results, "J", "Previous result set", false),
     // Global
@@ -241,6 +243,7 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::RunAll => ("Run all", "R"),
         A::ViewCell => ("View", "⏎"),
         A::CopyCell => ("Copy", "y"),
+        A::Export => ("Export", "E"),
         A::Keys => ("Keys", "?"),
         A::Quit => ("Quit", "q"),
         _ => (info.label, info.keys),
@@ -331,6 +334,7 @@ impl App {
             A::ViewCell => self.view_cell(),
             A::CopyCell => self.copy_cell(),
             A::CopyRow => self.copy_row(),
+            A::Export => self.prompt_export(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }

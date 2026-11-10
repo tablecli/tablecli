@@ -4,6 +4,7 @@ mod actions;
 mod app;
 mod connections;
 mod crash;
+mod export;
 mod keys;
 mod logging;
 mod registry;

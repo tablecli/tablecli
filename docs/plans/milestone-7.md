@@ -8,7 +8,7 @@ without giving up streaming, bounded memory or startup time.
 |---|---|---|
 | 7.1 | Coloured JSON in the cell viewer | Done |
 | 7.2 | One result tab per statement when a run has several result sets | Done |
-| 7.3 | Export results to CSV, TSV, JSON/JSONL (streamed to a file, re-running the query) | |
+| 7.3 | Export results to CSV, TSV, JSON/JSONL (streamed to a file, re-running the query) | Done |
 | 7.4 | Range selection in results (Shift+move, drag, select all) and copy as TSV/CSV/Markdown | |
 | 7.5 | Editor: find / find next, go to line, toggle comment, indent/dedent | |
 | 7.6 | Open/save `.sql` files; edit the buffer in `$EDITOR` | |
@@ -36,7 +36,11 @@ bar so the grid doesn't hide it.
 
 ## 7.3 Export
 
-Export re-runs the query with no row limit and streams rows straight to the
-file through a `RowSink`, so exports are not bounded by the in-memory cap.
-CSV/TSV (RFC 4180 quoting), JSON (array) and JSONL. Parquet later, perhaps
-through the DuckDB plugin.
+`E` asks for a path (default `<tab name>.csv`, never overwriting); the
+extension picks CSV (RFC 4180), TSV, JSON (typed values) or JSONL. A
+complete result is written from memory. A truncated one is re-run with no
+limit and streamed to the file batch by batch, only if the statement is a
+plain read (conservative keyword check): data-changing statements are never
+run twice, and export their loaded rows instead. Esc cancels and removes the
+partial file; a failure removes only a file the export created. Parquet
+later, perhaps through the DuckDB plugin.

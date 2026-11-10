@@ -103,6 +103,12 @@ pub(crate) enum Msg {
         title: String,
         result: Result<Option<String>, String>,
     },
+    /// An export finished (rows written, and whether every row was), or
+    /// failed.
+    Exported {
+        path: std::path::PathBuf,
+        result: Result<(u64, bool), String>,
+    },
 }
 
 #[derive(Debug)]
@@ -137,6 +143,8 @@ pub(crate) enum Overlay {
     },
     /// Renaming a tab.
     RenameTab { tab: u64, text: String },
+    /// Asking where to export the shown result set.
+    Export { path: String },
     /// Asking for the password of a connection whose server wants one.
     Password {
         session: SessionId,
@@ -298,6 +306,8 @@ pub(crate) struct App {
     pub(crate) tabs: Vec<crate::tabs::Tab>,
     pub(crate) tab: usize,
     pub(crate) next_tab_id: u64,
+    /// The export being written in the background, if any.
+    pub(crate) export: Option<crate::export::Job>,
     /// Tabs as last written to `state.db`, per connection key.
     pub(crate) saved_tabs: std::collections::HashMap<String, Vec<tablecli_store::SavedTab>>,
     pub(crate) status: Option<Outcome>,
@@ -343,6 +353,7 @@ impl App {
             tabs: Vec::new(),
             tab: 0,
             next_tab_id: 0,
+            export: None,
             saved_tabs: std::collections::HashMap::new(),
             status: None,
             areas: Areas::default(),
@@ -439,6 +450,7 @@ impl App {
                     self.update_completion();
                 }
             }
+            Msg::Exported { path, result } => self.on_exported(&path, result),
             Msg::Ddl { title, result } => match result {
                 Ok(Some(text)) => {
                     self.overlay = Some(Overlay::Cell {
@@ -571,8 +583,18 @@ impl App {
             }
             QueryMsg::Event(ResultEvent::Columns(cols)) => {
                 self.tabs[ti].outcome = None;
-                let statement = self.tabs[ti].running.as_ref().map_or(0, |r| r.current);
+                let (statement, sql) =
+                    self.tabs[ti]
+                        .running
+                        .as_ref()
+                        .map_or((0, String::new()), |r| {
+                            (
+                                r.current,
+                                r.statements.get(r.current).cloned().unwrap_or_default(),
+                            )
+                        });
                 self.tabs[ti].begin_result_set(statement, cols);
+                self.tabs[ti].streaming().sql = sql;
             }
             QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
             QueryMsg::StatementDone {
@@ -1403,6 +1425,20 @@ impl App {
             self.on_connections_key(key);
             return;
         }
+        if let Some(Overlay::Export { path }) = &mut self.overlay {
+            match key.code {
+                KeyCode::Esc => self.close_overlay(),
+                KeyCode::Enter => {
+                    let path = path.trim().to_owned();
+                    self.close_overlay();
+                    self.start_export(&path);
+                }
+                _ => {
+                    crate::keys::edit_line(path, &key);
+                }
+            }
+            return;
+        }
         if let Some(Overlay::RenameTab { tab, text }) = &mut self.overlay {
             match key.code {
                 KeyCode::Esc => self.close_overlay(),
@@ -1497,6 +1533,7 @@ impl App {
             KeyCode::Enter | KeyCode::Char('v') => self.view_cell(),
             KeyCode::Char('y') => self.copy_cell(),
             KeyCode::Char('Y') => self.copy_row(),
+            KeyCode::Char('E') => self.prompt_export(),
             KeyCode::Char('K') => {
                 self.tabs[self.tab].switch_result(1);
             }
@@ -1782,6 +1819,10 @@ impl App {
     }
 
     pub(crate) fn cancel(&mut self) {
+        if self.tabs[self.tab].running.is_none() && self.export.is_some() {
+            self.cancel_export();
+            return;
+        }
         let Some(running) = &self.tabs[self.tab].running else {
             return;
         };

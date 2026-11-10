@@ -461,6 +461,7 @@ fn hint_width(label: &str, key: &str) -> u16 {
 fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
     match overlay {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
+        Overlay::Export { path } => draw_export(frame, app, path),
         Overlay::Password {
             session,
             text,
@@ -995,6 +996,44 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
                 .border_type(BorderType::Rounded)
                 .border_style(app.theme.border_focused)
                 .title(" Rename tab · Save (⏎) · Cancel (Esc) "),
+        ),
+        area,
+    );
+}
+
+fn draw_export(frame: &mut Frame<'_>, app: &App, path: &str) {
+    let area = centered(frame.area(), 70, 5);
+    frame.render_widget(Clear, area);
+    let truncated = app.tabs[app.tab]
+        .results()
+        .summary
+        .as_ref()
+        .is_some_and(|s| s.truncated);
+    let note = if truncated {
+        " Only some rows are loaded: a plain read runs again to export them all."
+    } else {
+        " The extension picks the format: .csv, .tsv, .json, .jsonl."
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(vec![
+                Span::raw(format!(" {path}")),
+                Span::styled("▏", app.theme.key),
+            ]),
+            Line::raw(""),
+            Line::styled(note, app.theme.dim),
+        ])
+        .block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(app.theme.border_focused)
+                .title(" Export results to ")
+                .title_bottom(Line::from(vec![
+                    Span::styled(" Export ", app.theme.dim),
+                    Span::styled("(⏎)", app.theme.key),
+                    Span::styled(" · Cancel ", app.theme.dim),
+                    Span::styled("(Esc) ", app.theme.key),
+                ])),
         ),
         area,
     );

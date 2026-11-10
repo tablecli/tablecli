@@ -44,6 +44,8 @@ pub(crate) struct Results {
     pub(crate) elapsed: Option<Duration>,
     /// Index of the statement (in its run) that produced this result set.
     pub(crate) statement: usize,
+    /// That statement's SQL (to re-run it for a full export).
+    pub(crate) sql: String,
     /// Geometry of the last render, for mouse hit-testing: the grid area and
     /// the visible columns as (column index, x, width).
     last_area: Rect,
@@ -112,6 +114,14 @@ impl Results {
 
     pub(crate) fn has_result_set(&self) -> bool {
         !self.columns.is_empty()
+    }
+
+    pub(crate) fn columns(&self) -> &[Column] {
+        &self.columns
+    }
+
+    pub(crate) fn rows(&self) -> &[Row] {
+        &self.rows
     }
 
     pub(crate) fn row_count(&self) -> usize {

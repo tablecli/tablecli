@@ -30,7 +30,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Editor (INSERT) | readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` type · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo |
 | Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect (closes an unsaved one) |
-| Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row · `J`/`K` previous/next result set (or click its label) |
+| Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · `y` copy cell · `Y` copy row · `J`/`K` previous/next result set (or click its label) · `E` export to a file (Esc cancels) |
 | Connections list | `↑↓` (`j k`) select · click selects, double-click opens · `Enter`/`o` open · `e` edit (save, for a recent file) · `d` delete (remove, for a recent file; asks first) · `x` disconnect · `n` new · `/` filter · `Esc` close — or use the buttons |
 | Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close |
 | Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
@@ -40,6 +40,20 @@ so they behave as in your shell — also over SSH. `⌘` is used for app
 shortcuts, and `Ctrl+Enter`/`⌘↵` are distinguishable
 from Enter, in terminals that support the kitty keyboard protocol (kitty,
 WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
+
+## Exporting results
+
+`E` in the results pane exports the shown result set. The file name's
+extension picks the format: `.csv` (RFC 4180), `.tsv`, `.json` (an array of
+objects, with numbers, booleans, nulls and JSON documents kept as such) or
+`.jsonl` (one object per line). Existing files are never overwritten.
+
+If the result was cut off by the row limit or the memory cap, a plain read
+(`SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`) runs again with no limit and
+streams straight to the file, so exports aren't bounded by memory. A
+statement that changes data (`UPDATE … RETURNING`, `INSERT`, a `WITH` that
+deletes…) is never run twice: only its loaded rows are exported. `Esc`
+cancels a running export and removes the partial file.
 
 ## Where things are stored
 
