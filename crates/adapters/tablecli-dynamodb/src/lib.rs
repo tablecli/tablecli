@@ -38,6 +38,7 @@ static INFO: AdapterInfo = AdapterInfo {
     capabilities: Capabilities {
         cancel: true,
         ddl: true,
+        transactions: false,
     },
     url_schemes: &["dynamodb"],
     file_extensions: &[],

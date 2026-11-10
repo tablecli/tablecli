@@ -257,6 +257,10 @@ impl App {
             Ok(conn) => {
                 tracing::info!(adapter = s.adapter.info().id, label = %s.label, "connected");
                 s.conn = Some(conn);
+                // A new session has no transaction (the mode is kept).
+                if let Some(tx) = self.transactions.get_mut(&id) {
+                    tx.open = false;
+                }
                 if let Some(state) = &self.state {
                     let recent = tablecli_store::RecentConnection {
                         profile_id: s.profile_id.clone(),
@@ -334,6 +338,9 @@ impl App {
         };
         let was_connected = close_connection(s.conn.take());
         let label = s.label.clone();
+        if let Some(tx) = self.transactions.get_mut(&id) {
+            tx.open = false;
+        }
         tracing::info!(adapter = s.adapter.info().id, %label, was_connected, "disconnected");
         if s.profile_id.is_none() {
             s.removed = true;

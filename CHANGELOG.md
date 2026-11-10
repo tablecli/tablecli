@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Transactions (milestone 8.5)
+
+`M` switches the active connection between auto-commit (default) and
+manual commit; `:commit` and `:rollback` end the transaction, also as
+status-bar buttons while one is open. *How:* in manual mode a run sends
+`BEGIN` first when no transaction is open (not shown as a statement);
+`COMMIT`/`ROLLBACK` run as ordinary statements, so they're in history.
+Hand-typed `BEGIN`/`COMMIT`/`ROLLBACK` (not `ROLLBACK TO SAVEPOINT`) update
+the indicator in either mode. A new `transactions` adapter capability (and
+plugin protocol field, default false) marks adapters whose statements share
+one session: SQLite, Postgres, MySQL, DuckDB; not DynamoDB (no
+`BEGIN`) or ODBC (`BEGIN` means different things per driver). The mode
+can't be switched off with a transaction open, the quit prompt names
+connections with uncommitted changes, and reconnecting clears the state.
+Not done: a prompt on disconnect (servers roll back on close anyway).
+
 ### 2026-11-10 — Catalog actions menu (milestone 8.4)
 
 `m` or a right-click on a catalog entry opens a menu built from what the

@@ -26,6 +26,9 @@ pub struct Capabilities {
     pub cancel: bool,
     /// [`Connection::ddl`] returns definitions.
     pub ddl: bool,
+    /// Statements run on one session that understands `BEGIN`, `COMMIT`
+    /// and `ROLLBACK`, so the app can offer a manual-commit mode.
+    pub transactions: bool,
 }
 
 /// Static metadata about an adapter.

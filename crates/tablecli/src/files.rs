@@ -20,6 +20,8 @@ pub(crate) enum Command {
     },
     Edit(String),
     Format,
+    Commit,
+    Rollback,
 }
 
 pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
@@ -41,6 +43,8 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
             force: true,
         }),
         "fmt" | "format" => Ok(Command::Format),
+        "commit" => Ok(Command::Commit),
+        "rollback" => Ok(Command::Rollback),
         "e" | "edit" | "o" | "open" => arg
             .map(Command::Edit)
             .ok_or_else(|| "Which file? e.g. :e query.sql".to_owned()),
@@ -77,6 +81,8 @@ impl App {
             Ok(Command::Write { path, force }) => self.write_file(path.as_deref(), force),
             Ok(Command::Edit(path)) => self.open_file(&path),
             Ok(Command::Format) => self.format_sql(),
+            Ok(Command::Commit) => self.end_transaction(true),
+            Ok(Command::Rollback) => self.end_transaction(false),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }
     }
@@ -260,6 +266,7 @@ mod tests {
         );
         assert_eq!(parse_command("e q.sql"), Ok(Command::Edit("q.sql".into())));
         assert_eq!(parse_command("fmt"), Ok(Command::Format));
+        assert_eq!(parse_command(":commit"), Ok(Command::Commit));
         assert!(parse_command("e").is_err());
         assert!(parse_command("x").is_err());
         assert!(parse_command("").is_err());

@@ -96,6 +96,9 @@ pub(crate) enum Action {
     ShowResult(usize),
     /// The About dialog.
     About,
+    ToggleTransactionMode,
+    Commit,
+    Rollback,
 }
 
 /// Registry entry.
@@ -276,6 +279,27 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Rename tab",
         false,
     ),
+    a(
+        A::ToggleTransactionMode,
+        S::Global,
+        "M",
+        "Auto-commit / manual commit",
+        false,
+    ),
+    a(
+        A::Commit,
+        S::Global,
+        ":commit",
+        "Commit the transaction",
+        false,
+    ),
+    a(
+        A::Rollback,
+        S::Global,
+        ":rollback",
+        "Roll back the transaction",
+        false,
+    ),
     a(A::NextTab, S::Global, "]", "Next tab", false),
     a(A::PrevTab, S::Global, "[", "Previous tab", false),
     a(A::Keys, S::Global, "?", "Keys", true),
@@ -362,7 +386,7 @@ impl App {
             A::Keys => self.open_keys(),
             A::Quit => {
                 self.push_overlay(Overlay::Confirm {
-                    message: "Quit tablecli?".into(),
+                    message: self.quit_message(),
                     action: ConfirmAction::Quit,
                 });
             }
@@ -429,6 +453,9 @@ impl App {
                 self.tabs[self.tab].switch_result(-1);
             }
             A::About => self.push_overlay(crate::app::Overlay::About),
+            A::ToggleTransactionMode => self.toggle_transaction_mode(),
+            A::Commit => self.end_transaction(true),
+            A::Rollback => self.end_transaction(false),
             A::ShowResult(i) => {
                 self.tabs[self.tab].show_result(i);
                 self.set_focus(Focus::Results);

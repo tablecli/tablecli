@@ -10,7 +10,7 @@ keys.
 | 8.2 | Query timeout (`--timeout`, `query_timeout` in settings.toml) | Done |
 | 8.3 | SQL formatting (`F` or `:fmt` in NORMAL mode, formats the selection or the buffer) | Done |
 | 8.4 | Catalog actions menu (`m` / right-click): copy name, count rows, describe, drop (confirmed) | Done |
-| 8.5 | Transactions: Auto/Manual mode, commit, rollback, indicator | Planned |
+| 8.5 | Transactions: Auto/Manual mode, commit, rollback, indicator | Done |
 | 8.6 | Configurable keymaps (`[keys]` in settings.toml) | Planned |
 | 8.7 | Modeless keys preset (opt-in) | Planned |
 | 8.8 | SSH tunnels (through the system `ssh`) | Planned |

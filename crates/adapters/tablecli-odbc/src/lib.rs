@@ -32,6 +32,7 @@ static INFO: AdapterInfo = AdapterInfo {
     capabilities: Capabilities {
         cancel: false,
         ddl: false,
+        transactions: false,
     },
     url_schemes: &["odbc"],
     file_extensions: &[],

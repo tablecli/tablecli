@@ -338,7 +338,11 @@ pub(crate) fn describe_adapter(info: &AdapterInfo, options: &[OptionSpec]) -> Js
         "id": info.id,
         "name": info.name,
         "dialect": dialect,
-        "capabilities": { "cancel": info.capabilities.cancel, "ddl": info.capabilities.ddl },
+        "capabilities": {
+            "cancel": info.capabilities.cancel,
+            "ddl": info.capabilities.ddl,
+            "transactions": info.capabilities.transactions,
+        },
         "url_schemes": info.url_schemes,
         "file_extensions": info.file_extensions,
         "options": options,
@@ -385,6 +389,7 @@ pub(crate) fn adapter_from_json(
         capabilities: tablecli_core::Capabilities {
             cancel: cap("cancel"),
             ddl: cap("ddl"),
+            transactions: cap("transactions"),
         },
         url_schemes: leak_list(j.get("url_schemes")),
         file_extensions: leak_list(j.get("file_extensions")),
@@ -596,6 +601,7 @@ mod tests {
             capabilities: tablecli_core::Capabilities {
                 cancel: true,
                 ddl: false,
+                transactions: false,
             },
             url_schemes: &["demo"],
             file_extensions: &["dm"],

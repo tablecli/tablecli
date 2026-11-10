@@ -30,6 +30,7 @@ static INFO: AdapterInfo = AdapterInfo {
     capabilities: Capabilities {
         cancel: true,
         ddl: true,
+        transactions: true,
     },
     url_schemes: &["mysql", "mariadb"],
     file_extensions: &[],

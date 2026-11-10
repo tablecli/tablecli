@@ -385,6 +385,16 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         Span::styled(" NORMAL ", theme.badge_normal)
     };
     let mut left = vec![badge, Span::raw(" ")];
+    // Manual commit mode and open transactions (Auto mode shows nothing
+    // until a transaction is opened by hand).
+    let tx = app.active.map(|id| app.tx_state(id)).unwrap_or_default();
+    if tx.open {
+        left.push(Span::styled(" TRANSACTION OPEN ", theme.badge_insert));
+        left.push(Span::raw(" "));
+    } else if tx.manual {
+        left.push(Span::styled(" MANUAL COMMIT ", theme.badge_normal));
+        left.push(Span::raw(" "));
+    }
     if let Some(r) = &app.tabs[app.tab].running {
         let progress = if r.total > 1 {
             format!("statement {}/{} ", r.current + 1, r.total)
@@ -418,12 +428,27 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 ("⇧Tab", "Next pane", None),
             ]
         } else {
-            crate::actions::hints(app.focus)
+            let mut hints: Vec<_> = crate::actions::hints(app.focus)
                 .map(|i| {
                     let (label, key) = crate::actions::hint_text(i);
                     (key, label, Some(i.action))
                 })
-                .collect()
+                .collect();
+            if tx.open {
+                hints.insert(
+                    0,
+                    (
+                        ":rollback",
+                        "Rollback",
+                        Some(crate::actions::Action::Rollback),
+                    ),
+                );
+                hints.insert(
+                    0,
+                    (":commit", "Commit", Some(crate::actions::Action::Commit)),
+                );
+            }
+            hints
         };
     // The status message keeps up to ~55% of the bar; hints that don't fit
     // in the rest are dropped from the pane's end, keeping the last two

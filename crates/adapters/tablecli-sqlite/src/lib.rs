@@ -32,6 +32,7 @@ static INFO: AdapterInfo = AdapterInfo {
     capabilities: Capabilities {
         cancel: true,
         ddl: true,
+        transactions: true,
     },
     url_schemes: &["sqlite", "sqlite3"],
     file_extensions: &["db", "sqlite", "sqlite3", "db3"],

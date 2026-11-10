@@ -12,6 +12,7 @@ mod logging;
 mod registry;
 mod tabs;
 mod terminal;
+mod transactions;
 mod ui;
 
 use std::process::ExitCode;

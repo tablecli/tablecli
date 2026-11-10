@@ -4,7 +4,7 @@
 //! Handlers mutate state and may spawn tasks; tasks report back through the
 //! message channel. Rendering lives in `ui` and only reads state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -132,6 +132,8 @@ pub(crate) enum QueryMsg {
         result: Result<ExecSummary, Error>,
         elapsed: Duration,
     },
+    /// Manual mode: the transaction opened before the first statement.
+    TransactionBegun,
     Finished,
 }
 
@@ -352,6 +354,8 @@ pub(crate) struct App {
     pub(crate) read_only: bool,
     /// Statements running longer are cancelled (`--timeout`).
     pub(crate) query_timeout: Option<Duration>,
+    /// Transaction mode and state per connection.
+    pub(crate) transactions: HashMap<SessionId, crate::transactions::TxState>,
     /// Resident memory of the process and when it was sampled.
     pub(crate) rss: Option<(Instant, u64)>,
     /// Global counter for query runs (unique across tabs).
@@ -400,6 +404,7 @@ impl App {
             max_result_bytes: Some(256 * 1024 * 1024),
             read_only: false,
             query_timeout: None,
+            transactions: HashMap::new(),
             rss: None,
             next_run_id: 0,
             should_quit: false,
@@ -659,7 +664,20 @@ impl App {
                     ),
                 }
                 self.record_history(ti, index, result.is_ok(), elapsed);
+                if result.is_ok()
+                    && let Some((session, sql)) = self.tabs[ti]
+                        .running
+                        .as_ref()
+                        .and_then(|r| Some((r.session, r.statements.get(index)?.clone())))
+                {
+                    self.track_transaction(session, &sql);
+                }
                 self.on_statement_done(ti, index, result, elapsed);
+            }
+            QueryMsg::TransactionBegun => {
+                if let Some(session) = self.tabs[ti].running.as_ref().map(|r| r.session) {
+                    self.transaction_begun(session);
+                }
             }
             QueryMsg::Finished => {
                 if let Some(r) = self.tabs[ti].running.take()
@@ -1054,11 +1072,12 @@ impl App {
             KeyCode::Char('?') => self.open_keys(),
             KeyCode::Char('q') => {
                 self.push_overlay(Overlay::Confirm {
-                    message: "Quit tablecli?".into(),
+                    message: self.quit_message(),
                     action: ConfirmAction::Quit,
                 });
             }
             KeyCode::Char('H') => self.open_history(),
+            KeyCode::Char('M') => self.toggle_transaction_mode(),
             KeyCode::Char('B') => self.toggle_catalog(),
             KeyCode::Char('<') => self.resize(-2, 0),
             KeyCode::Char('>') => self.resize(2, 0),
@@ -2067,12 +2086,16 @@ impl App {
             profile_id,
             adapter_id,
         });
+        let spec = RunSpec {
+            begin: self.needs_begin(session_id, &statements),
+            statements,
+            limit: self.limit,
+            max_bytes: self.max_result_bytes,
+            timeout: self.query_timeout,
+        };
         tokio::spawn(run_statements(
             conn,
-            statements,
-            self.limit,
-            self.max_result_bytes,
-            self.query_timeout,
+            spec,
             self.tx.clone(),
             (tab_id, run_id),
         ));
@@ -2102,17 +2125,51 @@ impl App {
     }
 }
 
-/// Background task: executes statements one by one, forwarding result events.
-async fn run_statements(
-    conn: Arc<dyn Connection>,
+/// What a run executes, and its limits.
+struct RunSpec {
     statements: Vec<String>,
     limit: Option<u64>,
     max_bytes: Option<usize>,
+    /// Per statement (`--timeout`).
     timeout: Option<Duration>,
+    /// Open a transaction first (Manual mode).
+    begin: bool,
+}
+
+/// Background task: executes statements one by one, forwarding result events.
+async fn run_statements(
+    conn: Arc<dyn Connection>,
+    spec: RunSpec,
     tx: UnboundedSender<Msg>,
     (tab, run): (u64, u64),
 ) {
+    let RunSpec {
+        statements,
+        limit,
+        max_bytes,
+        timeout,
+        begin,
+    } = spec;
     let send = |msg: QueryMsg| tx.send(Msg::Query { tab, run, msg }).is_ok();
+    if begin {
+        let (sink, _rx) = RowSink::channel(Some(0));
+        match conn.execute("BEGIN", sink).await {
+            Ok(_) => {
+                send(QueryMsg::TransactionBegun);
+            }
+            Err(e) => {
+                send(QueryMsg::StatementDone {
+                    index: 0,
+                    result: Err(tablecli_core::Error::query(format!(
+                        "couldn't open a transaction: {e}"
+                    ))),
+                    elapsed: Duration::ZERO,
+                });
+                send(QueryMsg::Finished);
+                return;
+            }
+        }
+    }
     for (index, sql) in statements.iter().enumerate() {
         if !send(QueryMsg::Started { index }) {
             return;
@@ -2805,15 +2862,14 @@ mod timeout_tests {
         let endless = "with recursive c(n) as (select 1 union all select n + 1 from c) \
                        select count(*) from c";
         let started = Instant::now();
-        tokio::spawn(run_statements(
-            conn,
-            vec![endless.into(), "select 1".into()],
-            None,
-            None,
-            Some(Duration::from_millis(200)),
-            tx,
-            (1, 1),
-        ));
+        let spec = RunSpec {
+            statements: vec![endless.into(), "select 1".into()],
+            limit: None,
+            max_bytes: None,
+            timeout: Some(Duration::from_millis(200)),
+            begin: false,
+        };
+        tokio::spawn(run_statements(conn, spec, tx, (1, 1)));
         let mut error = None;
         let mut ran_second = false;
         while let Some(Msg::Query { msg, .. }) = rx.recv().await {
@@ -2848,15 +2904,14 @@ mod pg_timeout_tests {
                 .expect("config");
         let conn = adapter.connect(config).await.expect("connect");
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(run_statements(
-            conn.clone(),
-            vec!["select pg_sleep(30)".into()],
-            None,
-            None,
-            Some(Duration::from_millis(300)),
-            tx,
-            (1, 1),
-        ));
+        let spec = RunSpec {
+            statements: vec!["select pg_sleep(30)".into()],
+            limit: None,
+            max_bytes: None,
+            timeout: Some(Duration::from_millis(300)),
+            begin: false,
+        };
+        tokio::spawn(run_statements(conn.clone(), spec, tx, (1, 1)));
         let mut error = None;
         while let Some(Msg::Query { msg, .. }) = rx.recv().await {
             match msg {

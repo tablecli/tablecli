@@ -86,7 +86,7 @@ that version, reply with a `config` error. The result describes the adapter:
     "id": "csv",                       // lowercase letters, digits, - and _ (≤ 32)
     "name": "CSV files",
     "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb: quoting and statement splitting
-    "capabilities": {"cancel": true, "ddl": true},
+    "capabilities": {"cancel": true, "ddl": true, "transactions": true},
     "url_schemes": ["csv"],            // targets like csv://… on the command line
     "file_extensions": ["csv"],        // targets like sales.csv
     "label": "{path:file}",            // optional: how to name a connection ({key}, {key:file})
@@ -172,6 +172,11 @@ limit), so stop fetching and finish `execute` 7 normally.
 
 The user pressed Esc or Ctrl+C: interrupt the running statement and fail it
 with a `cancelled` error. Only sent if `capabilities.cancel` is true.
+
+Set `capabilities.transactions` to true only if every `execute` runs on the
+same database session and that session understands `BEGIN`, `COMMIT` and
+`ROLLBACK`: tablecli then offers manual-commit mode and sends those
+statements through `execute`. Absent means false.
 
 #### `children`
 

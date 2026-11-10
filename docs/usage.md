@@ -54,6 +54,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `Enter` view cell · select a range with `Shift`+arrows, a mouse drag, or `V` then motions (`A` all, `Esc` clears) · `y` copy cell or selection (tab-separated) · `Y` copy row(s) · `C` copy as TSV/CSV/Markdown/JSON · `J`/`K` previous/next result set (or click its label) · `E` export to a file (Esc cancels) |
 | Connections list | `↑↓` (`j k`) select · click selects, double-click opens · `Enter`/`o` connect · `e` edit (a recent entry becomes a saved connection) · `d` delete (for a recent entry: remove it from the list; the file or database is untouched; asks first) · `x` disconnect · `n` new · `/` filter · `Esc` close — or use the buttons |
 | About (click "tablecli" in the top bar) | `s` source · `i` issues (opens the browser; copies the link over SSH) · `Esc` close |
+| Transactions | `M` toggles auto-commit / manual commit for the active connection · `:commit` · `:rollback` (or click them in the status bar while a transaction is open) |
 | Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close |
 | Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
 
@@ -62,6 +63,20 @@ so they behave as in your shell — also over SSH. `⌘` is used for app
 shortcuts, and `Ctrl+Enter`/`⌘↵` are distinguishable
 from Enter, in terminals that support the kitty keyboard protocol (kitty,
 WezTerm, Ghostty, iTerm2 with CSI u). The other bindings work everywhere.
+
+### Transactions
+
+By default each statement commits on its own. `M` switches the active
+connection to **manual commit**: the first statement opens a transaction
+and later ones join it, until `:commit` or `:rollback`. The status bar shows
+`MANUAL COMMIT`, then `TRANSACTION OPEN`. A `BEGIN` typed by hand is
+tracked the same way in auto-commit mode. Quitting with a transaction open
+asks first; closing the connection rolls it back. Available for SQLite,
+Postgres, MySQL and DuckDB (not DynamoDB or ODBC).
+
+In Postgres a failed statement leaves the transaction unusable until
+`:rollback`, and catalog queries share the connection, so they fail too
+until then.
 
 ## Exporting results
 

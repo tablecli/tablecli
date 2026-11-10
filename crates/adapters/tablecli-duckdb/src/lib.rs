@@ -29,6 +29,7 @@ static INFO: AdapterInfo = AdapterInfo {
     capabilities: Capabilities {
         cancel: true,
         ddl: true,
+        transactions: true,
     },
     url_schemes: &["duckdb"],
     file_extensions: &["duckdb", "ddb"],
