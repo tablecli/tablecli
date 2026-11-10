@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Roadmap: cross-connection queries, result diff; DuckDB stays a plugin
+
+Two roadmap items: querying across connections through the DuckDB plugin
+(its Postgres/MySQL/SQLite attach), and comparing two result sets by key.
+DuckDB stays a plugin rather than built in: it would take the main binary
+from about 10 MB to about 60 MB for a database many sessions never use;
+`--features duckdb` still builds a single binary.
+
 ### 2026-11-10 — Export results to CSV, TSV, JSON, JSONL (milestone 7.3)
 
 `E` in the results pane exports the shown result set; the file extension

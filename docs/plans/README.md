@@ -82,6 +82,14 @@ autocomplete that knows CTEs and aliases, a headless mode for scripts.
 
 ### Planned
 
+- **Query across connections** through the DuckDB plugin: DuckDB attaches
+  Postgres, MySQL and SQLite databases as schemas, so one query can join
+  them. tablecli would generate the `ATTACH` statements from saved
+  connections and pass secrets without putting them in SQL history. Caveat:
+  DuckDB downloads those connectors on first use.
+- **Compare two result sets** by a key column: rows only on the left, only
+  on the right, and changed cells highlighted.
+
 - **JSON tree** (fold/unfold) in the cell viewer, after coloured JSON (7.1).
 
 ## Backlog (not scheduled)
