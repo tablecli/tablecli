@@ -42,6 +42,8 @@ pub(crate) struct Results {
     page: usize,
     pub(crate) summary: Option<ExecSummary>,
     pub(crate) elapsed: Option<Duration>,
+    /// Index of the statement (in its run) that produced this result set.
+    pub(crate) statement: usize,
     /// Geometry of the last render, for mouse hit-testing: the grid area and
     /// the visible columns as (column index, x, width).
     last_area: Rect,
@@ -60,6 +62,19 @@ impl Results {
     pub(crate) fn reset(&mut self) {
         *self = Self {
             page: self.page,
+            ..Self::default()
+        };
+    }
+
+    /// Visible rows in the last render (kept across result sets for paging).
+    pub(crate) fn page_size(&self) -> usize {
+        self.page
+    }
+
+    /// Clears everything, with `page` as the remembered page size.
+    pub(crate) fn reset_keeping_page(&mut self, page: usize) {
+        *self = Self {
+            page,
             ..Self::default()
         };
     }

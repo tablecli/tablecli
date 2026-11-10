@@ -485,7 +485,8 @@ async fn auth_failure_asks_for_a_password_and_retries() {
 fn json_cells_are_coloured() {
     let mut h = Harness::new(110, 30);
     h.app.dismiss_overlays();
-    let text = crate::ui::json::pretty(r#"{"name":"Ada","n":42,"ok":true,"x":null}"#).expect("json");
+    let text =
+        crate::ui::json::pretty(r#"{"name":"Ada","n":42,"ok":true,"x":null}"#).expect("json");
     h.app.overlay = Some(Overlay::Cell {
         title: "doc".into(),
         text,
@@ -494,7 +495,9 @@ fn json_cells_are_coloured() {
     });
     h.draw();
     let fg = |s: &str| {
-        let (x, y) = h.find(s).unwrap_or_else(|| panic!("{s} not drawn:\n{}", h.screen()));
+        let (x, y) = h
+            .find(s)
+            .unwrap_or_else(|| panic!("{s} not drawn:\n{}", h.screen()));
         h.buf()[(x, y)].fg
     };
     let syntax = &h.app.theme.syntax;
@@ -503,4 +506,27 @@ fn json_cells_are_coloured() {
     assert_eq!(Some(fg("42")), syntax.number.fg);
     assert_eq!(Some(fg("true")), h.app.theme.boolean.fg);
     assert_ne!(fg("\"name\""), fg("\"Ada\""), "keys and values differ");
+}
+
+#[test]
+fn result_set_labels_show_and_switch_on_click() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(0, vec![Column::new("a", "")]);
+    tab.streaming().append(vec![vec![Value::Int(1)].into()]);
+    tab.begin_result_set(2, vec![Column::new("b", "")]);
+    h.draw();
+    assert!(h.contains("#1 · 1 row "), "{}", h.screen());
+    assert!(h.contains("#3 · 0 rows"));
+    assert_eq!(h.app.tabs[0].result_sets().1, 1);
+    h.click("#1 · 1 row");
+    assert_eq!(h.app.tabs[0].result_sets().1, 0, "click shows that set");
+    assert_eq!(h.app.focus, Focus::Results);
+    // A single result set shows no labels.
+    h.app.tabs[0].clear_results();
+    h.app.tabs[0].begin_result_set(0, vec![Column::new("a", "")]);
+    h.draw();
+    assert!(!h.contains("#1 ·"));
 }

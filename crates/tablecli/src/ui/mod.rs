@@ -189,9 +189,9 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let mut title = vec![Span::raw(" [3] Results ")];
-    if app.tabs[app.tab].results.has_result_set() {
-        let n = app.tabs[app.tab].results.row_count();
-        let summary = app.tabs[app.tab].results.summary.as_ref();
+    if app.tabs[app.tab].results().has_result_set() {
+        let n = app.tabs[app.tab].results().row_count();
+        let summary = app.tabs[app.tab].results().summary.as_ref();
         let truncated = summary.is_some_and(|s| s.truncated);
         let memory = summary.is_some_and(|s| s.memory_capped);
         let rows = if memory {
@@ -210,7 +210,7 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 Style::default()
             },
         ));
-        if let Some(elapsed) = app.tabs[app.tab].results.elapsed {
+        if let Some(elapsed) = app.tabs[app.tab].results().elapsed {
             title.push(Span::styled(
                 format!("· {} ", fmt_duration(elapsed)),
                 theme.dim,
@@ -221,12 +221,13 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if app.tabs[app.tab].results.has_result_set() {
+    if app.tabs[app.tab].results().has_result_set() {
+        let grid = draw_result_sets(frame, app, inner);
         app.tabs[app.tab]
-            .results
-            .render(inner, frame.buffer_mut(), &theme);
-        let rows = app.tabs[app.tab].results.row_scroll();
-        let cols = app.tabs[app.tab].results.col_scroll();
+            .results_mut()
+            .render(grid, frame.buffer_mut(), &theme);
+        let rows = app.tabs[app.tab].results().row_scroll();
+        let cols = app.tabs[app.tab].results().col_scroll();
         scrollbar(frame, app, area, ScrollTarget::ResultsRows, rows);
         scrollbar(frame, app, area, ScrollTarget::ResultsCols, cols);
         return;
@@ -238,6 +239,64 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         (None, None) => Paragraph::new("Run a query to see results here.").style(theme.dim),
     };
     frame.render_widget(message.wrap(Wrap { trim: false }), inner);
+}
+
+/// When a run produced several result sets, draws their labels on the first
+/// row of `inner` (clickable, the shown one highlighted; `J`/`K` switch) and
+/// returns the area left for the grid.
+fn draw_result_sets(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
+    let (sets, active) = app.tabs[app.tab].result_sets();
+    if sets.len() < 2 || inner.height < 3 {
+        return inner;
+    }
+    let labels: Vec<String> = sets
+        .iter()
+        .map(|r| {
+            let n = r.row_count();
+            let more = r
+                .summary
+                .as_ref()
+                .is_some_and(|s| s.truncated || s.memory_capped);
+            format!(
+                " #{} · {n}{} row{} ",
+                r.statement + 1,
+                if more { "+" } else { "" },
+                if n == 1 && !more { "" } else { "s" }
+            )
+        })
+        .collect();
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    let mut x = inner.x;
+    // Keep the shown label visible: start late enough that it fits.
+    let widths: Vec<u16> = labels
+        .iter()
+        .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()) as u16 + 1)
+        .collect();
+    let mut first = 0;
+    while first < active && widths[first..=active].iter().sum::<u16>() > inner.width {
+        first += 1;
+    }
+    for (i, label) in labels.iter().enumerate().skip(first) {
+        let w = widths[i] - 1;
+        if x + w > inner.right() {
+            break;
+        }
+        let style = if i == active {
+            theme.tab_active
+        } else {
+            theme.tab
+        };
+        buf.set_string(x, inner.y, label, style);
+        app.areas
+            .clickable
+            .push((Rect::new(x, inner.y, w, 1), Action::ShowResult(i)));
+        x += w + 1;
+    }
+    if x < inner.right() {
+        buf.set_stringn(x, inner.y, "J/K", (inner.right() - x) as usize, theme.dim);
+    }
+    Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1)
 }
 
 /// Top bar: app name, clickable buttons with underlined shortcut letters,

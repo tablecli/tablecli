@@ -80,6 +80,10 @@ pub(crate) enum Action {
     ViewCell,
     CopyCell,
     CopyRow,
+    NextResult,
+    PrevResult,
+    /// Show result set N (from a click on its label).
+    ShowResult(usize),
 }
 
 /// Registry entry.
@@ -169,6 +173,8 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::ViewCell, S::Results, "⏎", "View cell", true),
     a(A::CopyCell, S::Results, "y", "Copy cell", true),
     a(A::CopyRow, S::Results, "Y", "Copy row", false),
+    a(A::NextResult, S::Results, "K", "Next result set", false),
+    a(A::PrevResult, S::Results, "J", "Previous result set", false),
     // Global
     a(A::Connections, S::Global, "c", "Connections", false),
     a(A::NewConnection, S::Global, "n", "New connection", false),
@@ -325,6 +331,16 @@ impl App {
             A::ViewCell => self.view_cell(),
             A::CopyCell => self.copy_cell(),
             A::CopyRow => self.copy_row(),
+            A::NextResult => {
+                self.tabs[self.tab].switch_result(1);
+            }
+            A::PrevResult => {
+                self.tabs[self.tab].switch_result(-1);
+            }
+            A::ShowResult(i) => {
+                self.tabs[self.tab].show_result(i);
+                self.set_focus(Focus::Results);
+            }
         }
     }
 }

@@ -473,9 +473,10 @@ impl App {
                     r.schema_changed = true;
                 }
                 if summary.has_result_set {
-                    self.tabs[ti].results.summary = Some(summary);
-                    self.tabs[ti].results.elapsed = Some(elapsed);
-                } else if !self.tabs[ti].results.has_result_set() {
+                    let set = self.tabs[ti].streaming();
+                    set.summary = Some(summary);
+                    set.elapsed = Some(elapsed);
+                } else if !self.tabs[ti].any_result_set() {
                     let total = self.tabs[ti].running.as_ref().map_or(1, |r| r.total);
                     let what = match summary.rows_affected {
                         Some(n) => format!("{n} row{} affected", plural(n)),
@@ -499,8 +500,14 @@ impl App {
                 } else {
                     String::new()
                 };
-                self.tabs[ti].results.reset();
-                self.tabs[ti].outcome = Some(Outcome::Error(format!("{prefix}{e}")));
+                self.tabs[ti].discard_partial(index);
+                let message = format!("{prefix}{e}");
+                if self.tabs[ti].any_result_set() {
+                    // Earlier statements' results stay visible; the error
+                    // goes to the status bar so it isn't hidden by them.
+                    self.status = Some(Outcome::Error(message.clone()));
+                }
+                self.tabs[ti].outcome = Some(Outcome::Error(message));
             }
         }
     }
@@ -564,9 +571,10 @@ impl App {
             }
             QueryMsg::Event(ResultEvent::Columns(cols)) => {
                 self.tabs[ti].outcome = None;
-                self.tabs[ti].results.set_columns(cols);
+                let statement = self.tabs[ti].running.as_ref().map_or(0, |r| r.current);
+                self.tabs[ti].begin_result_set(statement, cols);
             }
-            QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].results.append(rows),
+            QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
             QueryMsg::StatementDone {
                 index,
                 result,
@@ -766,7 +774,9 @@ impl App {
                     self.set_focus(f);
                 }
                 if hit == Some(Focus::Results)
-                    && let Some(target) = self.tabs[self.tab].results.click(mouse.column, mouse.row)
+                    && let Some(target) = self.tabs[self.tab]
+                        .results_mut()
+                        .click(mouse.column, mouse.row)
                     && self.is_double_click(mouse.column, mouse.row)
                     && matches!(target, crate::ui::results::Hit::Cell(..))
                 {
@@ -794,26 +804,26 @@ impl App {
             MouseEventKind::ScrollDown
                 if hit == Some(Focus::Results) && mouse.modifiers.contains(KeyModifiers::SHIFT) =>
             {
-                self.tabs[self.tab].results.move_by(0, 1);
+                self.tabs[self.tab].results_mut().move_by(0, 1);
             }
             MouseEventKind::ScrollUp
                 if hit == Some(Focus::Results) && mouse.modifiers.contains(KeyModifiers::SHIFT) =>
             {
-                self.tabs[self.tab].results.move_by(0, -1);
+                self.tabs[self.tab].results_mut().move_by(0, -1);
             }
             MouseEventKind::ScrollRight if hit == Some(Focus::Results) => {
-                self.tabs[self.tab].results.move_by(0, 1);
+                self.tabs[self.tab].results_mut().move_by(0, 1);
             }
             MouseEventKind::ScrollLeft if hit == Some(Focus::Results) => {
-                self.tabs[self.tab].results.move_by(0, -1);
+                self.tabs[self.tab].results_mut().move_by(0, -1);
             }
             MouseEventKind::ScrollDown if hit == Some(Focus::Catalog) => self.catalog.move_by(3),
             MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => self.catalog.move_by(-3),
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => {
-                self.tabs[self.tab].results.move_by(3, 0)
+                self.tabs[self.tab].results_mut().move_by(3, 0)
             }
             MouseEventKind::ScrollUp if hit == Some(Focus::Results) => {
-                self.tabs[self.tab].results.move_by(-3, 0)
+                self.tabs[self.tab].results_mut().move_by(-3, 0)
             }
             _ => {}
         }
@@ -966,8 +976,8 @@ impl App {
         };
         let index = ((total.saturating_sub(1)) as f64 * fraction).round() as usize;
         match target {
-            ScrollTarget::ResultsRows => self.tabs[self.tab].results.jump_row(index),
-            ScrollTarget::ResultsCols => self.tabs[self.tab].results.jump_col(index),
+            ScrollTarget::ResultsRows => self.tabs[self.tab].results_mut().jump_row(index),
+            ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_col(index),
             ScrollTarget::Catalog => self.catalog.jump(index),
             ScrollTarget::Editor => {
                 let t = &mut self.tabs[self.tab].editor.textarea;
@@ -1196,7 +1206,7 @@ impl App {
     }
 
     pub(crate) fn view_cell(&mut self) {
-        let r = &self.tabs[self.tab].results;
+        let r = self.tabs[self.tab].results();
         if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
             // JSON (typed, or stored as text) is shown indented.
             let raw = v.to_string();
@@ -1217,14 +1227,14 @@ impl App {
     }
 
     pub(crate) fn copy_cell(&mut self) {
-        if let Some(v) = self.tabs[self.tab].results.selected_value() {
+        if let Some(v) = self.tabs[self.tab].results_mut().selected_value() {
             let text = v.to_string();
             self.copy(&text, "cell");
         }
     }
 
     pub(crate) fn copy_row(&mut self) {
-        if let Some(text) = self.tabs[self.tab].results.selected_row_tsv() {
+        if let Some(text) = self.tabs[self.tab].results_mut().selected_row_tsv() {
             self.copy(&text, "row");
         }
     }
@@ -1470,7 +1480,7 @@ impl App {
 
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = crate::keys::cmd(&key);
-        let r = &mut self.tabs[self.tab].results;
+        let r = self.tabs[self.tab].results_mut();
         match key.code {
             KeyCode::Down | KeyCode::Char('j') => r.move_by(1, 0),
             KeyCode::Up | KeyCode::Char('k') => r.move_by(-1, 0),
@@ -1487,6 +1497,12 @@ impl App {
             KeyCode::Enter | KeyCode::Char('v') => self.view_cell(),
             KeyCode::Char('y') => self.copy_cell(),
             KeyCode::Char('Y') => self.copy_row(),
+            KeyCode::Char('K') => {
+                self.tabs[self.tab].switch_result(1);
+            }
+            KeyCode::Char('J') => {
+                self.tabs[self.tab].switch_result(-1);
+            }
             _ => return false,
         }
         true
@@ -1739,7 +1755,7 @@ impl App {
         let tab_id = self.tabs[self.tab].id;
         self.tabs[self.tab].run_id = run_id;
         self.tabs[self.tab].session = Some(session_id);
-        self.tabs[self.tab].results.reset();
+        self.tabs[self.tab].clear_results();
         self.tabs[self.tab].outcome = None;
         self.status = None;
         self.tabs[self.tab].running = Some(Running {
@@ -1986,17 +2002,124 @@ mod tests {
             )])),
         });
         assert!(
-            a.tabs[0].results.has_result_set(),
+            a.tabs[0].results().has_result_set(),
             "background tab got its results"
         );
-        assert!(!a.tabs[1].results.has_result_set());
+        assert!(!a.tabs[1].results().has_result_set());
         // Stale run ids are ignored.
         a.on_msg(Msg::Query {
             tab: a.tabs[1].id,
             run: 99,
             msg: QueryMsg::Event(ResultEvent::Columns(vec![])),
         });
-        assert!(!a.tabs[1].results.has_result_set());
+        assert!(!a.tabs[1].results().has_result_set());
+    }
+
+    #[test]
+    fn each_statement_with_rows_gets_its_own_result_set() {
+        use tablecli_core::{Column, Value};
+        let mut a = app();
+        let tab = a.tabs[0].id;
+        a.tabs[0].run_id = 3;
+        a.tabs[0].running = Some(Running {
+            started: Instant::now(),
+            canceller: None,
+            total: 4,
+            current: 0,
+            session: 0,
+            schema_changed: false,
+            statements: vec![String::new(); 4],
+            connection_label: String::new(),
+            profile_id: None,
+            adapter_id: "sqlite",
+        });
+        let send = |a: &mut App, msg: QueryMsg| a.on_msg(Msg::Query { tab, run: 3, msg });
+        let ok = |rows: u64, has_result_set: bool| QueryMsg::StatementDone {
+            index: 0,
+            result: Ok(ExecSummary {
+                has_result_set,
+                rows,
+                truncated: false,
+                rows_affected: None,
+                memory_capped: false,
+            }),
+            elapsed: Duration::from_millis(1),
+        };
+        // 1: two rows.
+        send(&mut a, QueryMsg::Started { index: 0 });
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Columns(vec![Column::new("a", "")])),
+        );
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Rows(vec![
+                vec![Value::Int(1)].into(),
+                vec![Value::Int(2)].into(),
+            ])),
+        );
+        send(&mut a, ok(2, true));
+        // 2: an UPDATE, no result set.
+        send(&mut a, QueryMsg::Started { index: 1 });
+        send(&mut a, ok(0, false));
+        // 3: one row.
+        send(&mut a, QueryMsg::Started { index: 2 });
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Columns(vec![Column::new("b", "")])),
+        );
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Rows(vec![vec![Value::Int(3)].into()])),
+        );
+        send(&mut a, ok(1, true));
+        let (sets, active) = a.tabs[0].result_sets();
+        assert_eq!(sets.len(), 2);
+        assert_eq!(active, 1, "the newest is shown");
+        assert_eq!((sets[0].statement, sets[0].row_count()), (0, 2));
+        assert_eq!((sets[1].statement, sets[1].row_count()), (2, 1));
+        // 4: fails after starting a result set; earlier results stay and the
+        // error reaches the status bar.
+        send(&mut a, QueryMsg::Started { index: 3 });
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Columns(vec![Column::new("c", "")])),
+        );
+        send(
+            &mut a,
+            QueryMsg::StatementDone {
+                index: 3,
+                result: Err(Error::Query("boom".into())),
+                elapsed: Duration::from_millis(1),
+            },
+        );
+        assert_eq!(a.tabs[0].result_sets().0.len(), 2);
+        assert!(matches!(&a.status, Some(Outcome::Error(e)) if e.contains("boom")));
+        // Switching.
+        a.focus = Focus::Results;
+        press(&mut a, KeyCode::Char('J'));
+        assert_eq!(a.tabs[0].result_sets().1, 0);
+        press(&mut a, KeyCode::Char('J'));
+        assert_eq!(a.tabs[0].result_sets().1, 0, "stops at the first");
+        press(&mut a, KeyCode::Char('K'));
+        assert_eq!(a.tabs[0].result_sets().1, 1);
+        // A new run starts from one empty set.
+        a.tabs[0].clear_results();
+        assert_eq!(a.tabs[0].result_sets().0.len(), 1);
+        assert!(!a.tabs[0].any_result_set());
+    }
+
+    #[test]
+    fn result_sets_are_capped() {
+        use crate::tabs::MAX_RESULT_SETS;
+        let mut a = app();
+        for i in 0..MAX_RESULT_SETS + 5 {
+            a.tabs[0].begin_result_set(i, vec![tablecli_core::Column::new("n", "")]);
+        }
+        let (sets, active) = a.tabs[0].result_sets();
+        assert_eq!(sets.len(), MAX_RESULT_SETS);
+        assert_eq!(sets[0].statement, 5, "oldest dropped");
+        assert_eq!(active, MAX_RESULT_SETS - 1);
     }
 
     #[cfg(feature = "sqlite")]
@@ -2094,7 +2217,7 @@ mod tests {
         use crossterm::event::{MouseButton, MouseEvent};
         use ratatui::buffer::Buffer;
         let mut a = app();
-        let r = &mut a.tabs[0].results;
+        let r = a.tabs[0].results_mut();
         r.set_columns(vec![tablecli_core::Column::new("n", "")]);
         r.append(
             (0..20)

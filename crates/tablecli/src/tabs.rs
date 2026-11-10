@@ -11,6 +11,10 @@ use crate::ui::catalog::SessionId;
 use crate::ui::editor::Editor;
 use crate::ui::results::Results;
 
+/// Result sets kept per tab and run. Each is bounded by the row limit and
+/// the memory cap, so this bounds a tab's total.
+pub(crate) const MAX_RESULT_SETS: usize = 20;
+
 /// One tab.
 #[derive(Debug)]
 pub(crate) struct Tab {
@@ -20,7 +24,11 @@ pub(crate) struct Tab {
     /// Connection the tab runs against.
     pub(crate) session: Option<SessionId>,
     pub(crate) editor: Editor,
-    pub(crate) results: Results,
+    /// Result sets of the latest run, one per statement that returned rows
+    /// (at least one, possibly empty). See [`MAX_RESULT_SETS`].
+    sets: Vec<Results>,
+    /// Index into `sets` of the one shown.
+    active: usize,
     pub(crate) outcome: Option<Outcome>,
     pub(crate) running: Option<Running>,
     /// Id of the tab's latest query run; older messages are ignored.
@@ -39,10 +47,102 @@ impl Tab {
             name,
             session,
             editor: Editor::new(theme),
-            results: Results::default(),
+            sets: vec![Results::default()],
+            active: 0,
             outcome: None,
             running: None,
             run_id: 0,
+        }
+    }
+
+    /// The result set shown in the grid.
+    pub(crate) fn results(&self) -> &Results {
+        // `sets` is never empty (invariant kept by every method below).
+        &self.sets[self.active]
+    }
+
+    pub(crate) fn results_mut(&mut self) -> &mut Results {
+        &mut self.sets[self.active]
+    }
+
+    /// All result sets of the latest run, and the index of the shown one.
+    pub(crate) fn result_sets(&self) -> (&[Results], usize) {
+        (&self.sets, self.active)
+    }
+
+    /// Forgets every result set (a new run starts).
+    pub(crate) fn clear_results(&mut self) {
+        let page = self.sets[self.active].page_size();
+        self.sets = vec![Results::default()];
+        self.sets[0].reset_keeping_page(page);
+        self.active = 0;
+    }
+
+    /// Starts a new result set for statement `statement` and shows it. The
+    /// first one reuses the empty set; past [`MAX_RESULT_SETS`] the oldest is
+    /// dropped so a long script can't grow memory without bound.
+    pub(crate) fn begin_result_set(
+        &mut self,
+        statement: usize,
+        columns: Vec<tablecli_core::Column>,
+    ) {
+        let last = self.sets.len() - 1;
+        if self.sets[last].has_result_set() {
+            let page = self.sets[last].page_size();
+            if self.sets.len() >= MAX_RESULT_SETS {
+                self.sets.remove(0);
+            }
+            let mut fresh = Results::default();
+            fresh.reset_keeping_page(page);
+            self.sets.push(fresh);
+        }
+        self.active = self.sets.len() - 1;
+        let set = &mut self.sets[self.active];
+        set.set_columns(columns);
+        set.statement = statement;
+    }
+
+    /// The set rows are streaming into: always the newest.
+    pub(crate) fn streaming(&mut self) -> &mut Results {
+        let last = self.sets.len() - 1;
+        &mut self.sets[last]
+    }
+
+    /// Drops the newest set if it belongs to `statement` (it failed midway),
+    /// keeping earlier statements' results.
+    pub(crate) fn discard_partial(&mut self, statement: usize) {
+        let last = self.sets.len() - 1;
+        if self.sets[last].has_result_set() && self.sets[last].statement == statement {
+            if self.sets.len() > 1 {
+                self.sets.pop();
+            } else {
+                self.sets[0].reset();
+            }
+        }
+        self.active = self.active.min(self.sets.len() - 1);
+    }
+
+    /// Whether any set of the latest run returned rows.
+    pub(crate) fn any_result_set(&self) -> bool {
+        self.sets.iter().any(Results::has_result_set)
+    }
+
+    /// Shows the next (`delta` 1) or previous (-1) result set; returns false
+    /// when there is nowhere to go.
+    pub(crate) fn switch_result(&mut self, delta: isize) -> bool {
+        let n = self.sets.len() as isize;
+        let next = self.active as isize + delta;
+        if n < 2 || !(0..n).contains(&next) {
+            return false;
+        }
+        self.active = next as usize;
+        true
+    }
+
+    /// Shows result set `index`, if it exists.
+    pub(crate) fn show_result(&mut self, index: usize) {
+        if index < self.sets.len() {
+            self.active = index;
         }
     }
 

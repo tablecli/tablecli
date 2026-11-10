@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — One result set per statement (milestone 7.2)
+
+Running a script showed only the last statement's rows. Now every statement
+that returns rows keeps its own result set, labelled above the grid
+(`#1 · 2 rows  #3 · 1 row`), switched with `J`/`K` or a click. *Why
+`J`/`K`:* `j`/`k` move the cursor and `[`/`]` switch editor tabs; shifted
+j/k are free and close to the motion keys. *Memory:* each set keeps the row
+limit and memory cap, and a tab keeps at most 20 sets (oldest dropped), so a
+long script can't grow memory without bound. A statement that fails midway
+drops its partial rows; earlier results stay and the error goes to the
+status bar, where the grid can't hide it.
+
 ### 2026-11-10 — Coloured JSON in the cell viewer (milestone 7.1)
 
 JSON in the cell viewer (typed `json` values, and text that pretty-prints as
