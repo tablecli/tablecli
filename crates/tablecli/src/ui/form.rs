@@ -33,6 +33,12 @@ static READ_ONLY_SPEC: OptionSpec = OptionSpec::new(
 .default("false")
 .help("Refuse statements that change data or schema");
 
+/// SSH tunnel for adapters with a host and a port.
+static SSH_SPEC: OptionSpec =
+    OptionSpec::new(crate::tunnel::SSH_OPTION, "SSH tunnel", OptionKind::Text)
+        .placeholder("user@bastion")
+        .help("Optional: reach the host through ssh (your ~/.ssh/config, keys and agent)");
+
 /// What the user asked the form to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormAction {
@@ -205,6 +211,19 @@ impl ConnectionForm {
                 .unwrap_or_else(|| "false".into());
             self.fields.push(Field {
                 spec: READ_ONLY_SPEC,
+                value,
+                has_saved_secret: false,
+            });
+        }
+        // Server adapters can go through an SSH tunnel.
+        if crate::tunnel::supports(self.adapter()) {
+            let value = values
+                .get(crate::tunnel::SSH_OPTION)
+                .or_else(|| previous.get(crate::tunnel::SSH_OPTION))
+                .cloned()
+                .unwrap_or_default();
+            self.fields.push(Field {
+                spec: SSH_SPEC,
                 value,
                 has_saved_secret: false,
             });

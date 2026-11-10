@@ -50,7 +50,7 @@ export, range selection, editor basics, files and `$EDITOR`: see
 
 ## Milestone 8
 
-Feature parity, part 2 (in progress): read-only mode, query timeout, SQL
+Feature parity, part 2 (done): read-only mode, query timeout, SQL
 formatting, catalog actions, transactions, keymaps, SSH tunnels: see
 [milestone-8.md](milestone-8.md).
 

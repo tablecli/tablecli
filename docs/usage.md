@@ -38,6 +38,29 @@ Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
 recognised from the SQL; for full guarantees, also connect as a database
 user that can only read.
 
+### SSH tunnels
+
+To reach a database that is only visible from a bastion host, give the SSH
+destination: the **SSH tunnel** field of a saved Postgres or MySQL
+connection, or `--ssh` with a URL:
+
+```sh
+tablecli --ssh me@bastion postgres://app@db.internal:5432/app
+tablecli --ssh prod-jump mysql://app@10.0.3.7/app   # a Host from ~/.ssh/config
+```
+
+tablecli runs your system `ssh -N -L` to forward a local port to the
+database's host and port, so your `~/.ssh/config` (users, ports,
+`ProxyJump`), keys and agent all apply. The tunnel closes with the
+connection.
+
+- `ssh` can't ask questions while tablecli owns the terminal: use a key or
+  the agent, and connect once with plain `ssh` first so the host key is
+  known.
+- The host is resolved on the bastion, so internal names work.
+- TLS modes that check the host name (`sslmode=verify-full`) fail through
+  a tunnel, since the database is reached as `127.0.0.1`.
+
 ## Keys
 
 tablecli is modal, like vim: in **INSERT** mode the editor takes

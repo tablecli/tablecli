@@ -38,6 +38,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — SSH tunnels through the system ssh
+
+An **SSH tunnel** field on saved connections of adapters with a host and a
+port (Postgres, MySQL, and plugins that declare both), and `--ssh` for a URL
+on the command line. tablecli starts `ssh -N -L 127.0.0.1:<free port>:<host>:<port>`
+and connects to the local end.
+
+- **System `ssh`, not a library:** the user's `~/.ssh/config`, `ProxyJump`,
+  keys, agent and hardware keys work as they do in the shell, and the binary
+  stays small. The cost is that `ssh` must be installed (it is on macOS).
+- **`BatchMode=yes`:** tablecli owns the terminal, so `ssh` may not prompt
+  for passwords or unknown host keys; it fails with its own message instead.
+  `ExitOnForwardFailure=yes` makes a failed forward an error, not a silent
+  hang.
+- **The tunnel lives with the connection:** the connection is wrapped so
+  dropping it stops `ssh`; the form's Test button tunnels too.
+- **The destination can't inject options:** it may not start with `-` or
+  contain spaces, and comes after `--`.
+- Verified against a local `sshd` and Postgres
+  (`TABLECLI_TEST_SSH` + `TABLECLI_TEST_POSTGRES_URL` run the test).
+
 ### 2026-11-10 — Modeless keys preset
 
 `key_preset = "modeless"` (or `--keys modeless`) gives GUI-editor keys for

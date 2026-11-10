@@ -13,7 +13,7 @@ keys.
 | 8.5 | Transactions: Auto/Manual mode, commit, rollback, indicator | Done |
 | 8.6 | Configurable keymaps (`[keys]` in settings.toml) | Done |
 | 8.7 | Modeless keys preset (opt-in: `key_preset = "modeless"`, `--keys modeless`) | Done |
-| 8.8 | SSH tunnels (through the system `ssh`) | Planned |
+| 8.8 | SSH tunnels (through the system `ssh`): a field on saved connections, `--ssh` for URLs | Done |
 
 **Order.** Keymaps were item 6 on the roadmap; they move after the features
 that add keys (8.3–8.5), so each key is defined once in the registry rather

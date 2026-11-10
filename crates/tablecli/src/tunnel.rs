@@ -1,0 +1,333 @@
+//! SSH tunnels: `ssh = "user@bastion"` on a connection forwards a local
+//! port to the database's host and port through the system `ssh`
+//! (`ssh -N -L`), so the user's own `~/.ssh/config`, keys and agent apply
+//! and no SSH library ships in the binary.
+//!
+//! The tunnel lives as long as the connection: [`connect`] wraps the
+//! adapter's connection, and dropping it stops `ssh`.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tablecli_core::secrecy::SecretString;
+use tablecli_core::{
+    Adapter, Canceller, CatalogEntry, ConnectConfig, Connection, ExecSummary, ObjectPath,
+    OptionKind, OptionValues, RowSink, async_trait,
+};
+
+/// The option holding the SSH destination (`user@bastion`, or a `Host`
+/// from `~/.ssh/config`).
+pub(crate) const SSH_OPTION: &str = "ssh";
+
+/// How long `ssh` gets to log in and open the forward.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Whether connections of `adapter` can go through a tunnel: it has a
+/// `host` and a `port` option.
+pub(crate) fn supports(adapter: &dyn Adapter) -> bool {
+    let options = adapter.options();
+    options.iter().any(|o| o.key == "host")
+        && options
+            .iter()
+            .any(|o| o.key == "port" && matches!(o.kind, OptionKind::Port))
+}
+
+/// A running `ssh -N -L` process.
+pub(crate) struct Tunnel {
+    child: Child,
+    pub(crate) local_port: u16,
+}
+
+impl Drop for Tunnel {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Checks a destination before it reaches the command line: no option
+/// injection (`-oProxyCommand=…`), no spaces.
+fn check_destination(dest: &str) -> Result<(), String> {
+    if dest.is_empty()
+        || dest.starts_with('-')
+        || dest.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!("invalid SSH destination “{dest}”"));
+    }
+    Ok(())
+}
+
+/// The `ssh` arguments forwarding `local_port` to `host:port` via `dest`.
+fn ssh_args(dest: &str, local_port: u16, host: &str, port: u16) -> Vec<String> {
+    // IPv6 literals need brackets in -L.
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    [
+        "-N",
+        "-L",
+        &format!("127.0.0.1:{local_port}:{host}:{port}"),
+        // Fail instead of running without the forward.
+        "-o",
+        "ExitOnForwardFailure=yes",
+        // tablecli owns the terminal: no password or host-key prompts.
+        // Keys and the agent work; new hosts must be known already.
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "ServerAliveInterval=30",
+        "--",
+        dest,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+}
+
+/// Starts `ssh` and waits until the local port accepts connections.
+/// Blocking: call from `spawn_blocking`.
+pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> {
+    check_destination(dest)?;
+    // A free port: bind to 0, read it, release it for ssh.
+    let local_port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|l| l.local_addr())
+        .map_err(|e| format!("no free local port for the tunnel: {e}"))?
+        .port();
+    let mut child = Command::new("ssh")
+        .args(ssh_args(dest, local_port, host, port))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not start ssh: {e}"))?;
+    // Collect stderr for the error message (and so ssh never blocks on it).
+    let stderr = Arc::new(Mutex::new(String::new()));
+    if let Some(mut pipe) = child.stderr.take() {
+        let stderr = stderr.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let text = String::from_utf8_lossy(&buf[..n]);
+                tracing::debug!(target: "ssh", "{}", text.trim_end());
+                if let Ok(mut s) = stderr.lock()
+                    && s.len() < 4096
+                {
+                    s.push_str(&text);
+                }
+            }
+        });
+    }
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, local_port));
+    let started = Instant::now();
+    let mut tunnel = Tunnel { child, local_port };
+    loop {
+        if let Ok(Some(status)) = tunnel.child.try_wait() {
+            // Give the reader a moment to collect the last words.
+            std::thread::sleep(Duration::from_millis(50));
+            let said = stderr.lock().map(|s| s.clone()).unwrap_or_default();
+            let reason = said
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
+            return Err(format!("ssh {dest}: {reason}"));
+        }
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+            tracing::info!(dest, local_port, "ssh tunnel open");
+            return Ok(tunnel);
+        }
+        if started.elapsed() > OPEN_TIMEOUT {
+            return Err(format!(
+                "ssh {dest}: no tunnel after {}s",
+                OPEN_TIMEOUT.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Connects with `adapter`, through a tunnel when `values` has an `ssh`
+/// destination. Used for connecting and for the form's Test button.
+pub(crate) async fn connect(
+    adapter: &'static dyn Adapter,
+    mut values: OptionValues,
+    secrets: BTreeMap<String, SecretString>,
+) -> Result<Arc<dyn Connection>, String> {
+    let dest = values
+        .remove(SSH_OPTION)
+        .map(|d| d.trim().to_owned())
+        .filter(|d| !d.is_empty());
+    let Some(dest) = dest else {
+        let config =
+            ConnectConfig::new(adapter.options(), values, secrets).map_err(|e| e.to_string())?;
+        return adapter.connect(config).await.map_err(|e| e.to_string());
+    };
+    if !supports(adapter) {
+        return Err(format!(
+            "{} connections can't use an SSH tunnel",
+            adapter.info().name
+        ));
+    }
+    // Defaults (host, port) come from the adapter's options.
+    let config = ConnectConfig::new(adapter.options(), values, BTreeMap::new())
+        .map_err(|e| e.to_string())?;
+    let host = config.get("host").unwrap_or("localhost").to_owned();
+    if host.starts_with('/') {
+        return Err("an SSH tunnel needs a host name, not a socket path".into());
+    }
+    let port: u16 = config
+        .parse("port")
+        .map_err(|e| e.to_string())?
+        .ok_or("an SSH tunnel needs the database's port")?;
+    let mut values = config.values().clone();
+    let tunnel = tokio::task::spawn_blocking(move || open(&dest, &host, port))
+        .await
+        .map_err(|e| e.to_string())??;
+    values.insert("host".into(), "127.0.0.1".into());
+    values.insert("port".into(), tunnel.local_port.to_string());
+    let config =
+        ConnectConfig::new(adapter.options(), values, secrets).map_err(|e| e.to_string())?;
+    let inner = adapter.connect(config).await.map_err(|e| e.to_string())?;
+    Ok(Arc::new(Tunneled {
+        inner,
+        _tunnel: tunnel,
+    }))
+}
+
+/// A connection that keeps its tunnel open.
+struct Tunneled {
+    inner: Arc<dyn Connection>,
+    _tunnel: Tunnel,
+}
+
+impl std::fmt::Debug for Tunneled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} (ssh tunnel)", self.inner)
+    }
+}
+
+#[async_trait]
+impl Connection for Tunneled {
+    async fn execute(&self, sql: &str, sink: RowSink) -> tablecli_core::Result<ExecSummary> {
+        self.inner.execute(sql, sink).await
+    }
+
+    async fn children(&self, parent: &ObjectPath) -> tablecli_core::Result<Vec<CatalogEntry>> {
+        self.inner.children(parent).await
+    }
+
+    async fn ddl(&self, path: &ObjectPath) -> tablecli_core::Result<Option<String>> {
+        self.inner.ddl(path).await
+    }
+
+    fn canceller(&self) -> Option<Canceller> {
+        self.inner.canceller()
+    }
+
+    async fn close(&self) -> tablecli_core::Result<()> {
+        self.inner.close().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destinations_cannot_inject_options() {
+        assert!(check_destination("user@bastion").is_ok());
+        assert!(check_destination("prod-jump").is_ok());
+        assert!(check_destination("-oProxyCommand=evil").is_err());
+        assert!(check_destination("a b").is_err());
+        assert!(check_destination("").is_err());
+    }
+
+    #[test]
+    fn args_forward_to_the_database() {
+        let args = ssh_args("me@jump", 40000, "db.internal", 5432);
+        assert!(args.contains(&"127.0.0.1:40000:db.internal:5432".to_owned()));
+        assert_eq!(args.last().map(String::as_str), Some("me@jump"));
+        assert_eq!(args[args.len() - 2], "--");
+        let v6 = ssh_args("j", 1, "::1", 3306);
+        assert!(v6.contains(&"127.0.0.1:1:[::1]:3306".to_owned()));
+    }
+
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn postgres_and_not_sqlite() {
+        assert!(supports(crate::registry::by_id("postgres").expect("pg")));
+        #[cfg(feature = "sqlite")]
+        assert!(!supports(crate::registry::by_id("sqlite").expect("sqlite")));
+    }
+
+    /// Through a real tunnel: `TABLECLI_TEST_SSH` is a destination the
+    /// system `ssh` reaches without prompting, `TABLECLI_TEST_POSTGRES_URL`
+    /// a server reachable from there. Closing the connection stops ssh.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn postgres_through_a_tunnel() {
+        let (Ok(dest), Ok(url)) = (
+            std::env::var("TABLECLI_TEST_SSH"),
+            std::env::var("TABLECLI_TEST_POSTGRES_URL"),
+        ) else {
+            return;
+        };
+        let adapter = crate::registry::by_id("postgres").expect("pg");
+        let mut parsed = adapter.parse_target(&url).expect("url");
+        parsed.values.insert(SSH_OPTION.into(), dest);
+        let conn = connect(adapter, parsed.values, parsed.secrets)
+            .await
+            .expect("connects through the tunnel");
+        let (sink, mut rx) = tablecli_core::RowSink::channel(None);
+        conn.execute("select inet_client_addr() is not null or true", sink)
+            .await
+            .expect("query");
+        let mut got = false;
+        while let Some(ev) = rx.recv().await {
+            got |= matches!(ev, tablecli_core::ResultEvent::Rows(_));
+        }
+        assert!(got);
+        drop(conn);
+
+        // The tunnel itself: its port answers while ssh runs, not after.
+        let tunnel = tokio::task::spawn_blocking(|| open("tunneltest-unused", "x", 1));
+        assert!(tunnel.await.expect("join").is_err(), "unknown host fails");
+        let dest = std::env::var("TABLECLI_TEST_SSH").expect("set");
+        let port: u16 = url
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.split('/').next())
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(5432);
+        let tunnel = tokio::task::spawn_blocking(move || open(&dest, "127.0.0.1", port))
+            .await
+            .expect("join")
+            .expect("opens");
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, tunnel.local_port));
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_ok());
+        drop(tunnel);
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+            "ssh stopped with the tunnel"
+        );
+
+        let bad = adapter.parse_target(&url).expect("url");
+        let mut values = bad.values;
+        values.insert(SSH_OPTION.into(), "-oProxyCommand=x".into());
+        let err = connect(adapter, values, bad.secrets)
+            .await
+            .expect_err("refused");
+        assert!(err.contains("invalid SSH destination"), "{err}");
+    }
+}

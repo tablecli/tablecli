@@ -14,6 +14,7 @@ mod registry;
 mod tabs;
 mod terminal;
 mod transactions;
+mod tunnel;
 mod ui;
 
 use std::process::ExitCode;
@@ -74,6 +75,11 @@ struct Cli {
     /// `light`. Default: `theme` in settings.toml, else auto.
     #[arg(long, value_name = "THEME")]
     theme: Option<tablecli_store::ThemeChoice>,
+
+    /// Reach the target's host through an SSH tunnel (`user@bastion`, or a
+    /// Host from ~/.ssh/config). Runs the system `ssh`.
+    #[arg(long, value_name = "DESTINATION")]
+    ssh: Option<String>,
 
     /// Key preset: `default` (NORMAL/INSERT modes in the editor) or
     /// `modeless` (the editor always types; Ctrl and F-keys like GUI
@@ -192,6 +198,29 @@ fn main() -> ExitCode {
                 }
             },
         },
+    };
+
+    // `--ssh` applies to a URL given on the command line; a saved
+    // connection keeps its own setting.
+    let target = match (target, cli.ssh) {
+        (Some(StartTarget::Adhoc(adapter, mut parsed)), Some(dest)) => {
+            if !tunnel::supports(adapter) {
+                eprintln!(
+                    "tablecli: --ssh needs a server connection (host and port), not {}",
+                    adapter.info().name
+                );
+                return ExitCode::FAILURE;
+            }
+            parsed.values.insert(tunnel::SSH_OPTION.into(), dest);
+            Some(StartTarget::Adhoc(adapter, parsed))
+        }
+        (_, Some(_)) => {
+            eprintln!(
+                "tablecli: --ssh needs a URL (postgres://…, mysql://…); saved connections have an SSH tunnel field"
+            );
+            return ExitCode::FAILURE;
+        }
+        (target, None) => target,
     };
 
     // A small runtime: the UI loop plus I/O-bound database tasks.

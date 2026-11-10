@@ -229,9 +229,7 @@ impl App {
                         }
                     }
                 }
-                let config = ConnectConfig::new(adapter.options(), values, secrets)
-                    .map_err(|e| e.to_string())?;
-                adapter.connect(config).await.map_err(|e| e.to_string())
+                crate::tunnel::connect(adapter, values, secrets).await
             }
             .await;
             let _ = tx.send(Msg::Connected {
@@ -272,8 +270,14 @@ impl App {
                     };
                     let _ = state.record_opened(&recent);
                 }
+                let via = s
+                    .values
+                    .get(crate::tunnel::SSH_OPTION)
+                    .filter(|d| !d.trim().is_empty())
+                    .map(|d| format!(" through ssh {d}"))
+                    .unwrap_or_default();
                 self.status = Some(Outcome::Info(format!(
-                    "Connected to {} ({})",
+                    "Connected to {} ({}){via}",
                     s.label,
                     s.adapter.info().name
                 )));
@@ -503,9 +507,7 @@ impl App {
                         }
                     }
                 }
-                let config = ConnectConfig::new(adapter.options(), values, secrets)
-                    .map_err(|e| e.to_string())?;
-                let conn = adapter.connect(config).await.map_err(|e| e.to_string())?;
+                let conn = crate::tunnel::connect(adapter, values, secrets).await?;
                 let _ = conn.close().await;
                 Ok("Connection OK".to_owned())
             }
