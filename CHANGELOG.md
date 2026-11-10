@@ -38,6 +38,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-10 — Ask for a password when the server wants one
+
+Opening `postgres://user@host/db` (no password in the URL) against a server
+that requires one failed with "password missing", with no way to type it:
+the only fix was creating a saved connection. Now, when a connect fails with
+an authentication error ("password missing", "password authentication
+failed", "Access denied") and the adapter has a secret option and no
+`password_command`, a prompt asks for the password and retries. A refused
+password asks again and says so. The password is masked, kept in memory for
+that session only (never written anywhere; saving the connection is what
+stores it in the keychain), and the prompt's text type redacts itself in
+`Debug`. Detection is by message text because drivers report auth failures
+as plain connect errors; a false positive only shows a prompt that Esc
+dismisses.
+
 ### 2026-11-10 — Connection form: wrap long errors
 
 A failed Test or connect showed its error on one line, so a long driver

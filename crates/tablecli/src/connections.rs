@@ -75,6 +75,14 @@ fn clone_secrets(s: &BTreeMap<String, SecretString>) -> BTreeMap<String, SecretS
         .collect()
 }
 
+/// Whether a connection error means the server wants a (different)
+/// password: Postgres says "password missing" or "password authentication
+/// failed", MySQL "Access denied".
+fn wants_password(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    e.contains("password") || e.contains("access denied") || e.contains("authentication failed")
+}
+
 /// Keys of the adapter's secret options.
 fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
     adapter
@@ -266,10 +274,37 @@ impl App {
             }
             Err(e) => {
                 tracing::warn!(adapter = s.adapter.info().id, label = %s.label, "connection failed: {e}");
+                let ask = s.password_command.is_none()
+                    && !secret_keys(s.adapter).is_empty()
+                    && wants_password(&e);
+                let retry = !s.adhoc_secrets.is_empty();
                 self.status = Some(Outcome::Error(format!("{}: {e}", s.label)));
                 self.catalog.loaded(id, &ObjectPath::root(), Err(e));
+                if ask {
+                    self.push_overlay(Overlay::Password {
+                        session: id,
+                        text: crate::app::PasswordText::default(),
+                        retry,
+                    });
+                }
             }
         }
+    }
+
+    /// Connects session `id` again with `password` for its first secret
+    /// option. The password lives only in memory for this session; saving
+    /// the connection is what stores it in the keychain.
+    pub(crate) fn retry_with_password(&mut self, id: SessionId, password: String) {
+        let Some(s) = self.sessions.get_mut(id).filter(|s| !s.removed) else {
+            return;
+        };
+        let Some(key) = secret_keys(s.adapter).first().copied() else {
+            return;
+        };
+        s.adhoc_secrets
+            .insert(key.to_owned(), SecretString::from(password));
+        self.status = Some(Outcome::Info(format!("Connecting to {}…", s.label)));
+        self.ensure_connected(id);
     }
 
     fn selected_session(&self) -> Option<SessionId> {

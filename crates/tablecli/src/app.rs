@@ -135,6 +135,13 @@ pub(crate) enum Overlay {
     },
     /// Renaming a tab.
     RenameTab { tab: u64, text: String },
+    /// Asking for the password of a connection whose server wants one.
+    Password {
+        session: SessionId,
+        text: PasswordText,
+        /// True after a password was already tried and refused.
+        retry: bool,
+    },
     /// Saved and recent connections (TablePlus-style).
     Connections {
         /// `Some` while filtering with `/`.
@@ -147,6 +154,16 @@ pub(crate) enum Overlay {
         /// Matches for `filter`, newest first (queried when it changes).
         items: Vec<tablecli_store::HistoryEntry>,
     },
+}
+
+/// Text typed into the password prompt; never printed by `Debug`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct PasswordText(pub(crate) String);
+
+impl std::fmt::Debug for PasswordText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PasswordText(***)")
+    }
 }
 
 /// What a confirmation dialog confirms.
@@ -1383,6 +1400,20 @@ impl App {
                 }
                 _ => {
                     crate::keys::edit_line(text, &key);
+                }
+            }
+            return;
+        }
+        if let Some(Overlay::Password { session, text, .. }) = &mut self.overlay {
+            match key.code {
+                KeyCode::Esc => self.close_overlay(),
+                KeyCode::Enter => {
+                    let (id, password) = (*session, std::mem::take(&mut text.0));
+                    self.close_overlay();
+                    self.retry_with_password(id, password);
+                }
+                _ => {
+                    crate::keys::edit_line(&mut text.0, &key);
                 }
             }
             return;

@@ -416,3 +416,67 @@ fn clicking_panes_moves_focus() {
     assert_eq!(h.app.focus, Focus::Editor);
     assert_eq!(h.badge(), "INSERT", "clicking the editor starts typing");
 }
+
+// ----- password prompt ----------------------------------------------------------------
+
+#[tokio::test]
+async fn auth_failure_asks_for_a_password_and_retries() {
+    use tablecli_core::secrecy::ExposeSecret;
+    let mut h = Harness::new(110, 30);
+    let mut values = OptionValues::new();
+    values.insert("host".into(), "db".into());
+    h.app.sessions.push(Session {
+        adapter: crate::registry::by_id("postgres").expect("postgres adapter"),
+        label: "app".into(),
+        profile_id: None,
+        values,
+        adhoc_secrets: BTreeMap::new(),
+        conn: None,
+        connecting: true,
+        removed: false,
+        tabs_restored: false,
+        prefetched: 0,
+        password_command: None,
+    });
+    h.app.dismiss_overlays();
+
+    // A network error doesn't ask.
+    h.app.on_connected(
+        0,
+        Err("connection failed: failed to lookup address information".into()),
+    );
+    assert!(h.app.overlay.is_none());
+
+    h.app.sessions[0].connecting = true;
+    h.app.on_connected(
+        0,
+        Err("connection failed: invalid configuration: password missing".into()),
+    );
+    h.draw();
+    assert!(h.contains("Password for app"), "{}", h.screen());
+    assert!(h.contains("The server asks for a password"));
+    h.keys("s3cret");
+    assert!(h.contains("••••••"), "masked: {}", h.screen());
+    assert!(!h.contains("s3cret"), "never shown in clear");
+    if let Some(Overlay::Password { text, .. }) = &h.app.overlay {
+        assert_eq!(format!("{text:?}"), "PasswordText(***)");
+    }
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+    let s = &h.app.sessions[0];
+    assert_eq!(
+        s.adhoc_secrets.get("password").map(|p| p.expose_secret()),
+        Some("s3cret")
+    );
+    assert!(s.connecting, "retrying");
+
+    // Refused again: the prompt says so.
+    h.app.on_connected(
+        0,
+        Err("connection failed: password authentication failed for user \"app\"".into()),
+    );
+    h.draw();
+    assert!(h.contains("refused that password"), "{}", h.screen());
+    h.key(KeyCode::Esc);
+    assert!(h.app.overlay.is_none());
+}

@@ -402,6 +402,11 @@ fn hint_width(label: &str, key: &str) -> u16 {
 fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
     match overlay {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
+        Overlay::Password {
+            session,
+            text,
+            retry,
+        } => draw_password(frame, app, *session, text.0.chars().count(), *retry),
         Overlay::Connections { filter, selected } => {
             draw_connections(frame, app, filter.as_deref(), *selected);
         }
@@ -918,6 +923,54 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
                 .border_type(BorderType::Rounded)
                 .border_style(app.theme.border_focused)
                 .title(" Rename tab · Save (⏎) · Cancel (Esc) "),
+        ),
+        area,
+    );
+}
+
+/// The password prompt: the connection's name, the masked input, and why
+/// it is asked.
+fn draw_password(
+    frame: &mut Frame<'_>,
+    app: &App,
+    session: catalog::SessionId,
+    typed: usize,
+    retry: bool,
+) {
+    let label = app
+        .sessions
+        .get(session)
+        .map_or("connection", |s| s.label.as_str());
+    let area = centered(frame.area(), 60, 5);
+    frame.render_widget(Clear, area);
+    let why = if retry {
+        "The server refused that password. Try again:"
+    } else {
+        "The server asks for a password:"
+    };
+    let text = vec![
+        Line::styled(format!(" {why}"), app.theme.dim),
+        Line::from(vec![
+            Span::raw(format!(" {}", "•".repeat(typed))),
+            Span::styled("▏", app.theme.key),
+        ]),
+        Line::styled(
+            " Kept for this session only; save the connection to store it.",
+            app.theme.dim,
+        ),
+    ];
+    frame.render_widget(
+        Paragraph::new(text).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(app.theme.border_focused)
+                .title(format!(" Password for {label} "))
+                .title_bottom(Line::from(vec![
+                    Span::styled(" Connect ", app.theme.dim),
+                    Span::styled("(⏎)", app.theme.key),
+                    Span::styled(" · Cancel ", app.theme.dim),
+                    Span::styled("(Esc) ", app.theme.key),
+                ])),
         ),
         area,
     );
