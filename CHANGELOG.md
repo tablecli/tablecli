@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Copy and export use the grid as edited (10.3)
+
+`y`, `Y`, the copy formats and export read the rows as loaded, so a cell
+edited but not yet applied was copied with its old value and rows marked
+for deletion were still exported. They now take what the grid shows. An
+edited grid that hit the row limit is exported from memory rather than
+re-read from the database, which would silently drop the edits.
+
 ### 2026-11-11 — Unapplied grid edits are no longer dropped silently (10.2)
 
 Running a query in a tab replaced its results, and with them any edits not

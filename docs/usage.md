@@ -160,7 +160,9 @@ table's whole primary key among the columns, the grid can change data:
 Changes stay in the grid, coloured, until you review them; nothing is sent
 before. Applying runs them in one transaction (or in the open one, in manual
 commit mode) and reads the rows again. Running another query in the tab,
-closing it or quitting asks first when changes are not yet applied. Read-only connections, views and tables without a
+closing it or quitting asks first when changes are not yet applied. Copying
+and exporting take the grid as shown: edited values, added rows, and no rows
+marked for deletion. Read-only connections, views and tables without a
 primary key can't be edited.
 
 ## Importing a file

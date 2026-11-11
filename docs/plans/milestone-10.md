@@ -9,7 +9,7 @@ locally (servers in containers, see ADR 10).
 |---|---|---|
 | 10.1 | MySQL checked end to end: structure, editing, import, EXPLAIN, read-only | Done |
 | 10.2 | Running another query asks before dropping unapplied edits | Done |
-| 10.3 | Copy and export show edited, unapplied values | Planned |
+| 10.3 | Copy and export show edited, unapplied values | Done |
 | 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Planned |
 | 10.5 | Find a table by name in the catalog (fuzzy) | Planned |
 | 10.6 | Autocomplete that knows CTEs and table aliases | Planned |
@@ -33,6 +33,8 @@ Closing the tab and quitting ask the same.
 
 Copying cells, a selection, or exporting a grid with unapplied edits uses
 the values as edited (deleted rows left out), matching what is on screen.
+An edited grid is exported from memory even when it was cut off by the row
+limit (re-reading the database would lose the edits).
 
 ## 10.4 Headless mode
 

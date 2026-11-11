@@ -1615,18 +1615,16 @@ impl App {
         });
     }
 
-    /// `Y`: the selected rows (every column), or the cursor row.
+    /// `Y`: the selected rows (every column), or the cursor row, as edited.
     pub(crate) fn copy_row(&mut self) {
         let r = self.tabs[self.tab].results();
-        if let Some((r0, r1, _, _)) = r.selection() {
-            let shown = r.shown_rows();
-            let rows = &shown[r0..=r1.min(shown.len().saturating_sub(1))];
-            let text = crate::export::to_text(crate::export::CopyFormat::Values, r.columns(), rows);
-            let n = rows.len();
-            self.copy(&text, &format!("{n} row{}", if n == 1 { "" } else { "s" }));
-        } else if let Some(text) = r.selected_row_tsv() {
-            self.copy(&text, "row");
+        let rows = r.selected_rows();
+        if rows.is_empty() {
+            return;
         }
+        let text = crate::export::to_text(crate::export::CopyFormat::Values, r.columns(), &rows);
+        let n = rows.len();
+        self.copy(&text, &format!("{n} row{}", if n == 1 { "" } else { "s" }));
     }
 
     /// Copies the selected block (or the cursor cell) in `format`.

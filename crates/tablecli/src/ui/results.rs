@@ -223,11 +223,37 @@ impl Results {
         self.index.is_some()
     }
 
-    /// The shown rows, in order (for export and copy).
+    /// The shown rows, in order, as edited and without rows marked for
+    /// deletion (for export and copy: what the grid shows).
     pub(crate) fn shown_rows(&self) -> Vec<Row> {
-        (0..self.shown())
-            .filter_map(|i| self.row_at(i).cloned())
+        self.edited_rows(0, self.shown().saturating_sub(1), 0, usize::MAX)
+    }
+
+    /// Shown rows `r0..=r1`, columns `c0..=c1` (clamped), as edited, rows
+    /// marked for deletion left out.
+    fn edited_rows(&self, r0: usize, r1: usize, c0: usize, c1: usize) -> Vec<Row> {
+        if self.shown() == 0 || self.columns.is_empty() {
+            return Vec::new();
+        }
+        let c1 = c1.min(self.columns.len() - 1);
+        (r0..=r1.min(self.shown() - 1))
+            .filter_map(|i| self.raw(i))
+            .filter(|raw| !self.pending.deleted.contains(raw))
+            .map(|raw| {
+                (c0..=c1)
+                    .map(|c| self.cell(raw, c).clone())
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice()
+            })
             .collect()
+    }
+
+    /// The selected rows (every column), or the cursor row, as edited.
+    pub(crate) fn selected_rows(&self) -> Vec<Row> {
+        let (r0, r1) = self
+            .selection()
+            .map_or((self.row, self.row), |(r0, r1, _, _)| (r0, r1));
+        self.edited_rows(r0, r1, 0, usize::MAX)
     }
 
     fn rebuild_view(&mut self) {
@@ -404,17 +430,6 @@ impl Results {
     /// Marks to show instead of a column's type (`PK int`, `→ users`).
     pub(crate) fn set_marks(&mut self, marks: Vec<Option<String>>) {
         self.marks = marks;
-    }
-
-    /// The selected row as tab-separated text.
-    pub(crate) fn selected_row_tsv(&self) -> Option<String> {
-        let row = self.row_at(self.row)?;
-        Some(
-            row.iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\t"),
-        )
     }
 
     pub(crate) fn move_by(&mut self, rows: isize, cols: isize) {
@@ -673,7 +688,7 @@ impl Results {
     }
 
     /// The selected block (the range, or just the cursor cell) as its
-    /// columns and rows, copied out for clipboard formats.
+    /// columns and rows, as edited, copied out for clipboard formats.
     pub(crate) fn selected_block(&self) -> (Vec<Column>, Vec<Row>) {
         let (r0, r1, c0, c1) = self
             .selection()
@@ -681,19 +696,8 @@ impl Results {
         if self.shown() == 0 || self.columns.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let r1 = r1.min(self.shown() - 1);
-        let c1 = c1.min(self.columns.len() - 1);
-        let columns = self.columns[c0..=c1].to_vec();
-        let rows = (r0..=r1)
-            .filter_map(|i| self.row_at(i))
-            .map(|row| {
-                (c0..=c1)
-                    .map(|c| row.get(c).cloned().unwrap_or(Value::Null))
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice()
-            })
-            .collect();
-        (columns, rows)
+        let columns = self.columns[c0..=c1.min(self.columns.len() - 1)].to_vec();
+        (columns, self.edited_rows(r0, r1, c0, c1))
     }
 
     /// Rows beyond the initial sample may be wider; widen (never shrink)
@@ -846,6 +850,31 @@ mod tests {
                 .collect(),
         );
         r
+    }
+
+    /// Copy and export see the grid as edited: changed cells, added rows,
+    /// and no rows marked for deletion.
+    #[test]
+    fn shown_rows_and_blocks_are_as_edited() {
+        let mut r = results(3);
+        r.move_by(0, 1);
+        r.set_cell(Value::text("changed"));
+        r.move_by(1, 0);
+        r.toggle_delete();
+        r.add_row();
+        r.set_cell(Value::text("added"));
+        let names =
+            |rows: &[Row]| -> Vec<String> { rows.iter().map(|r| r[1].to_string()).collect() };
+        assert_eq!(names(&r.shown_rows()), ["changed", "name-2", "added"]);
+        r.first_row();
+        r.extend_by(3, 0);
+        let (columns, block) = r.selected_block();
+        assert_eq!(columns.len(), 1);
+        assert_eq!(
+            block.iter().map(|r| r[0].to_string()).collect::<Vec<_>>(),
+            ["changed", "name-2", "added"]
+        );
+        assert_eq!(names(&r.selected_rows()), ["changed", "name-2", "added"]);
     }
 
     fn line(buf: &Buffer, y: u16) -> String {

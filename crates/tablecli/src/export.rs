@@ -364,8 +364,13 @@ impl App {
         let tx = self.tx.clone();
         let target = path.clone();
         let handle = match conn {
-            // A sorted or filtered grid exports what it shows.
-            Some(conn) if truncated && !set.is_viewed() && is_read_only(&set.sql) => {
+            // A sorted, filtered or edited grid exports what it shows.
+            Some(conn)
+                if truncated
+                    && !set.is_viewed()
+                    && set.pending().count() == 0
+                    && is_read_only(&set.sql) =>
+            {
                 let sql = set.sql.clone();
                 self.status = Some(Outcome::Info(format!(
                     "Exporting every row to {}… (Esc cancels)",
