@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Autocomplete knows CTEs and subqueries (10.6)
+
+Completion already resolved `alias.` to a catalog table. It now also knows
+the tables a statement defines: CTE names and FROM subqueries complete as
+tables (labelled `cte`) and `name.` / `alias.` complete their columns, read
+from the explicit column list or the select list; `SELECT *` borrows the
+source table's loaded columns. This is a token scan, not a parser: enough
+for the shapes people type (and cheap on every keystroke), at the cost of
+missing columns of expressions without an alias. Also fixed: a table used
+twice kept only its first alias, and a CTE's own `name AS (…)` hid the
+alias it was given later.
+
 ### 2026-11-11 — Catalog search (10.5)
 
 `/` in the catalog (`Ctrl+F` in the modeless preset) finds a table, view,

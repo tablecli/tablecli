@@ -12,7 +12,7 @@ locally (servers in containers, see ADR 10).
 | 10.3 | Copy and export show edited, unapplied values | Done |
 | 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Done |
 | 10.5 | Find a table by name in the catalog (fuzzy) | Done |
-| 10.6 | Autocomplete that knows CTEs and table aliases | Planned |
+| 10.6 | Autocomplete that knows CTEs and table aliases | Done |
 | 10.7 | Zoom one pane; jump to a column by name | Planned |
 
 ## 10.1 MySQL end to end
@@ -58,10 +58,13 @@ catalog, for the session; an on-disk cache stays in the backlog.
 
 ## 10.6 Smarter autocomplete
 
-Completion reads the statement around the cursor: names defined by `WITH x
-AS (…)` complete as tables, and `alias.` completes that table's columns
-(`from orders o … o.` → `orders` columns), including CTE columns when the
-CTE has an explicit column list or a simple select list.
+Aliases already completed (`from orders o … o.`); this adds the tables a
+statement defines itself. `WITH x AS (…)` names and `(SELECT …) AS x`
+subqueries complete as tables (labelled `cte`), and `x.` completes their
+columns: the explicit column list, else the names in the select list (the
+last identifier of each item, so `sum(n) AS total` gives `total`); `SELECT *
+FROM t` takes `t`'s loaded columns. Aliases of those work too, and a table
+used twice (`users a JOIN users b`) keeps both aliases.
 
 ## 10.7 Zoom and jump to column
 

@@ -1301,7 +1301,9 @@ impl App {
         if ctx.qualifier.is_none() && ctx.prefix.chars().count() < 2 {
             return;
         }
-        let names = session.map(|s| self.catalog.names(s)).unwrap_or_default();
+        let derived = crate::ui::complete::derived_tables(&text, dialect);
+        let mut names = session.map(|s| self.catalog.names(s)).unwrap_or_default();
+        crate::ui::complete::add_derived(&mut names, &derived);
         let refs = crate::ui::complete::tables_in(&text, dialect, |n| {
             names
                 .iter()
@@ -1320,8 +1322,11 @@ impl App {
                     .map_or_else(|| q.clone(), |r| r.table.clone()),
             );
         }
-        let items = crate::ui::complete::suggest(&ctx, &names, dialect, &refs);
+        let mut items = crate::ui::complete::suggest(&ctx, &names, dialect, &refs);
+        crate::ui::complete::mark_derived(&mut items, &derived);
         drop(names);
+        // A `SELECT *` CTE needs its source table's columns.
+        wanted.extend(derived.iter().filter_map(|d| d.star_from.clone()));
         let requests: Vec<_> = match session {
             Some(s) => wanted
                 .iter()

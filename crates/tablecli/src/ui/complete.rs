@@ -192,11 +192,242 @@ pub(crate) fn tables_in(
             .get(j)
             .filter(|n| n.kind == TokenKind::Identifier)
             .map(|n| sql[n.range.clone()].to_owned());
-        if !out.iter().any(|r| r.table.eq_ignore_ascii_case(&name)) {
+        // Once per table and alias (`users a JOIN users b` keeps both); an
+        // aliased use replaces a bare one (a CTE's own `recent AS (…)`).
+        if let Some(r) = out
+            .iter_mut()
+            .find(|r| r.table.eq_ignore_ascii_case(&name) && r.alias.is_none())
+            && alias.is_some()
+        {
+            r.alias = alias;
+        } else if !out
+            .iter()
+            .any(|r| r.table.eq_ignore_ascii_case(&name) && r.alias == alias)
+        {
             out.push(TableRef { table: name, alias });
         }
     }
     out
+}
+
+/// A table defined by the statement itself: a CTE (`WITH recent AS (…)`)
+/// or a subquery in FROM (`(SELECT …) AS r`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Derived {
+    pub(crate) name: String,
+    /// From the explicit column list, else the select list's names.
+    pub(crate) columns: Vec<String>,
+    /// `SELECT * FROM t` (or `t.*`): also has `t`'s columns.
+    pub(crate) star_from: Option<String>,
+}
+
+/// CTEs and FROM subqueries in `sql`, with the columns they produce.
+pub(crate) fn derived_tables(sql: &str, dialect: Dialect) -> Vec<Derived> {
+    let tokens: Vec<_> = tokenize(sql, dialect)
+        .into_iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+        .collect();
+    let text = |i: usize| tokens.get(i).map_or("", |t| &sql[t.range.clone()]);
+    let is = |i: usize, word: &str| text(i).eq_ignore_ascii_case(word);
+    let name_at = |i: usize| {
+        tokens.get(i).and_then(|t| {
+            matches!(
+                t.kind,
+                TokenKind::Identifier | TokenKind::QuotedIdentifier | TokenKind::Function
+            )
+            .then(|| text(i).trim_matches(['"', '`', '[', ']']).to_owned())
+        })
+    };
+    // The index of the `)` closing the `(` at `open`.
+    let close = |open: usize| {
+        let mut depth = 0usize;
+        for i in open..tokens.len() {
+            match text(i) {
+                "(" => depth += 1,
+                ")" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    // Names in a comma list between `from..to` (exclusive), at depth 0.
+    let names_in_list = |from: usize, to: usize| -> Vec<String> {
+        (from..to)
+            .filter(|&i| text(i) != ",")
+            .filter_map(name_at)
+            .collect()
+    };
+    // The columns a SELECT body (tokens `from..to`) produces.
+    let select_columns = |from: usize, to: usize| -> (Vec<String>, Option<String>) {
+        let Some(select) = (from..to).find(|&i| is(i, "select")) else {
+            return (Vec::new(), None);
+        };
+        let mut i = select + 1;
+        while is(i, "distinct") || is(i, "all") {
+            i += 1;
+        }
+        let mut columns = Vec::new();
+        let mut star = false;
+        let mut item_start = i;
+        let mut depth = 0usize;
+        let mut end = to;
+        while i < to {
+            match text(i) {
+                "(" => depth += 1,
+                ")" => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            let at_end = depth == 0 && (text(i) == "," || is(i, "from"));
+            if at_end || i + 1 == to {
+                let last = if at_end { i } else { i + 1 };
+                if last > item_start {
+                    let tail = last - 1;
+                    if text(tail) == "*" {
+                        star = true;
+                    } else if let Some(n) = name_at(tail).or_else(|| {
+                        // `… AS name` where name looks like a keyword.
+                        (tail > item_start && is(tail - 1, "as")).then(|| text(tail).to_owned())
+                    }) {
+                        columns.push(n);
+                    }
+                }
+                item_start = i + 1;
+                if is(i, "from") {
+                    end = i;
+                    break;
+                }
+            }
+            i += 1;
+        }
+        let star_from = (star && end < to)
+            .then(|| {
+                // The table after FROM (its last name before `.` chains end).
+                let mut j = end + 1;
+                let mut name = name_at(j);
+                while text(j + 1) == "." {
+                    j += 2;
+                    name = name_at(j);
+                }
+                name
+            })
+            .flatten();
+        (columns, star_from)
+    };
+
+    let mut out = Vec::new();
+    // CTEs: WITH [RECURSIVE] name [(cols)] AS [[NOT] MATERIALIZED] (…), …
+    for w in (0..tokens.len()).filter(|&i| is(i, "with")) {
+        let mut i = w + 1;
+        if is(i, "recursive") {
+            i += 1;
+        }
+        while let Some(name) = name_at(i) {
+            i += 1;
+            let mut explicit = None;
+            if text(i) == "(" {
+                let Some(end) = close(i) else { break };
+                explicit = Some(names_in_list(i + 1, end));
+                i = end + 1;
+            }
+            if !is(i, "as") {
+                break;
+            }
+            i += 1;
+            if is(i, "not") {
+                i += 1;
+            }
+            if is(i, "materialized") {
+                i += 1;
+            }
+            if text(i) != "(" {
+                break;
+            }
+            let Some(end) = close(i) else { break };
+            let (columns, star_from) = match explicit {
+                Some(cols) => (cols, None),
+                None => select_columns(i + 1, end),
+            };
+            out.push(Derived {
+                name,
+                columns,
+                star_from,
+            });
+            i = end + 1;
+            if text(i) != "," {
+                break;
+            }
+            i += 1;
+        }
+    }
+    // Subqueries in FROM / JOIN: (SELECT …) [AS] alias
+    for open in (0..tokens.len()).filter(|&i| text(i) == "(" && is(i + 1, "select")) {
+        let Some(end) = close(open) else { continue };
+        let preceded = open
+            .checked_sub(1)
+            .is_some_and(|p| is(p, "from") || is(p, "join") || text(p) == ",");
+        if !preceded {
+            continue;
+        }
+        let mut a = end + 1;
+        if is(a, "as") {
+            a += 1;
+        }
+        let Some(name) = tokens
+            .get(a)
+            .filter(|t| matches!(t.kind, TokenKind::Identifier | TokenKind::QuotedIdentifier))
+            .map(|_| text(a).trim_matches(['"', '`', '[', ']']).to_owned())
+        else {
+            continue;
+        };
+        let (columns, star_from) = select_columns(open + 1, end);
+        out.push(Derived {
+            name,
+            columns,
+            star_from,
+        });
+    }
+    out
+}
+
+/// Adds the statement's own tables to `names`: each derived table as a
+/// table, its columns (plus a `SELECT *` source's loaded columns) as its
+/// children.
+pub(crate) fn add_derived<'a>(
+    names: &mut Vec<(ObjectKind, &'a str, Option<&'a str>)>,
+    derived: &'a [Derived],
+) {
+    for d in derived {
+        names.push((ObjectKind::Table, &d.name, None));
+        for c in &d.columns {
+            names.push((ObjectKind::Column, c, Some(&d.name)));
+        }
+        if let Some(src) = &d.star_from {
+            let inherited: Vec<&str> = names
+                .iter()
+                .filter(|(k, _, p)| {
+                    *k == ObjectKind::Column && p.is_some_and(|p| p.eq_ignore_ascii_case(src))
+                })
+                .map(|(_, n, _)| *n)
+                .collect();
+            for c in inherited {
+                names.push((ObjectKind::Column, c, Some(&d.name)));
+            }
+        }
+    }
+}
+
+/// Labels derived tables `cte` rather than `t`.
+pub(crate) fn mark_derived(items: &mut [Candidate], derived: &[Derived]) {
+    for c in items.iter_mut().filter(|c| c.label == "t") {
+        if derived.iter().any(|d| d.name.eq_ignore_ascii_case(&c.text)) {
+            c.label = "cte";
+        }
+    }
 }
 
 /// Suggestions for `ctx`, given loaded catalog `names` as
@@ -380,12 +611,15 @@ mod tests {
 
     fn texts(sql: &str) -> Vec<String> {
         let ctx = context(sql, sql.len(), Dialect::Postgres).expect("context");
+        let derived = derived_tables(sql, Dialect::Postgres);
+        let mut names = NAMES.to_vec();
+        add_derived(&mut names, &derived);
         let refs = tables_in(sql, Dialect::Postgres, |n| {
-            NAMES
+            names
                 .iter()
                 .any(|(k, name, _)| k.is_relation() && name.eq_ignore_ascii_case(n))
         });
-        suggest(&ctx, NAMES, Dialect::Postgres, &refs)
+        suggest(&ctx, &names, Dialect::Postgres, &refs)
             .into_iter()
             .map(|c| c.text)
             .collect()
@@ -468,6 +702,48 @@ mod tests {
         );
         let c = context("select * from users where u", 27, Dialect::Ansi).expect("ctx");
         assert!(!c.wants_relation, "after WHERE a column is expected");
+    }
+
+    #[test]
+    fn ctes_and_subqueries_define_tables() {
+        let sql = "with recent(id, total) as (select 1, 2), \
+                   named as materialized (select o.id, sum(x) as n, upper(name) label from orders o), \
+                   everything as (select * from public.users) \
+                   select * from (select a, b.c from t b) as sub join recent r on";
+        let d = derived_tables(sql, Dialect::Postgres);
+        let get = |n: &str| d.iter().find(|x| x.name == n).expect(n);
+        assert_eq!(get("recent").columns, ["id", "total"]);
+        assert_eq!(get("named").columns, ["id", "n", "label"]);
+        assert_eq!(get("everything").star_from.as_deref(), Some("users"));
+        assert_eq!(get("sub").columns, ["a", "c"]);
+        assert_eq!(d.len(), 4);
+    }
+
+    #[test]
+    fn completes_cte_names_and_columns_through_aliases() {
+        let with = "with recent as (select id, total from orders), \
+                    mine as (select * from users) ";
+        assert_eq!(texts(&format!("{with}select * from rec"))[0], "recent");
+        assert_eq!(
+            texts(&format!("{with}select * from recent r where r.")),
+            ["id", "total"]
+        );
+        assert_eq!(
+            texts(&format!("{with}select * from mine m where m.em")),
+            ["email"],
+            "SELECT * takes the source table's columns"
+        );
+        assert_eq!(
+            texts("select * from (select username u2, email from users) s where s."),
+            ["u2", "email"]
+        );
+        // Self-join: both aliases resolve.
+        let refs = tables_in(
+            "select * from users a join users b on",
+            Dialect::Postgres,
+            |n| n == "users",
+        );
+        assert_eq!(refs.len(), 2, "{refs:?}");
     }
 
     #[test]
