@@ -37,7 +37,14 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.areas.scrollbars.clear();
     draw_top_bar(frame, app, top);
 
-    let (catalog_area, center) = if app.show_catalog {
+    // Zoomed: the focused pane takes the whole middle (the others aren't
+    // drawn, so they take no clicks either).
+    let zoom = app.zoomed.then_some(app.focus);
+    let (catalog_area, center) = if zoom == Some(Focus::Catalog) && app.show_catalog {
+        (main, Rect::default())
+    } else if zoom.is_some() {
+        (Rect::default(), main)
+    } else if app.show_catalog {
         // Leave the centre column at least 30 columns.
         let width = app
             .layout
@@ -52,22 +59,32 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     };
     let [tabs_area, center] =
         Layout::vertical([Constraint::Length(1), Constraint::Min(4)]).areas(center);
-    let editor_pct = app.layout.editor_percent;
+    let editor_pct = match zoom {
+        Some(Focus::Editor) => 100,
+        Some(Focus::Results) => 0,
+        _ => app.layout.editor_percent,
+    };
     let [editor_area, results_area] = Layout::vertical([
         Constraint::Percentage(editor_pct),
         Constraint::Percentage(100 - editor_pct),
     ])
     .areas(center);
-    draw_tab_bar(frame, app, tabs_area);
+    if !tabs_area.is_empty() {
+        draw_tab_bar(frame, app, tabs_area);
+    }
     app.areas.catalog = catalog_area;
     app.areas.editor = editor_area;
     app.areas.results = results_area;
 
-    if app.show_catalog {
+    if app.show_catalog && !catalog_area.is_empty() {
         draw_catalog(frame, app, catalog_area);
     }
-    draw_editor(frame, app, editor_area);
-    draw_results(frame, app, results_area);
+    if !editor_area.is_empty() {
+        draw_editor(frame, app, editor_area);
+    }
+    if !results_area.is_empty() {
+        draw_results(frame, app, results_area);
+    }
     draw_status(frame, app, status);
 
     // The completion popup goes on top of every pane.
@@ -363,6 +380,11 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         (Some(s), None) => format!("○ {} ", s.label),
         (None, None) => "○ not connected ".to_owned(),
     };
+    let conn = if app.zoomed {
+        format!("zoomed (z) · {conn}")
+    } else {
+        conn
+    };
     // Resident memory of the process (helps spot heavy results).
     let conn = match app.resident_memory() {
         Some(bytes) => format!("{} · {conn}", fmt_bytes(bytes)),
@@ -555,12 +577,19 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             text,
             " text in any cell · col = 5 · col > 5 · col ~ text · col is null — Enter keeps, Esc undoes",
         ),
+        Overlay::JumpColumn { text, .. } => draw_prompt(
+            frame,
+            app,
+            " Jump to column ",
+            text,
+            " type part of a name (oi finds order_id) — Enter stays, Esc goes back",
+        ),
         Overlay::Command { text } => draw_prompt(
             frame,
             app,
             " Command ",
             text,
-            " 12 go to line · w [file] save · e file open · fmt format · import file.csv [table]",
+            " 12 go to line · w [file] save · e file open · fmt format · import file.csv [table] · col name",
         ),
         Overlay::Password {
             session,

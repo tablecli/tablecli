@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Zoom a pane; jump to a column (10.7)
+
+`z` makes the focused pane fill the window (`Alt+Z` in the modeless preset;
+the top bar says "zoomed"). Zoom is a mode rather than a pane: moving focus
+with `1` `2` `3` or `Tab` shows the newly focused pane zoomed, so a zoomed
+grid and a zoomed editor can be flipped between. In results, `f` moves the
+cursor to the best-matching column as a name is typed (the catalog search's
+fuzzy scorer), and `Esc` puts it back; `:col name` does the same from the
+editor's command prompt. Milestone 10 is complete.
+
 ### 2026-11-11 — Autocomplete knows CTEs and subqueries (10.6)
 
 Completion already resolved `alias.` to a catalog table. It now also knows

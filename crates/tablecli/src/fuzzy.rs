@@ -50,7 +50,6 @@ pub(crate) fn score(query: &str, name: &str) -> Option<i64> {
 }
 
 /// The indices of `names` matching `query`, best first (ties keep order).
-#[allow(dead_code)] // for jump to column (milestone 10.7)
 pub(crate) fn rank<'a>(query: &str, names: impl IntoIterator<Item = &'a str>) -> Vec<usize> {
     let mut scored: Vec<(i64, usize)> = names
         .into_iter()

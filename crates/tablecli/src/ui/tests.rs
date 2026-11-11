@@ -877,3 +877,49 @@ fn sort_and_filter_the_loaded_rows() {
         Some("ada")
     );
 }
+
+/// `z` zooms the focused pane (switching panes keeps zoom on); `f` jumps to
+/// a column as its name is typed, Esc goes back.
+#[test]
+fn zoom_and_jump_to_column() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(
+        0,
+        ["id", "customer_name", "created_at", "order_total"]
+            .into_iter()
+            .map(|n| Column::new(n, "text"))
+            .collect(),
+    );
+    tab.streaming().append(vec![vec![Value::Int(1); 4].into()]);
+    h.app.focus = Focus::Results;
+    h.keys("z");
+    assert!(h.app.areas.editor.is_empty() && h.app.areas.catalog.is_empty());
+    assert!(
+        h.app.areas.results.height >= 26,
+        "{:?}",
+        h.app.areas.results
+    );
+    assert!(h.contains("zoomed (z)"), "{}", h.screen());
+    h.keys("2");
+    assert!(h.app.areas.results.is_empty(), "the editor is zoomed now");
+    assert!(h.app.areas.editor.height >= 26);
+    h.key(KeyCode::Esc); // the editor starts typing; back to NORMAL
+    h.keys("z");
+    assert!(!h.app.areas.results.is_empty() && !h.app.areas.editor.is_empty());
+
+    h.keys("3");
+    h.keys("fcrat");
+    assert_eq!(h.app.tabs[0].results().cursor_col(), 2, "created_at");
+    h.key(KeyCode::Esc);
+    assert_eq!(h.app.tabs[0].results().cursor_col(), 0, "back where it was");
+    h.keys("fot");
+    h.key(KeyCode::Enter);
+    assert_eq!(h.app.tabs[0].results().cursor_col(), 3, "order_total");
+    assert!(h.app.overlay.is_none());
+    // `:col` from the editor's command prompt.
+    h.app.run_command(":col cust");
+    assert_eq!(h.app.tabs[0].results().cursor_col(), 1);
+}

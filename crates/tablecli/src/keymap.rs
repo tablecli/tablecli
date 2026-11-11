@@ -152,6 +152,7 @@ pub(crate) const MODELESS: &[(&str, &[&str])] = &[
     ("history", &["f8"]),
     ("saved_queries", &["ctrl+l"]),
     ("toggle_catalog", &["ctrl+b", "f9"]),
+    ("toggle_zoom", &["alt+z"]),
     ("new_tab", &["ctrl+n"]),
     ("close_tab", &["ctrl+w"]),
     ("next_tab", &["ctrl+k"]),

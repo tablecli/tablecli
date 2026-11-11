@@ -581,6 +581,11 @@ impl Results {
     }
 
     /// Jumps the selection to column `col` (scrollbar click).
+    /// The cursor's column.
+    pub(crate) fn cursor_col(&self) -> usize {
+        self.col
+    }
+
     pub(crate) fn jump_col(&mut self, col: usize) {
         self.col = col.min(self.columns.len().saturating_sub(1));
     }

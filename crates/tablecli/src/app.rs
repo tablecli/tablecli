@@ -206,6 +206,9 @@ pub(crate) enum Overlay {
     /// Filtering result rows (`/` in results), applied as it is typed;
     /// Esc puts `before` back.
     Filter { text: String, before: String },
+    /// Jumping to a result column by name (`f`), as it is typed; Esc goes
+    /// back to column `before`.
+    JumpColumn { text: String, before: usize },
     /// The `:` prompt: a line number, `w [file]`, `w! file`, `e file`.
     Command { text: String },
     /// Asking for the password of a connection whose server wants one.
@@ -364,6 +367,8 @@ pub(crate) struct App {
     /// Editor INSERT mode (keys are text) vs NORMAL (keys are commands).
     pub(crate) insert: bool,
     pub(crate) show_catalog: bool,
+    /// The focused pane fills the window (`z`).
+    pub(crate) zoomed: bool,
     /// Pane sizes (resizable, remembered in `state.db`).
     pub(crate) layout: Layout,
     /// Border being dragged with the mouse.
@@ -440,6 +445,7 @@ impl App {
             focus: Focus::Editor,
             insert: true,
             show_catalog: true,
+            zoomed: false,
             layout: Layout::default(),
             dragging: None,
             selecting: false,
@@ -1178,6 +1184,7 @@ impl App {
             KeyCode::Char('L') => self.open_saved(),
             KeyCode::Char('M') => self.toggle_transaction_mode(),
             KeyCode::Char('B') => self.toggle_catalog(),
+            KeyCode::Char('z') => self.toggle_zoom(),
             KeyCode::Char('<') => self.resize(-2, 0),
             KeyCode::Char('>') => self.resize(2, 0),
             KeyCode::Char('+' | '=') => self.resize(0, 5),
@@ -1472,6 +1479,44 @@ impl App {
     fn cycle_focus(&mut self) {
         let next = self.focus.next(self.show_catalog);
         self.set_focus(next);
+    }
+
+    /// `z`: the focused pane fills the window, or the layout comes back.
+    /// Switching panes while zoomed shows the new one zoomed.
+    pub(crate) fn toggle_zoom(&mut self) {
+        self.zoomed = !self.zoomed;
+    }
+
+    /// `f` in results: jump to a column as its name is typed.
+    pub(crate) fn open_jump_column(&mut self) {
+        let r = self.tabs[self.tab].results();
+        if !r.has_result_set() {
+            return;
+        }
+        let before = r.cursor_col();
+        self.push_overlay(Overlay::JumpColumn {
+            text: String::new(),
+            before,
+        });
+    }
+
+    /// Moves the results cursor to the column best matching `name`; returns
+    /// whether one matched.
+    pub(crate) fn jump_to_column(&mut self, name: &str) -> bool {
+        let r = self.tabs[self.tab].results_mut();
+        let best = crate::fuzzy::rank(name, r.columns().iter().map(|c| c.name.as_str()))
+            .first()
+            .copied();
+        match best {
+            Some(col) => {
+                r.jump_col(col);
+                true
+            }
+            None => {
+                self.status = Some(Outcome::Error(format!("No column matches “{name}”")));
+                false
+            }
+        }
     }
 
     pub(crate) fn toggle_catalog(&mut self) {
@@ -1851,6 +1896,24 @@ impl App {
             self.on_edit_cell_key(key);
             return;
         }
+        if let Some(Overlay::JumpColumn { text, before }) = &mut self.overlay {
+            match key.code {
+                KeyCode::Esc => {
+                    let before = *before;
+                    self.close_overlay();
+                    self.tabs[self.tab].results_mut().jump_col(before);
+                }
+                KeyCode::Enter => self.close_overlay(),
+                _ => {
+                    if crate::keys::edit_line(text, &key) && !text.is_empty() {
+                        let text = text.clone();
+                        self.status = None;
+                        self.jump_to_column(&text);
+                    }
+                }
+            }
+            return;
+        }
         if let Some(Overlay::Filter { text, before }) = &mut self.overlay {
             match key.code {
                 KeyCode::Esc => {
@@ -2053,6 +2116,7 @@ impl App {
             KeyCode::Char('u') if !ctrl => self.undo_edit(),
             KeyCode::Char('w') => self.review_edits(),
             KeyCode::Char('/') => self.open_filter(),
+            KeyCode::Char('f') => self.open_jump_column(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {

@@ -33,6 +33,8 @@ pub(crate) enum Command {
     Explain {
         analyze: bool,
     },
+    /// `:col name`: jump to a result column.
+    Column(String),
     /// `:import file [table]`.
     Import {
         file: String,
@@ -101,6 +103,9 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
             };
             Ok(Command::Import { file, table })
         }
+        "col" | "column" => arg
+            .map(Command::Column)
+            .ok_or_else(|| "Which column? e.g. :col created_at".to_owned()),
         "rollback" => Ok(Command::Rollback),
         "e" | "edit" | "o" | "open" => arg
             .map(Command::Edit)
@@ -143,6 +148,11 @@ impl App {
             Ok(Command::Import { file, table }) => self.start_import(&file, table),
             Ok(Command::Explain { analyze }) => self.explain(analyze),
             Ok(Command::Save(name)) => self.save_query(&name),
+            Ok(Command::Column(name)) => {
+                if self.jump_to_column(&name) {
+                    self.set_focus(crate::app::Focus::Results);
+                }
+            }
             Ok(Command::Attach { path, name }) => self.attach(&path, &name),
             Err(e) => self.status = Some(Outcome::Error(e)),
         }

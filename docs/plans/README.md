@@ -62,7 +62,7 @@ SQLite tools: see [milestone-9.md](milestone-9.md).
 
 ## Milestone 10
 
-Everyday speed: milestone 9 loose ends (MySQL checked end to end, unapplied
+Everyday speed (done): milestone 9 loose ends (MySQL checked end to end, unapplied
 edits protected), headless mode, catalog search, autocomplete that knows
 CTEs and aliases, zoom and jump to column: see
 [milestone-10.md](milestone-10.md).

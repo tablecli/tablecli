@@ -13,7 +13,7 @@ locally (servers in containers, see ADR 10).
 | 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Done |
 | 10.5 | Find a table by name in the catalog (fuzzy) | Done |
 | 10.6 | Autocomplete that knows CTEs and table aliases | Done |
-| 10.7 | Zoom one pane; jump to a column by name | Planned |
+| 10.7 | Zoom one pane; jump to a column by name | Done |
 
 ## 10.1 MySQL end to end
 
@@ -68,7 +68,8 @@ used twice (`users a JOIN users b`) keeps both aliases.
 
 ## 10.7 Zoom and jump to column
 
-`z` zooms the focused pane to the whole window and back (the tab bar and
-status line stay). In results, `f` then a name, or `:col name`, moves the
-cursor to the best-matching column (fuzzy, like 10.5), scrolling it into
-view.
+`z` (`Alt+Z` with modeless keys) zooms the focused pane to the whole window
+and back; switching panes while zoomed shows the new pane zoomed, and the
+top bar says "zoomed (z)". In results, `f` then a name, or `:col name`, moves the
+cursor to the best-matching column as you type (fuzzy, like 10.5),
+scrolling it into view; Esc goes back to where it was.
