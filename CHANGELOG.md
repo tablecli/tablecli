@@ -38,6 +38,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — MySQL and MariaDB checked end to end (10.1)
+
+New tests against MySQL 8.4 and MariaDB 11 containers cover table
+structure, applying grid edits (the edit test now runs the same steps on
+SQLite and MySQL), importing a CSV, EXPLAIN and read-only connections. They
+found two bugs, now fixed:
+
+- `:import file schema.table` created a table literally named
+  `"schema.table"`; a qualified name now targets that schema (a database on
+  SQLite and MySQL).
+- MariaDB has no `EXPLAIN FORMAT=TREE` or `EXPLAIN ANALYZE`, so `X` failed
+  there. When MySQL-dialect EXPLAIN is refused, tablecli asks for MariaDB's
+  JSON plan (`EXPLAIN`/`ANALYZE FORMAT=JSON`) and shows it indented, rather
+  than detecting the server up front.
+
 ### 2026-11-11 — Milestone 10 planned: everyday speed
 
 Milestone 9 loose ends first (MySQL was never checked end to end; running a

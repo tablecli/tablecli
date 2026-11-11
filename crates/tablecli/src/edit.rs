@@ -333,63 +333,55 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    use tablecli_core::{ConnectConfig, ResultEvent, RowSink};
+    use tablecli_core::{
+        Adapter, ConnectConfig, Connection, ObjectKind, ObjectPath, ParsedTarget, ResultEvent,
+        RowSink,
+    };
 
     use crate::app::{App, Msg, Overlay};
 
-    /// Real SQLite file: edit a cell, add a row, delete one, review, apply;
-    /// the database has the changes and the grid shows them.
-    #[cfg(feature = "sqlite")]
-    #[tokio::test]
-    async fn edits_reach_the_database_after_review() {
-        let dir = std::env::temp_dir().join(format!(
-            "tablecli-edit-{}-{}",
-            std::process::id(),
-            tablecli_store::new_profile_id()
-        ));
-        std::fs::create_dir_all(&dir).expect("dir");
-        let path = dir.join("e.db");
-        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
-        let parsed = adapter
-            .parse_target(&path.display().to_string())
-            .expect("target");
-        let mut values = parsed.values.clone();
-        values.insert("create".into(), "true".into());
-        let config =
-            ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
-        let other = adapter.connect(config).await.expect("connect");
-        for sql in [
-            "create table t(id integer primary key, name text, n integer default 7)",
-            "insert into t values (1, 'ada', 1), (2, 'bob', 2), (3, 'it''s', 3)",
-        ] {
-            let (sink, _rx) = RowSink::channel(None);
-            other.execute(sql, sink).await.expect(sql);
-        }
-        let dump = async || {
-            let (sink, mut rx) = RowSink::channel(None);
-            other
-                .execute("select id, name, n from t order by id", sink)
-                .await
-                .expect("select");
-            let mut out = Vec::new();
-            while let Some(ev) = rx.recv().await {
-                if let ResultEvent::Rows(rows) = ev {
-                    for r in rows {
-                        out.push(
-                            r.iter()
-                                .map(ToString::to_string)
-                                .collect::<Vec<_>>()
-                                .join("|"),
-                        );
-                    }
+    async fn exec(conn: &dyn Connection, sql: &str) {
+        let (sink, _rx) = RowSink::channel(None);
+        conn.execute(sql, sink).await.expect(sql);
+    }
+
+    async fn dump(conn: &dyn Connection, table: &str) -> Vec<String> {
+        let (sink, mut rx) = RowSink::channel(None);
+        conn.execute(
+            &format!("select id, name, n from {table} order by id"),
+            sink,
+        )
+        .await
+        .expect("select");
+        let mut out = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            if let ResultEvent::Rows(rows) = ev {
+                for r in rows {
+                    let cells: Vec<_> = r.iter().map(ToString::to_string).collect();
+                    out.push(cells.join("|"));
                 }
             }
-            out
-        };
+        }
+        out
+    }
 
+    /// Table `t(id auto primary key, name text, n int default 7)` holding
+    /// (1, 'ada', 1), (2, 'bob', 2), (3, 'it''s', 3), reached at `path`:
+    /// edit a cell, add a row, delete one, review, apply. `other` is a second
+    /// connection that checks the database; `table` is `t` qualified and
+    /// quoted as the review shows it, `q` quotes a column name.
+    async fn edit_round_trip(
+        adapter: &'static dyn Adapter,
+        target: ParsedTarget,
+        other: Arc<dyn Connection>,
+        path: ObjectPath,
+        table: &str,
+        q: fn(&str) -> String,
+    ) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             tx,
@@ -416,23 +408,19 @@ mod tests {
             }
         };
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
-            adapter, parsed,
+            adapter, target,
         )));
         pump(&mut app, &mut rx).await;
         app.dismiss_overlays();
-        app.catalog.first();
-        for _ in 0..20 {
-            if app.catalog.selection().is_some_and(|s| s.name == "t") {
-                break;
-            }
-            if let Some(request) = app.catalog.expand() {
-                app.spawn_load(request);
-                pump(&mut app, &mut rx).await;
-            }
-            app.catalog.move_by(1);
-        }
-        app.open_selected_in_tab();
+        let session = app.active.expect("connected");
+        app.open_path_in_tab(session, path, "t".into());
         pump(&mut app, &mut rx).await;
+        assert_eq!(
+            app.tabs[app.tab].results().row_count(),
+            3,
+            "{:?}",
+            app.status
+        );
 
         // Row 1: name → "o'neil" (quotes), n → NULL.
         typing(&mut app, "le");
@@ -459,28 +447,28 @@ mod tests {
         typing(&mut app, "new");
         key(&mut app, KeyCode::Enter);
         assert_eq!(app.tabs[app.tab].results().pending().count(), 3);
-        assert_eq!(dump().await.len(), 3, "nothing written before the review");
+        assert_eq!(
+            dump(other.as_ref(), table).await.len(),
+            3,
+            "nothing written before the review"
+        );
 
         typing(&mut app, "w");
         let Some(Overlay::Confirm { message, .. }) = &app.overlay else {
             panic!("review expected: {:?}", app.status);
         };
-        assert!(
-            message.contains("DELETE FROM \"main\".\"t\" WHERE \"id\" = 2"),
-            "{message}"
-        );
-        assert!(
-            message.contains("SET \"name\" = 'o''neil', \"n\" = NULL WHERE \"id\" = 1"),
-            "{message}"
-        );
-        assert!(
-            message.contains("INSERT INTO \"main\".\"t\" (\"name\") VALUES ('new')"),
-            "{message}"
-        );
+        let (id, name, n) = (q("id"), q("name"), q("n"));
+        for expected in [
+            format!("DELETE FROM {table} WHERE {id} = 2"),
+            format!("SET {name} = 'o''neil', {n} = NULL WHERE {id} = 1"),
+            format!("INSERT INTO {table} ({name}) VALUES ('new')"),
+        ] {
+            assert!(message.contains(&expected), "{expected} in {message}");
+        }
         typing(&mut app, "y");
         pump(&mut app, &mut rx).await;
         assert_eq!(
-            dump().await,
+            dump(other.as_ref(), table).await,
             ["1|o'neil|NULL", "3|it's|3", "4|new|7"],
             "{:?}",
             app.status
@@ -488,7 +476,81 @@ mod tests {
         // The grid shows the table again, with no pending changes.
         assert_eq!(app.tabs[app.tab].results().row_count(), 3);
         assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
-        assert!(!app.tx_state(app.active.expect("active")).open);
+        assert!(!app.tx_state(session).open);
+    }
+
+    /// Real SQLite file.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn edits_reach_sqlite_after_review() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-edit-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("e.db");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&path.display().to_string())
+            .expect("target");
+        let mut values = parsed.values.clone();
+        values.insert("create".into(), "true".into());
+        let config =
+            ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+        let other = adapter.connect(config).await.expect("connect");
+        exec(
+            other.as_ref(),
+            "create table t(id integer primary key, name text, n integer default 7)",
+        )
+        .await;
+        exec(
+            other.as_ref(),
+            "insert into t values (1, 'ada', 1), (2, 'bob', 2), (3, 'it''s', 3)",
+        )
+        .await;
+        let t = ObjectPath::root()
+            .child(ObjectKind::Database, "main")
+            .child(ObjectKind::Table, "t");
+        edit_round_trip(adapter, parsed, other, t, "\"main\".\"t\"", |c| {
+            format!("\"{c}\"")
+        })
+        .await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A test MySQL (`crate::testdb`).
+    #[cfg(feature = "mysql")]
+    #[tokio::test]
+    async fn edits_reach_mysql_after_review() {
+        let Some((db, other)) = crate::testdb::mysql().await else {
+            return;
+        };
+        let name = format!("tablecli_edit_{}", std::process::id());
+        exec(other.as_ref(), &format!("drop database if exists {name}")).await;
+        exec(other.as_ref(), &format!("create database {name}")).await;
+        exec(
+            other.as_ref(),
+            &format!(
+                "create table {name}.t(id int auto_increment primary key, name text, n int default 7)"
+            ),
+        )
+        .await;
+        exec(
+            other.as_ref(),
+            &format!("insert into {name}.t values (1, 'ada', 1), (2, 'bob', 2), (3, 'it''s', 3)"),
+        )
+        .await;
+        let adapter = crate::registry::by_id("mysql").expect("mysql");
+        let parsed = adapter.parse_target(&db.url).expect("url");
+        let t = ObjectPath::root()
+            .child(ObjectKind::Database, &name)
+            .child(ObjectKind::Table, "t");
+        let table = format!("`{name}`.`t`");
+        edit_round_trip(adapter, parsed, other.clone(), t, &table, |c| {
+            format!("`{c}`")
+        })
+        .await;
+        exec(other.as_ref(), &format!("drop database {name}")).await;
     }
 }

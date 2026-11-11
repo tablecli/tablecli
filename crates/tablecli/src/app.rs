@@ -2154,17 +2154,23 @@ impl App {
         let Some(sel) = self.catalog.selection() else {
             return;
         };
-        let Some(session) = self.sessions.get(sel.session) else {
+        let (session, path, name) = (sel.session, sel.path.clone(), sel.name.clone());
+        self.open_path_in_tab(session, path, name);
+    }
+
+    /// Opens a relation's rows in a new tab named `name`.
+    pub(crate) fn open_path_in_tab(&mut self, session: SessionId, path: ObjectPath, name: String) {
+        let Some(s) = self.sessions.get(session) else {
             return;
         };
         let limit = self.limit.unwrap_or(1000).min(1000);
-        let Some(sql) = session.adapter.preview_sql(&sel.path, limit) else {
+        let Some(sql) = s.adapter.preview_sql(&path, limit) else {
             return;
         };
-        self.active = Some(sel.session);
-        self.new_tab(Some(sel.name.clone()));
+        self.active = Some(session);
+        self.new_tab(Some(name));
         self.tabs[self.tab].editor.set_text(&format!("{sql};"));
-        self.set_source(sel.session, sel.path.clone(), &sql);
+        self.set_source(session, path, &sql);
         self.run(vec![sql]);
         self.set_focus(Focus::Results);
     }

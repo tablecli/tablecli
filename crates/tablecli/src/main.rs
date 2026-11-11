@@ -18,7 +18,7 @@ mod saved;
 mod structure;
 mod tabs;
 mod terminal;
-#[cfg(all(test, feature = "postgres"))]
+#[cfg(all(test, any(feature = "postgres", feature = "mysql")))]
 mod testdb;
 mod transactions;
 mod tunnel;

@@ -569,4 +569,59 @@ mod tests {
             .await
             .expect("cleanup");
     }
+
+    /// A test MySQL (`crate::testdb`): keys, defaults and indexes.
+    #[cfg(feature = "mysql")]
+    #[tokio::test]
+    async fn mysql_structure() {
+        let Some((_db, conn)) = crate::testdb::mysql().await else {
+            return;
+        };
+        let db = format!("tablecli_structure_{}", std::process::id());
+        for sql in [
+            format!("drop database if exists {db}"),
+            format!("create database {db}"),
+            format!("create table {db}.orgs(id int primary key, code varchar(20) unique)"),
+            format!(
+                "create table {db}.users(id int auto_increment primary key, org int, \
+                 name varchar(50) not null default 'anon', \
+                 foreign key (org) references {db}.orgs(id), index by_name (name, org))"
+            ),
+        ] {
+            let (sink, _rx) = RowSink::channel(None);
+            conn.execute(&sql, sink).await.expect(&sql);
+        }
+        let users = ObjectPath::root()
+            .child(tablecli_core::ObjectKind::Database, &db)
+            .child(tablecli_core::ObjectKind::Table, "users");
+        let info = tablecli_core::table_info(conn.as_ref(), tablecli_core::Dialect::MySql, &users)
+            .await
+            .expect("query")
+            .expect("a table");
+        assert_eq!(info.primary_key(), ["id"]);
+        let fk = info.foreign_key_of("org").expect("fk");
+        assert_eq!(fk.ref_table, "orgs");
+        assert_eq!(fk.ref_columns, ["id"]);
+        let name = info
+            .columns
+            .iter()
+            .find(|c| c.name == "name")
+            .expect("name");
+        assert!(!name.nullable, "{name:?}");
+        assert!(
+            name.default.as_deref().is_some_and(|d| d.contains("anon")),
+            "{name:?}"
+        );
+        assert!(
+            info.indexes
+                .iter()
+                .any(|i| i.name == "by_name" && i.columns == ["name", "org"] && !i.unique),
+            "{:?}",
+            info.indexes
+        );
+        let (sink, _rx) = RowSink::channel(None);
+        conn.execute(&format!("drop database {db}"), sink)
+            .await
+            .expect("cleanup");
+    }
 }

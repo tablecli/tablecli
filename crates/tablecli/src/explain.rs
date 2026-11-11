@@ -5,6 +5,8 @@
 //! Postgres plans come as JSON and SQLite's as rows with parent ids: both
 //! become a tree with cost and rows, the step doing the most work marked.
 //! MySQL (`FORMAT=TREE`) and DuckDB already print trees, shown as they are.
+//! MariaDB has neither `FORMAT=TREE` nor `EXPLAIN ANALYZE`: its JSON plan is
+//! shown, indented.
 
 use std::fmt::Write as _;
 
@@ -227,6 +229,39 @@ fn plan_text(dialect: Dialect, rows: &[Vec<Value>], analyze: bool) -> Result<Str
     }
 }
 
+/// Runs the `EXPLAIN` for `sql` and returns the plan as text.
+async fn fetch_plan(
+    conn: &dyn tablecli_core::Connection,
+    dialect: Dialect,
+    sql: &str,
+    analyze: bool,
+) -> Result<String, String> {
+    let query = explain_sql(dialect, sql, analyze)?;
+    match tablecli_core::collect_rows(conn, &query).await {
+        Ok(rows) => plan_text(dialect, &rows, analyze),
+        // MariaDB refuses FORMAT=TREE (1791) and EXPLAIN ANALYZE (1064).
+        Err(e)
+            if dialect == Dialect::MySql
+                && ["1791", "1064"].iter().any(|c| e.to_string().contains(c)) =>
+        {
+            let verb = if analyze { "ANALYZE" } else { "EXPLAIN" };
+            let rows = tablecli_core::collect_rows(conn, &format!("{verb} FORMAT=JSON {sql}"))
+                .await
+                .map_err(|_| e.to_string())?;
+            let json = rows
+                .first()
+                .and_then(|r| r.first())
+                .map(ToString::to_string)
+                .ok_or("no plan")?;
+            Ok(serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                .unwrap_or(json))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 impl App {
     /// `X` / `:explain [analyze]`: the plan of the statement under the
     /// cursor (or the selection's first).
@@ -262,20 +297,14 @@ impl App {
             ));
             return;
         }
-        let query = match explain_sql(dialect, &sql, analyze) {
-            Ok(q) => q,
-            Err(e) => {
-                self.status = Some(Outcome::Error(e));
-                return;
-            }
-        };
+        if let Err(e) = explain_sql(dialect, &sql, analyze) {
+            self.status = Some(Outcome::Error(e));
+            return;
+        }
         self.status = Some(Outcome::Info("Explaining…".into()));
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let result = tablecli_core::collect_rows(conn.as_ref(), &query)
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|rows| plan_text(dialect, &rows, analyze));
+            let result = fetch_plan(conn.as_ref(), dialect, &sql, analyze).await;
             let _ = tx.send(Msg::Explained { analyze, result });
         });
     }
@@ -381,6 +410,29 @@ mod tests {
             assert!(text.contains("Function Scan"), "{text}");
             assert!(text.contains("◀ most work"), "{text}");
             assert_eq!(analyze, text.contains("Execution time"), "{text}");
+        }
+    }
+
+    /// A test MySQL (`crate::testdb`): `FORMAT=TREE`, shown as is; ANALYZE
+    /// adds timings. MariaDB: indented JSON.
+    #[cfg(feature = "mysql")]
+    #[tokio::test]
+    async fn explains_on_mysql() {
+        let Some((_db, conn)) = crate::testdb::mysql().await else {
+            return;
+        };
+        let sql = "select * from mysql.user u join mysql.db d on d.user = u.user";
+        for analyze in [false, true] {
+            let text = fetch_plan(conn.as_ref(), Dialect::MySql, sql, analyze)
+                .await
+                .expect("plan");
+            if text.starts_with('{') {
+                assert!(text.contains("\n  \"query_block\""), "{text}");
+                assert_eq!(analyze, text.contains("r_total_time_ms"), "{text}");
+            } else {
+                assert!(text.contains("->"), "{text}");
+                assert_eq!(analyze, text.contains("actual time"), "{text}");
+            }
         }
     }
 

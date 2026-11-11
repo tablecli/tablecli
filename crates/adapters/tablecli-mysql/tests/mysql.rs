@@ -197,3 +197,25 @@ async fn cancel_kills_query() {
         .await
         .expect("usable after kill");
 }
+
+#[tokio::test]
+async fn read_only_option_refuses_writes() {
+    let Some(db) = tablecli_testdb::mysql().await else {
+        return;
+    };
+    let conn = tablecli_testdb::eventually(|| async {
+        let mut parsed = MySqlAdapter.parse_target(&db.url).expect("valid test URL");
+        parsed
+            .values
+            .insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
+        let config = ConnectConfig::new(MySqlAdapter.options(), parsed.values, parsed.secrets)
+            .expect("config");
+        MySqlAdapter.connect(config).await
+    })
+    .await;
+    run(&conn, "SELECT 1", None).await.expect("reads work");
+    let err = run(&conn, "CREATE DATABASE tablecli_ro_check", None)
+        .await
+        .expect_err("read-only");
+    assert!(err.to_string().to_lowercase().contains("read"), "{err}");
+}

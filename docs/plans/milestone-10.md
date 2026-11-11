@@ -7,7 +7,7 @@ locally (servers in containers, see ADR 10).
 
 | # | Task | Status |
 |---|---|---|
-| 10.1 | MySQL checked end to end: structure, editing, import, EXPLAIN, read-only | Planned |
+| 10.1 | MySQL checked end to end: structure, editing, import, EXPLAIN, read-only | Done |
 | 10.2 | Running another query asks before dropping unapplied edits | Planned |
 | 10.3 | Copy and export show edited, unapplied values | Planned |
 | 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Planned |

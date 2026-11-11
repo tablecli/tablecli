@@ -354,15 +354,31 @@ async fn plan(
     if rows == 0 {
         return Err(format!("{} has no rows", path.display()));
     }
+    // `schema.table` (a database for SQLite and MySQL) names another schema.
+    let (schema, name) = match table.split_once('.') {
+        Some((s, t)) if !s.is_empty() && !t.is_empty() => (Some(s), t),
+        _ => (None, table.as_str()),
+    };
+    let mut target = ObjectPath::root();
+    if let Some(s) = schema {
+        let kind = match dialect {
+            Dialect::Sqlite | Dialect::MySql => ObjectKind::Database,
+            _ => ObjectKind::Schema,
+        };
+        target = target.child(kind, s);
+    }
     let existing = tablecli_core::table_info(
         conn.as_ref(),
         dialect,
-        &ObjectPath::root().child(ObjectKind::Table, table.clone()),
+        &target.child(ObjectKind::Table, name),
     )
     .await
     .map_err(|e| e.to_string())?
     .filter(|info| !info.columns.is_empty());
-    let quoted_table = dialect.quote_ident(&table);
+    let quoted_table = match schema {
+        Some(s) => format!("{}.{}", dialect.quote_ident(s), dialect.quote_ident(name)),
+        None => dialect.quote_ident(name),
+    };
     let (columns, create) = match existing {
         Some(info) => {
             // Into an existing table: every file column must be one of its
@@ -826,6 +842,66 @@ mod tests {
         }
         assert_eq!(got, "it's");
         exec(conn.as_ref(), &format!("drop table {table}"))
+            .await
+            .expect("drop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A test MySQL (`crate::testdb`): a CSV into a new table.
+    #[cfg(feature = "mysql")]
+    #[tokio::test]
+    async fn imports_into_mysql() {
+        let Some((_db, conn)) = crate::testdb::mysql().await else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-myimport-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = format!("tablecli_import_{}", std::process::id());
+        exec(
+            conn.as_ref(),
+            &format!("create database if not exists {db}"),
+        )
+        .await
+        .expect("db");
+        let csv = dir.join("people.csv");
+        std::fs::write(
+            &csv,
+            "id,ok,price,note,code\n1,true,2.5,it's,007\n2,false,3,,010\n",
+        )
+        .expect("csv");
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let p = plan(
+            conn.clone(),
+            Dialect::MySql,
+            0,
+            csv,
+            Some(format!("{db}.people")),
+        )
+        .await
+        .expect("plan");
+        let create = p.create.clone().expect("new table");
+        assert!(create.contains("`code` TEXT"), "{create}");
+        let n = load(conn.clone(), p, true, Arc::new(AtomicBool::new(false)), tx)
+            .await
+            .expect("load");
+        assert_eq!(n, 2);
+        let rows = tablecli_core::collect_rows(
+            conn.as_ref(),
+            &format!("select note, code, ok from {db}.people order by id"),
+        )
+        .await
+        .expect("select");
+        let cells: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| r.iter().map(ToString::to_string).collect())
+            .collect();
+        assert_eq!(cells[0][..2], ["it's", "007"]);
+        assert_eq!(cells[1][0], "NULL");
+        exec(conn.as_ref(), &format!("drop database {db}"))
             .await
             .expect("drop");
         let _ = std::fs::remove_dir_all(&dir);
