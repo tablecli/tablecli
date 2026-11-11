@@ -60,6 +60,13 @@ What GUI database browsers have (done): sort and filter, table structure, follow
 foreign keys, edit data, import CSV/JSON, readable EXPLAIN, saved queries,
 SQLite tools: see [milestone-9.md](milestone-9.md).
 
+## Milestone 10
+
+Everyday speed: milestone 9 loose ends (MySQL checked end to end, unapplied
+edits protected), headless mode, catalog search, autocomplete that knows
+CTEs and aliases, zoom and jump to column: see
+[milestone-10.md](milestone-10.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -90,8 +97,8 @@ priority order (the full checklist is in
    and copy name.
 10. **Production safety:** `--read-only`, query timeout, SSH tunnels.
 
-Also: zoom one pane, jump to column by name, a Files tab for DuckDB,
-autocomplete that knows CTEs and aliases, a headless mode for scripts.
+Also: a Files tab for DuckDB (zoom, jump to column, smarter autocomplete
+and headless mode are in milestone 10).
 
 ### Planned
 
@@ -116,7 +123,7 @@ autocomplete that knows CTEs and aliases, a headless mode for scripts.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Connections:** Docker discovery (find databases in running containers
   and connect over their network), env-var interpolation.
-- **Catalog:** on-disk cache per connection, fuzzy search, context menu actions,
+- **Catalog:** on-disk cache per connection (search is 10.5),
   Postgres: browse other databases on the same server.
 - **Postgres:** server-side cursors/bounded portals so hitting the row limit
   stops the server from sending more rows; show `timestamptz` in the session

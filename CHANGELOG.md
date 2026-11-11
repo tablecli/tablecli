@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Milestone 10 planned: everyday speed
+
+Milestone 9 loose ends first (MySQL was never checked end to end; running a
+query silently dropped unapplied edits; copy ignored them), then the
+features used daily: headless mode, catalog search, autocomplete aware of
+CTEs and aliases, zoom and jump to column. Comparing results and queries
+across connections stay planned for later. See
+[milestone-10.md](docs/plans/milestone-10.md).
+
 ### 2026-11-11 — Integration tests in containers; CI is one Linux job
 
 Integration tests now get real servers from `tablecli-testdb` (test-only):
