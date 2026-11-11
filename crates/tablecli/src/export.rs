@@ -104,13 +104,25 @@ impl<W: Write> Writer<W> {
     }
 
     /// Ends the file and flushes it; returns the number of rows written.
-    pub(crate) fn finish(mut self) -> io::Result<u64> {
+    pub(crate) fn finish(self) -> io::Result<u64> {
+        let rows = self.rows;
+        self.finish_into_inner()?;
+        Ok(rows)
+    }
+
+    /// Ends the output and returns where it went.
+    pub(crate) fn finish_into_inner(mut self) -> io::Result<W> {
         if self.format == Format::Json {
             self.out
                 .write_all(if self.rows == 0 { b"]\n" } else { b"\n]\n" })?;
         }
         self.out.flush()?;
-        Ok(self.rows)
+        Ok(self.out)
+    }
+
+    /// The output written so far (headless mode drains it to stdout).
+    pub(crate) fn get_mut(&mut self) -> &mut W {
+        &mut self.out
     }
 }
 

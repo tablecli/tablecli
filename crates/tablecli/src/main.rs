@@ -9,6 +9,7 @@ mod edit;
 mod explain;
 mod export;
 mod files;
+mod headless;
 mod import;
 mod keymap;
 mod keys;
@@ -40,14 +41,30 @@ use crate::connections::StartTarget;
 /// Fast, portable terminal UI for browsing databases.
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
+#[command(group = clap::ArgGroup::new("sql_input").args(["execute", "file"]))]
 struct Cli {
     /// What to open: a saved connection name, a file path (e.g. `app.db`) or
     /// a URL (e.g. `postgres://user@host/db`).
     target: Option<String>,
 
-    /// Maximum rows fetched per result set (0 = unlimited).
-    #[arg(long, default_value_t = 10_000)]
-    limit: u64,
+    /// Maximum rows fetched per result set (0 = unlimited). Default: 10000
+    /// (with -e/-f: none for csv, tsv, json and jsonl).
+    #[arg(long, value_name = "ROWS")]
+    limit: Option<u64>,
+
+    /// Run SQL without the TUI and print the results (`-` reads stdin).
+    /// Needs a target.
+    #[arg(short = 'e', long, value_name = "SQL", conflicts_with = "file")]
+    execute: Option<String>,
+
+    /// Run a SQL file without the TUI and print the results.
+    #[arg(short = 'f', long, value_name = "PATH")]
+    file: Option<std::path::PathBuf>,
+
+    /// Output of -e/-f: table (default on a terminal), csv (default when
+    /// piped), tsv, json or jsonl.
+    #[arg(long, value_name = "FORMAT", requires = "sql_input")]
+    format: Option<headless::OutputFormat>,
 
     /// Maximum memory a result set may use, in MiB (0 = unlimited). Past it
     /// the query stops and the result is marked truncated.
@@ -128,7 +145,7 @@ fn paths_text() -> String {
 fn main() -> ExitCode {
     // Leaked once: clap wants a 'static long version.
     let long: &'static str = Box::leak(long_version().into_boxed_str());
-    let cli = Cli::from_arg_matches(&Cli::command().long_version(long).get_matches())
+    let mut cli = Cli::from_arg_matches(&Cli::command().long_version(long).get_matches())
         .unwrap_or_else(|e| e.exit());
 
     if cli.paths {
@@ -209,7 +226,7 @@ fn main() -> ExitCode {
 
     // `--ssh` applies to a URL given on the command line; a saved
     // connection keeps its own setting.
-    let target = match (target, cli.ssh) {
+    let target = match (target, cli.ssh.take()) {
         (Some(StartTarget::Adhoc(adapter, mut parsed)), Some(dest)) => {
             if !tunnel::supports(adapter) {
                 eprintln!(
@@ -230,6 +247,10 @@ fn main() -> ExitCode {
         (target, None) => target,
     };
 
+    if cli.execute.is_some() || cli.file.is_some() {
+        return headless_main(cli, target, profiles.as_ref());
+    }
+
     // A small runtime: the UI loop plus I/O-bound database tasks.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -243,7 +264,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let limit = (cli.limit > 0).then_some(cli.limit);
+    let limit = Some(cli.limit.unwrap_or(10_000)).filter(|n| *n > 0);
     let max_result_bytes = (cli.max_result_mb > 0).then(|| {
         usize::try_from(cli.max_result_mb.saturating_mul(1024 * 1024)).unwrap_or(usize::MAX)
     });
@@ -296,6 +317,104 @@ fn main() -> ExitCode {
     // Don't wait for blocked driver threads (e.g. a hung network read) on exit.
     runtime.shutdown_background();
 
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("tablecli: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `-e` / `-f`: runs SQL without the TUI (see `headless.rs`).
+fn headless_main(
+    cli: Cli,
+    target: Option<StartTarget>,
+    profiles: Option<&tablecli_store::Profiles>,
+) -> ExitCode {
+    let Some(target) = target else {
+        eprintln!("tablecli: -e/-f need a target: a saved connection, a file or a URL");
+        return ExitCode::FAILURE;
+    };
+    let target = match target {
+        StartTarget::Adhoc(adapter, parsed) => headless::Target {
+            adapter,
+            values: parsed.values,
+            secrets: parsed.secrets,
+            profile_id: None,
+            password_command: None,
+        },
+        StartTarget::Profile(id) => {
+            let Some(profile) = profiles.and_then(|p| p.get(&id)) else {
+                eprintln!("tablecli: saved connection not found");
+                return ExitCode::FAILURE;
+            };
+            let Some(adapter) = registry::by_id(&profile.adapter) else {
+                eprintln!(
+                    "tablecli: \"{}\" needs the `{}` adapter, which isn't available",
+                    profile.name, profile.adapter
+                );
+                return ExitCode::FAILURE;
+            };
+            headless::Target {
+                adapter,
+                values: profile.options.clone(),
+                secrets: Default::default(),
+                profile_id: Some(profile.id.clone()),
+                password_command: profile.password_command.clone(),
+            }
+        }
+    };
+    let sql = match (&cli.execute, &cli.file) {
+        (Some(e), _) if e == "-" => {
+            let mut s = String::new();
+            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
+                eprintln!("tablecli: reading stdin: {e}");
+                return ExitCode::FAILURE;
+            }
+            s
+        }
+        (Some(e), _) => e.clone(),
+        (None, Some(path)) => match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("tablecli: {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        (None, None) => unreachable!("headless_main runs with -e or -f"),
+    };
+    let settings = tablecli_store::config_dir()
+        .and_then(|d| tablecli_store::Settings::load(&d).ok())
+        .unwrap_or_default();
+    let job = headless::Job {
+        sql,
+        format: cli.format.unwrap_or_else(headless::default_format),
+        limit: cli.limit.filter(|n| *n > 0),
+        read_only: cli.read_only,
+        timeout: cli
+            .timeout
+            .or(settings.query_timeout)
+            .filter(|s| *s > 0)
+            .map(Duration::from_secs),
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("tablecli: could not start runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = runtime.block_on(async {
+        let stdout = std::io::stdout();
+        let mut out = std::io::BufWriter::new(stdout.lock());
+        headless::run(target, job, &mut out).await
+    });
+    runtime.shutdown_background();
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

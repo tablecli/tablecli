@@ -12,12 +12,36 @@ tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
 tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC plugin, see below)
 tablecli "local pg"                        # a saved connection, by name
-tablecli --limit 500 app.db                # cap rows per result (default 10000)
+tablecli --limit 500 app.db                # cap rows per result (default 10000; 0 = none)
 tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 MiB)
 tablecli --read-only postgres://me@prod/app # refuse anything that writes (see below)
 tablecli --timeout 30 app.db               # cancel statements running longer than 30 s
 tablecli --adapters                        # list adapters: built in and plugins
+tablecli app.db -e "select * from users"   # no TUI: run SQL, print results (below)
 ```
+
+### Scripts (no TUI)
+
+`-e "SQL"` runs statements and prints their results instead of opening the
+TUI; `-f file.sql` reads them from a file, `-e -` from stdin. The target
+works as usual, so `tablecli "prod" -e …` takes the saved connection's
+password from the keychain or its `password_command`.
+
+```sh
+tablecli app.db -e "select * from users"                 # a table on a terminal
+tablecli app.db -e "select * from users" > users.csv     # CSV when piped
+tablecli "local pg" -f report.sql --format jsonl | jq .  # any of table, csv, tsv, json, jsonl
+echo "select count(*) from orders" | tablecli app.db -e -
+```
+
+- Every result set is printed, in order: separated by a blank line (JSON
+  Lines just continues; JSON prints one array per result set). Row counts of
+  writes go to stderr.
+- CSV, TSV, JSON and JSON Lines stream with no row limit unless `--limit`
+  is given; the table format keeps the first 10000 rows (it needs them all to
+  size its columns) and says so on stderr when it stops.
+- `--read-only`, `--timeout` and `--ssh` apply. The first error stops the
+  run: the message goes to stderr and the exit code is 1.
 
 ### Read-only mode
 

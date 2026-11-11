@@ -98,6 +98,44 @@ fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
         .collect()
 }
 
+/// Connects with `values`: the secret comes from `password_command` if set,
+/// else from the secret store for a saved profile, else from `secrets` (a
+/// URL's password); through an SSH tunnel when `values` asks for one.
+pub(crate) async fn open_connection(
+    adapter: &'static dyn Adapter,
+    values: tablecli_core::OptionValues,
+    mut secrets: BTreeMap<String, SecretString>,
+    profile_id: Option<String>,
+    password_command: Option<String>,
+    store: Arc<dyn tablecli_store::SecretStore>,
+) -> Result<Arc<dyn Connection>, String> {
+    if let Some(cmd) = password_command {
+        // The command's output is the password; nothing is stored.
+        let secret = tokio::task::spawn_blocking(move || run_password_command(&cmd))
+            .await
+            .map_err(|e| e.to_string())??;
+        if let Some(key) = secret_keys(adapter).first() {
+            secrets.insert((*key).to_owned(), secret);
+        }
+    } else if let Some(pid) = profile_id {
+        let keys = secret_keys(adapter);
+        let fetched = tokio::task::spawn_blocking(move || {
+            keys.into_iter()
+                .map(|k| store.get(&pid, k).map(|v| (k, v)))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        for (k, v) in fetched {
+            if let Some(v) = v {
+                secrets.insert(k.to_owned(), v);
+            }
+        }
+    }
+    crate::tunnel::connect(adapter, values, secrets).await
+}
+
 impl App {
     /// Adds a catalog root for every saved profile, then opens `target`.
     pub(crate) fn init_connections(&mut self, target: Option<StartTarget>) {
@@ -200,37 +238,18 @@ impl App {
         if self.read_only {
             values.insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
         }
-        let mut secrets = clone_secrets(&s.adhoc_secrets);
+        let secrets = clone_secrets(&s.adhoc_secrets);
         let profile_id = s.profile_id.clone();
         let password_command = s.password_command.clone();
         tokio::spawn(async move {
-            let result = async {
-                if let Some(cmd) = password_command {
-                    // The command's output is the password; nothing is stored.
-                    let secret = tokio::task::spawn_blocking(move || run_password_command(&cmd))
-                        .await
-                        .map_err(|e| e.to_string())??;
-                    if let Some(key) = secret_keys(adapter).first() {
-                        secrets.insert((*key).to_owned(), secret);
-                    }
-                } else if let Some(pid) = profile_id {
-                    let keys = secret_keys(adapter);
-                    let fetched = tokio::task::spawn_blocking(move || {
-                        keys.into_iter()
-                            .map(|k| store.get(&pid, k).map(|v| (k, v)))
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .await
-                    .map_err(|e| e.to_string())?
-                    .map_err(|e| e.to_string())?;
-                    for (k, v) in fetched {
-                        if let Some(v) = v {
-                            secrets.insert(k.to_owned(), v);
-                        }
-                    }
-                }
-                crate::tunnel::connect(adapter, values, secrets).await
-            }
+            let result = open_connection(
+                adapter,
+                values,
+                secrets,
+                profile_id,
+                password_command,
+                store,
+            )
             .await;
             let _ = tx.send(Msg::Connected {
                 session: id,

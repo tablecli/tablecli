@@ -10,7 +10,7 @@ locally (servers in containers, see ADR 10).
 | 10.1 | MySQL checked end to end: structure, editing, import, EXPLAIN, read-only | Done |
 | 10.2 | Running another query asks before dropping unapplied edits | Done |
 | 10.3 | Copy and export show edited, unapplied values | Done |
-| 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Planned |
+| 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Done |
 | 10.5 | Find a table by name in the catalog (fuzzy) | Planned |
 | 10.6 | Autocomplete that knows CTEs and table aliases | Planned |
 | 10.7 | Zoom one pane; jump to a column by name | Planned |
@@ -39,11 +39,12 @@ limit (re-reading the database would lose the edits).
 ## 10.4 Headless mode
 
 `tablecli TARGET -e "SQL"` (or `-f file.sql`, or SQL on stdin with `-e -`)
-runs the statements without the TUI and prints the last result to stdout:
-`--format` table (default on a terminal), csv, tsv, json or jsonl (default
-when piped: csv). TARGET can be a saved connection's name, so secrets come
-from the keychain. Errors go to stderr with a non-zero exit code;
-`--read-only`, `--timeout`, `--limit` and `--ssh` apply as in the TUI.
+runs the statements without the TUI and prints every result set to stdout:
+`--format` table (default on a terminal), csv (default when piped), tsv,
+json or jsonl. TARGET can be a saved connection's name, so secrets come
+from the keychain. Errors go to stderr with exit code 1; `--read-only`,
+`--timeout`, `--limit` and `--ssh` apply as in the TUI. CSV, TSV and JSON
+(Lines) stream with no default limit; the table format keeps 10000 rows.
 
 ## 10.5 Catalog search
 

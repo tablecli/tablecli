@@ -1,0 +1,444 @@
+//! Headless mode: `tablecli TARGET -e "SQL"` (or `-f file.sql`) runs the
+//! statements without the TUI and prints each result set to stdout.
+//!
+//! CSV, TSV and JSON Lines stream row batch by row batch, so output size is
+//! not bounded by memory; the table format needs every row first to size its
+//! columns, so it keeps the row limit. Errors go to stderr, and the exit
+//! code says whether everything ran.
+
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tablecli_core::secrecy::SecretString;
+use tablecli_core::{Adapter, Column, Connection, OptionValues, ResultEvent, Row, RowSink, Value};
+use unicode_width::UnicodeWidthStr;
+
+use crate::export::{Format, Writer};
+
+/// `--format`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum OutputFormat {
+    /// Aligned columns, for reading (the default on a terminal).
+    Table,
+    /// RFC 4180 CSV with a header row (the default when piped).
+    Csv,
+    Tsv,
+    /// A JSON array of objects per result set.
+    Json,
+    /// One JSON object per row.
+    Jsonl,
+}
+
+/// Rows kept for the table format when `--limit` is not given.
+pub(crate) const TABLE_LIMIT: u64 = 10_000;
+
+/// What to run and how to print it.
+pub(crate) struct Job {
+    pub(crate) sql: String,
+    pub(crate) format: OutputFormat,
+    pub(crate) limit: Option<u64>,
+    pub(crate) read_only: bool,
+    pub(crate) timeout: Option<Duration>,
+}
+
+/// Where to connect: as for the TUI (see `connections::open_connection`).
+pub(crate) struct Target {
+    pub(crate) adapter: &'static dyn Adapter,
+    pub(crate) values: OptionValues,
+    pub(crate) secrets: BTreeMap<String, SecretString>,
+    pub(crate) profile_id: Option<String>,
+    pub(crate) password_command: Option<String>,
+}
+
+/// Connects, runs every statement in order, and prints results to `out`.
+/// Stops at the first error.
+pub(crate) async fn run(target: Target, job: Job, out: &mut dyn Write) -> Result<(), String> {
+    let dialect = target.adapter.info().dialect;
+    let statements: Vec<String> = tablecli_core::split_statements(&job.sql, dialect)
+        .iter()
+        .map(|s| s.text(&job.sql).to_owned())
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    if statements.is_empty() {
+        return Err("nothing to run".into());
+    }
+    let mut values = target.values;
+    if job.read_only {
+        values.insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
+        // Nothing runs, not even the statements before a write.
+        if let Some(why) = statements
+            .iter()
+            .find_map(|s| tablecli_core::read_only_violation(s, dialect))
+        {
+            return Err(format!("not run: {why}"));
+        }
+    }
+    let store: Arc<dyn tablecli_store::SecretStore> =
+        Arc::from(tablecli_store::default_secret_store());
+    let conn = crate::connections::open_connection(
+        target.adapter,
+        values,
+        target.secrets,
+        target.profile_id,
+        target.password_command,
+        store,
+    )
+    .await?;
+    let mut first = true;
+    for sql in &statements {
+        let printed = run_one(conn.as_ref(), sql, &job, out, first).await?;
+        first &= !printed;
+    }
+    out.flush().map_err(|e| e.to_string())
+}
+
+/// Runs one statement; returns whether it printed a result set.
+async fn run_one(
+    conn: &dyn Connection,
+    sql: &str,
+    job: &Job,
+    out: &mut dyn Write,
+    first: bool,
+) -> Result<bool, String> {
+    let limit = match job.format {
+        OutputFormat::Table => Some(job.limit.unwrap_or(TABLE_LIMIT)),
+        _ => job.limit,
+    };
+    let (sink, mut rx) = RowSink::channel(limit);
+    let exec = conn.execute(sql, sink);
+    let exec = async {
+        match job.timeout {
+            None => exec.await.map_err(|e| e.to_string()),
+            Some(t) => match tokio::time::timeout(t, exec).await {
+                Ok(r) => r.map_err(|e| e.to_string()),
+                Err(_) => {
+                    if let Some(c) = conn.canceller() {
+                        let _ = c.cancel().await;
+                    }
+                    Err(format!("timed out after {}s", t.as_secs()))
+                }
+            },
+        }
+    };
+    tokio::pin!(exec);
+    let mut printer = Printer::new(job.format, first);
+    let result = loop {
+        tokio::select! {
+            biased;
+            Some(event) = rx.recv() => printer.event(event, out)?,
+            result = &mut exec => break result,
+        }
+    };
+    while let Some(event) = rx.recv().await {
+        printer.event(event, out)?;
+    }
+    let summary = result?;
+    let printed = printer.finish(out)?;
+    if summary.truncated {
+        eprintln!(
+            "tablecli: stopped at {} rows (--limit{})",
+            summary.rows,
+            if job.format == OutputFormat::Table {
+                "; csv, tsv and jsonl have no default limit"
+            } else {
+                ""
+            }
+        );
+    } else if !summary.has_result_set
+        && let Some(n) = summary.rows_affected
+    {
+        eprintln!("{n} row{} affected", if n == 1 { "" } else { "s" });
+    }
+    Ok(printed)
+}
+
+/// Prints one result set as it arrives.
+struct Printer {
+    format: OutputFormat,
+    /// No result set printed before this one (no separator needed).
+    first: bool,
+    columns: Vec<Column>,
+    /// Table format: every row, printed at the end.
+    rows: Vec<Row>,
+    writer: Option<Writer<Vec<u8>>>,
+    started: bool,
+}
+
+impl Printer {
+    fn new(format: OutputFormat, first: bool) -> Self {
+        Self {
+            format,
+            first,
+            columns: Vec::new(),
+            rows: Vec::new(),
+            writer: None,
+            started: false,
+        }
+    }
+
+    fn file_format(&self) -> Option<Format> {
+        match self.format {
+            OutputFormat::Table => None,
+            OutputFormat::Csv => Some(Format::Csv),
+            OutputFormat::Tsv => Some(Format::Tsv),
+            OutputFormat::Json => Some(Format::Json),
+            OutputFormat::Jsonl => Some(Format::Jsonl),
+        }
+    }
+
+    /// Writes what the writer buffered to `out`.
+    fn drain(&mut self, out: &mut dyn Write) -> Result<(), String> {
+        if let Some(w) = &mut self.writer {
+            let buf = w.get_mut();
+            out.write_all(buf).map_err(|e| e.to_string())?;
+            buf.clear();
+        }
+        Ok(())
+    }
+
+    fn event(&mut self, event: ResultEvent, out: &mut dyn Write) -> Result<(), String> {
+        match event {
+            ResultEvent::Columns(cols) => {
+                self.started = true;
+                // Result sets are separated by a blank line (JSON Lines just
+                // continues).
+                if !self.first && self.format != OutputFormat::Jsonl {
+                    writeln!(out).map_err(|e| e.to_string())?;
+                }
+                if let Some(f) = self.file_format() {
+                    self.writer =
+                        Some(Writer::new(Vec::new(), f, &cols).map_err(|e| e.to_string())?);
+                    self.drain(out)?;
+                }
+                self.columns = cols;
+            }
+            ResultEvent::Rows(rows) => match &mut self.writer {
+                Some(w) => {
+                    w.write_rows(&rows).map_err(|e| e.to_string())?;
+                    self.drain(out)?;
+                }
+                None => self.rows.extend(rows),
+            },
+        }
+        Ok(())
+    }
+
+    /// Ends the result set; returns whether there was one.
+    fn finish(mut self, out: &mut dyn Write) -> Result<bool, String> {
+        if !self.started {
+            return Ok(false);
+        }
+        self.drain(out)?;
+        match self.writer.take() {
+            Some(w) => {
+                // What is left: JSON's closing bracket.
+                let tail = w.finish_into_inner().map_err(|e| e.to_string())?;
+                out.write_all(&tail).map_err(|e| e.to_string())?;
+            }
+            None => {
+                out.write_all(table(&self.columns, &self.rows).as_bytes())
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Longest cell shown in the table format, in columns.
+const MAX_CELL: usize = 60;
+
+fn cell_text(v: &Value) -> String {
+    let s = v.to_string();
+    let s: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' | '\t' => ' ',
+            c => c,
+        })
+        .collect();
+    if s.width() <= MAX_CELL {
+        return s;
+    }
+    let mut out = String::new();
+    for c in s.chars() {
+        if out.width() + 1 >= MAX_CELL {
+            break;
+        }
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+/// Aligned columns with a header rule and a row count; numbers align right.
+fn table(columns: &[Column], rows: &[Row]) -> String {
+    let texts: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| r.iter().map(cell_text).collect())
+        .collect();
+    let numeric: Vec<bool> = columns
+        .iter()
+        .map(|c| crate::ui::results::is_numeric_type(&c.type_name))
+        .collect();
+    let widths: Vec<usize> = columns
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            texts
+                .iter()
+                .filter_map(|r| r.get(i))
+                .map(|t| t.width())
+                .chain([c.name.width()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let pad = |text: &str, w: usize, right: bool| {
+        let fill = " ".repeat(w.saturating_sub(text.width()));
+        if right {
+            format!("{fill}{text}")
+        } else {
+            format!("{text}{fill}")
+        }
+    };
+    let line = |cells: Vec<String>| cells.join("  ").trim_end().to_owned() + "\n";
+    let mut out = line(
+        columns
+            .iter()
+            .zip(&widths)
+            .map(|(c, w)| pad(&c.name, *w, false))
+            .collect(),
+    );
+    out.push_str(&line(widths.iter().map(|w| "─".repeat(*w)).collect()));
+    for r in &texts {
+        out.push_str(&line(
+            r.iter()
+                .zip(&widths)
+                .zip(&numeric)
+                .map(|((t, w), n)| pad(t, *w, *n))
+                .collect(),
+        ));
+    }
+    let n = rows.len();
+    out.push_str(&format!("({n} row{})\n", if n == 1 { "" } else { "s" }));
+    out
+}
+
+/// The format when `--format` is not given.
+pub(crate) fn default_format() -> OutputFormat {
+    use std::io::IsTerminal;
+    if io::stdout().is_terminal() {
+        OutputFormat::Table
+    } else {
+        OutputFormat::Csv
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(sql: &str, format: OutputFormat) -> Job {
+        Job {
+            sql: sql.into(),
+            format,
+            limit: None,
+            read_only: false,
+            timeout: None,
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    async fn output(sql: &str, format: OutputFormat, read_only: bool) -> Result<String, String> {
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter.parse_target("sqlite::memory:").expect("target");
+        let target = Target {
+            adapter,
+            values: parsed.values,
+            secrets: parsed.secrets,
+            profile_id: None,
+            password_command: None,
+        };
+        let mut out = Vec::new();
+        let mut j = job(sql, format);
+        j.read_only = read_only;
+        run(target, j, &mut out).await?;
+        Ok(String::from_utf8(out).expect("utf-8"))
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn prints_each_format() {
+        let setup = "create table t(id integer, name text); \
+                     insert into t values (1, 'ada'), (22, 'b,ob'); ";
+        let csv = output(
+            &format!("{setup} select * from t"),
+            OutputFormat::Csv,
+            false,
+        )
+        .await
+        .expect("csv");
+        assert_eq!(csv, "id,name\n1,ada\n22,\"b,ob\"\n");
+        let jsonl = output(
+            &format!("{setup} select * from t"),
+            OutputFormat::Jsonl,
+            false,
+        )
+        .await
+        .expect("jsonl");
+        assert_eq!(
+            jsonl,
+            "{\"id\":1,\"name\":\"ada\"}\n{\"id\":22,\"name\":\"b,ob\"}\n"
+        );
+        let json = output(
+            &format!("{setup} select * from t"),
+            OutputFormat::Json,
+            false,
+        )
+        .await
+        .expect("json");
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(v[1]["name"], "b,ob");
+        let table = output(
+            &format!("{setup} select * from t; select 'x' as only"),
+            OutputFormat::Table,
+            false,
+        )
+        .await
+        .expect("table");
+        assert_eq!(
+            table,
+            "id  name\n──  ────\n 1  ada\n22  b,ob\n(2 rows)\n\nonly\n────\nx\n(1 row)\n"
+        );
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn errors_and_read_only() {
+        let err = output("select * from missing", OutputFormat::Csv, false)
+            .await
+            .expect_err("error");
+        assert!(err.contains("missing"), "{err}");
+        let err = output("select 1; delete from t", OutputFormat::Csv, true)
+            .await
+            .expect_err("refused");
+        assert!(err.starts_with("not run"), "{err}");
+        assert_eq!(
+            output("  ;  ", OutputFormat::Csv, false)
+                .await
+                .expect_err("empty"),
+            "nothing to run"
+        );
+    }
+
+    #[test]
+    fn long_cells_are_cut() {
+        let long = Value::text("x".repeat(100));
+        let t = cell_text(&long);
+        assert_eq!(t.width(), MAX_CELL);
+        assert!(t.ends_with('…'));
+        assert_eq!(cell_text(&Value::text("a\nb")), "a b");
+    }
+}

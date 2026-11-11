@@ -38,6 +38,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Headless mode: `-e`, `-f`, `--format` (10.4)
+
+`tablecli TARGET -e "SQL"` (or `-f file.sql`, `-e -` for stdin) runs the
+statements without the TUI and prints every result set: an aligned table on
+a terminal, CSV when piped, or `--format tsv|json|jsonl`. Connecting goes
+through the same code as the TUI (`connections::open_connection`, split out
+for this), so saved connections use the keychain or `password_command`, and
+`--read-only`, `--timeout` and `--ssh` behave the same. Why these choices:
+
+- Every result set is printed rather than only the last: output streams as
+  it arrives, and which statement is "last with rows" isn't known up front.
+- Machine formats reuse the export writers and stream with no default row
+  limit (like an export); the table format must hold its rows to size the
+  columns, so it keeps the 10000-row default. `--limit` now has no clap
+  default so the two cases can differ; the TUI still defaults to 10000.
+- Errors stop the run with exit code 1, the message on stderr, like `psql
+  -v ON_ERROR_STOP=1`; a missing SQLite file is an error rather than created.
+
 ### 2026-11-11 — Copy and export use the grid as edited (10.3)
 
 `y`, `Y`, the copy formats and export read the rows as loaded, so a cell

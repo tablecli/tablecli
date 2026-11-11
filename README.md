@@ -63,6 +63,7 @@ tablecli app.db                            # a SQLite file
 tablecli postgres://me@localhost/app       # asks for the password if needed
 tablecli analytics.duckdb                  # DuckDB, through the plugin
 tablecli "local pg"                        # a saved connection, by name
+tablecli "local pg" -e "select * from users" > users.csv   # no TUI: print results
 ```
 
 Press `n` to add a connection, `?` for keys. More in
