@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/tablecli", "crates/tablecli-core", "crates/tablecli-store", "crates/tablecli-plugin", "crates/adapters/*"]
+members = ["crates/tablecli", "crates/tablecli-core", "crates/tablecli-store", "crates/tablecli-plugin", "crates/tablecli-testdb", "crates/adapters/*"]
 
 [workspace.package]
 version = "0.1.0-rc.2"
@@ -21,6 +21,7 @@ tablecli-postgres = { path = "crates/adapters/tablecli-postgres" }
 tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }
 tablecli-store = { path = "crates/tablecli-store" }
 tablecli-plugin = { path = "crates/tablecli-plugin" }
+tablecli-testdb = { path = "crates/tablecli-testdb" }
 
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 async-trait = "0.1.89"

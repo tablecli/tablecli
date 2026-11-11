@@ -18,6 +18,8 @@ mod saved;
 mod structure;
 mod tabs;
 mod terminal;
+#[cfg(all(test, feature = "postgres"))]
+mod testdb;
 mod transactions;
 mod tunnel;
 mod ui;

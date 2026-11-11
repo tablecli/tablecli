@@ -1,6 +1,7 @@
-//! Integration tests against a real server. Set `TABLECLI_TEST_POSTGRES_URL`
-//! (e.g. `postgres://user@127.0.0.1:5432/db?sslmode=disable`) to run them;
-//! they are skipped otherwise. Each test works in its own schema.
+//! Integration tests against a real server: a Postgres container when Docker
+//! is running, or `TABLECLI_TEST_POSTGRES_URL` (e.g.
+//! `postgres://user@127.0.0.1:5432/db?sslmode=disable`); skipped otherwise.
+//! See `tablecli-testdb`. Each test works in its own schema.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,16 +11,27 @@ use tablecli_core::{
     ResultEvent, RowSink, Value,
 };
 use tablecli_postgres::PostgresAdapter;
+use tablecli_testdb::TestDb;
 
-async fn connect() -> Option<Arc<dyn Connection>> {
-    let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
-        eprintln!("skipping: TABLECLI_TEST_POSTGRES_URL is not set");
-        return None;
-    };
-    let parsed = PostgresAdapter.parse_target(&url).expect("valid test URL");
-    let config = ConnectConfig::new(PostgresAdapter.options(), parsed.values, parsed.secrets)
-        .expect("config");
-    Some(PostgresAdapter.connect(config).await.expect("connect"))
+async fn connect() -> Option<(TestDb, Arc<dyn Connection>)> {
+    let db = tablecli_testdb::postgres().await?;
+    let conn = connect_url(&db.url, false).await;
+    Some((db, conn))
+}
+
+async fn connect_url(url: &str, read_only: bool) -> Arc<dyn Connection> {
+    tablecli_testdb::eventually(|| async {
+        let mut parsed = PostgresAdapter.parse_target(url).expect("valid test URL");
+        if read_only {
+            parsed
+                .values
+                .insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
+        }
+        let config = ConnectConfig::new(PostgresAdapter.options(), parsed.values, parsed.secrets)
+            .expect("config");
+        PostgresAdapter.connect(config).await
+    })
+    .await
 }
 
 async fn run(
@@ -76,7 +88,9 @@ impl Schema {
 
 #[tokio::test]
 async fn decodes_common_types() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let (_, cols, rows) = run(
         &conn,
         "SELECT 1::int2, 2::int4, 3::int8, 1.5::float4, 2.25::float8, 12.50::numeric(10,2), \
@@ -121,7 +135,9 @@ async fn decodes_common_types() {
 
 #[tokio::test]
 async fn streams_with_limit_and_reports_dml() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let schema = Schema::new(&conn, "dml").await;
     let t = format!("{}.t", schema.name);
     run(
@@ -165,7 +181,9 @@ async fn streams_with_limit_and_reports_dml() {
 
 #[tokio::test]
 async fn errors_carry_server_message() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let err = run(&conn, "SELECT * FROM definitely_missing_table", None)
         .await
         .expect_err("missing");
@@ -178,7 +196,9 @@ async fn errors_carry_server_message() {
 
 #[tokio::test]
 async fn catalog_and_ddl() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let schema = Schema::new(&conn, "catalog").await;
     let s = &schema.name;
     for sql in [
@@ -261,7 +281,9 @@ async fn catalog_and_ddl() {
 
 #[tokio::test]
 async fn cancel_stops_long_query() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let canceller = conn.canceller().expect("cancel supported");
     let task = {
         let conn = conn.clone();
@@ -279,17 +301,10 @@ async fn cancel_stops_long_query() {
 
 #[tokio::test]
 async fn read_only_option_makes_the_session_read_only() {
-    let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
-        eprintln!("skipping: TABLECLI_TEST_POSTGRES_URL is not set");
+    let Some(db) = tablecli_testdb::postgres().await else {
         return;
     };
-    let mut parsed = PostgresAdapter.parse_target(&url).expect("valid test URL");
-    parsed
-        .values
-        .insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
-    let config = ConnectConfig::new(PostgresAdapter.options(), parsed.values, parsed.secrets)
-        .expect("config");
-    let conn = PostgresAdapter.connect(config).await.expect("connect");
+    let conn = connect_url(&db.url, true).await;
     let (_, _, rows) = run(&conn, "SHOW default_transaction_read_only", None)
         .await
         .expect("show");

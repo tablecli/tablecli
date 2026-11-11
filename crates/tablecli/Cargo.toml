@@ -65,5 +65,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 unicode-width.workspace = true
 terminal-colorsaurus = "1.0.3"
 
+[dev-dependencies]
+tablecli-testdb.workspace = true
+
 [lints]
 workspace = true

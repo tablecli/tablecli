@@ -272,17 +272,19 @@ mod tests {
     }
 
     /// Through a real tunnel: `TABLECLI_TEST_SSH` is a destination the
-    /// system `ssh` reaches without prompting, `TABLECLI_TEST_POSTGRES_URL`
-    /// a server reachable from there. Closing the connection stops ssh.
+    /// system `ssh` reaches without prompting; the test Postgres
+    /// (`crate::testdb`) must be reachable from there. Closing the connection
+    /// stops ssh.
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn postgres_through_a_tunnel() {
-        let (Ok(dest), Ok(url)) = (
-            std::env::var("TABLECLI_TEST_SSH"),
-            std::env::var("TABLECLI_TEST_POSTGRES_URL"),
-        ) else {
+        let Ok(dest) = std::env::var("TABLECLI_TEST_SSH") else {
             return;
         };
+        let Some(db) = tablecli_testdb::postgres().await else {
+            return;
+        };
+        let url = db.url.clone();
         let adapter = crate::registry::by_id("postgres").expect("pg");
         let mut parsed = adapter.parse_target(&url).expect("url");
         parsed.values.insert(SSH_OPTION.into(), dest);

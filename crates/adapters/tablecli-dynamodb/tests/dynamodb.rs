@@ -1,6 +1,7 @@
-//! Integration tests against DynamoDB Local. Set
-//! `TABLECLI_TEST_DYNAMODB_ENDPOINT` (e.g. `http://localhost:8000`) to run
-//! them; skipped otherwise. Uses dummy static credentials.
+//! Integration tests against DynamoDB Local: a container when Docker is
+//! running, or `TABLECLI_TEST_DYNAMODB_ENDPOINT` (e.g.
+//! `http://localhost:8000`); skipped otherwise. See `tablecli-testdb`. Uses
+//! dummy static credentials.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,14 +15,6 @@ use tablecli_core::{
     OptionValues, ResultEvent, RowSink, Value, secrecy::SecretString,
 };
 use tablecli_dynamodb::DynamoDbAdapter;
-
-fn endpoint() -> Option<String> {
-    let e = std::env::var("TABLECLI_TEST_DYNAMODB_ENDPOINT").ok();
-    if e.is_none() {
-        eprintln!("skipping: TABLECLI_TEST_DYNAMODB_ENDPOINT is not set");
-    }
-    e
-}
 
 async fn connect(endpoint: &str) -> Arc<dyn Connection> {
     let mut values = OptionValues::new();
@@ -76,9 +69,13 @@ async fn run(
 
 #[tokio::test]
 async fn queries_catalog_and_ddl() {
-    let Some(endpoint) = endpoint() else { return };
+    let Some(db) = tablecli_testdb::dynamodb().await else {
+        return;
+    };
+    let endpoint = db.url.clone();
     let table = format!("tablecli_test_{}", std::process::id());
     let client = sdk(&endpoint).await;
+    tablecli_testdb::eventually(|| client.list_tables().send()).await;
     let attr = |n: &str, t| {
         AttributeDefinition::builder()
             .attribute_name(n)

@@ -16,6 +16,7 @@ aws-smithy-http-client.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "macros"] }
 
 [dev-dependencies]
+tablecli-testdb.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 [lints]

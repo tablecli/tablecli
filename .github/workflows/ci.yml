@@ -1,5 +1,11 @@
 name: CI
 
+# One Linux job: format, lint, and every test, the integration tests
+# included. Real database servers run in Docker through testcontainers
+# (see crates/tablecli-testdb), so there is no per-database job and no build
+# matrix: platform builds happen only when a release tag is pushed
+# (release.yml). macOS is tested locally.
+
 on:
   push:
     branches: [main]
@@ -8,45 +14,16 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Fail instead of skipping when Docker is unavailable.
+  TABLECLI_TEST_CONTAINERS: "1"
 
 jobs:
   test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
-      # The ODBC adapter links the driver manager (built into Windows).
-      - name: unixODBC
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y unixodbc-dev
-      - name: unixODBC
-        if: runner.os == 'macOS'
-        run: brew install unixodbc
-      - name: fmt
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo fmt --all -- --check
-      - name: clippy
-        run: cargo clippy --workspace --all-targets
-      - name: test
-        run: cargo test --workspace
-      - name: slim build (no DuckDB)
-        if: matrix.os == 'ubuntu-latest'
-        run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,dynamodb
-
-  postgres:
-    name: postgres integration
     runs-on: ubuntu-latest
+    # Only for the ODBC tests, which reach Postgres through psqlODBC.
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17-alpine
         env:
           POSTGRES_USER: tablecli
           POSTGRES_PASSWORD: tablecli
@@ -57,53 +34,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p tablecli-postgres
-        env:
-          TABLECLI_TEST_POSTGRES_URL: postgres://tablecli:tablecli@127.0.0.1:5432/tablecli_test?sslmode=disable
-      # ODBC adapter and plugin through psqlODBC against the same server.
-      - run: sudo apt-get update && sudo apt-get install -y unixodbc-dev odbc-postgresql
-      - run: cargo test -p tablecli-odbc && cargo test -p tablecli --features odbc-plugin --test odbc_plugin
+      - name: unixODBC and psqlODBC
+        run: sudo apt-get update && sudo apt-get install -y unixodbc-dev odbc-postgresql
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets
+      - name: test (Postgres, MySQL 8.4 and DynamoDB Local in containers)
+        run: cargo test --workspace
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
           TABLECLI_TEST_ODBC_PASSWORD: tablecli
-
-  mysql:
-    name: mysql integration (${{ matrix.image }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ["mysql:8.4", "mariadb:11"]
-    services:
-      db:
-        image: ${{ matrix.image }}
+      - name: ODBC plugin
+        run: cargo test -p tablecli --features odbc-plugin --test odbc_plugin
         env:
-          MYSQL_ROOT_PASSWORD: tablecli
-          MARIADB_ROOT_PASSWORD: tablecli
-        ports: ["3306:3306"]
-        options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -ptablecli || mariadb-admin ping -h 127.0.0.1 -ptablecli"
-          --health-interval 5s --health-timeout 5s --health-retries 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p tablecli-mysql
+          TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
+          TABLECLI_TEST_ODBC_PASSWORD: tablecli
+      - name: MariaDB
+        run: cargo test -p tablecli-mysql --test mysql
         env:
-          TABLECLI_TEST_MYSQL_URL: mysql://root:tablecli@127.0.0.1:3306/mysql?tls=disable
-
-  dynamodb-integration:
-    name: dynamodb integration
-    runs-on: ubuntu-latest
-    services:
-      ddb:
-        image: amazon/dynamodb-local:latest
-        ports: ["8000:8000"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p tablecli-dynamodb
-        env:
-          TABLECLI_TEST_DYNAMODB_ENDPOINT: http://localhost:8000
+          TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
+      - name: slim build (no DuckDB)
+        run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,dynamodb

@@ -1,0 +1,17 @@
+[package]
+name = "tablecli-testdb"
+description = "Test support: real database servers for integration tests (Docker via testcontainers, or a URL)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+testcontainers = "0.28"
+tokio = { workspace = true, features = ["time"] }
+
+[lints]
+workspace = true

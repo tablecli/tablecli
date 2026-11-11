@@ -1,0 +1,161 @@
+//! Real database servers for integration tests.
+//!
+//! Each function returns a [`TestDb`] with a URL to connect to, or `None`
+//! when the test should be skipped:
+//!
+//! 1. If the server's `TABLECLI_TEST_*` variable is set (for example
+//!    `TABLECLI_TEST_POSTGRES_URL`), that server is used.
+//! 2. Otherwise a throwaway container is started with
+//!    [testcontainers](https://docs.rs/testcontainers) and removed when the
+//!    `TestDb` is dropped.
+//!
+//! `TABLECLI_TEST_CONTAINERS` controls step 2: unset means "if Docker is
+//! running" (skipped otherwise), `0` turns containers off, and `1` makes them
+//! required, so CI fails instead of silently skipping.
+
+use std::future::Future;
+use std::time::Duration;
+
+use testcontainers::core::{IntoContainerPort, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+
+/// A server for one test. Keep it alive for as long as the test connects.
+#[derive(Debug)]
+pub struct TestDb {
+    /// Where to connect, in the adapter's URL syntax.
+    pub url: String,
+    _container: Option<ContainerAsync<GenericImage>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Off,
+    Auto,
+    Required,
+}
+
+fn mode() -> Mode {
+    match std::env::var("TABLECLI_TEST_CONTAINERS").as_deref() {
+        Ok("0" | "false" | "off") => Mode::Off,
+        Ok("1" | "true" | "required") => Mode::Required,
+        _ => Mode::Auto,
+    }
+}
+
+fn from_env(var: &str) -> Option<TestDb> {
+    std::env::var(var).ok().map(|url| TestDb {
+        url,
+        _container: None,
+    })
+}
+
+async fn start(
+    what: &str,
+    var: &str,
+    image: impl Into<testcontainers::ContainerRequest<GenericImage>>,
+    port: u16,
+) -> Option<(ContainerAsync<GenericImage>, String, u16)> {
+    let mode = mode();
+    if mode == Mode::Off {
+        eprintln!("skipping: {var} is not set and TABLECLI_TEST_CONTAINERS=0");
+        return None;
+    }
+    let started = async {
+        let c = image.into().start().await?;
+        let host = c.get_host().await?.to_string();
+        let port = c.get_host_port_ipv4(port.tcp()).await?;
+        Ok::<_, testcontainers::TestcontainersError>((c, host, port))
+    }
+    .await;
+    match started {
+        Ok(started) => Some(started),
+        Err(e) if mode == Mode::Required => panic!("could not start {what} in Docker: {e}"),
+        Err(e) => {
+            eprintln!("skipping: {var} is not set and Docker is unavailable ({e})");
+            None
+        }
+    }
+}
+
+/// Postgres 17 (`TABLECLI_TEST_POSTGRES_URL` to use your own).
+pub async fn postgres() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_POSTGRES_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    // The image starts a temporary server (logging to stdout) to run its
+    // init scripts, then the real one (logging to stderr).
+    let ready = "database system is ready to accept connections";
+    let image = GenericImage::new("postgres", "17-alpine")
+        .with_exposed_port(5432.tcp())
+        .with_wait_for(WaitFor::message_on_stdout(ready))
+        .with_wait_for(WaitFor::message_on_stderr(ready))
+        .with_env_var("POSTGRES_USER", "tablecli")
+        .with_env_var("POSTGRES_PASSWORD", "tablecli")
+        .with_env_var("POSTGRES_DB", "tablecli_test");
+    let (c, host, port) = start("Postgres", VAR, image, 5432).await?;
+    Some(TestDb {
+        url: format!("postgres://tablecli:tablecli@{host}:{port}/tablecli_test?sslmode=disable"),
+        _container: Some(c),
+    })
+}
+
+/// MySQL 8.4, or the image in `TABLECLI_TEST_MYSQL_IMAGE` (for example
+/// `mariadb:11`). `TABLECLI_TEST_MYSQL_URL` to use your own server.
+pub async fn mysql() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_MYSQL_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    let spec = std::env::var("TABLECLI_TEST_MYSQL_IMAGE").unwrap_or_else(|_| "mysql:8.4".into());
+    let (name, tag) = spec.split_once(':').unwrap_or((spec.as_str(), "latest"));
+    // Both print "port: 3306  <distribution>" once the real server is up
+    // (the init server listens on port 0).
+    let image = GenericImage::new(name, tag)
+        .with_exposed_port(3306.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("port: 3306  "))
+        .with_env_var("MYSQL_ROOT_PASSWORD", "tablecli")
+        .with_env_var("MARIADB_ROOT_PASSWORD", "tablecli");
+    let (c, host, port) = start("MySQL", VAR, image, 3306).await?;
+    Some(TestDb {
+        url: format!("mysql://root:tablecli@{host}:{port}/mysql?tls=disable"),
+        _container: Some(c),
+    })
+}
+
+/// DynamoDB Local (`TABLECLI_TEST_DYNAMODB_ENDPOINT` to use your own). The
+/// URL is the HTTP endpoint.
+pub async fn dynamodb() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_DYNAMODB_ENDPOINT";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    let image = GenericImage::new("amazon/dynamodb-local", "latest")
+        .with_exposed_port(8000.tcp())
+        .with_wait_for(WaitFor::message_on_stdout("CorsParams"));
+    let (c, host, port) = start("DynamoDB Local", VAR, image, 8000).await?;
+    Some(TestDb {
+        url: format!("http://{host}:{port}"),
+        _container: Some(c),
+    })
+}
+
+/// Retries `attempt` for up to 30 seconds: a container can log that it is
+/// ready a moment before it accepts connections.
+pub async fn eventually<T, E: std::fmt::Display, F, Fut>(mut attempt: F) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        match attempt().await {
+            Ok(v) => return v,
+            Err(e) if tokio::time::Instant::now() >= deadline => {
+                panic!("the test server did not accept connections: {e}")
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    }
+}

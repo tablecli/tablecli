@@ -785,12 +785,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `TABLECLI_TEST_POSTGRES_URL`: a CSV into a new Postgres table.
+    /// A test Postgres (`crate::testdb`): a CSV into a new Postgres table.
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn imports_into_postgres() {
-        use tablecli_core::ConnectConfig;
-        let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+        let Some((_db, conn)) = crate::testdb::postgres().await else {
             return;
         };
         let dir = std::env::temp_dir().join(format!(
@@ -802,11 +801,6 @@ mod tests {
         let table = format!("tablecli_import_{}", std::process::id());
         let csv = dir.join(format!("{table}.csv"));
         std::fs::write(&csv, "id,ok,price,note\n1,true,2.5,it's\n2,false,3,\n").expect("csv");
-        let adapter = crate::registry::by_id("postgres").expect("pg");
-        let parsed = adapter.parse_target(&url).expect("url");
-        let config =
-            ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
-        let conn = adapter.connect(config).await.expect("connect");
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let p = plan(conn.clone(), Dialect::Postgres, 0, csv, None)
             .await

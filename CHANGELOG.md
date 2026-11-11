@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Integration tests in containers; CI is one Linux job
+
+Integration tests now get real servers from `tablecli-testdb` (test-only):
+`TABLECLI_TEST_*_URL` if set, otherwise a Postgres 17, MySQL 8.4
+(`TABLECLI_TEST_MYSQL_IMAGE=mariadb:11` for MariaDB) or DynamoDB Local
+container started with testcontainers and removed after the test.
+`TABLECLI_TEST_CONTAINERS=0` turns containers off, `=1` makes a missing
+Docker a failure. CI drops the Linux/macOS/Windows matrix and the
+per-database jobs for one Linux job; platform builds remain on release
+tags. Why: the matrix used most of the CI minutes for little coverage, and
+integration tests should run locally without setup. See
+[ADR 10](docs/decisions/0010-integration-tests-in-containers.md).
+
 ### 2026-11-10 — SQLite file tools
 
 The actions menu on a SQLite database (or its connection) offers

@@ -521,18 +521,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `TABLECLI_TEST_POSTGRES_URL`: keys across schemas.
+    /// a test Postgres (`crate::testdb`): keys across schemas.
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn postgres_structure() {
-        let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+        let Some((_db, conn)) = crate::testdb::postgres().await else {
             return;
         };
-        let adapter = crate::registry::by_id("postgres").expect("pg");
-        let parsed = adapter.parse_target(&url).expect("url");
-        let config =
-            ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
-        let conn = adapter.connect(config).await.expect("connect");
         let schema = format!("tablecli_structure_{}", std::process::id());
         let setup = format!(
             "drop schema if exists {schema} cascade; create schema {schema}; \

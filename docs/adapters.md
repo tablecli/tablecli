@@ -161,8 +161,9 @@ languages implement the protocol directly: see [plugins.md](plugins.md).
 
 - Unit tests for target parsing and value conversion.
 - Integration tests for execute (types, truncation, DML), catalog, DDL and
-  cancellation. Embedded databases run in memory; servers are read from a
-  `TABLECLI_TEST_<NAME>_URL` env var and skipped when it is unset.
+  cancellation. Embedded databases run in memory; servers come from
+  `tablecli-testdb` (a container when Docker is running, or a
+  `TABLECLI_TEST_<NAME>_URL` env var); add a function there for a new server.
 - Never commit real hostnames or credentials (the repository is public).
 
 ## 7. Document it

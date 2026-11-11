@@ -20,6 +20,7 @@ tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 
 [dev-dependencies]
+tablecli-testdb.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
 
 [lints]

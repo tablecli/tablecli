@@ -3164,18 +3164,13 @@ mod timeout_tests {
 mod pg_timeout_tests {
     use super::*;
 
-    /// Runs only with `TABLECLI_TEST_POSTGRES_URL`: the timeout cancels on the
+    /// Runs only with a test Postgres (`crate::testdb`): the timeout cancels on the
     /// server, and the connection stays usable.
     #[tokio::test]
     async fn postgres_statement_is_cancelled_server_side() {
-        let Ok(url) = std::env::var("TABLECLI_TEST_POSTGRES_URL") else {
+        let Some((_db, conn)) = crate::testdb::postgres().await else {
             return;
         };
-        let (adapter, parsed) = crate::registry::resolve_target(&url).expect("postgres url");
-        let config =
-            tablecli_core::ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets)
-                .expect("config");
-        let conn = adapter.connect(config).await.expect("connect");
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let spec = RunSpec {
             statements: vec!["select pg_sleep(30)".into()],

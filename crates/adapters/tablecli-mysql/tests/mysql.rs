@@ -1,6 +1,7 @@
-//! Integration tests against a real MySQL or MariaDB server. Set
-//! `TABLECLI_TEST_MYSQL_URL` (e.g. `mysql://root:pw@127.0.0.1:3306/test`) to
-//! run them; skipped otherwise. Each test uses its own database.
+//! Integration tests against a real MySQL or MariaDB server: a container when
+//! Docker is running (`TABLECLI_TEST_MYSQL_IMAGE=mariadb:11` for MariaDB), or
+//! `TABLECLI_TEST_MYSQL_URL` (e.g. `mysql://root:pw@127.0.0.1:3306/test`);
+//! skipped otherwise. See `tablecli-testdb`. Each test uses its own database.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,16 +11,18 @@ use tablecli_core::{
     ResultEvent, RowSink, Value,
 };
 use tablecli_mysql::MySqlAdapter;
+use tablecli_testdb::TestDb;
 
-async fn connect() -> Option<Arc<dyn Connection>> {
-    let Ok(url) = std::env::var("TABLECLI_TEST_MYSQL_URL") else {
-        eprintln!("skipping: TABLECLI_TEST_MYSQL_URL is not set");
-        return None;
-    };
-    let parsed = MySqlAdapter.parse_target(&url).expect("valid test URL");
-    let config =
-        ConnectConfig::new(MySqlAdapter.options(), parsed.values, parsed.secrets).expect("config");
-    Some(MySqlAdapter.connect(config).await.expect("connect"))
+async fn connect() -> Option<(TestDb, Arc<dyn Connection>)> {
+    let db = tablecli_testdb::mysql().await?;
+    let conn = tablecli_testdb::eventually(|| async {
+        let parsed = MySqlAdapter.parse_target(&db.url).expect("valid test URL");
+        let config = ConnectConfig::new(MySqlAdapter.options(), parsed.values, parsed.secrets)
+            .expect("config");
+        MySqlAdapter.connect(config).await
+    })
+    .await;
+    Some((db, conn))
 }
 
 async fn run(
@@ -56,7 +59,9 @@ async fn fresh_db(conn: &Arc<dyn Connection>, test: &str) -> String {
 
 #[tokio::test]
 async fn types_dml_and_limits() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let db = fresh_db(&conn, "types").await;
     run(
         &conn,
@@ -115,7 +120,9 @@ async fn types_dml_and_limits() {
 
 #[tokio::test]
 async fn catalog_and_ddl() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let db = fresh_db(&conn, "catalog").await;
     run(&conn, &format!("CREATE TABLE {db}.users (id INT PRIMARY KEY, email VARCHAR(50) NOT NULL, UNIQUE KEY email_u (email))"), None)
         .await
@@ -166,7 +173,9 @@ async fn catalog_and_ddl() {
 
 #[tokio::test]
 async fn cancel_kills_query() {
-    let Some(conn) = connect().await else { return };
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
     let canceller = conn.canceller().expect("cancel");
     let task = {
         let conn = conn.clone();
