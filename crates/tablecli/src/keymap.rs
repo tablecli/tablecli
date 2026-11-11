@@ -160,6 +160,7 @@ pub(crate) const MODELESS: &[(&str, &[&str])] = &[
     ("explain", &["f7"]),
     ("external_editor", &["alt+e"]),
     ("find", &["ctrl+f"]),
+    ("catalog_search", &["ctrl+f"]),
     ("find_next", &["f3"]),
     ("find_prev", &["shift+f3"]),
     ("command", &["ctrl+g"]),

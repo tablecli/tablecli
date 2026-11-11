@@ -588,7 +588,89 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             filter,
             selected,
         } => draw_saved(frame, app, filter, *selected, items),
+        Overlay::CatalogSearch {
+            query,
+            hits,
+            selected,
+        } => draw_catalog_search(frame, app, query, *selected, hits),
     }
+}
+
+/// Catalog search: name, kind, where it is.
+fn draw_catalog_search(
+    frame: &mut Frame<'_>,
+    app: &App,
+    query: &str,
+    selected: usize,
+    hits: &[crate::ui::catalog::Found],
+) {
+    let theme = &app.theme;
+    let area = centered(frame.area(), 90, 24);
+    let selected = selected.min(hits.len().saturating_sub(1));
+    let body_rows = area.height.saturating_sub(4) as usize;
+    let offset = selected.saturating_sub(body_rows.saturating_sub(1));
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" find: ", theme.dim),
+            Span::raw(query.to_owned()),
+            Span::styled("▏", theme.key),
+        ]),
+        Line::raw(""),
+    ];
+    if hits.is_empty() {
+        lines.push(Line::styled(
+            if query.is_empty() {
+                " Nothing loaded yet: connect first."
+            } else {
+                " No match in the loaded catalog."
+            },
+            theme.dim,
+        ));
+    }
+    let name_w = hits
+        .iter()
+        .map(|h| unicode_width::UnicodeWidthStr::width(h.name.as_str()))
+        .max()
+        .unwrap_or(0)
+        .clamp(12, 40);
+    for (i, h) in hits.iter().enumerate().skip(offset).take(body_rows) {
+        // `MaterializedView` → "materialized view".
+        let kind = format!("{:?}", h.kind)
+            .chars()
+            .enumerate()
+            .flat_map(|(i, c)| {
+                let space = (i > 0 && c.is_uppercase()).then_some(' ');
+                space.into_iter().chain(c.to_lowercase())
+            })
+            .collect::<String>();
+        let line = Line::from(vec![
+            Span::raw(format!(" {:<name_w$.name_w$}  ", h.name)),
+            Span::styled(format!("{kind:<17.17} "), theme.dim),
+            Span::styled(h.place.clone(), theme.dim),
+        ]);
+        lines.push(if i == selected {
+            Line::from(
+                line.spans
+                    .into_iter()
+                    .map(|s| Span::raw(s.content))
+                    .collect::<Vec<_>>(),
+            )
+            .style(theme.list_selected)
+        } else {
+            line
+        });
+    }
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" Find in the catalog ")
+                .title_bottom(" Select (↑↓) · Go to (⏎) · Close (Esc) "),
+        ),
+        area,
+    );
 }
 
 /// The saved queries: name, connection, the SQL on one line.

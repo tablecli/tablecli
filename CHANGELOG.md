@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Catalog search (10.5)
+
+`/` in the catalog (`Ctrl+F` in the modeless preset) finds a table, view,
+schema or other object by name across connected sessions and jumps to it,
+expanding its parents. Matching is a small subsequence scorer (`fuzzy.rs`,
+no dependency): exact, prefix, word-start and consecutive matches score
+higher, shorter names win ties, and relations rank above other kinds with
+the same score. Columns are left out, so a search lists objects rather than
+thousands of columns. Opening the search loads every non-system schema not
+loaded yet (the autocomplete prefetch, without its budget), and results
+update as they arrive; the loaded catalog is the cache, so there is no
+on-disk cache yet.
+
 ### 2026-11-11 — Headless mode: `-e`, `-f`, `--format` (10.4)
 
 `tablecli TARGET -e "SQL"` (or `-f file.sql`, `-e -` for stdin) runs the

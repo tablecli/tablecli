@@ -70,6 +70,7 @@ pub(crate) enum Action {
     Preview,
     ShowDdl,
     Structure,
+    CatalogSearch,
     CatalogMenu,
     InsertName,
     Refresh,
@@ -172,6 +173,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "I",
         "Structure: columns, keys, indexes",
         false,
+    ),
+    a(
+        A::CatalogSearch,
+        S::Catalog,
+        "/",
+        "Find a table by name",
+        true,
     ),
     a(
         A::CatalogMenu,
@@ -510,6 +518,7 @@ impl App {
             A::Preview => self.preview_selected(),
             A::ShowDdl => self.show_selected_ddl(),
             A::Structure => self.show_selected_structure(),
+            A::CatalogSearch => self.open_catalog_search(),
             A::CatalogMenu => self.open_catalog_menu(),
             A::InsertName => self.insert_selected_name(),
             A::Refresh => {

@@ -53,6 +53,17 @@ impl Node {
     }
 }
 
+/// An object found by catalog search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Found {
+    pub(crate) session: SessionId,
+    pub(crate) path: ObjectPath,
+    pub(crate) kind: ObjectKind,
+    pub(crate) name: String,
+    /// Where it is: connection › database › schema.
+    pub(crate) place: String,
+}
+
 /// What the selected node is, for actions like preview and insert.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Selection {
@@ -448,6 +459,78 @@ impl Catalog {
                 Some((e.kind, e.name.as_str(), parent))
             })
             .collect()
+    }
+
+    /// Every loaded object a search can jump to (not columns or folders),
+    /// in tree order.
+    pub(crate) fn searchable(&self) -> Vec<Found> {
+        let mut out = Vec::new();
+        let mut stack: Vec<usize> = self.roots.iter().rev().copied().collect();
+        while let Some(i) = stack.pop() {
+            let n = &self.nodes[i];
+            stack.extend(n.children.iter().rev().copied());
+            let Some(e) = &n.entry else {
+                continue;
+            };
+            if matches!(e.kind, ObjectKind::Column | ObjectKind::Folder) {
+                continue;
+            }
+            let root = self
+                .roots
+                .iter()
+                .map(|&r| &self.nodes[r])
+                .find(|r| r.session == n.session)
+                .map_or("", |r| r.label.as_str());
+            let segments = n.path.segments();
+            let mut place = vec![root];
+            place.extend(
+                segments[..segments.len().saturating_sub(1)]
+                    .iter()
+                    .filter(|p| p.kind != ObjectKind::Folder)
+                    .map(|p| p.name.as_str()),
+            );
+            out.push(Found {
+                session: n.session,
+                path: n.path.clone(),
+                kind: e.kind,
+                name: e.name.clone(),
+                place: place.join(" › "),
+            });
+        }
+        out
+    }
+
+    /// Expands every parent of the node at `path` and selects it; returns
+    /// whether it was found.
+    pub(crate) fn reveal(&mut self, session: SessionId, path: &ObjectPath) -> bool {
+        let Some(target) = self.find(session, path) else {
+            return false;
+        };
+        // Walk down from the root, expanding each ancestor.
+        let mut at = self
+            .roots
+            .iter()
+            .copied()
+            .find(|&r| self.nodes[r].session == session);
+        let segments = path.segments();
+        for depth in 0..segments.len() {
+            let Some(i) = at else {
+                return false;
+            };
+            self.nodes[i].expanded = true;
+            self.expanded.insert((session, self.nodes[i].path.clone()));
+            let prefix = &segments[..=depth];
+            at = self.nodes[i]
+                .children
+                .iter()
+                .copied()
+                .find(|&c| self.nodes[c].path.segments() == prefix);
+        }
+        self.rebuild();
+        if let Some(pos) = self.visible.iter().position(|&i| i == target) {
+            self.selected = pos;
+        }
+        true
     }
 
     /// Loads (without expanding) databases and schemas of `session` that are

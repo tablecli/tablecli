@@ -185,6 +185,12 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// Catalog search (`/` in the catalog).
+    CatalogSearch {
+        query: String,
+        hits: Vec<crate::ui::catalog::Found>,
+        selected: usize,
+    },
     /// The saved queries (`L`).
     Saved {
         items: Vec<tablecli_store::SavedQuery>,
@@ -549,6 +555,9 @@ impl App {
                     for request in requests {
                         self.spawn_load(request);
                     }
+                }
+                if matches!(self.overlay, Some(Overlay::CatalogSearch { .. })) {
+                    self.refresh_catalog_search();
                 }
                 // Columns requested by `table.` completion may just have arrived.
                 if self.is_inserting() {
@@ -1829,6 +1838,10 @@ impl App {
             self.on_saved_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::CatalogSearch { .. })) {
+            self.on_catalog_search_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::EditCell { .. })) {
             self.on_edit_cell_key(key);
             return;
@@ -2115,6 +2128,10 @@ impl App {
             }
             KeyCode::Char('I') => {
                 self.show_selected_structure();
+                None
+            }
+            KeyCode::Char('/') => {
+                self.open_catalog_search();
                 None
             }
             KeyCode::Char('n') => {

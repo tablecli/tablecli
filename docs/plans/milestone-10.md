@@ -11,7 +11,7 @@ locally (servers in containers, see ADR 10).
 | 10.2 | Running another query asks before dropping unapplied edits | Done |
 | 10.3 | Copy and export show edited, unapplied values | Done |
 | 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Done |
-| 10.5 | Find a table by name in the catalog (fuzzy) | Planned |
+| 10.5 | Find a table by name in the catalog (fuzzy) | Done |
 | 10.6 | Autocomplete that knows CTEs and table aliases | Planned |
 | 10.7 | Zoom one pane; jump to a column by name | Planned |
 
@@ -48,11 +48,13 @@ from the keychain. Errors go to stderr with exit code 1; `--read-only`,
 
 ## 10.5 Catalog search
 
-`/` in the catalog opens a search box: typing matches table, view and
-other object names across loaded schemas by subsequence, best matches
-first (prefix and word starts score higher); Enter jumps to the object,
-expanding its parents. Schemas not loaded yet are listed on first search
-(one catalog round trip per schema, cached for the session).
+`/` in the catalog (`Ctrl+F` with modeless keys) opens a search box: typing
+matches tables, views, schemas and other objects (not columns) of every
+connected session by subsequence, best first (exact, prefix, word starts and
+runs score higher; relations win ties); Enter jumps to the object, expanding
+its parents. Opening it loads the schemas not loaded yet (system schemas
+excepted), and the list grows as they arrive. The cache is the loaded
+catalog, for the session; an on-disk cache stays in the backlog.
 
 ## 10.6 Smarter autocomplete
 
