@@ -223,7 +223,7 @@ impl App {
         }
         // Reading the rows again refreshes the grid (and drops the edits).
         run.push(source.sql.clone());
-        self.run(run);
+        self.run_now(run);
     }
 }
 
@@ -452,6 +452,22 @@ mod tests {
             3,
             "nothing written before the review"
         );
+        // Running something else, closing the tab or quitting asks first;
+        // Esc keeps the edits.
+        app.run(vec!["select 1".into()]);
+        let Some(Overlay::Confirm { message, .. }) = &app.overlay else {
+            panic!("asks before dropping edits: {:?}", app.overlay);
+        };
+        assert!(message.contains("3 changes"), "{message}");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.tabs[app.tab].results().pending().count(), 3);
+        app.request_close_tab(app.tab);
+        let Some(Overlay::Confirm { message, .. }) = &app.overlay else {
+            panic!("asks before closing: {:?}", app.overlay);
+        };
+        assert!(message.contains("3 changes"), "{message}");
+        key(&mut app, KeyCode::Esc);
+        assert!(app.quit_message().contains("3 changes"));
 
         typing(&mut app, "w");
         let Some(Overlay::Confirm { message, .. }) = &app.overlay else {

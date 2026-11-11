@@ -124,15 +124,22 @@ impl App {
 
     /// The quit confirmation, warning about open transactions.
     pub(crate) fn quit_message(&self) -> String {
+        let mut message = String::from("Quit tablecli?");
         let open = self.open_transactions();
-        if open.is_empty() {
-            "Quit tablecli?".into()
-        } else {
-            format!(
-                "Quit tablecli?\nUncommitted changes on {} will be rolled back.",
+        if !open.is_empty() {
+            message.push_str(&format!(
+                "\nUncommitted changes on {} will be rolled back.",
                 open.join(", ")
-            )
+            ));
         }
+        let unapplied: usize = self.tabs.iter().map(crate::tabs::Tab::unapplied).sum();
+        if unapplied > 0 {
+            message.push_str(&format!(
+                "\n{} in the grid not applied will be lost.",
+                crate::tabs::changes(unapplied)
+            ));
+        }
+        message
     }
 }
 

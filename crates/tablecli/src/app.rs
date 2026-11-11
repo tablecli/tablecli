@@ -253,6 +253,11 @@ pub(crate) enum ConfirmAction {
         session: SessionId,
         statements: Vec<String>,
     },
+    /// Run in a tab whose grid has unapplied edits, dropping them.
+    DiscardEditsAndRun {
+        tab: u64,
+        statements: Vec<String>,
+    },
     /// Remove an entry from the recent connections list.
     ForgetRecent(Box<tablecli_store::RecentConnection>),
     CloseTab(u64),
@@ -1962,6 +1967,11 @@ impl App {
                         self.active = Some(session);
                         self.run(vec![sql]);
                     }
+                    ConfirmAction::DiscardEditsAndRun { tab, statements } => {
+                        if self.tabs[self.tab].id == tab {
+                            self.run_now(statements);
+                        }
+                    }
                 }
             }
             return;
@@ -2293,7 +2303,29 @@ impl App {
 
     /// Runs `statements` in order on the active session, stopping at the first
     /// error. The results pane shows the last result set.
+    /// Runs `statements` in the current tab, first asking when that drops
+    /// grid edits not yet applied.
     pub(crate) fn run(&mut self, statements: Vec<String>) {
+        let unapplied = self.tabs[self.tab].unapplied();
+        if unapplied > 0 && self.tabs[self.tab].running.is_none() && !statements.is_empty() {
+            self.push_overlay(Overlay::Confirm {
+                message: format!(
+                    "{} in the grid not applied will be lost.\n\
+                     Run anyway? (Esc, then w, reviews and applies them)",
+                    crate::tabs::changes(unapplied)
+                ),
+                action: ConfirmAction::DiscardEditsAndRun {
+                    tab: self.tabs[self.tab].id,
+                    statements,
+                },
+            });
+            return;
+        }
+        self.run_now(statements);
+    }
+
+    /// Runs `statements` in the current tab, replacing its results.
+    pub(crate) fn run_now(&mut self, statements: Vec<String>) {
         if self.tabs[self.tab].running.is_some() {
             self.status = Some(Outcome::Error(
                 "A query is already running (Esc cancels)".into(),

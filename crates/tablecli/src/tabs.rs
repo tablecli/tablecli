@@ -67,6 +67,11 @@ impl Tab {
         &self.sets[self.active]
     }
 
+    /// Grid edits not yet applied, across the result sets.
+    pub(crate) fn unapplied(&self) -> usize {
+        self.sets.iter().map(|r| r.pending().count()).sum()
+    }
+
     pub(crate) fn results_mut(&mut self) -> &mut Results {
         &mut self.sets[self.active]
     }
@@ -316,11 +321,16 @@ impl App {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        if tab.editor.text().trim().is_empty() {
+        let unapplied = tab.unapplied();
+        if tab.editor.text().trim().is_empty() && unapplied == 0 {
             self.close_tab(index);
         } else {
+            let lost = match unapplied {
+                0 => "Its query text is discarded.".to_owned(),
+                n => format!("{} not applied will be lost.", changes(n)),
+            };
             self.push_overlay(Overlay::Confirm {
-                message: format!("Close \"{}\"? Its query text is discarded.", tab.name),
+                message: format!("Close \"{}\"? {lost}", tab.name),
                 action: ConfirmAction::CloseTab(tab.id),
             });
         }
@@ -359,5 +369,14 @@ impl App {
     /// Index of the tab with `id`.
     pub(crate) fn tab_index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
+    }
+}
+
+/// "1 change" / "3 changes".
+pub(crate) fn changes(n: usize) -> String {
+    if n == 1 {
+        "1 change".into()
+    } else {
+        format!("{n} changes")
     }
 }

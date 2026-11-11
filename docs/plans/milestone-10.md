@@ -8,7 +8,7 @@ locally (servers in containers, see ADR 10).
 | # | Task | Status |
 |---|---|---|
 | 10.1 | MySQL checked end to end: structure, editing, import, EXPLAIN, read-only | Done |
-| 10.2 | Running another query asks before dropping unapplied edits | Planned |
+| 10.2 | Running another query asks before dropping unapplied edits | Done |
 | 10.3 | Copy and export show edited, unapplied values | Planned |
 | 10.4 | Headless mode: `tablecli -e "select …" --format csv` | Planned |
 | 10.5 | Find a table by name in the catalog (fuzzy) | Planned |
@@ -27,7 +27,7 @@ tree, and a read-only connection refusing writes. Fix what they find.
 
 Running a statement replaces the tab's result. With edits not yet applied
 (`w`), tablecli asks first: "3 unapplied changes will be lost. Run anyway?"
-Closing the tab asks the same.
+Closing the tab and quitting ask the same.
 
 ## 10.3 Edited values everywhere
 

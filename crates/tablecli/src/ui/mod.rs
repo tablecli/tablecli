@@ -881,6 +881,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::ApplyEdits { .. } => ("Apply", "y"),
         ConfirmAction::Import(_) => ("Import", "y"),
         ConfirmAction::DeleteSavedQuery(_) => ("Delete", "y"),
+        ConfirmAction::DiscardEditsAndRun { .. } => ("Run", "y"),
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));

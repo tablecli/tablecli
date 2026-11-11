@@ -38,6 +38,13 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-11 — Unapplied grid edits are no longer dropped silently (10.2)
+
+Running a query in a tab replaced its results, and with them any edits not
+yet applied with `w`. Now running, closing the tab or quitting first says
+how many changes would be lost and waits for `y`. Applying edits itself
+re-reads the rows without asking (`run_now`), since it consumes them.
+
 ### 2026-11-11 — MySQL and MariaDB checked end to end (10.1)
 
 New tests against MySQL 8.4 and MariaDB 11 containers cover table
