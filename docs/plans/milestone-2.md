@@ -1,12 +1,10 @@
-# Milestone 2 — keyboard-first UX, tabs, more platforms
+# Milestone 2 — modal keys, mouse, tabs, more platforms
 
-Goal: make tablecli feel keyboard-first — discoverable, mouse-friendly, no
-function keys required — and add tabs that survive restarts. References:
-keyboard-first terminal tools (numbered panels, `?`
-keybinding menu, context hint bar, `q` to quit),
-[Herdr](https://github.com/herdrdev/herdr) (keyboard *and* mouse first-class),
-and an internal search TUI (vim-style INSERT/NORMAL modes, clickable toolbar
-chips with underlined shortcut letters, mode badge in the hint line).
+Goal: make tablecli discoverable and mouse-friendly, with no function keys
+required — numbered panels, a `?` keys menu, a context hint bar, `q` to
+quit, vim-style INSERT/NORMAL modes, clickable toolbar chips with
+underlined shortcut letters, keyboard *and* mouse first-class — and add
+tabs that survive restarts.
 
 Tasks are done in order; each one ends with tests, a CHANGELOG entry and its
 own commit(s). Status is updated here as tasks land.
@@ -17,7 +15,7 @@ own commit(s). Status is updated here as tasks land.
 | 2.2 | ⌘ (Cmd/Super) works like Ctrl on macOS | Done |
 | 2.3 | Top bar with clickable buttons + context hint bar | Done |
 | 2.4 | `?` opens an actionable, searchable keybindings menu | Done |
-| 2.5 | Connections modal (TablePlus-style), shown at startup without a target | Done |
+| 2.5 | Connections modal, shown at startup without a target | Done |
 | 2.6 | Recent connections in `state.db` | Done |
 | 2.7 | Tabs: each tab owns an editor + results | Done |
 | 2.8 | Double-click / Enter on a table opens it in a new tab | Done |
@@ -56,7 +54,7 @@ own commit(s). Status is updated here as tasks land.
   with an underlined letter: `Connections (c)`, `+ New (n)`, `History (h)`,
   `▶ Run (r)`, `Help (?)`, plus the active connection.
 - The bottom **hint bar** shows the mode badge and the keys for the focused
-  pane (an options bar); hints are clickable where they map to an
+  pane; hints are clickable where they map to an
   action. Errors/notices replace the hints for a few seconds.
 - Pane titles show their number (`[1] Catalog`, `[2] Editor`, `[3] Results`).
 
@@ -71,8 +69,8 @@ own commit(s). Status is updated here as tasks land.
 
 ## 2.5 Connections modal
 
-- Starting `tablecli` without a target opens a **connections modal**, like
-  TablePlus: saved and recent connections (filterable list), `Enter` opens,
+- Starting `tablecli` without a target opens a **connections modal**:
+  saved and recent connections (filterable list), `Enter` opens,
   `n` new, `e` edit, `D` delete (confirm), `Esc` closes.
 - Also opened from the top bar and with `c`.
 

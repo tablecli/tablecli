@@ -1620,7 +1620,7 @@ The VHS recording (milestone 5.5) surfaced these:
   the contributor toolchain. It is built with `rustPlatform.buildRustPackage`
   from `Cargo.lock`. CI (`nix.yml`) builds and runs the flake on Linux and
   macOS when it or the dependencies change. *Why:* user request. Nix builds
-  are reproducible, and it is how tools like Herdr ship. Tests stay in the
+  are reproducible. Tests stay in the
   main CI rather than the Nix build, which would otherwise compile
   everything twice.
 
@@ -1766,7 +1766,7 @@ The VHS recording (milestone 5.5) surfaced these:
 ### 2026-11-09 — Resizable panes (milestone 3.7)
 
 - **Drag the editor's left border to resize the catalog, and the editor's
-  bottom border to split editor/results** — Herdr-style split handles; the
+  bottom border to split editor/results**; the
   catalog's own right border keeps its scrollbar. **Keys (NORMAL):** `<` `>`
   catalog width, `+` `-` editor height. Sizes are clamped (catalog 16–120
   columns, editor 15–85 %, centre column ≥ 30 columns). Requested by the user.
@@ -1954,7 +1954,7 @@ The VHS recording (milestone 5.5) surfaced these:
   it and focuses the results. Requested by the user.
 - **`Enter` on a relation now opens it** (expanding moved to `l`/`→`/`Space`);
   `Enter` still toggles databases, schemas and folders. *Why:* opening the
-  data is the common intent, as in TablePlus.
+  data is the common intent.
 - **Clicks select catalog rows**; double-click (two clicks on the same row
   within 400 ms) toggles non-relation nodes. crossterm reports no
   double-clicks, so the app tracks the last click itself.
@@ -1977,7 +1977,7 @@ The VHS recording (milestone 5.5) surfaced these:
 
 ### 2026-11-09 — Connections modal and recent connections (milestone 2.5, 2.6)
 
-- **Starting without a target opens a connections modal**, like TablePlus:
+- **Starting without a target opens a connections modal**:
   saved connections (most recently opened first, `●` when connected) and
   recent unsaved files/URLs, each with "opened 2h ago". `Enter`/click opens,
   `n` new (also a clickable button), `e` edit, `D` delete (confirm), `/`
@@ -1999,7 +1999,7 @@ The VHS recording (milestone 5.5) surfaced these:
 - **Top bar** with clickable buttons and underlined shortcut letters —
   `Connections` (c), `+ New` (n), `History` (H), `▶ Run` (r), `? Keys` — and
   the active connection on the right. *Why:* the user asked for visible
-  buttons for connections, history and running; discoverability throughout.
+  buttons for connections, history and running, so every action is discoverable.
 - **Hint bar** at the bottom: mode badge, status, and the focused pane's keys,
   each hint clickable.
 - **Pane titles are numbered** (`[1] Catalog`, `[2] Editor`, `[3] Results`)
@@ -2032,7 +2032,7 @@ The VHS recording (milestone 5.5) surfaced these:
   cycle, `?` help, `q` quit, `H` history, `n` new connection, `Esc` cancels
   a running query. In the editor: `r` run, `R` run all, `i`/`a`/`o` type,
   `hjkl w b 0 $ g G` move, `u` undo.
-- **Pane keys take precedence over global ones** (pane first), so the
+- **Pane keys take precedence over global ones**, so the
   catalog's `h` (collapse) and the results' `h` (left) keep working; history
   is therefore `H`.
 - **`q` asks before quitting**; `q` again, `Enter` or `y` confirms. `Ctrl+Q`
@@ -2046,7 +2046,7 @@ The VHS recording (milestone 5.5) surfaced these:
 
 - **New task list in `docs/plans/milestone-2.md`:** modal keys
   without F-keys, ⌘ support, clickable top bar and hint bar, actionable `?`
-  menu, a TablePlus-style connections modal at startup, recent connections,
+  menu, a connections modal at startup, recent connections,
   tabs (open tables by double-click, rename, persisted per connection in
   `state.db`), autocomplete, Windows/Linux secret stores, DynamoDB, MySQL
   verification. *Why:* user feedback — F-keys need Fn on Mac laptops, actions

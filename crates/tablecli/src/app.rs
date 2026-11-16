@@ -270,7 +270,7 @@ pub(crate) enum Overlay {
         /// True after a password was already tried and refused.
         retry: bool,
     },
-    /// Saved and recent connections (TablePlus-style).
+    /// Saved and recent connections.
     Connections {
         /// `Some` while filtering with `/`.
         filter: Option<String>,
@@ -1051,7 +1051,7 @@ impl App {
             return;
         }
         // Resizing: drag the editor's left border (catalog width) or the
-        // editor/results border (split), like Herdr's split handles.
+        // editor/results border (split).
         match mouse.kind {
             MouseEventKind::Down(_) if self.overlay.is_none() && self.form.is_none() => {
                 let center_x = self.areas.editor.x;
@@ -1472,7 +1472,7 @@ impl App {
         }
 
         // NORMAL mode: pane keys first, then global single-key commands
-        // (a common terminal convention), so a pane can reuse a letter for something local.
+        // so a pane can reuse a letter for something local.
         let handled = match self.focus {
             Focus::Editor => self.on_editor_normal_key(key),
             Focus::Results => self.on_results_key(key),

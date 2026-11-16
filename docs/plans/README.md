@@ -18,7 +18,7 @@ outside the current plan goes into the backlog below, not into the code.
 
 ## Milestone 2
 
-Keyboard-first UX, tabs that survive restarts, more platforms and adapters:
+Modal keys and mouse, tabs that survive restarts, more platforms and adapters:
 see [milestone-2.md](milestone-2.md) for the task list and status.
 
 ## Milestone 3

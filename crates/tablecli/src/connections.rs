@@ -291,7 +291,7 @@ impl App {
         }
         if open_profile.is_none() && !self.sessions.iter().any(|s| s.profile_id.is_none()) {
             // Nothing to open from the command line: start in the connections
-            // modal, like TablePlus.
+            // modal.
             self.open_connections();
         }
     }
