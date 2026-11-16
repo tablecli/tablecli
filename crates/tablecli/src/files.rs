@@ -35,6 +35,8 @@ pub(crate) enum Command {
     },
     /// `:reopen`: the last closed tab.
     Reopen,
+    /// `:tabs`: every tab, to pick one.
+    Tabs,
     /// `:compare [tab] [by col, …]` (`compare.rs`).
     Compare {
         tab: Option<usize>,
@@ -118,6 +120,7 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }
         "theme" => Ok(Command::Theme(arg)),
         "reopen" => Ok(Command::Reopen),
+        "tabs" => Ok(Command::Tabs),
         "erd" | "diagram" => Ok(Command::Diagram),
         "compare" | "diff" => {
             let arg = arg.unwrap_or_default();
@@ -191,6 +194,7 @@ impl App {
             Ok(Command::Save(name)) => self.save_query(&name),
             Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Reopen) => self.reopen_tab(),
+            Ok(Command::Tabs) => self.open_tab_list(),
             Ok(Command::Diagram) => self.open_diagram(),
             Ok(Command::Compare { tab, key }) => self.compare(tab, key),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),

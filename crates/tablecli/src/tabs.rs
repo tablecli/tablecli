@@ -450,3 +450,78 @@ pub(crate) fn changes(n: usize) -> String {
         format!("{n} changes")
     }
 }
+
+impl App {
+    /// `'` or `:tabs`: every tab in a list, filtered as you type.
+    pub(crate) fn open_tab_list(&mut self) {
+        self.push_overlay(Overlay::TabList {
+            query: String::new(),
+            selected: self.tab,
+        });
+    }
+
+    /// Tabs matching `query` (fuzzy, on `number:name`), best first; all,
+    /// in order, when it's empty. Each is (index, label).
+    pub(crate) fn tab_list(&self, query: &str) -> Vec<(usize, String)> {
+        let mut hits: Vec<(i64, usize, String)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let label = format!("{}:{}", i + 1, t.name);
+                let score = if query.is_empty() {
+                    Some(0)
+                } else {
+                    crate::fuzzy::score(query, &label)
+                };
+                score.map(|s| (s, i, label))
+            })
+            .collect();
+        if !query.is_empty() {
+            hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        hits.into_iter().map(|(_, i, l)| (i, l)).collect()
+    }
+
+    pub(crate) fn on_tab_list_key(&mut self, key: crossterm::event::KeyEvent) {
+        use crossterm::event::{KeyCode, KeyModifiers};
+        let hits = match &self.overlay {
+            Some(Overlay::TabList { query, .. }) => self.tab_list(query),
+            _ => return,
+        };
+        let Some(Overlay::TabList { query, selected }) = &mut self.overlay else {
+            return;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let last = hits.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => self.close_overlay(),
+            KeyCode::Down => *selected = (*selected + 1).min(last),
+            KeyCode::Char('n') if ctrl => *selected = (*selected + 1).min(last),
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Char('p') if ctrl => *selected = selected.saturating_sub(1),
+            KeyCode::PageDown => *selected = (*selected + 10).min(last),
+            KeyCode::PageUp => *selected = selected.saturating_sub(10),
+            KeyCode::Enter => {
+                let pick = hits.get(*selected).map(|h| h.0);
+                self.close_overlay();
+                if let Some(i) = pick {
+                    self.select_tab(i);
+                }
+            }
+            _ => {
+                if crate::keys::edit_line(query, &key) {
+                    *selected = 0;
+                }
+            }
+        }
+    }
+
+    pub(crate) fn click_tab_list(&mut self, i: usize) {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        if let Some(Overlay::TabList { selected, .. }) = &mut self.overlay {
+            *selected = i;
+        }
+        self.on_tab_list_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+}

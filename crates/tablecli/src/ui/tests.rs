@@ -302,6 +302,35 @@ fn hidden_tabs_are_reachable_with_the_mouse() {
     assert_eq!(h.app.tab, before);
 }
 
+/// `'` lists every tab; typing filters, Enter goes to one; `:tabs` too.
+#[test]
+fn tab_list_picks_a_tab() {
+    let mut h = Harness::new(100, 30);
+    h.app.dismiss_overlays();
+    for name in ["orders", "customers", "invoices"] {
+        h.app.new_tab(Some(name.into()));
+    }
+    h.app.select_tab(0);
+    h.key(KeyCode::Esc); // NORMAL mode
+    h.keys("'");
+    assert!(h.contains(" Tabs "), "{}", h.screen());
+    assert!(h.contains("4:invoices"), "{}", h.screen());
+    assert!(h.contains("(current)"), "{}", h.screen());
+    h.keys("cust");
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+    assert_eq!(h.app.tab, 2, "customers");
+    h.app.run_command(":tabs");
+    h.draw();
+    // In the list, not in the tab bar above it.
+    let y = (2..30)
+        .find(|&y| h.row(y).contains("4:invoices"))
+        .expect("listed");
+    let x = h.row(y).chars().take_while(|&c| c != '4').count() as u16;
+    h.click_at(x, y, MouseButton::Left);
+    assert_eq!(h.app.tab, 3, "a click goes to it");
+}
+
 #[test]
 fn closing_a_tab_with_text_asks_first() {
     let mut h = Harness::new(100, 30);

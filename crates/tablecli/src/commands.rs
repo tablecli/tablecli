@@ -86,6 +86,7 @@ pub(crate) static COMMANDS: &[CommandInfo] = &[
     c("rollback", "", false, "Roll back the open transaction"),
     c("theme", "[name]", false, "Pick a colour theme"),
     c("reopen", "", false, "Reopen the last closed tab"),
+    c("tabs", "", false, "List every tab, go to one"),
     c("suspend", "", false, "Back to the shell (fg returns)"),
 ];
 

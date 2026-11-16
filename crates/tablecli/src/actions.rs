@@ -132,6 +132,7 @@ pub(crate) enum Action {
     Rollback,
     DiagramFind,
     DiagramCopy,
+    TabList,
 }
 
 /// Registry entry.
@@ -478,6 +479,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::NextTab, S::Global, "]", "Next tab", false),
     a(A::PrevTab, S::Global, "[", "Previous tab", false),
     a(
+        A::TabList,
+        S::Global,
+        "', :tabs",
+        "List every tab, go to one",
+        false,
+    ),
+    a(
         A::Command,
         S::Global,
         ":",
@@ -625,6 +633,7 @@ impl App {
             A::RenameTab => self.rename_tab(self.tab),
             A::NextTab => self.next_tab(),
             A::PrevTab => self.prev_tab(),
+            A::TabList => self.open_tab_list(),
             A::SelectTab(i) => self.select_tab(i),
             A::CloseTabAt(i) => self.request_close_tab(i),
             A::OverlayKey(c) => {

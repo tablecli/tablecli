@@ -740,6 +740,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         Overlay::DiagramFind { query, selected } => {
             diagram::draw_find(frame, app, query, *selected);
         }
+        Overlay::TabList { query, selected } => draw_tab_list(frame, app, query, *selected),
         Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
         Overlay::References { items, selected } => draw_references(frame, app, items, *selected),
         Overlay::Columns { selected } => draw_columns(frame, app, *selected),
@@ -1574,6 +1575,65 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         buf,
         Rect::new(area.right() - 1, list_top, 1, height as u16),
         (lines.len(), offset, height),
+        &theme,
+    );
+}
+
+/// `'` / `:tabs`: every tab, filtered as you type; Enter goes to one.
+fn draw_tab_list(frame: &mut Frame<'_>, app: &mut App, query: &str, selected: usize) {
+    use modal::{Modal, Size, hint};
+    let hits = app.tab_list(query);
+    let theme = app.theme.clone();
+    let (area, inner) = Modal::new("Tabs", Size::Fit(70, 24))
+        .hints(vec![
+            hint("↑↓", "select"),
+            hint("⏎", "go to").primary(),
+            hint("Esc", "close"),
+        ])
+        .draw(frame, app);
+    let selected = selected.min(hits.len().saturating_sub(1));
+    let body_rows = usize::from(inner.height.saturating_sub(2));
+    let offset = selected.saturating_sub(body_rows.saturating_sub(1));
+    let prompt = Line::from(vec![
+        Span::styled(" find: ", theme.dim),
+        Span::raw(query.to_owned()),
+        Span::styled("▏", theme.key),
+    ]);
+    frame.render_widget(
+        Paragraph::new(prompt),
+        Rect::new(inner.x, inner.y, inner.width, 1),
+    );
+    if hits.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Line::styled(" No tab matches.", theme.dim)),
+            Rect::new(inner.x, inner.y + 2, inner.width, 1),
+        );
+    }
+    for (n, (i, label)) in hits.iter().enumerate().skip(offset).take(body_rows) {
+        let y = inner.y + 2 + (n - offset) as u16;
+        let rect = Rect::new(inner.x, y, inner.width.saturating_sub(1), 1);
+        let current = if *i == app.tab { "  (current)" } else { "" };
+        let running = if app.tabs[*i].running.is_some() {
+            " ⏳"
+        } else {
+            ""
+        };
+        let st = if n == selected {
+            theme.list_selected
+        } else {
+            Style::default()
+        };
+        let line = Line::from(vec![
+            Span::raw(format!(" {label}{running}")),
+            Span::styled(current, theme.dim),
+        ]);
+        frame.render_widget(Paragraph::new(line).style(st), rect);
+        app.areas.menu_rows.push((rect, n));
+    }
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        (hits.len(), offset, body_rows),
         &theme,
     );
 }

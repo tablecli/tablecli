@@ -238,6 +238,8 @@ pub(crate) enum Overlay {
     Themes { selected: usize, before: Box<Theme> },
     /// Finding a table in a diagram (`/` on the drawing).
     DiagramFind { query: String, selected: usize },
+    /// Every tab, to pick one (`'`, `:tabs`).
+    TabList { query: String, selected: usize },
     /// Catalog search (`/` in the catalog).
     CatalogSearch {
         query: String,
@@ -1203,6 +1205,9 @@ impl App {
                     (row, &self.overlay)
                 {
                     self.click_diagram_find(i);
+                } else if let (Some(&(_, i)), Some(Overlay::TabList { .. })) = (row, &self.overlay)
+                {
+                    self.click_tab_list(i);
                 } else if let (Some(&(_, i)), Some(Overlay::Export { path, format })) =
                     (row, &mut self.overlay)
                 {
@@ -1579,6 +1584,7 @@ impl App {
             KeyCode::Char('U') => self.reopen_tab(),
             KeyCode::Char('T') => self.rename_tab(self.tab),
             KeyCode::Char(']') => self.next_tab(),
+            KeyCode::Char('\'') => self.open_tab_list(),
             KeyCode::Char('[') => self.prev_tab(),
             KeyCode::Char('c') => self.open_connections(),
             KeyCode::Char('n') => self.open_new_form(),
@@ -2445,6 +2451,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::DiagramFind { .. })) {
             self.on_diagram_find_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::TabList { .. })) {
+            self.on_tab_list_key(key);
             return;
         }
         if matches!(self.overlay, Some(Overlay::Themes { .. })) {

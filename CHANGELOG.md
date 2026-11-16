@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Tab list: `'` or `:tabs` (16.3)
+
+A popup lists every tab as `number:name` (the current one marked, running
+ones with ⏳); typing filters it (fuzzy), Enter or a click goes to the tab.
+With many tabs, or long names, the tab bar only shows a few and stepping
+with `[` `]` gets slow. `'` was picked because no pane uses it in NORMAL
+mode and Ctrl keys stay with the shell; it's also in the palette as
+`:tabs` and rebindable as `tab_list`.
+
 ### 2026-11-16 — A click on the zoom label leaves the zoom (16.2)
 
 The top bar's `zoomed (Esc)` label is now its own button: a click on it
