@@ -19,6 +19,7 @@ mod import;
 mod keymap;
 mod keys;
 mod logging;
+mod project;
 mod protect;
 mod references;
 mod registry;
@@ -245,9 +246,28 @@ fn main() -> ExitCode {
     // A target is a saved connection name, a URL or a file path. A data
     // file (CSV, Parquet, JSON) opens in DuckDB with `startup` SQL.
     let mut startup: Option<(String, String)> = None;
+    // A project's `.tablecli/` (connections and queries shared in git).
+    let mut project_error = None;
+    let project = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| project::find(&cwd))
+        .and_then(|dir| match project::open(dir) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                project_error = Some(format!("Project connections ignored: {e}"));
+                None
+            }
+        });
+    let find_profile = |name: &str| {
+        project
+            .as_ref()
+            .and_then(|p| p.profiles.find_by_name(name))
+            .or_else(|| profiles.as_ref().and_then(|p| p.find_by_name(name)))
+            .cloned()
+    };
     let target = match cli.target.as_deref() {
         None => None,
-        Some(t) => match profiles.as_ref().and_then(|p| p.find_by_name(t)) {
+        Some(t) => match find_profile(t) {
             Some(profile) => Some(StartTarget::Profile(profile.id.clone())),
             None => match registry::resolve_target(t) {
                 Some((adapter, parsed)) => Some(StartTarget::Adhoc(adapter, parsed)),
@@ -318,7 +338,14 @@ fn main() -> ExitCode {
     };
 
     if cli.execute.is_some() || cli.file.is_some() {
-        return headless_main(cli, target, profiles.as_ref(), startup.map(|(sql, _)| sql));
+        let all = project
+            .as_ref()
+            .map(|p| p.profiles.list().to_vec())
+            .into_iter()
+            .flatten()
+            .chain(profiles.iter().flat_map(|p| p.list().to_vec()))
+            .collect::<Vec<_>>();
+        return headless_main(cli, target, &all, startup.map(|(sql, _)| sql));
     }
 
     // A small runtime: the UI loop plus I/O-bound database tasks.
@@ -357,6 +384,7 @@ fn main() -> ExitCode {
         load_error.map(|e| format!("Saved connections unavailable: {e}")),
         log_error.map(|e| format!("Logging disabled: {e}")),
         settings_error.map(|e| format!("Settings ignored: {e}")),
+        project_error,
     ]
     .into_iter()
     .flatten()
@@ -385,6 +413,7 @@ fn main() -> ExitCode {
             keymap,
             startup,
             tab_width: settings.tab_width,
+            project,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
@@ -406,7 +435,7 @@ fn main() -> ExitCode {
 fn headless_main(
     cli: Cli,
     target: Option<StartTarget>,
-    profiles: Option<&tablecli_store::Profiles>,
+    profiles: &[tablecli_store::Profile],
     startup: Option<String>,
 ) -> ExitCode {
     let Some(target) = target else {
@@ -422,7 +451,7 @@ fn headless_main(
             password_command: None,
         },
         StartTarget::Profile(id) => {
-            let Some(profile) = profiles.and_then(|p| p.get(&id)) else {
+            let Some(profile) = profiles.iter().find(|p| p.id == id) else {
                 eprintln!("tablecli: saved connection not found");
                 return ExitCode::FAILURE;
             };
@@ -546,6 +575,7 @@ struct RunOptions {
     /// SQL to run once connected, in a tab with this name (a data file).
     startup: Option<(String, String)>,
     tab_width: Option<u8>,
+    project: Option<project::Project>,
 }
 
 async fn run(
@@ -567,6 +597,7 @@ async fn run(
     app.query_timeout = options.query_timeout;
     app.keymap = options.keymap;
     app.startup = options.startup;
+    app.project = options.project;
     if let Some(w) = options.tab_width {
         app.set_tab_width(w);
     }

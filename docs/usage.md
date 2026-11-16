@@ -307,6 +307,22 @@ statement that changes data (`UPDATE … RETURNING`, `INSERT`, a `WITH` that
 deletes…) is never run twice: only its loaded rows are exported. `Esc`
 cancels a running export and removes the partial file.
 
+## Project files
+
+A `.tablecli/` folder at the top of a repository (found by walking up from
+where tablecli starts, stopping at your home directory) holds what a team
+shares through git:
+
+- `.tablecli/connections.toml`: connections, in the same format as your
+  own `connections.toml`. They're listed under **Saved › this project**,
+  and `tablecli "name"` finds them. Edit them in the file; passwords never
+  go there: each person's keychain (asked on first connect), a
+  `password_command`, or `${env:NAME}`. A relative SQLite or DuckDB `path`
+  is relative to the repository.
+- `.tablecli/queries/*.sql`: saved queries, one file per query. In a
+  project, `:save name` writes `queries/name.sql`, and `L` lists the
+  project's queries first.
+
 ## Where things are stored
 
 | What | Where |

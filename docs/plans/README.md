@@ -77,7 +77,7 @@ comparison: see [milestone-11.md](milestone-11.md).
 
 ## Milestone 12
 
-The server toolbox: write protection for production, every database of a
+The server toolbox (done): write protection for production, every database of a
 server, completion for unloaded tables, reverse foreign keys, column
 picker, row view, copy as INSERT, vim editing, project files, env vars,
 pre-connect commands, Docker discovery, richer structure, history and

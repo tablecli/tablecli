@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Project files: .tablecli/ in a repository (12.9)
+
+Teams want the connections and queries of a project next to its code. A
+`.tablecli/` folder, found by walking up from the start directory (but not
+past the home directory, whose config is the user's own), now provides
+`connections.toml` (same format as the user's file, listed under "Saved ›
+this project", found by name on the command line) and `queries/*.sql` (one
+file per saved query; `:save` writes there inside a project, `L` lists them
+first). Plain files, not a database, so they review and merge in git.
+Project connections are read-only in the app: editing them there would
+mean rewriting a shared file from a form; the status says to edit the file.
+Passwords never go in it: each person's keychain, a password command or
+`${env:NAME}` supplies them. Relative SQLite and DuckDB paths are resolved
+against the repository root so they work from any subdirectory. Milestone
+12 is complete.
+
 ### 2026-11-16 — Run a command before connecting (12.11)
 
 SSH tunnels covered one way of reaching a private database; production

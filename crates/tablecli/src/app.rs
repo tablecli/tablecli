@@ -433,6 +433,8 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// The project's `.tablecli/` folder, if tablecli started inside one.
+    pub(crate) project: Option<crate::project::Project>,
     /// Suspend to the shell at the next loop turn (`Ctrl+Z`, `:suspend`).
     pub(crate) suspend: bool,
     /// Databases found in running Docker containers (`docker.rs`).
@@ -527,6 +529,7 @@ impl App {
             vim: crate::vim::Vim::default(),
             docker: Vec::new(),
             suspend: false,
+            project: None,
             tab_width: 4,
             startup: None,
             layout: Layout::default(),

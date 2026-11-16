@@ -27,6 +27,19 @@ impl App {
             self.status = Some(Outcome::Error("The editor is empty".into()));
             return;
         }
+        // In a project, queries are files to share: .tablecli/queries/.
+        if let Some(project) = &self.project {
+            self.status = Some(match crate::project::save_query(&project.dir, name, &sql) {
+                Ok(path) => Outcome::Info(format!(
+                    "Saved as {} (L lists saved queries)",
+                    path.strip_prefix(project.dir.parent().unwrap_or(&project.dir))
+                        .unwrap_or(&path)
+                        .display()
+                )),
+                Err(e) => Outcome::Error(format!("Could not save: {e}")),
+            });
+            return;
+        }
         let Some(db) = &self.state else {
             self.status = Some(Outcome::Error(
                 "Saving needs state.db, which is unavailable".into(),
@@ -51,16 +64,20 @@ impl App {
     }
 
     fn saved_matches(&mut self, filter: &str) -> Vec<SavedQuery> {
+        // The project's files first, then the user's own.
+        let mut items = self
+            .project
+            .as_ref()
+            .map(|p| crate::project::queries(&p.dir, filter))
+            .unwrap_or_default();
         let Some(db) = &self.state else {
-            return Vec::new();
+            return items;
         };
         match db.saved_queries(filter) {
-            Ok(items) => items,
-            Err(e) => {
-                self.status = Some(Outcome::Error(format!("Saved queries: {e}")));
-                Vec::new()
-            }
+            Ok(own) => items.extend(own),
+            Err(e) => self.status = Some(Outcome::Error(format!("Saved queries: {e}"))),
         }
+        items
     }
 
     /// `L`: the saved queries.
@@ -122,6 +139,24 @@ impl App {
     }
 
     pub(crate) fn delete_saved_query(&mut self, name: &str) {
+        let in_project = self
+            .project
+            .as_ref()
+            .map(|p| crate::project::delete_query(&p.dir, name));
+        if let Some(result) = &in_project {
+            match result {
+                Ok(true) => {
+                    self.status = Some(Outcome::Info(format!("Deleted “{name}”")));
+                    self.refresh_saved_list();
+                    return;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    self.status = Some(Outcome::Error(format!("Could not delete: {e}")));
+                    return;
+                }
+            }
+        }
         let Some(db) = &self.state else {
             return;
         };
@@ -129,7 +164,11 @@ impl App {
             Ok(()) => Outcome::Info(format!("Deleted “{name}”")),
             Err(e) => Outcome::Error(format!("Could not delete: {e}")),
         });
-        // Refresh the list underneath, if it is open.
+        self.refresh_saved_list();
+    }
+
+    /// Reloads the saved-query list underneath, if it is open.
+    fn refresh_saved_list(&mut self) {
         let filter = match &self.overlay {
             Some(Overlay::Saved { filter, .. }) => Some(filter.clone()),
             _ => None,

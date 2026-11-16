@@ -143,6 +143,12 @@ pub(crate) fn interpolate_all(
     Ok(())
 }
 
+/// The folder project connections are listed under.
+const PROJECT_FOLDER: &str = "this project";
+
+const PROJECT_EDIT: &str =
+    "This connection comes from the project's .tablecli/connections.toml: edit it there";
+
 pub(crate) fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
     adapter
         .options()
@@ -193,11 +199,37 @@ pub(crate) async fn open_connection(
 impl App {
     /// Adds a catalog root for every saved profile, then opens `target`.
     pub(crate) fn init_connections(&mut self, target: Option<StartTarget>) {
-        let profiles: Vec<Profile> = self
-            .profiles
+        // The project's connections first, filed under "this project".
+        let project: Vec<Profile> = self
+            .project
             .as_ref()
-            .map(|p| p.list().to_vec())
+            .map(|p| p.profiles.list().to_vec())
             .unwrap_or_default();
+        let root = self
+            .project
+            .as_ref()
+            .and_then(|p| p.dir.parent().map(std::path::Path::to_path_buf));
+        let profiles: Vec<Profile> = project
+            .into_iter()
+            .map(|mut p| {
+                p.options
+                    .insert(crate::ui::form::FOLDER.into(), PROJECT_FOLDER.into());
+                // A file path in the project is relative to its root.
+                if let (Some(root), Some(path)) = (&root, p.options.get_mut("path"))
+                    && std::path::Path::new(path.as_str()).is_relative()
+                    && !path.contains(':')
+                {
+                    *path = root.join(&*path).display().to_string();
+                }
+                p
+            })
+            .chain(
+                self.profiles
+                    .as_ref()
+                    .map(|p| p.list().to_vec())
+                    .unwrap_or_default(),
+            )
+            .collect();
         let mut open_profile = None;
         for profile in profiles {
             let Some(adapter) = registry::by_id(&profile.adapter) else {
@@ -531,6 +563,10 @@ impl App {
     }
 
     pub(crate) fn open_edit_form_for(&mut self, id: SessionId) {
+        if self.is_project_session(id) {
+            self.status = Some(Outcome::Info(PROJECT_EDIT.into()));
+            return;
+        }
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -835,7 +871,22 @@ impl App {
         }
     }
 
+    /// Whether session `id` is one of the project's connections (defined in
+    /// `.tablecli/connections.toml`, so not edited in the app).
+    pub(crate) fn is_project_session(&self, id: SessionId) -> bool {
+        let Some(pid) = self.sessions.get(id).and_then(|s| s.profile_id.as_deref()) else {
+            return false;
+        };
+        self.project
+            .as_ref()
+            .is_some_and(|p| p.profiles.get(pid).is_some())
+    }
+
     pub(crate) fn confirm_delete_for(&mut self, id: SessionId) {
+        if self.is_project_session(id) {
+            self.status = Some(Outcome::Info(PROJECT_EDIT.into()));
+            return;
+        }
         let Some(s) = self.sessions.get(id) else {
             return;
         };
