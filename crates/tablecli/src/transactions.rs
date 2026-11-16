@@ -4,6 +4,8 @@
 //! and `ROLLBACK` typed by hand are tracked too, so the indicator is right
 //! in both modes.
 
+use tablecli_core::transaction_effect;
+
 use crate::app::{App, Outcome};
 use crate::ui::catalog::SessionId;
 
@@ -14,25 +16,6 @@ pub(crate) struct TxState {
     pub(crate) manual: bool,
     /// A transaction is open on the connection.
     pub(crate) open: bool,
-}
-
-/// What a statement does to the transaction: opens it (`Some(true)`),
-/// ends it (`Some(false)`) or neither.
-pub(crate) fn transaction_effect(sql: &str) -> Option<bool> {
-    let lower = sql.trim_start().to_ascii_lowercase();
-    let mut words = lower
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty());
-    let first = words.next()?;
-    let second = words.next();
-    match first {
-        "begin" => Some(true),
-        "start" if second == Some("transaction") => Some(true),
-        // `ROLLBACK TO SAVEPOINT x` keeps the transaction open.
-        "rollback" | "abort" if second == Some("to") => None,
-        "commit" | "rollback" | "end" | "abort" => Some(false),
-        _ => None,
-    }
 }
 
 impl App {
@@ -145,23 +128,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::transaction_effect;
-
-    #[test]
-    fn classifies_transaction_statements() {
-        assert_eq!(transaction_effect("BEGIN"), Some(true));
-        assert_eq!(
-            transaction_effect("  start transaction read only"),
-            Some(true)
-        );
-        assert_eq!(transaction_effect("commit"), Some(false));
-        assert_eq!(transaction_effect("ROLLBACK"), Some(false));
-        assert_eq!(transaction_effect("rollback to savepoint a"), None);
-        assert_eq!(transaction_effect("end"), Some(false));
-        assert_eq!(transaction_effect("select 1"), None);
-        assert_eq!(transaction_effect("start replica"), None);
-    }
-
     /// Manual mode on a real SQLite file: changes stay invisible to another
     /// connection until `:commit`, and `:rollback` discards them.
     #[cfg(feature = "sqlite")]

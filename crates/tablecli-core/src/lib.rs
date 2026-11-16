@@ -39,7 +39,7 @@ pub use catalog::{CatalogEntry, OTHER_DATABASES, ObjectKind, ObjectPath, PathSeg
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};
 pub use format::format_sql;
-pub use guard::{READ_ONLY_OPTION, destructive, read_only_violation};
+pub use guard::{READ_ONLY_OPTION, destructive, read_only_violation, transaction_effect};
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
 pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,

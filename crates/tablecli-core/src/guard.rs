@@ -189,9 +189,43 @@ pub fn destructive(sql: &str, dialect: Dialect) -> Option<String> {
     None
 }
 
+/// What a statement does to the transaction: opens it (`Some(true)`),
+/// ends it (`Some(false)`) or neither.
+pub fn transaction_effect(sql: &str) -> Option<bool> {
+    let lower = sql.trim_start().to_ascii_lowercase();
+    let mut words = lower
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty());
+    let first = words.next()?;
+    let second = words.next();
+    match first {
+        "begin" => Some(true),
+        "start" if second == Some("transaction") => Some(true),
+        // `ROLLBACK TO SAVEPOINT x` keeps the transaction open.
+        "rollback" | "abort" if second == Some("to") => None,
+        "commit" | "rollback" | "end" | "abort" => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_transaction_statements() {
+        assert_eq!(transaction_effect("BEGIN"), Some(true));
+        assert_eq!(
+            transaction_effect("  start transaction read only"),
+            Some(true)
+        );
+        assert_eq!(transaction_effect("commit"), Some(false));
+        assert_eq!(transaction_effect("ROLLBACK"), Some(false));
+        assert_eq!(transaction_effect("rollback to savepoint a"), None);
+        assert_eq!(transaction_effect("end"), Some(false));
+        assert_eq!(transaction_effect("select 1"), None);
+        assert_eq!(transaction_effect("start replica"), None);
+    }
 
     fn allowed(sql: &str) -> bool {
         read_only_violation(sql, Dialect::Postgres).is_none()
