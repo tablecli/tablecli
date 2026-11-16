@@ -62,6 +62,7 @@ tablecli                                   # the connections picker
 tablecli app.db                            # a SQLite file
 tablecli postgres://me@localhost/app       # asks for the password if needed
 tablecli analytics.duckdb                  # DuckDB, through the plugin
+tablecli sales.parquet                     # CSV, Parquet, JSON files, through DuckDB
 tablecli "local pg"                        # a saved connection, by name
 tablecli "local pg" -e "select * from users" > users.csv   # no TUI: print results
 ```

@@ -7,6 +7,8 @@ tablecli                                   # opens the connections picker
 tablecli app.db                            # SQLite file
 tablecli analytics.duckdb                  # DuckDB file
 tablecli duckdb:                           # in-memory DuckDB (query files)
+tablecli sales.csv                         # a CSV, TSV, Parquet or JSON(L) file, through DuckDB
+tablecli 'logs/*.parquet'                  # a glob: every file as one view
 tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported); asks for the password
 tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)

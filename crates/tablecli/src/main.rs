@@ -198,13 +198,21 @@ fn main() -> ExitCode {
         ),
     };
 
-    // A target is a saved connection name, a URL or a file path.
+    // A target is a saved connection name, a URL or a file path. A data
+    // file (CSV, Parquet, JSON) opens in DuckDB with `startup` SQL.
+    let mut startup: Option<(String, String)> = None;
     let target = match cli.target.as_deref() {
         None => None,
         Some(t) => match profiles.as_ref().and_then(|p| p.find_by_name(t)) {
             Some(profile) => Some(StartTarget::Profile(profile.id.clone())),
             None => match registry::resolve_target(t) {
                 Some((adapter, parsed)) => Some(StartTarget::Adhoc(adapter, parsed)),
+                None if registry::data_file_target(t).is_some() => {
+                    let (adapter, parsed, sql, name) =
+                        registry::data_file_target(t).expect("checked above");
+                    startup = Some((sql, name));
+                    Some(StartTarget::Adhoc(adapter, parsed))
+                }
                 None => {
                     match registry::missing_adapter_for(t) {
                         Some(id) => eprintln!(
@@ -250,7 +258,7 @@ fn main() -> ExitCode {
     };
 
     if cli.execute.is_some() || cli.file.is_some() {
-        return headless_main(cli, target, profiles.as_ref());
+        return headless_main(cli, target, profiles.as_ref(), startup.map(|(sql, _)| sql));
     }
 
     // A small runtime: the UI loop plus I/O-bound database tasks.
@@ -311,6 +319,7 @@ fn main() -> ExitCode {
             read_only,
             query_timeout,
             keymap,
+            startup,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
@@ -333,6 +342,7 @@ fn headless_main(
     cli: Cli,
     target: Option<StartTarget>,
     profiles: Option<&tablecli_store::Profiles>,
+    startup: Option<String>,
 ) -> ExitCode {
     let Some(target) = target else {
         eprintln!("tablecli: -e/-f need a target: a saved connection, a file or a URL");
@@ -386,6 +396,14 @@ fn headless_main(
         },
         (None, None) => unreachable!("headless_main runs with -e or -f"),
     };
+    // A data file: create its view first (only the user's results print).
+    let sql = match startup {
+        Some(s) => {
+            let create = s.lines().next().unwrap_or_default();
+            format!("{create}\n{sql}")
+        }
+        None => sql,
+    };
     let settings = tablecli_store::config_dir()
         .and_then(|d| tablecli_store::Settings::load(&d).ok())
         .unwrap_or_default();
@@ -433,6 +451,8 @@ struct RunOptions {
     read_only: bool,
     query_timeout: Option<Duration>,
     keymap: keymap::Keymap,
+    /// SQL to run once connected, in a tab with this name (a data file).
+    startup: Option<(String, String)>,
 }
 
 async fn run(
@@ -453,6 +473,7 @@ async fn run(
     app.read_only = options.read_only;
     app.query_timeout = options.query_timeout;
     app.keymap = options.keymap;
+    app.startup = options.startup;
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
             app.state = Some(db);

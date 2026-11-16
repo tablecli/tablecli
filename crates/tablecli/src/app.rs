@@ -369,6 +369,9 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// Run once the command-line connection connects, in a new tab with
+    /// this name: a data file's view (see `registry::data_file_target`).
+    pub(crate) startup: Option<(String, String)>,
     /// Pane sizes (resizable, remembered in `state.db`).
     pub(crate) layout: Layout,
     /// Border being dragged with the mouse.
@@ -446,6 +449,7 @@ impl App {
             insert: true,
             show_catalog: true,
             zoomed: false,
+            startup: None,
             layout: Layout::default(),
             dragging: None,
             selecting: false,

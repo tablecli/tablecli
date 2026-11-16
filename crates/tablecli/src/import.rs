@@ -286,7 +286,7 @@ pub(crate) struct Plan {
 
 /// Table and column names for SQL: the file stem with anything unusual
 /// replaced, for a table named after the file.
-fn safe_name(text: &str) -> String {
+pub(crate) fn safe_name(text: &str) -> String {
     let mut out: String = text
         .chars()
         .map(|c| {

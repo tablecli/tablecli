@@ -11,7 +11,7 @@ first; tested locally (servers in containers).
 | 11.1 | Postgres reconnects after the connection drops (server restart, network) | Done |
 | 11.2 | Completion and "insert name" quote reserved words (`order`, `user`) | Done |
 | 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Done |
-| 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Planned |
+| 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Done |
 | 11.5 | ClickHouse adapter | Planned |
 | 11.6 | Custom themes in settings.toml | Planned |
 | 11.7 | Configurable tab width and completion accept keys | Planned |
@@ -43,7 +43,9 @@ SSH OSC 52 stays the only way.
 
 `tablecli sales.csv` (also `.tsv`, `.parquet`, `.json`, `.jsonl`, and globs
 like `'logs/*.parquet'`) opens an in-memory DuckDB with the file as a view
-named after it, previewed in a tab. Needs the DuckDB plugin or feature.
+named after it (lower case; a glob is named after its folder), in a tab
+whose editor shows the `CREATE VIEW` and `SELECT` it ran. With `-e`/`-f`
+the view exists before the user's SQL. Needs the DuckDB plugin or feature.
 
 ## 11.5 ClickHouse
 

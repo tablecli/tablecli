@@ -120,6 +120,55 @@ pub(crate) fn resolve_target(target: &str) -> Option<(&'static dyn Adapter, Pars
         .find_map(|a| a.parse_target(target).map(|p| (a, p)))
 }
 
+/// Extensions of data files DuckDB reads directly.
+const DATA_FILES: &[&str] = &["csv", "tsv", "parquet", "json", "jsonl", "ndjson"];
+
+/// `sales.csv`, `logs/*.parquet`: a data file (or glob) DuckDB can query.
+/// Returns an in-memory DuckDB target, the SQL that makes the file a view
+/// named after it and shows it, and the view's name. `None` when it isn't
+/// such a file or DuckDB isn't available.
+pub(crate) fn data_file_target(
+    target: &str,
+) -> Option<(&'static dyn Adapter, ParsedTarget, String, String)> {
+    let (sql, name) = data_file_view(target)?;
+    let adapter = by_id("duckdb")?;
+    let parsed = adapter.parse_target("duckdb:")?;
+    Some((adapter, parsed, sql, name))
+}
+
+/// The view SQL and name for a data file or glob (see [`data_file_target`]).
+fn data_file_view(target: &str) -> Option<(String, String)> {
+    let path = Path::new(target);
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !DATA_FILES.contains(&ext.as_str()) {
+        return None;
+    }
+    let glob = target.contains(['*', '?']);
+    if !glob && !path.is_file() {
+        return None;
+    }
+    // `logs/*.parquet` is named after its folder.
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().replace(['*', '?'], ""))
+        .filter(|s| !s.trim_matches(['_', '-', '.']).is_empty())
+        .or_else(|| {
+            path.parent()
+                .and_then(Path::file_name)
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "data".into());
+    let name = crate::import::safe_name(&stem).to_lowercase();
+    let view = if tablecli_core::is_bare_identifier(&name) {
+        name.clone()
+    } else {
+        tablecli_core::Dialect::DuckDb.quote_ident(&name)
+    };
+    let literal = target.replace('\'', "''");
+    let sql = format!("CREATE VIEW {view} AS SELECT * FROM '{literal}';\nSELECT * FROM {view};");
+    Some((sql, name))
+}
+
 /// URL schemes and file extensions of every adapter tablecli knows about,
 /// compiled in or not — used only to explain *why* a target can't be opened.
 static KNOWN: &[(&str, &[&str], &[&str])] = &[
@@ -184,5 +233,30 @@ mod tests {
         );
         assert!(resolve_target("nope://x").is_none());
         assert_eq!(missing_adapter_for("x.db"), None, "sqlite is compiled in");
+    }
+}
+
+#[cfg(test)]
+mod data_file_tests {
+    use super::data_file_view;
+
+    #[test]
+    fn data_files_become_views() {
+        let dir = std::env::temp_dir().join(format!("tablecli-data-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("logs")).expect("dir");
+        let csv = dir.join("Sales 2026.csv");
+        std::fs::write(&csv, "a\n1\n").expect("csv");
+        let (sql, name) = data_file_view(&csv.display().to_string()).expect("a data file");
+        assert_eq!(name, "sales_2026");
+        assert!(
+            sql.starts_with("CREATE VIEW sales_2026 AS SELECT * FROM '"),
+            "{sql}"
+        );
+        let glob = dir.join("logs").join("*.parquet");
+        let (_, name) = data_file_view(&glob.display().to_string()).expect("a glob");
+        assert_eq!(name, "logs");
+        assert!(data_file_view(&dir.join("missing.csv").display().to_string()).is_none());
+        assert!(data_file_view("notes.txt").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

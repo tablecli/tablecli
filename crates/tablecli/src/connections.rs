@@ -301,6 +301,30 @@ impl App {
                     s.adapter.info().name
                 )));
                 self.active = Some(id);
+                let startup = (s.profile_id.is_none())
+                    .then(|| self.startup.take())
+                    .flatten();
+                if let Some((sql, name)) = startup {
+                    // A data file: its own tab, not tabs of earlier
+                    // in-memory sessions.
+                    if let Some(s) = self.sessions.get_mut(id) {
+                        s.tabs_restored = true;
+                    }
+                    let blank = self.tabs[self.tab].editor.text().trim().is_empty()
+                        && !self.tabs[self.tab].results().has_result_set();
+                    if blank {
+                        self.tabs[self.tab].name = name;
+                    } else {
+                        self.new_tab(Some(name));
+                    }
+                    self.tabs[self.tab].session = Some(id);
+                    self.tabs[self.tab].editor.set_text(&sql);
+                    let statements = self.tabs[self.tab]
+                        .editor
+                        .all_statements(tablecli_core::Dialect::DuckDb);
+                    self.run(statements);
+                    self.set_focus(crate::app::Focus::Results);
+                }
                 self.restore_tabs(id);
                 self.spawn_load(crate::ui::catalog::LoadRequest {
                     session: id,
@@ -1076,5 +1100,40 @@ mod tests {
                 .expect_err("empty")
                 .contains("nothing")
         );
+    }
+
+    /// A data file's startup SQL runs once connected, in a tab named after
+    /// the view (SQLite stands in for DuckDB here).
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn startup_sql_runs_in_its_own_tab() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = crate::app::App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        app.startup = Some((
+            "CREATE VIEW sales AS SELECT 1 AS n;\nSELECT * FROM sales;".into(),
+            "sales".into(),
+        ));
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter.parse_target("sqlite::memory:").expect("target");
+        app.init_connections(Some(super::StartTarget::Adhoc(adapter, parsed)));
+        while let Ok(Some(msg)) =
+            tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
+        {
+            app.on_msg(msg);
+        }
+        assert_eq!(app.tabs.len(), 1, "the blank tab is reused");
+        assert_eq!(app.tabs[app.tab].name, "sales");
+        assert_eq!(
+            app.tabs[app.tab].results().row_count(),
+            1,
+            "{:?}",
+            app.status
+        );
+        assert!(app.startup.is_none());
     }
 }

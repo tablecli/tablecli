@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Open CSV, Parquet and JSON files directly (11.4)
+
+`tablecli sales.csv` (also `.tsv`, `.parquet`, `.json`, `.jsonl`, `.ndjson`,
+and globs like `'logs/*.parquet'`) opens an in-memory DuckDB, creates a
+view named after the file and shows it. The SQL is put in the tab's editor
+rather than hidden, so it is clear where the data comes from and easy to
+change (another file, a filter). With `-e`/`-f` the view is created first,
+so `tablecli sales.csv -e "select count(*) from sales"` works in scripts. A
+target is only treated as a data file when no adapter claims it and the
+file exists (or is a glob); it needs the DuckDB plugin or feature.
+
 ### 2026-11-16 — Copy works in Terminal.app (11.3)
 
 Copying only wrote the OSC 52 escape sequence, which Terminal.app ignores
