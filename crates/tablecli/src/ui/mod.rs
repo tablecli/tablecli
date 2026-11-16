@@ -1266,11 +1266,37 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
 fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let buf = frame.buffer_mut();
+    let labels: Vec<(String, u16)> = app
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(i, tab)| {
+            let running = if tab.running.is_some() { " ⏳" } else { "" };
+            let label = format!(" {}:{}{running} ", i + 1, tab.name);
+            let w = unicode_width::UnicodeWidthStr::width(label.as_str()) as u16;
+            (label, w)
+        })
+        .collect();
+    // Scroll so the active tab is always shown: start at the first tab from
+    // which everything up to the active one fits (room for `‹`, `…`, `+`).
+    let room = area.width.saturating_sub(8);
+    let mut start = 0;
+    while start < app.tab
+        && labels[start..=app.tab]
+            .iter()
+            .map(|(_, w)| w + 3)
+            .sum::<u16>()
+            > room
+    {
+        start += 1;
+    }
     let mut x = area.x;
-    for (i, tab) in app.tabs.iter().enumerate() {
-        let running = if tab.running.is_some() { " ⏳" } else { "" };
-        let label = format!(" {}:{}{running} ", i + 1, tab.name);
-        let w = unicode_width::UnicodeWidthStr::width(label.as_str()) as u16;
+    if start > 0 {
+        buf.set_stringn(x, area.y, "‹ ", 2, theme.dim);
+        x += 2;
+    }
+    for (i, (label, w)) in labels.iter().enumerate().skip(start) {
+        let w = *w;
         if x + w + 6 > area.right() {
             buf.set_stringn(x, area.y, "…", 1, theme.dim);
             x += 2;
@@ -1281,7 +1307,7 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         } else {
             theme.tab
         };
-        buf.set_stringn(x, area.y, &label, w as usize, style);
+        buf.set_stringn(x, area.y, label, w as usize, style);
         app.areas.clickable.push((
             Rect::new(x, area.y, w, 1),
             crate::actions::Action::SelectTab(i),

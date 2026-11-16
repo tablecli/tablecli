@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Three fixes found by comparison (11.10)
+
+- The tab bar stopped at the first tab that didn't fit, so the active tab
+  could be off screen; it now scrolls to keep it visible, with `‹` when
+  tabs are hidden on the left.
+- Pasting only worked in the editor and the connection form. It now works
+  in every text box (filter, `:` prompt, rename, find, catalog search, edit
+  cell, password, history and saved-query filters), with line breaks turned
+  into spaces; the editor also accepts bare `\r` line breaks.
+- Headless table output printed control characters from cell data as is,
+  so a value holding an ESC sequence could change the terminal (colours,
+  title). They are now shown escaped (`\x1b`); the TUI grid already
+  dropped them. CSV, TSV and JSON output stay byte-exact.
+
 ### 2026-11-16 — Reopen a closed tab (11.8)
 
 `U` (or `:reopen`, `Alt+T` with modeless keys) brings back the last closed

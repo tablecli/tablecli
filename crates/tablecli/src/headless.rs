@@ -251,11 +251,14 @@ const MAX_CELL: usize = 60;
 
 fn cell_text(v: &Value) -> String {
     let s = v.to_string();
+    // Control characters from the data must not reach the terminal (an ESC
+    // sequence could change colours, the title, or worse): shown escaped.
     let s: String = s
         .chars()
-        .map(|c| match c {
-            '\n' | '\r' | '\t' => ' ',
-            c => c,
+        .flat_map(|c| match c {
+            '\n' | '\r' | '\t' => vec![' '],
+            c if c.is_control() => format!("\\x{:02x}", u32::from(c)).chars().collect(),
+            c => vec![c],
         })
         .collect();
     if s.width() <= MAX_CELL {
@@ -440,5 +443,9 @@ mod tests {
         assert_eq!(t.width(), MAX_CELL);
         assert!(t.ends_with('…'));
         assert_eq!(cell_text(&Value::text("a\nb")), "a b");
+        assert_eq!(
+            cell_text(&Value::text("\x1b[31mRED\x07")),
+            "\\x1b[31mRED\\x07"
+        );
     }
 }

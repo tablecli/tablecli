@@ -234,6 +234,28 @@ pub(crate) enum Overlay {
     },
 }
 
+impl Overlay {
+    /// Whether typing goes into a text box here, so a paste can too.
+    /// (Not lists whose letters are commands, nor confirmations.)
+    pub(crate) fn takes_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Keys { .. }
+                | Self::RenameTab { .. }
+                | Self::Export { .. }
+                | Self::Find { .. }
+                | Self::CatalogSearch { .. }
+                | Self::Saved { .. }
+                | Self::EditCell { .. }
+                | Self::Filter { .. }
+                | Self::JumpColumn { .. }
+                | Self::Command { .. }
+                | Self::Password { .. }
+                | Self::History { .. }
+        )
+    }
+}
+
 /// Text typed into the password prompt; never printed by `Debug`.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct PasswordText(pub(crate) String);
@@ -810,10 +832,25 @@ impl App {
                     form.paste(&text);
                 }
             }
+            Event::Paste(text) if self.overlay.as_ref().is_some_and(Overlay::takes_text) => {
+                // One-line boxes: line breaks become spaces, and each
+                // character goes through the box's own key handling.
+                let line: String = text
+                    .replace("\r\n", " ")
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                for c in line.chars() {
+                    self.on_event(Event::Key(KeyEvent::new(
+                        KeyCode::Char(c),
+                        KeyModifiers::NONE,
+                    )));
+                }
+            }
             Event::Paste(text) if self.focus == Focus::Editor && self.overlay.is_none() => {
-                self.tabs[self.tab]
-                    .editor
-                    .insert(&text.replace("\r\n", "\n"));
+                // Some terminals send bare `\r` line breaks.
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                self.tabs[self.tab].editor.insert(&text);
             }
             Event::Mouse(mouse) => self.on_mouse(mouse),
             _ => {}

@@ -17,7 +17,7 @@ first; tested locally (servers in containers).
 | 11.7 | Configurable tab width and completion accept keys | Done |
 | 11.8 | Reopen a closed tab | Done |
 | 11.9 | Browse big tables: pages, filter and sort on the server, honest row counts | Planned |
-| 11.10 | Fixes: active tab hidden when tabs overflow; paste ignored outside the editor; control characters in headless table output | Planned |
+| 11.10 | Fixes: active tab hidden when tabs overflow; paste ignored outside the editor; control characters in headless table output | Done |
 
 ## 11.1 Reconnect
 

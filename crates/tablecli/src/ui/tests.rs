@@ -943,3 +943,30 @@ fn reopen_a_closed_tab() {
     h.keys("U");
     assert!(h.contains("No closed tab"), "{}", h.screen());
 }
+
+/// With more tabs than fit, the active one stays on screen; a paste goes
+/// into whichever text box is open.
+#[test]
+fn many_tabs_and_paste_into_boxes() {
+    let mut h = Harness::new(80, 20);
+    h.app.dismiss_overlays();
+    for i in 0..15 {
+        h.app.new_tab(Some(format!("tab number {i}")));
+    }
+    h.draw();
+    assert!(h.contains("tab number 14"), "{}", h.screen());
+    assert!(h.contains("‹"), "scrolled");
+    h.app.select_tab(0);
+    h.draw();
+    assert!(h.contains("1:Query"), "{}", h.row(1));
+
+    h.key(KeyCode::Esc);
+    h.app.overlay = Some(Overlay::Command {
+        text: String::new(),
+    });
+    h.app.on_event(Event::Paste("col\r\nname".into()));
+    let Some(Overlay::Command { text }) = &h.app.overlay else {
+        panic!("prompt");
+    };
+    assert_eq!(text, "col name");
+}
