@@ -69,7 +69,7 @@ CTEs and aliases, zoom and jump to column: see
 
 ## Milestone 11
 
-What users keep asking for: reconnect after a dropped Postgres connection,
+What users keep asking for (done): reconnect after a dropped Postgres connection,
 reserved-word quoting, copy in Terminal.app, opening data files directly,
 ClickHouse, custom themes, tab width and completion keys, reopening closed
 tabs, browsing big tables page by page on the server, and fixes found by
