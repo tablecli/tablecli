@@ -106,7 +106,9 @@ impl DiagramView {
 
 impl App {
     /// Draws the database or schema around the catalog's selection.
-    pub(crate) fn open_diagram(&mut self) {
+    /// `picks`: only these tables (and their neighbours for `name+`);
+    /// empty for all of them.
+    pub(crate) fn open_diagram(&mut self, picks: Vec<tablecli_core::erd::Pick>) {
         let Some(sel) = self.catalog.selection() else {
             self.status = Some(Outcome::Error(
                 "Select a database, schema or table in the catalog first".into(),
@@ -127,14 +129,22 @@ impl App {
             return;
         };
         let dialect = session.adapter.info().dialect;
-        let title = parent
-            .last()
-            .map_or_else(|| session.label.clone(), |s| s.name.clone());
+        let title = if picks.is_empty() {
+            parent
+                .last()
+                .map_or_else(|| session.label.clone(), |s| s.name.clone())
+        } else {
+            picks
+                .iter()
+                .map(|p| format!("{}{}", p.name, if p.neighbours { "+" } else { "" }))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         self.status = Some(Outcome::Info(format!("Reading the tables of {title}…")));
         let tx = self.tx.clone();
         let id = sel.session;
         tokio::spawn(async move {
-            let result = tablecli_core::erd::diagram(conn.as_ref(), dialect, &parent)
+            let result = tablecli_core::erd::diagram(conn.as_ref(), dialect, &parent, &picks)
                 .await
                 .map(|diagram| {
                     // About 10 ms for the 300-table maximum.
@@ -432,5 +442,30 @@ mod tests {
         app.select_tab(diagram_tab);
         app.run(vec!["select 1".into()]);
         assert!(app.tabs[app.tab].diagram.is_none());
+        pump(&mut app, &mut rx).await;
+
+        // `:erd name …` draws only those tables; `name+` adds the tables
+        // linked to it; an unknown name says so.
+        app.run(vec!["create table products(id integer primary key)".into()]);
+        pump(&mut app, &mut rx).await;
+        let mut drawn = async |app: &mut App, command: &str| {
+            app.catalog.first();
+            app.run_command(command);
+            pump(app, &mut rx).await;
+            let view = app.tabs[app.tab].diagram.as_ref();
+            view.map(|v| (v.tables, v.links))
+        };
+        assert_eq!(drawn(&mut app, ":erd").await, Some((3, 1)));
+        assert_eq!(drawn(&mut app, ":erd orders").await, Some((1, 0)));
+        assert_eq!(drawn(&mut app, ":erd ORDERS, products").await, Some((2, 0)));
+        assert_eq!(drawn(&mut app, ":erd customers+").await, Some((2, 1)));
+        assert_eq!(app.tabs[app.tab].name, "customers+ diagram");
+        app.select_tab(0);
+        assert_eq!(drawn(&mut app, ":erd nope").await, None);
+        assert!(
+            matches!(&app.status, Some(crate::app::Outcome::Error(e)) if e.contains("No table named nope")),
+            "{:?}",
+            app.status
+        );
     }
 }

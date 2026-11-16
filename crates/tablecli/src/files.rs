@@ -42,8 +42,9 @@ pub(crate) enum Command {
         tab: Option<usize>,
         key: Vec<String>,
     },
-    /// `:erd`: a Mermaid diagram of the selected database's foreign keys.
-    Diagram,
+    /// `:erd [name[+] …]`: the selected database's tables and foreign
+    /// keys, all of them or only the named ones (`+`: and their neighbours).
+    Diagram(Vec<tablecli_core::erd::Pick>),
     /// `:suspend`: back to the shell until `fg`.
     Suspend,
     /// `:theme [name]`: pick or set the colour theme.
@@ -121,7 +122,9 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         "theme" => Ok(Command::Theme(arg)),
         "reopen" => Ok(Command::Reopen),
         "tabs" => Ok(Command::Tabs),
-        "erd" | "diagram" => Ok(Command::Diagram),
+        "erd" | "diagram" => Ok(Command::Diagram(tablecli_core::erd::Pick::parse(
+            arg.as_deref().unwrap_or_default(),
+        ))),
         "compare" | "diff" => {
             let arg = arg.unwrap_or_default();
             let (tab, key) = match arg
@@ -195,7 +198,7 @@ impl App {
             Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Reopen) => self.reopen_tab(),
             Ok(Command::Tabs) => self.open_tab_list(),
-            Ok(Command::Diagram) => self.open_diagram(),
+            Ok(Command::Diagram(picks)) => self.open_diagram(picks),
             Ok(Command::Compare { tab, key }) => self.compare(tab, key),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),
             Ok(Command::Column(name)) => {

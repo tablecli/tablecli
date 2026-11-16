@@ -524,9 +524,10 @@ async fn diagram_of_foreign_keys() {
         run(&conn, &sql, None).await.expect(&sql);
     }
     let sp = ObjectPath::root().child(ObjectKind::Schema, s.clone());
-    let diagram = tablecli_core::erd::diagram(conn.as_ref(), tablecli_core::Dialect::Postgres, &sp)
-        .await
-        .expect("diagram");
+    let diagram =
+        tablecli_core::erd::diagram(conn.as_ref(), tablecli_core::Dialect::Postgres, &sp, &[])
+            .await
+            .expect("diagram");
     assert_eq!(diagram.skipped, 0);
     let text = diagram.mermaid();
     assert!(text.contains("    customers {"), "{text}");

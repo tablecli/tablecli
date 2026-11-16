@@ -10,7 +10,7 @@ diagram, and draw only the tables that matter on a big schema.
 | 16.2 | Click `zoomed (Esc)` in the top bar to leave the zoom | Done |
 | 16.3 | Tab list: `'` or `:tabs` lists every tab, fuzzy filter, Enter goes to one | Done |
 | 16.4 | Open a table from the diagram: Enter on the outlined box, or double-click a box | Done |
-| 16.5 | `:erd name …` draws only the named tables; `name+` adds the tables it links to and from | Planned |
+| 16.5 | `:erd name …` draws only the named tables; `name+` adds the tables it links to and from | Done |
 | 16.6 | Docs | Planned |
 
 Notes:

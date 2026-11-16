@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — `:erd name …` draws only some tables (16.5)
+
+`:erd orders customers` draws just those tables (matched by name or
+`schema.table`, ignoring case, separated by spaces or commas); `orders+`
+adds the tables `orders` references and those referencing it, one step
+out. A name nothing matches is an error naming it, rather than a diagram
+quietly missing a table. On a schema of hundreds of tables the whole
+drawing is hard to read; the tables around one are usually what's wanted.
+Finding the tables that point at `orders` needs every table's keys, so a
+`+` reads all the tables' structure (slower on a big schema); plain names
+read only the named ones. The 300-table cap still bounds what's drawn.
+
 ### 2026-11-16 — Open a table from the diagram (16.4)
 
 `Enter` on the outlined table (found with `/` or clicked), or a

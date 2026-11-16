@@ -40,16 +40,51 @@ pub async fn tables_under(conn: &dyn Connection, parent: &ObjectPath) -> Result<
     Ok(out)
 }
 
-/// The tables under `parent` with their structure, up to [`MAX_TABLES`].
-pub async fn diagram(
+/// A table named in `:erd name …`; `name+` also takes the tables it
+/// references and those referencing it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pick {
+    /// `table` or `schema.table`, matched ignoring case.
+    pub name: String,
+    pub neighbours: bool,
+}
+
+impl Pick {
+    /// Names separated by spaces or commas, each with an optional `+`.
+    pub fn parse(text: &str) -> Vec<Pick> {
+        text.split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|w| !w.is_empty() && *w != "+")
+            .map(|w| Pick {
+                name: w.trim_end_matches('+').to_owned(),
+                neighbours: w.ends_with('+'),
+            })
+            .collect()
+    }
+
+    fn matches(&self, path: &ObjectPath) -> bool {
+        let Some(table) = path.last().map(|s| s.name.as_str()) else {
+            return false;
+        };
+        match self.name.rsplit_once('.') {
+            Some((schema, name)) => {
+                name.eq_ignore_ascii_case(table)
+                    && path
+                        .find(ObjectKind::Schema)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(schema))
+            }
+            None => self.name.eq_ignore_ascii_case(table),
+        }
+    }
+}
+
+/// The structure of each of `paths` (those that have one).
+async fn read_tables(
     conn: &dyn Connection,
     dialect: Dialect,
-    parent: &ObjectPath,
-) -> Result<Diagram> {
-    let paths = tables_under(conn, parent).await?;
-    let skipped = paths.len().saturating_sub(MAX_TABLES);
+    paths: Vec<ObjectPath>,
+) -> Result<Vec<DiagramTable>> {
     let mut tables = Vec::new();
-    for path in paths.into_iter().take(MAX_TABLES) {
+    for path in paths {
         if let Some(info) = table_info(conn, dialect, &path).await? {
             let schema = path.find(ObjectKind::Schema).map(str::to_owned);
             let name = path.last().map(|s| s.name.clone()).unwrap_or_default();
@@ -61,7 +96,71 @@ pub async fn diagram(
             });
         }
     }
+    Ok(tables)
+}
+
+/// The tables under `parent` with their structure, up to [`MAX_TABLES`]:
+/// all of them, or only those `picks` name (and their neighbours for a
+/// `name+`). A name that matches no table is an error.
+pub async fn diagram(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    parent: &ObjectPath,
+    picks: &[Pick],
+) -> Result<Diagram> {
+    let mut paths = tables_under(conn, parent).await?;
+    for p in picks {
+        if !paths.iter().any(|path| p.matches(path)) {
+            return Err(crate::error::Error::Query(format!(
+                "No table named {}",
+                p.name
+            )));
+        }
+    }
+    let tables = if picks.is_empty() {
+        let skipped = paths.len().saturating_sub(MAX_TABLES);
+        paths.truncate(MAX_TABLES);
+        let tables = read_tables(conn, dialect, paths).await?;
+        return Ok(Diagram { tables, skipped });
+    } else if picks.iter().any(|p| p.neighbours) {
+        // Every table's keys, to find the ones pointing at a picked table.
+        let all = Diagram {
+            tables: read_tables(conn, dialect, paths).await?,
+            skipped: 0,
+        };
+        let keep = select(&all, picks);
+        all.tables
+            .into_iter()
+            .zip(keep)
+            .filter_map(|(t, k)| k.then_some(t))
+            .collect()
+    } else {
+        paths.retain(|path| picks.iter().any(|p| p.matches(path)));
+        read_tables(conn, dialect, paths).await?
+    };
+    let skipped = tables.len().saturating_sub(MAX_TABLES);
+    let tables = tables.into_iter().take(MAX_TABLES).collect();
     Ok(Diagram { tables, skipped })
+}
+
+/// Which of `all`'s tables `picks` keep: the named ones, and the tables
+/// linked to a `name+` one either way.
+fn select(all: &Diagram, picks: &[Pick]) -> Vec<bool> {
+    let named = |i: usize, plus: bool| {
+        picks
+            .iter()
+            .any(|p| (!plus || p.neighbours) && p.matches(&all.tables[i].path))
+    };
+    let mut keep: Vec<bool> = (0..all.tables.len()).map(|i| named(i, false)).collect();
+    for link in all.links() {
+        if named(link.from, true) {
+            keep[link.to] = true;
+        }
+        if named(link.to, true) {
+            keep[link.from] = true;
+        }
+    }
+    keep
 }
 
 /// Tables and their foreign keys, to draw or to write as Mermaid.
@@ -353,6 +452,55 @@ mod tests {
     customers ||--o{ orders : \"customer\"
     customers |o--o{ orders : \"referrer\"
 "
+        );
+    }
+
+    #[test]
+    fn picks_parse_and_select_neighbours() {
+        assert_eq!(
+            Pick::parse("orders, public.Customers+  items"),
+            vec![
+                Pick {
+                    name: "orders".into(),
+                    neighbours: false
+                },
+                Pick {
+                    name: "public.Customers".into(),
+                    neighbours: true
+                },
+                Pick {
+                    name: "items".into(),
+                    neighbours: false
+                },
+            ]
+        );
+        let id = || vec![col("id", "int", false, true)];
+        let all = Diagram {
+            tables: vec![
+                table(None, "customers", id(), vec![]),
+                table(
+                    None,
+                    "orders",
+                    id(),
+                    vec![fk(&["customer_id"], None, "customers")],
+                ),
+                table(None, "items", id(), vec![fk(&["order_id"], None, "orders")]),
+                table(None, "products", id(), vec![]),
+            ],
+            skipped: 0,
+        };
+        // `orders+`: what it references and what references it, one step.
+        assert_eq!(
+            select(&all, &Pick::parse("orders+")),
+            vec![true, true, true, false]
+        );
+        assert_eq!(
+            select(&all, &Pick::parse("Customers products")),
+            vec![true, false, false, true]
+        );
+        assert_eq!(
+            select(&all, &Pick::parse("customers+")),
+            vec![true, true, false, false]
         );
     }
 

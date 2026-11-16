@@ -60,9 +60,9 @@ pub(crate) static COMMANDS: &[CommandInfo] = &[
     ),
     c(
         "erd",
-        "",
+        "[table[+] …]",
         false,
-        "Mermaid diagram of the selected database's foreign keys",
+        "ER diagram of the selected database (or some tables; + adds neighbours)",
     ),
     c(
         "col",
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn suggestions_filter_by_name_and_description() {
         let first = |t: &str| suggestions(t).first().map(|i| i.key());
-        assert_eq!(first("erd").as_deref(), Some(":erd"));
+        assert_eq!(first("erd").as_deref(), Some(":erd [table[+] …]"));
         assert_eq!(first("comp").as_deref(), Some(":compare [tab] [by col, …]"));
         assert!(
             suggestions("history")

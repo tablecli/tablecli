@@ -299,7 +299,7 @@ impl App {
                     },
                 });
             }
-            MenuAction::Diagram => self.open_diagram(),
+            MenuAction::Diagram => self.open_diagram(Vec::new()),
             MenuAction::CountRows => {
                 if let Some(q) = qualified {
                     self.run(vec![format!("SELECT count(*) FROM {q}")]);
