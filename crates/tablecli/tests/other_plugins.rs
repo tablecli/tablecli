@@ -135,7 +135,8 @@ fn junk_output_is_ignored_and_bad_plugins_are_rejected() {
             .contains("id")
     );
 
-    // Never answers: gives up after the probe timeout instead of hanging.
+    // Never answers: gives up after the probe timeout and its one retry
+    // (for a slow first start) instead of hanging.
     let hangs = script(&dir, "tablecli-hangs", "#!/bin/sh\nsleep 60\n");
     let started = Instant::now();
     assert!(
@@ -143,7 +144,12 @@ fn junk_output_is_ignored_and_bad_plugins_are_rejected() {
             .expect_err("hangs")
             .contains("in time")
     );
-    assert!(started.elapsed() < tablecli_plugin::host::PROBE_TIMEOUT + Duration::from_secs(2));
+    assert!(
+        started.elapsed()
+            < tablecli_plugin::host::PROBE_TIMEOUT
+                + tablecli_plugin::host::SLOW_START_TIMEOUT
+                + Duration::from_secs(2)
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
