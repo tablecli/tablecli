@@ -109,6 +109,8 @@ pub(crate) struct ConnectionForm {
     dropdown: Option<Dropdown>,
     /// Where things were drawn, for mouse clicks.
     geometry: Geometry,
+    /// The values when first shown, to tell whether anything was typed.
+    initial: Option<String>,
 }
 
 /// A dropdown list for a choice row.
@@ -143,6 +145,7 @@ impl ConnectionForm {
             message: None,
             dropdown: None,
             geometry: Geometry::default(),
+            initial: None,
         };
         form.rebuild_fields(&OptionValues::new(), &[]);
         form
@@ -443,8 +446,26 @@ impl ConnectionForm {
     }
 
     /// Handles a mouse click at `(x, y)`.
+    fn snapshot(&self) -> String {
+        let values: Vec<&str> = self.fields.iter().map(|f| f.value.as_str()).collect();
+        format!("{}\u{0}{}\u{0}{values:?}", self.adapter, self.name)
+    }
+
+    /// Something was typed or chosen since the form was shown.
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.initial.as_ref().is_some_and(|i| *i != self.snapshot())
+    }
+
     pub(crate) fn on_click(&mut self, x: u16, y: u16) -> FormAction {
         let pos = ratatui::layout::Position::new(x, y);
+        // Outside the form: close it, unless that would lose typing.
+        if self.dropdown.is_none() && !self.geometry.form.contains(pos) {
+            if !self.is_dirty() {
+                return FormAction::Cancel;
+            }
+            self.message = Some((false, "Unsaved changes: Esc discards them".into()));
+            return FormAction::None;
+        }
         if self.dropdown.is_some() {
             let hit = self
                 .geometry
@@ -553,6 +574,9 @@ impl ConnectionForm {
     }
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>, theme: &Theme) {
+        if self.initial.is_none() {
+            self.initial = Some(self.snapshot());
+        }
         let area = frame.area();
         let label_w = 18usize;
         let width = 72.min(area.width.saturating_sub(4));

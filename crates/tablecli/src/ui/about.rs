@@ -5,7 +5,7 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Clear};
+use ratatui::widgets::{Block, BorderType};
 
 use crate::actions::Action;
 use crate::app::App;
@@ -101,7 +101,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     // Room for the buttons too.
     let w = w.max(54);
     let area = super::centered(full, w, h);
-    frame.render_widget(Clear, area);
+    super::popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_focused)

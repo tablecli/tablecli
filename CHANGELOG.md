@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — A click outside a dialog closes it
+
+Dialogs used to swallow clicks outside them, so with the connections list
+open a click on the catalog did nothing. Each dialog now records the area
+it covers when drawn; a click outside closes it as `Esc` would (a
+confirmation is declined, a filter undone, a first `Esc` that only clears a
+filter is followed by another) and, once nothing is open, the click reaches
+the pane underneath. The connection form closes the same way only when
+nothing was typed in it; otherwise it says "Unsaved changes: Esc discards
+them", so a stray click never throws away a half-filled form.
+
 ### 2026-11-16 — Project connections are edited in the app
 
 Project connections were read-only in the app, which made the connection

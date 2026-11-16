@@ -117,8 +117,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         app.areas.clickable.clear();
         app.areas.menu_rows.clear();
     }
+    app.areas.overlay = None;
     if let Some(mut overlay) = app.overlay.take() {
+        POPUP.set(None);
         draw_overlay(frame, app, &mut overlay);
+        app.areas.overlay = POPUP.take();
         app.overlay = Some(overlay);
     }
     let theme = app.theme.clone();
@@ -591,7 +594,18 @@ fn hint_width(label: &str, key: &str) -> u16 {
     (label.width() + key.width() + 3) as u16
 }
 
-/// A centred rectangle of at most `w`×`h` inside `area`.
+thread_local! {
+    /// The area the overlay being drawn covers (the union of its popups),
+    /// so a click outside it can close it.
+    static POPUP: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+}
+
+/// Clears `area` for a popup and records it as part of the overlay.
+pub(crate) fn popup(frame: &mut Frame<'_>, area: Rect) {
+    frame.render_widget(Clear, area);
+    POPUP.set(Some(POPUP.get().map_or(area, |a| a.union(area))));
+}
+
 fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
     match overlay {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
@@ -703,7 +717,7 @@ fn draw_columns(frame: &mut Frame<'_>, app: &App, selected: usize) {
             }
         })
         .collect();
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
@@ -744,7 +758,7 @@ fn draw_references(
             }
         })
         .collect();
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
@@ -774,7 +788,7 @@ fn draw_themes(frame: &mut Frame<'_>, app: &App, selected: usize) {
             }
         })
         .collect();
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
@@ -851,7 +865,7 @@ fn draw_catalog_search(
             line
         });
     }
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
@@ -913,7 +927,7 @@ fn draw_saved(
             line
         });
     }
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
@@ -981,6 +995,7 @@ pub(crate) fn draw_buttons(
     x
 }
 
+/// A centred rectangle of at most `w`×`h` inside `area`.
 pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width.saturating_sub(4));
     let h = h.min(area.height.saturating_sub(2));
@@ -1017,7 +1032,7 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
         .unwrap_or(8)
         .clamp(8, 24) as u16;
     let area = centered(frame.area(), keys_w + 50, entries.len() as u16 + 8);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_focused)
@@ -1093,7 +1108,7 @@ fn draw_cell(
     json: bool,
 ) {
     let area = centered(frame.area(), 100, 30);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(app.theme.border_focused)
@@ -1163,7 +1178,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
     let width = (lines.iter().map(Line::width).max().unwrap_or(20) as u16).max(buttons_w) + 4;
     let height = lines.len() as u16 + 3;
     let area = centered(frame.area(), width, height);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(app.theme.error)
@@ -1259,7 +1274,7 @@ fn draw_history(
             ));
         }
     }
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(lines).block(
             Block::bordered()
@@ -1288,7 +1303,7 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     let rows = app.connection_rows(filter);
     let selected = selected.min(rows.len().saturating_sub(1));
     let area = centered(frame.area(), 104, (rows.len() as u16 + 10).max(14));
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_focused)
@@ -1501,7 +1516,7 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 
 fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
     let area = centered(frame.area(), 50, 3);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::raw(format!(" {text}")),
@@ -1520,7 +1535,7 @@ fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
 /// A one-line text prompt with a hint under it.
 fn draw_prompt(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, hint: &str) {
     let area = centered(frame.area(), 60, 5);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(vec![
@@ -1557,7 +1572,7 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
         .max()
         .unwrap_or(30);
     let area = centered(frame.area(), w, actions.len() as u16 + 2);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(app.theme.border_focused)
@@ -1591,7 +1606,7 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
 fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
     let (cols, rows) = app.tabs[app.tab].results().selected_block();
     let area = centered(frame.area(), 76, 5);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(app.theme.border_focused)
@@ -1618,7 +1633,7 @@ fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
 
 fn draw_export(frame: &mut Frame<'_>, app: &App, path: &str) {
     let area = centered(frame.area(), 70, 5);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let truncated = app.tabs[app.tab]
         .results()
         .summary
@@ -1668,7 +1683,7 @@ fn draw_password(
         .get(session)
         .map_or("connection", |s| s.label.as_str());
     let area = centered(frame.area(), 60, 5);
-    frame.render_widget(Clear, area);
+    popup(frame, area);
     let why = if retry {
         "The server refused that password. Try again:"
     } else {

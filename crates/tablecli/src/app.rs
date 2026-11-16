@@ -421,6 +421,8 @@ pub(crate) struct Areas {
     pub(crate) scrollbars: Vec<(Rect, ScrollTarget, usize)>,
     /// Rows of the `?` menu drawn this frame (index into its entries).
     pub(crate) menu_rows: Vec<(Rect, usize)>,
+    /// The top overlay's area, if one is open: a click outside closes it.
+    pub(crate) overlay: Option<Rect>,
 }
 
 #[derive(Debug)]
@@ -1008,6 +1010,18 @@ impl App {
             _ => {}
         }
         if let MouseEventKind::Down(_) = mouse.kind {
+            // A click outside the top overlay closes it as Esc would; with
+            // nothing left open, the click then reaches what's underneath.
+            if self.overlay.is_some()
+                && let Some(rect) = self.areas.overlay
+                && !rect.contains(pos)
+            {
+                self.close_overlay_by_click();
+                if self.overlay.is_some() {
+                    return;
+                }
+                self.areas.overlay = None;
+            }
             // `?` menu rows, then buttons/hints (only without an overlay).
             if let Some(Overlay::Keys { filter, .. }) = &self.overlay {
                 let filter = filter.clone();
@@ -2123,6 +2137,24 @@ impl App {
     }
 
     /// Closes the top overlay, returning to the one underneath (if any).
+    /// Closes the top overlay as Esc would (so a filter is undone, a
+    /// confirmation declined…), pressing it again where the first Esc only
+    /// clears a filter.
+    fn close_overlay_by_click(&mut self) {
+        let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+        let depth = self.overlay_stack.len();
+        let kind = self.overlay.as_ref().map(std::mem::discriminant);
+        for _ in 0..3 {
+            self.on_overlay_key(esc);
+            if self.overlay.as_ref().map(std::mem::discriminant) != kind
+                || self.overlay_stack.len() != depth
+            {
+                return;
+            }
+        }
+        self.close_overlay();
+    }
+
     pub(crate) fn close_overlay(&mut self) {
         self.overlay = self.overlay_stack.pop();
     }

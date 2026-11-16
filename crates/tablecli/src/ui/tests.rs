@@ -396,15 +396,53 @@ fn top_bar_and_modal_buttons_are_clickable() {
 }
 
 #[test]
-fn clicks_outside_a_modal_do_not_reach_the_panes() {
-    let mut h = Harness::new(110, 30).with_connections(&["alpha"]);
+fn a_click_outside_a_modal_closes_it_and_reaches_the_panes() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha", "beta"]);
     h.key(KeyCode::Esc);
-    let focus = h.app.focus;
     h.keys("c");
-    // Bottom-left corner: inside the catalog pane, outside the modal.
-    h.click_at(1, 27, MouseButton::Left);
     assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
-    assert_eq!(h.app.focus, focus, "focus unchanged behind the modal");
+    // A click inside the modal keeps it open.
+    let modal = h.app.areas.overlay.expect("the modal's area");
+    h.click_at(modal.x + 2, modal.y + 1, MouseButton::Left);
+    assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
+    // A click on the catalog pane, outside the modal, closes it and lands
+    // on the pane (its rows get the click as usual).
+    h.key(KeyCode::Esc);
+    h.app.set_focus(Focus::Editor);
+    h.keys("c");
+    let catalog = h.app.areas.catalog;
+    h.click_at(catalog.x + 1, catalog.bottom() - 2, MouseButton::Left);
+    assert!(h.app.overlay.is_none(), "{}", h.screen());
+    assert_eq!(h.app.focus, Focus::Catalog);
+}
+
+#[test]
+fn a_click_outside_a_confirmation_declines_it() {
+    let mut h = Harness::new(110, 30);
+    h.app.tabs[0].editor.set_text("select 1");
+    h.app.new_tab(None);
+    h.app.request_close_tab(0);
+    h.draw();
+    assert!(matches!(h.app.overlay, Some(Overlay::Confirm { .. })));
+    h.click_at(1, 28, MouseButton::Left);
+    assert!(h.app.overlay.is_none());
+    assert_eq!(h.app.tabs.len(), 2, "nothing was closed");
+}
+
+#[test]
+fn a_click_outside_the_form_closes_it_unless_something_was_typed() {
+    let mut h = Harness::new(110, 30);
+    h.key(KeyCode::Esc);
+    h.keys("n");
+    assert!(h.app.form.is_some());
+    h.click_at(1, 28, MouseButton::Left);
+    assert!(h.app.form.is_none(), "an untouched form closes");
+    h.keys("n");
+    h.key(KeyCode::Down);
+    h.keys("mine");
+    h.click_at(1, 28, MouseButton::Left);
+    assert!(h.app.form.is_some(), "typing isn't thrown away");
+    assert!(h.contains("Unsaved changes"), "{}", h.screen());
 }
 
 #[test]
