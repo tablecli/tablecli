@@ -55,6 +55,7 @@ pub(crate) enum Action {
     ToggleZoom,
     NewTab,
     CloseTab,
+    ReopenTab,
     NextTab,
     PrevTab,
     RenameTab,
@@ -383,6 +384,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::NewTab, S::Global, "t ⌘T", "New tab", false),
     a(A::CloseTab, S::Global, "W ⌘W, ×", "Close tab", false),
     a(
+        A::ReopenTab,
+        S::Global,
+        "U, :reopen",
+        "Reopen the last closed tab",
+        false,
+    ),
+    a(
         A::RenameTab,
         S::Global,
         "T, double-click tab",
@@ -509,6 +517,7 @@ impl App {
             A::FocusResults => self.set_focus(Focus::Results),
             A::ToggleCatalog => self.toggle_catalog(),
             A::ToggleZoom => self.toggle_zoom(),
+            A::ReopenTab => self.reopen_tab(),
             A::NewTab => {
                 self.new_tab(None);
             }

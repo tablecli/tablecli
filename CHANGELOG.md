@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Reopen a closed tab (11.8)
+
+`U` (or `:reopen`, `Alt+T` with modeless keys) brings back the last closed
+tab: its query text, name, connection and file, not its results (they can
+be large; running it again is one key). The last 20 closed tabs are kept
+for the session; empty ones aren't kept. Reopening into a window with only
+an empty tab replaces it.
+
 ### 2026-11-16 — Tab width and completion keys (11.7)
 
 `tab_width` in settings.toml (default 4, 1–16) sets the indent of every

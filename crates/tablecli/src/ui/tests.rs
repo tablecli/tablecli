@@ -923,3 +923,23 @@ fn zoom_and_jump_to_column() {
     h.app.run_command(":col cust");
     assert_eq!(h.app.tabs[0].results().cursor_col(), 1);
 }
+
+/// `U` brings back the last closed tab with its text and name.
+#[test]
+fn reopen_a_closed_tab() {
+    let mut h = Harness::new(100, 24);
+    h.app.dismiss_overlays();
+    h.app.tabs[0].name = "report".into();
+    h.app.tabs[0].editor.set_text("select 42");
+    h.app.new_tab(None);
+    h.key(KeyCode::Esc);
+    h.app.focus = Focus::Results;
+    h.app.close_tab_id(h.app.tabs[0].id);
+    assert_eq!(h.app.tabs.len(), 1);
+    h.keys("U");
+    assert_eq!(h.app.tabs.len(), 1, "the empty tab left behind is replaced");
+    assert_eq!(h.app.tabs[h.app.tab].name, "report");
+    assert_eq!(h.app.tabs[h.app.tab].editor.text(), "select 42");
+    h.keys("U");
+    assert!(h.contains("No closed tab"), "{}", h.screen());
+}

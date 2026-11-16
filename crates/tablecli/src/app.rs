@@ -371,6 +371,8 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// Closed tabs, newest last, for `U`.
+    pub(crate) closed_tabs: Vec<crate::tabs::ClosedTab>,
     /// Spaces per indent level and per Tab (`tab_width` in settings).
     pub(crate) tab_width: u8,
     /// Run once the command-line connection connects, in a new tab with
@@ -453,6 +455,7 @@ impl App {
             insert: true,
             show_catalog: true,
             zoomed: false,
+            closed_tabs: Vec::new(),
             tab_width: 4,
             startup: None,
             layout: Layout::default(),
@@ -1213,6 +1216,7 @@ impl App {
             }
             // `W`, not `w`: the editor's NORMAL mode uses `w` for "next word".
             KeyCode::Char('W') => self.request_close_tab(self.tab),
+            KeyCode::Char('U') => self.reopen_tab(),
             KeyCode::Char('T') => self.rename_tab(self.tab),
             KeyCode::Char(']') => self.next_tab(),
             KeyCode::Char('[') => self.prev_tab(),

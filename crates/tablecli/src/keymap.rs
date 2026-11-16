@@ -155,6 +155,7 @@ pub(crate) const MODELESS: &[(&str, &[&str])] = &[
     ("toggle_zoom", &["alt+z"]),
     ("new_tab", &["ctrl+n"]),
     ("close_tab", &["ctrl+w"]),
+    ("reopen_tab", &["alt+t"]),
     ("next_tab", &["ctrl+k"]),
     ("run", &["ctrl+enter", "ctrl+j"]),
     ("format_sql", &["f4"]),

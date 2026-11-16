@@ -16,6 +16,18 @@ use crate::ui::results::Results;
 pub(crate) const MAX_RESULT_SETS: usize = 20;
 
 /// One tab.
+/// Closed tabs kept for reopening, per session (oldest dropped first).
+const MAX_CLOSED_TABS: usize = 20;
+
+/// What reopening a closed tab brings back.
+#[derive(Debug, Clone)]
+pub(crate) struct ClosedTab {
+    name: String,
+    text: String,
+    session: Option<SessionId>,
+    file: Option<std::path::PathBuf>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Tab {
     /// Stable id (survives reordering); routes query messages.
@@ -294,6 +306,39 @@ impl App {
         self.tabs.len() - 1
     }
 
+    /// `U` / `:reopen`: brings back the last closed tab (its text, name,
+    /// connection and file; not its results).
+    pub(crate) fn reopen_tab(&mut self) {
+        let Some(closed) = self.closed_tabs.pop() else {
+            self.status = Some(crate::app::Outcome::Info("No closed tab to reopen".into()));
+            return;
+        };
+        // An empty tab in the way (the one left after closing the last) is
+        // replaced.
+        let blank = self.tabs.len() == 1
+            && self.tabs[0].editor.text().trim().is_empty()
+            && !self.tabs[0].results().has_result_set();
+        if blank {
+            self.tabs.clear();
+        }
+        let i = self.new_tab(Some(closed.name.clone()));
+        let tab = &mut self.tabs[i];
+        tab.editor.set_text(&closed.text);
+        tab.file = closed.file;
+        if closed
+            .session
+            .is_some_and(|s| self.sessions.get(s).is_some_and(|s| !s.removed))
+        {
+            tab.session = closed.session;
+            self.select_tab(i);
+        }
+        self.status = Some(crate::app::Outcome::Info(format!(
+            "Reopened “{}” ({} more closed)",
+            closed.name,
+            self.closed_tabs.len()
+        )));
+    }
+
     /// Switches to tab `index` (clamped) and its connection.
     pub(crate) fn select_tab(&mut self, index: usize) {
         if self.tabs.is_empty() {
@@ -350,6 +395,19 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        // Kept for `U` (reopen); empty tabs aren't worth reopening.
+        let text = tab.editor.text();
+        if !text.trim().is_empty() {
+            self.closed_tabs.push(ClosedTab {
+                name: tab.name.clone(),
+                text,
+                session: tab.session,
+                file: tab.file.clone(),
+            });
+            if self.closed_tabs.len() > MAX_CLOSED_TABS {
+                self.closed_tabs.remove(0);
+            }
+        }
         // Stop a query that would otherwise stream into nowhere.
         if let Some(c) = tab.running.and_then(|r| r.canceller) {
             tokio::spawn(async move {
