@@ -5,7 +5,6 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, BorderType};
 
 use crate::actions::Action;
 use crate::app::App;
@@ -116,14 +115,16 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     };
     // Room for the buttons too.
     let w = w.max(76);
-    let area = super::centered(full, w, h);
-    super::popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme.border_focused)
-        .title(" About ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    use super::modal::{Modal, Size, hint};
+    let (_, inner) = Modal::new("About", Size::Fit(w, h))
+        .hints(vec![
+            hint("s", "source"),
+            hint("a", "ask a question"),
+            hint("i", "issues"),
+            hint("c", "copy details"),
+            hint("Esc", "close"),
+        ])
+        .draw(frame, app);
     let buf = frame.buffer_mut();
 
     let mut x = inner.x + 2;
@@ -164,20 +165,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         }
         y += 1;
     }
-    super::draw_buttons(
-        buf,
-        app,
-        inner.x + 2,
-        inner.bottom().saturating_sub(1),
-        inner.right(),
-        &[
-            ("Source", "s", Action::OverlayKey('s')),
-            ("Ask a question", "a", Action::OverlayKey('a')),
-            ("Issues", "i", Action::OverlayKey('i')),
-            ("Copy details", "c", Action::OverlayKey('c')),
-            ("Close", "Esc", Action::OverlayKey('\u{1b}')),
-        ],
-    );
 }
 
 #[cfg(test)]

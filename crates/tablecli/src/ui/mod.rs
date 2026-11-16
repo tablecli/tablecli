@@ -9,6 +9,7 @@ pub(crate) mod form;
 pub(crate) mod json;
 pub(crate) mod json_tree;
 pub(crate) mod menu_list;
+pub(crate) mod modal;
 pub(crate) mod results;
 pub(crate) mod rowview;
 #[cfg(test)]
@@ -722,18 +723,28 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
 }
 
 /// The column picker: a checkbox per column.
-fn draw_columns(frame: &mut Frame<'_>, app: &App, selected: usize) {
-    let theme = &app.theme;
+fn draw_columns(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
     let cols = app.tabs[app.tab].results().column_visibility();
     let width = cols
         .iter()
         .map(|(n, _)| unicode_width::UnicodeWidthStr::width(n.as_str()))
         .max()
         .unwrap_or(10)
-        .max(30) as u16
+        .max(50) as u16
         + 8;
-    let area = centered(frame.area(), width, (cols.len() as u16 + 4).min(30));
-    let rows = area.height.saturating_sub(2) as usize;
+    let (_, inner) = Modal::new("Columns", Size::Fit(width, (cols.len() as u16 + 4).min(30)))
+        .hints(vec![
+            hint("Space", "show/hide"),
+            hint("a", "all"),
+            hint("K", "up"),
+            hint("J", "down"),
+            hint("R", "reset order"),
+            hint("⏎", "done").primary(),
+        ])
+        .draw(frame, app);
+    let rows = usize::from(inner.height);
     let offset = selected.saturating_sub(rows.saturating_sub(1));
     let lines: Vec<Line<'_>> = cols
         .iter()
@@ -749,27 +760,24 @@ fn draw_columns(frame: &mut Frame<'_>, app: &App, selected: usize) {
             }
         })
         .collect();
-    popup(frame, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" Columns ")
-                .title_bottom(" Show/hide (Space) · All (a) · Move (K/J) · Reset (R) · Done (⏎) "),
-        ),
-        area,
+    frame.render_widget(Paragraph::new(lines), inner);
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(inner.right(), inner.y, 1, inner.height),
+        (cols.len(), offset, rows),
+        &theme,
     );
 }
 
 /// Tables whose rows reference the selected row.
 fn draw_references(
     frame: &mut Frame<'_>,
-    app: &App,
+    app: &mut App,
     items: &[crate::references::Reference],
     selected: usize,
 ) {
-    let theme = &app.theme;
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
     let width = items
         .iter()
         .map(|i| unicode_width::UnicodeWidthStr::width(i.label.as_str()))
@@ -777,10 +785,19 @@ fn draw_references(
         .unwrap_or(20)
         .max(36) as u16
         + 4;
-    let area = centered(frame.area(), width, items.len() as u16 + 4);
+    let (_, inner) = Modal::new(
+        "Rows referencing this row",
+        Size::Fit(width, items.len() as u16 + 4),
+    )
+    .hints(vec![hint("⏎", "open").primary(), hint("Esc", "close")])
+    .draw(frame, app);
+    let rows = usize::from(inner.height);
+    let offset = selected.saturating_sub(rows.saturating_sub(1));
     let lines: Vec<Line<'_>> = items
         .iter()
         .enumerate()
+        .skip(offset)
+        .take(rows)
         .map(|(i, r)| {
             let line = Line::raw(format!(" {}", r.label));
             if i == selected {
@@ -790,24 +807,27 @@ fn draw_references(
             }
         })
         .collect();
-    popup(frame, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" Rows referencing this row ")
-                .title_bottom(" Open (⏎) · Close (Esc) "),
-        ),
-        area,
+    frame.render_widget(Paragraph::new(lines), inner);
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(inner.right(), inner.y, 1, inner.height),
+        (items.len(), offset, rows),
+        &theme,
     );
 }
 
 /// The theme picker; the app behind already shows the highlighted theme.
-fn draw_themes(frame: &mut Frame<'_>, app: &App, selected: usize) {
-    let theme = &app.theme;
+fn draw_themes(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
     let names = crate::themes::names();
-    let area = centered(frame.area(), 40, names.len() as u16 + 4);
+    let (_, inner) = Modal::new("Theme", Size::Fit(44, names.len() as u16 + 4))
+        .hints(vec![
+            hint("↑↓", "preview"),
+            hint("⏎", "keep").primary(),
+            hint("Esc", "back"),
+        ])
+        .draw(frame, app);
     let lines: Vec<Line<'_>> = names
         .iter()
         .enumerate()
@@ -820,31 +840,29 @@ fn draw_themes(frame: &mut Frame<'_>, app: &App, selected: usize) {
             }
         })
         .collect();
-    popup(frame, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" Theme ")
-                .title_bottom(" Preview (↑↓) · Keep (⏎) · Back (Esc) "),
-        ),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// Catalog search: name, kind, where it is.
 fn draw_catalog_search(
     frame: &mut Frame<'_>,
-    app: &App,
+    app: &mut App,
     query: &str,
     selected: usize,
     hits: &[crate::ui::catalog::Found],
 ) {
-    let theme = &app.theme;
-    let area = centered(frame.area(), 90, 24);
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
+    let theme = &theme;
+    let (area, inner) = Modal::new("Find in the catalog", Size::Fit(90, 24))
+        .hints(vec![
+            hint("↑↓", "select"),
+            hint("⏎", "go to").primary(),
+            hint("Esc", "close"),
+        ])
+        .draw(frame, app);
     let selected = selected.min(hits.len().saturating_sub(1));
-    let body_rows = area.height.saturating_sub(4) as usize;
+    let body_rows = inner.height.saturating_sub(2) as usize;
     let offset = selected.saturating_sub(body_rows.saturating_sub(1));
     let mut lines = vec![
         Line::from(vec![
@@ -897,31 +915,36 @@ fn draw_catalog_search(
             line
         });
     }
-    popup(frame, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" Find in the catalog ")
-                .title_bottom(" Select (↑↓) · Go to (⏎) · Close (Esc) "),
-        ),
-        area,
+    frame.render_widget(Paragraph::new(lines), inner);
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        (hits.len(), offset, body_rows),
+        theme,
     );
 }
 
 /// The saved queries: name, connection, the SQL on one line.
 fn draw_saved(
     frame: &mut Frame<'_>,
-    app: &App,
+    app: &mut App,
     filter: &str,
     selected: usize,
     items: &[tablecli_store::SavedQuery],
 ) {
-    let theme = &app.theme;
-    let area = centered(frame.area(), 110, 26);
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
+    let theme = &theme;
+    let (area, inner) = Modal::new("Saved queries", Size::Tall(110))
+        .hints(vec![
+            hint("↑↓", "select"),
+            hint("⏎", "open in a new tab").primary(),
+            hint("^D", "delete").danger(),
+            hint("Esc", "close"),
+        ])
+        .draw(frame, app);
     let selected = selected.min(items.len().saturating_sub(1));
-    let body_rows = area.height.saturating_sub(4) as usize;
+    let body_rows = inner.height.saturating_sub(2) as usize;
     let offset = selected.saturating_sub(body_rows.saturating_sub(1));
     let mut lines = vec![
         Line::from(vec![
@@ -959,22 +982,14 @@ fn draw_saved(
             line
         });
     }
-    popup(frame, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" Saved queries ")
-                .title_bottom(" Select (↑↓) · Open in a new tab (⏎) · Delete (^D) · Close (Esc) "),
-        ),
-        area,
+    frame.render_widget(Paragraph::new(lines), inner);
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        (items.len(), offset, body_rows),
+        theme,
     );
 }
-
-/// A modal's button: label, key, and what a click does. Drawn as
-/// `Label (key)`, the one button style used everywhere.
-type Button<'a> = (&'a str, &'a str, Action);
 
 /// Width of a button drawn by [`draw_button`].
 pub(crate) fn button_width(label: &str, key: &str) -> u16 {
@@ -1004,29 +1019,6 @@ pub(crate) fn draw_button(
     w
 }
 
-/// Draws buttons left to right from `x` (stopping before `right`), each
-/// clickable. Returns the x after the last one.
-pub(crate) fn draw_buttons(
-    buf: &mut Buffer,
-    app: &mut App,
-    mut x: u16,
-    y: u16,
-    right: u16,
-    buttons: &[Button<'_>],
-) -> u16 {
-    let theme = app.theme.clone();
-    for &(label, key, action) in buttons {
-        let w = button_width(label, key);
-        if x + w > right {
-            break;
-        }
-        draw_button(buf, &theme, x, y, label, key);
-        app.areas.clickable.push((Rect::new(x, y, w, 1), action));
-        x += w + 1;
-    }
-    x
-}
-
 /// A centred rectangle of at most `w`×`h` inside `area`.
 pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width.saturating_sub(4));
@@ -1044,22 +1036,15 @@ pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
 /// (list area, footer area).
 fn tall_popup(
     frame: &mut Frame<'_>,
-    app: &App,
+    app: &mut App,
     title: &str,
     input: &str,
-    footer: &str,
+    hints: Vec<modal::Hint>,
 ) -> (Rect, Rect) {
-    let screen = frame.area();
-    let area = centered(screen, 96, screen.height.saturating_sub(4));
-    popup(frame, area);
-    let theme = &app.theme;
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme.border_focused)
-        .title(title.to_owned())
-        .title_bottom(Line::from(Span::styled(footer.to_owned(), theme.dim)).right_aligned());
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let (area, inner) = modal::Modal::new(title, modal::Size::Tall(96))
+        .hints(hints)
+        .draw(frame, app);
+    let theme = app.theme.clone();
     let [input_row, rule, list] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -1082,10 +1067,7 @@ fn tall_popup(
         rule.width as usize,
         theme.border,
     );
-    (
-        list,
-        Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
-    )
+    (list, area)
 }
 
 /// The keys menu (`?`): the focused pane's keys, then the global ones,
@@ -1111,18 +1093,33 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
             }
         })
         .collect();
-    let footer = format!(
+    let (list, area) = tall_popup(
+        frame,
+        app,
+        "Keybindings",
+        filter,
+        vec![
+            modal::hint("⏎", "run").primary(),
+            modal::hint("Esc", "close"),
+        ],
+    );
+    // Who made it, on the right of the bottom border.
+    let credit = format!(
         " {} · by {} ",
         crate::ui::about::version_line(),
         crate::ui::about::AUTHOR
     );
-    let (list, _) = tall_popup(
-        frame,
-        app,
-        " Keybindings · type to filter · run (⏎) · close (Esc) ",
-        filter,
-        &footer,
-    );
+    let cw = unicode_width::UnicodeWidthStr::width(credit.as_str()) as u16;
+    if area.width > cw + 30 {
+        let dim = app.theme.dim;
+        frame.buffer_mut().set_stringn(
+            area.right() - cw - 2,
+            area.bottom() - 1,
+            &credit,
+            cw.into(),
+            dim,
+        );
+    }
     let theme = app.theme.clone();
     let hits = menu_list::draw(
         frame.buffer_mut(),
@@ -1151,9 +1148,13 @@ fn draw_palette(frame: &mut Frame<'_>, app: &mut App, text: &str, selected: usiz
     let (list, _) = tall_popup(
         frame,
         app,
-        " Commands · run (⏎) · complete (Tab) · close (Esc) ",
+        "Commands",
         text,
-        " a line number goes to it · :w file, :save name, :compare 2 by id run as typed ",
+        vec![
+            modal::hint("⏎", "run").primary(),
+            modal::hint("Tab", "complete").info(),
+            modal::hint("Esc", "close"),
+        ],
     );
     let theme = app.theme.clone();
     if rows.is_empty() {
@@ -1186,137 +1187,128 @@ fn draw_cell(
     kind: crate::app::CellKind,
     tree: Option<&mut json_tree::JsonTree>,
 ) {
-    let area = centered(frame.area(), 100, 30);
-    popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(app.theme.border_focused)
-        .title(format!(" {title} "));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let [body, _, footer] = Layout::vertical([
-        Constraint::Min(1),
-        Constraint::Length(1),
-        Constraint::Length(1),
-    ])
-    .areas(inner);
-    if let Some(tree) = tree.filter(|t| !t.show_text) {
-        tree.render(body, frame.buffer_mut(), &app.theme);
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
+    let tree = tree.filter(|t| !t.show_text);
+    let hints = if tree.is_some() {
+        vec![
+            hint("y", "copy value").primary(),
+            hint("p", "copy path"),
+            hint("←→", "fold"),
+            hint("t", "as text"),
+            hint("Esc", "close"),
+        ]
+    } else {
+        vec![hint("c", "copy").primary(), hint("Esc", "close")]
+    };
+    let (area, inner) = Modal::new(title, Size::Tall(110))
+        .hints(hints)
+        .draw(frame, app);
+    if let Some(tree) = tree {
+        let [body, footer] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
+        tree.render(body, frame.buffer_mut(), &theme);
         app.areas.json_tree = Some(body);
         let path = tree.selected_path();
-        let buf = frame.buffer_mut();
-        let x = draw_buttons(
-            buf,
-            app,
-            footer.x,
+        frame.buffer_mut().set_stringn(
+            footer.x + 1,
             footer.y,
-            footer.right(),
-            &[
-                ("Copy value", "y", Action::OverlayKey('y')),
-                ("Copy path", "p", Action::OverlayKey('p')),
-                ("Text", "t", Action::OverlayKey('t')),
-                ("Close", "Esc", Action::OverlayKey('\u{1b}')),
-            ],
-        );
-        buf.set_stringn(
-            x + 1,
-            footer.y,
-            format!("{path} · ←→ fold · +/- all"),
-            footer.right().saturating_sub(x + 1) as usize,
-            app.theme.dim,
+            format!("{path} · +/- unfold/fold all"),
+            footer.width.saturating_sub(2) as usize,
+            theme.dim,
         );
         return;
     }
     let paragraph = match kind {
-        crate::app::CellKind::Json => Paragraph::new(json::highlight(text, &app.theme)),
+        crate::app::CellKind::Json => Paragraph::new(json::highlight(text, &theme)),
         crate::app::CellKind::Sql(dialect) => {
-            Paragraph::new(editor::sql_text(text, dialect, &app.theme.syntax))
+            Paragraph::new(editor::sql_text(text, dialect, &theme.syntax))
         }
         crate::app::CellKind::Text => Paragraph::new(text),
     }
     .wrap(Wrap { trim: false });
     // Never scroll past the end.
+    let body = Rect::new(
+        inner.x,
+        inner.y,
+        inner.width.saturating_sub(1),
+        inner.height,
+    );
     let total = paragraph.line_count(body.width) as u16;
     *scroll = (*scroll).min(total.saturating_sub(body.height));
     frame.render_widget(paragraph.scroll((*scroll, 0)), body);
-    let buf = frame.buffer_mut();
-    let x = draw_buttons(
-        buf,
-        app,
-        footer.x,
-        footer.y,
-        footer.right(),
-        &[
-            ("Copy", "c", Action::OverlayKey('c')),
-            ("Close", "Esc", Action::OverlayKey('\u{1b}')),
-        ],
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(area.right() - 1, inner.y, 1, inner.height),
+        (
+            usize::from(total),
+            usize::from(*scroll),
+            usize::from(body.height),
+        ),
+        &theme,
     );
-    if total > body.height {
-        let info = format!(
-            "↑↓ scroll · lines {}–{} of {total}",
-            *scroll + 1,
-            (*scroll + body.height).min(total)
-        );
-        buf.set_stringn(
-            x + 1,
-            footer.y,
-            info,
-            footer.right().saturating_sub(x + 1) as usize,
-            app.theme.dim,
-        );
-    }
 }
 
 fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &ConfirmAction) {
-    let (yes, yes_keys) = match action {
-        ConfirmAction::Quit => ("Quit", "y/q/⏎"),
-        ConfirmAction::CloseTab(_) => ("Close", "y"),
-        ConfirmAction::DeleteSession(_) => ("Delete", "y"),
-        ConfirmAction::ForgetRecent(_) => ("Remove", "y"),
-        ConfirmAction::RunSql { verb, .. } => (*verb, "y"),
-        ConfirmAction::ApplyEdits { .. } => ("Apply", "y"),
-        ConfirmAction::Import(_) => ("Import", "y"),
-        ConfirmAction::DeleteSavedQuery(_) => ("Delete", "y"),
-        ConfirmAction::DiscardEditsAndRun { .. } => ("Run", "y"),
-        ConfirmAction::RunProtected { .. } => ("Run", "y"),
+    use modal::{Modal, Size, hint};
+    let yes = match action {
+        ConfirmAction::Quit => "quit",
+        ConfirmAction::CloseTab(_) => "close",
+        ConfirmAction::DeleteSession(_) => "delete",
+        ConfirmAction::ForgetRecent(_) => "remove",
+        ConfirmAction::RunSql { verb, .. } => verb,
+        ConfirmAction::ApplyEdits { .. } => "apply",
+        ConfirmAction::Import(_) => "import",
+        ConfirmAction::DeleteSavedQuery(_) => "delete",
+        ConfirmAction::DiscardEditsAndRun { .. } => "run",
+        ConfirmAction::RunProtected { .. } => "run",
     };
-    let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
-    lines.push(Line::raw(""));
-    let buttons_w = button_width(yes, yes_keys) + 1 + button_width("Cancel", "Esc") + 2;
-    let width = (lines.iter().map(Line::width).max().unwrap_or(20) as u16).max(buttons_w) + 4;
-    let height = lines.len() as u16 + 3;
-    let area = centered(frame.area(), width, height);
-    popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(app.theme.error)
-        .title(" Confirm ");
-    let inner = block.inner(area);
-    frame.render_widget(Paragraph::new(lines).block(block), area);
-    let y = inner.bottom().saturating_sub(1);
-    let buf = frame.buffer_mut();
-    draw_buttons(
-        buf,
-        app,
-        inner.x + 1,
-        y,
-        inner.right(),
-        &[
-            (yes, yes_keys, Action::OverlayKey('y')),
-            ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
-        ],
+    let destructive = matches!(
+        yes.to_ascii_lowercase().as_str(),
+        "delete" | "remove" | "drop" | "vacuum"
+    );
+    let yes_hint = hint("y", yes.to_ascii_lowercase());
+    let yes_hint = if destructive {
+        yes_hint.danger()
+    } else {
+        yes_hint.primary()
+    };
+    let lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
+    let width = (lines.iter().map(Line::width).max().unwrap_or(20) as u16).max(40) + 6;
+    let height = lines.len() as u16 + 4;
+    let (_, inner) = Modal::new("Confirm", Size::Fit(width, height))
+        .danger()
+        .hints(vec![yes_hint, hint("Esc", "cancel")])
+        .draw(frame, app);
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect::new(
+            inner.x + 1,
+            inner.y + 1,
+            inner.width.saturating_sub(2),
+            inner.height.saturating_sub(1),
+        ),
     );
 }
 
 fn draw_history(
     frame: &mut Frame<'_>,
-    app: &App,
+    app: &mut App,
     filter: &str,
     selected: usize,
     matches: &[tablecli_store::HistoryEntry],
 ) {
-    let theme = &app.theme;
-    let area = tall(frame.area(), 110);
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
+    let theme = &theme;
+    let (area, inner) = Modal::new("History", Size::Tall(110))
+        .hints(vec![
+            hint("↑↓", "select"),
+            hint("⏎", "insert").primary(),
+            hint("^P", "pin"),
+            hint("Esc", "close"),
+        ])
+        .draw(frame, app);
     let selected = selected.min(matches.len().saturating_sub(1));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1382,17 +1374,7 @@ fn draw_history(
             ));
         }
     }
-    popup(frame, area);
-    frame.render_widget(
-        Paragraph::new(lines).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(theme.border_focused)
-                .title(" History ")
-                .title_bottom(" Select (↑↓) · Insert (⏎) · Pin (^P) · Close (Esc) "),
-        ),
-        area,
-    );
+    frame.render_widget(Paragraph::new(lines), inner);
     // On the border beside the list.
     list_scrollbar(
         frame.buffer_mut(),
@@ -1427,19 +1409,33 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
             .max(22)
             .min(screen.height.saturating_sub(4)),
     );
-    popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme.border_focused)
-        .title(" Connections ")
-        .title_bottom(Line::from(vec![
-            Span::styled(" Select ", theme.dim),
-            Span::styled("(↑↓ / click)", theme.key),
-            Span::styled(" · Open ", theme.dim),
-            Span::styled("(double-click) ", theme.key),
-        ]));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let recent = rows
+        .get(selected)
+        .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Recent(_)));
+    let saved = rows
+        .get(selected)
+        .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Saved(_)));
+    let connected = rows.get(selected).is_some_and(|r| r.connected);
+    let mut hints = Vec::new();
+    if !rows.is_empty() {
+        // Editing a recent entry saves it as a connection; removing one
+        // takes it off the list (the file or database is never touched).
+        hints.push(modal::hint("⏎", "connect").primary());
+        hints.push(modal::hint("e", "edit"));
+        hints.push(modal::hint("d", if recent { "remove" } else { "delete" }).danger());
+        if saved {
+            hints.push(modal::hint("y", "duplicate"));
+        }
+        if connected {
+            hints.push(modal::hint("x", "disconnect"));
+        }
+    }
+    hints.push(modal::hint("n", "new"));
+    hints.push(modal::hint("/", "filter"));
+    hints.push(modal::hint("Esc", "close"));
+    let (area, inner) = modal::Modal::new("Connections", modal::Size::Fit(area.width, area.height))
+        .hints(hints)
+        .draw(frame, app);
     let buf = frame.buffer_mut();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1501,7 +1497,7 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     }
     // The list between the hint and the buttons (a blank line above them).
     let list_top = y;
-    let height = usize::from(inner.bottom().saturating_sub(2).saturating_sub(list_top));
+    let height = usize::from(inner.bottom().saturating_sub(list_top));
     let selected_line = lines
         .iter()
         .position(|l| matches!(l, ConnLine::Row(i) if *i == selected))
@@ -1555,41 +1551,6 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         Rect::new(area.right() - 1, list_top, 1, height as u16),
         (lines.len(), offset, height),
         &theme,
-    );
-
-    // Buttons for the selected row on the last line. Editing a recent entry
-    // saves it as a connection; it is removed from the list, not deleted
-    // (the file or database is never touched).
-    let recent = rows
-        .get(selected)
-        .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Recent(_)));
-    let connected = rows.get(selected).is_some_and(|r| r.connected);
-    let mut buttons: Vec<Button<'_>> = Vec::new();
-    if !rows.is_empty() {
-        buttons.push(("Connect", "⏎", Action::OverlayKey('\r')));
-        let delete = if recent { "Remove" } else { "Delete" };
-        buttons.push(("Edit", "e", Action::OverlayKey('e')));
-        buttons.push((delete, "d", Action::OverlayKey('d')));
-        let saved = rows
-            .get(selected)
-            .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Saved(_)));
-        if saved {
-            buttons.push(("Duplicate", "y", Action::OverlayKey('y')));
-        }
-        if connected {
-            buttons.push(("Disconnect", "x", Action::OverlayKey('x')));
-        }
-    }
-    buttons.push(("New", "n", Action::OverlayKey('n')));
-    buttons.push(("Filter", "/", Action::OverlayKey('/')));
-    buttons.push(("Close", "Esc", Action::OverlayKey('\u{1b}')));
-    draw_buttons(
-        buf,
-        app,
-        inner.x + 1,
-        inner.bottom().saturating_sub(1),
-        inner.right(),
-        &buttons,
     );
 }
 
@@ -1663,71 +1624,57 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
 }
 
-fn draw_rename(frame: &mut Frame<'_>, app: &App, text: &str) {
-    let area = centered(frame.area(), 50, 3);
-    popup(frame, area);
+fn draw_rename(frame: &mut Frame<'_>, app: &mut App, text: &str) {
+    use modal::{Modal, Size, hint};
+    let key = app.theme.key;
+    let (_, inner) = Modal::new("Rename tab", Size::Fit(56, 5))
+        .hints(vec![hint("⏎", "save").primary(), hint("Esc", "cancel")])
+        .draw(frame, app);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
             Span::raw(format!(" {text}")),
-            Span::styled("▏", app.theme.key),
-        ]))
-        .block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(app.theme.border_focused)
-                .title(" Rename tab · Save (⏎) · Cancel (Esc) "),
-        ),
-        area,
+            Span::styled("▏", key),
+        ])),
+        Rect::new(inner.x, inner.y + 1, inner.width, 1),
     );
 }
 
 /// A one-line text prompt with a hint under it.
-fn draw_prompt(frame: &mut Frame<'_>, app: &App, title: &str, text: &str, hint: &str) {
-    let area = centered(frame.area(), 60, 5);
-    popup(frame, area);
+fn draw_prompt(frame: &mut Frame<'_>, app: &mut App, title: &str, text: &str, help: &str) {
+    use modal::{Modal, Size, hint};
+    let theme = app.theme.clone();
+    let (_, inner) = Modal::new(title.trim(), Size::Fit(72, 7))
+        .hints(vec![hint("⏎", "OK").primary(), hint("Esc", "cancel")])
+        .draw(frame, app);
     frame.render_widget(
         Paragraph::new(vec![
+            Line::raw(""),
             Line::from(vec![
                 Span::raw(format!(" {text}")),
-                Span::styled("▏", app.theme.key),
+                Span::styled("▏", theme.key),
             ]),
             Line::raw(""),
-            Line::styled(hint.to_owned(), app.theme.dim),
+            Line::styled(help.to_owned(), theme.dim),
         ])
-        .block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(app.theme.border_focused)
-                .title(title.to_owned())
-                .title_bottom(Line::from(vec![
-                    Span::styled(" OK ", app.theme.dim),
-                    Span::styled("(⏎)", app.theme.key),
-                    Span::styled(" · Cancel ", app.theme.dim),
-                    Span::styled("(Esc) ", app.theme.key),
-                ])),
-        ),
-        area,
+        .wrap(Wrap { trim: false }),
+        inner,
     );
 }
 
 /// The catalog's actions menu: one row per action with its key.
 fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
+    use modal::{Modal, Size, hint};
     let actions = app.catalog_menu_actions();
     let name = app.catalog.selection().map(|s| s.name).unwrap_or_default();
     let w = actions
         .iter()
         .map(|a| a.label().len() as u16 + 8)
-        .chain([name.chars().count() as u16 + 6, 30])
+        .chain([name.chars().count() as u16 + 6, 34])
         .max()
-        .unwrap_or(30);
-    let area = centered(frame.area(), w, actions.len() as u16 + 2);
-    popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(app.theme.border_focused)
-        .title(format!(" {name} "));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+        .unwrap_or(34);
+    let (_, inner) = Modal::new(name, Size::Fit(w, actions.len() as u16 + 2))
+        .hints(vec![hint("⏎", "run").primary(), hint("Esc", "close")])
+        .draw(frame, app);
     let theme = app.theme.clone();
     let buf = frame.buffer_mut();
     app.areas.menu_rows.clear();
@@ -1753,31 +1700,39 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
 }
 
 fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
+    use modal::{Modal, Size, hint};
     let (cols, rows) = app.tabs[app.tab].results().selected_block();
-    let area = centered(frame.area(), 76, 5);
-    popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(app.theme.border_focused)
-        .title(format!(" Copy {}×{} cells as ", rows.len(), cols.len()));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let y = inner.y + inner.height / 2;
-    draw_buttons(
-        frame.buffer_mut(),
-        app,
-        inner.x + 1,
-        y,
-        inner.right(),
-        &[
-            ("TSV", "t", Action::OverlayKey('t')),
-            ("CSV", "c", Action::OverlayKey('c')),
-            ("Markdown", "m", Action::OverlayKey('m')),
-            ("JSON", "j", Action::OverlayKey('j')),
-            ("INSERT", "i", Action::OverlayKey('i')),
-            ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
-        ],
-    );
+    let choices = [
+        ('t', "TSV", "tab-separated, pastes into spreadsheets"),
+        ('c', "CSV", "comma-separated, with a header"),
+        ('m', "Markdown", "a table for docs and chats"),
+        ('j', "JSON", "an array of objects"),
+        ('i', "INSERT", "statements that recreate the rows"),
+    ];
+    let (_, inner) = Modal::new(
+        format!("Copy {}×{} cells as", rows.len(), cols.len()),
+        Size::Fit(62, choices.len() as u16 + 4),
+    )
+    .hints(vec![hint("Esc", "cancel")])
+    .draw(frame, app);
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    for (i, (key, name, what)) in choices.iter().enumerate() {
+        let y = inner.y + 1 + i as u16;
+        buf.set_stringn(inner.x + 2, y, key.to_string(), 1, theme.key);
+        let (x, _) = buf.set_stringn(inner.x + 5, y, name, 10, Style::default());
+        buf.set_stringn(
+            x.max(inner.x + 16),
+            y,
+            what,
+            inner.width.saturating_sub(18) as usize,
+            theme.dim,
+        );
+        app.areas.clickable.push((
+            Rect::new(inner.x, y, inner.width, 1),
+            Action::OverlayKey(*key),
+        ));
+    }
 }
 
 /// The export dialog: the format (a row of choices; ←→ or a click) and
@@ -1785,19 +1740,18 @@ fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
 fn draw_export(frame: &mut Frame<'_>, app: &mut App, path: &str, format: crate::export::Format) {
     use crate::export::Format;
     let theme = app.theme.clone();
-    let area = centered(frame.area(), 78, 11);
-    popup(frame, area);
+    let (_, inner) = modal::Modal::new("Export results", modal::Size::Fit(78, 10))
+        .hints(vec![
+            modal::hint("⏎", "export").primary(),
+            modal::hint("←→", "format"),
+            modal::hint("Esc", "cancel"),
+        ])
+        .draw(frame, app);
     let truncated = app.tabs[app.tab]
         .results()
         .summary
         .as_ref()
         .is_some_and(|s| s.truncated);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme.border_focused)
-        .title(" Export results ");
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
     let buf = frame.buffer_mut();
     let (x0, label_w) = (inner.x + 2, 9u16);
     // Format: every choice, the picked one highlighted.
@@ -1835,22 +1789,10 @@ fn draw_export(frame: &mut Frame<'_>, app: &mut App, path: &str, format: crate::
         inner.width.saturating_sub(4) as usize,
         theme.dim,
     );
-    draw_buttons(
-        buf,
-        app,
-        x0,
-        inner.bottom().saturating_sub(1),
-        inner.right(),
-        &[
-            ("Export", "⏎", Action::OverlayKey('\r')),
-            ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
-        ],
-    );
 }
 
 /// A message to acknowledge.
 fn draw_alert(frame: &mut Frame<'_>, app: &mut App, title: &str, message: &str) {
-    let theme = app.theme.clone();
     let lines: Vec<&str> = message.lines().collect();
     let width = lines
         .iter()
@@ -1859,14 +1801,9 @@ fn draw_alert(frame: &mut Frame<'_>, app: &mut App, title: &str, message: &str) 
         .unwrap_or(20)
         .max(30) as u16
         + 6;
-    let area = centered(frame.area(), width, lines.len() as u16 + 6);
-    popup(frame, area);
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(theme.border_focused)
-        .title(format!(" {title} "));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let (_, inner) = modal::Modal::new(title, modal::Size::Fit(width, lines.len() as u16 + 4))
+        .hints(vec![modal::hint("⏎", "OK").primary()])
+        .draw(frame, app);
     let buf = frame.buffer_mut();
     for (i, l) in lines.iter().enumerate() {
         buf.set_stringn(
@@ -1877,61 +1814,51 @@ fn draw_alert(frame: &mut Frame<'_>, app: &mut App, title: &str, message: &str) 
             Style::default(),
         );
     }
-    draw_buttons(
-        buf,
-        app,
-        inner.x + 2,
-        inner.bottom().saturating_sub(1),
-        inner.right(),
-        &[("OK", "⏎", Action::OverlayKey('\r'))],
-    );
 }
 
 /// The password prompt: the connection's name, the masked input, and why
 /// it is asked.
 fn draw_password(
     frame: &mut Frame<'_>,
-    app: &App,
+    app: &mut App,
     session: catalog::SessionId,
     typed: usize,
     retry: bool,
 ) {
+    use modal::{Modal, Size, hint};
     let label = app
         .sessions
         .get(session)
-        .map_or("connection", |s| s.label.as_str());
-    let area = centered(frame.area(), 60, 5);
-    popup(frame, area);
+        .map_or("connection", |s| s.label.as_str())
+        .to_owned();
+    let theme = app.theme.clone();
+    let (_, inner) = Modal::new(format!("Password for {label}"), Size::Fit(66, 7))
+        .hints(vec![hint("⏎", "connect").primary(), hint("Esc", "cancel")])
+        .draw(frame, app);
     let why = if retry {
         "The server refused that password. Try again:"
     } else {
         "The server asks for a password:"
     };
     let text = vec![
-        Line::styled(format!(" {why}"), app.theme.dim),
+        Line::styled(format!(" {why}"), theme.dim),
         Line::from(vec![
             Span::raw(format!(" {}", "•".repeat(typed))),
-            Span::styled("▏", app.theme.key),
+            Span::styled("▏", theme.key),
         ]),
         Line::styled(
             " Kept for this session only; save the connection to store it.",
-            app.theme.dim,
+            theme.dim,
         ),
     ];
     frame.render_widget(
-        Paragraph::new(text).block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(app.theme.border_focused)
-                .title(format!(" Password for {label} "))
-                .title_bottom(Line::from(vec![
-                    Span::styled(" Connect ", app.theme.dim),
-                    Span::styled("(⏎)", app.theme.key),
-                    Span::styled(" · Cancel ", app.theme.dim),
-                    Span::styled("(Esc) ", app.theme.key),
-                ])),
+        Paragraph::new(text),
+        Rect::new(
+            inner.x,
+            inner.y + 1,
+            inner.width,
+            inner.height.saturating_sub(1),
         ),
-        area,
     );
 }
 

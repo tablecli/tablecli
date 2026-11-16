@@ -75,9 +75,9 @@ struct Field {
 
 /// The form's buttons: label, key (shown as `Label (key)`), action.
 const FORM_BUTTONS: &[(&str, &str, FormAction)] = &[
-    ("Test", "Ctrl+T", FormAction::Test),
-    ("Save", "Ctrl+S", FormAction::Save),
-    ("Cancel", "Esc", FormAction::Cancel),
+    ("save", "^S", FormAction::Save),
+    ("test", "^T", FormAction::Test),
+    ("cancel", "Esc", FormAction::Cancel),
 ];
 
 /// State of the open form.
@@ -661,9 +661,6 @@ impl ConnectionForm {
             lines.push(row(focused, &label, value));
         }
         lines.push(Line::raw(""));
-        let buttons_line = lines.len();
-        // The buttons are drawn over this line after the paragraph.
-        lines.push(Line::raw(""));
         lines.push(Line::raw(""));
         if let Some(help) = self.focused_help() {
             lines.push(Line::styled(format!("  {help}"), theme.dim));
@@ -701,17 +698,8 @@ impl ConnectionForm {
                 .map(|i| (Rect::new(inner.x, inner.y + i as u16, inner.width, 1), i))
                 .collect(),
             items: Vec::new(),
-            buttons: {
-                let y = inner.y + buttons_line as u16;
-                let mut x = inner.x + 2;
-                let mut v = Vec::new();
-                for (label, key, action) in FORM_BUTTONS {
-                    let w = crate::ui::button_width(label, key);
-                    v.push((Rect::new(x, y, w, 1), *action));
-                    x += w + 2;
-                }
-                v
-            },
+            // Filled in when the hints are drawn.
+            buttons: Vec::new(),
             form: rect,
         };
         frame.render_widget(Clear, rect);
@@ -720,25 +708,44 @@ impl ConnectionForm {
                 Block::bordered()
                     .border_type(BorderType::Rounded)
                     .border_style(theme.border_focused)
-                    .title(title)
-                    .title_bottom(Line::from(vec![
-                        Span::styled(" Field ", theme.dim),
-                        Span::styled("(↑↓)", theme.key),
-                        Span::styled(" · List ", theme.dim),
-                        Span::styled("(⏎/Space)", theme.key),
-                        Span::styled(" · Cycle ", theme.dim),
-                        Span::styled("(←→) ", theme.key),
-                    ])),
+                    .title(title),
             ),
             rect,
         );
-        for (rect, action) in &self.geometry.buttons {
-            if let Some((label, key, _)) = FORM_BUTTONS.iter().find(|b| b.2 == *action)
-                && rect.y < inner.bottom()
-            {
-                crate::ui::draw_button(frame.buffer_mut(), theme, rect.x, rect.y, label, key);
+        // The actions in the bottom border, like every popup's.
+        use crate::ui::modal::hint;
+        // Esc last: it stays when narrow screens drop hints.
+        let action_hint = |i: usize| {
+            let (label, key, action) = FORM_BUTTONS[i];
+            let h = hint(key, label);
+            if action == FormAction::Save {
+                h.primary()
+            } else {
+                h
             }
-        }
+        };
+        let hints = vec![
+            action_hint(0),
+            action_hint(1),
+            hint("↑↓", "field"),
+            hint("←→", "cycle"),
+            action_hint(2),
+        ];
+        let placed = crate::ui::modal::hint_line(
+            frame.buffer_mut(),
+            rect,
+            &hints,
+            theme.border_focused,
+            theme,
+        );
+        self.geometry.buttons = placed
+            .into_iter()
+            .filter_map(|(r, i)| match i {
+                0 | 1 => Some((r, FORM_BUTTONS[i].2)),
+                4 => Some((r, FORM_BUTTONS[2].2)),
+                _ => None,
+            })
+            .collect();
         self.render_dropdown(frame, theme, inner, label_w as u16);
     }
 

@@ -38,6 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — One popup component; actions as hints in the border
+
+Popups had grown three ways of showing their actions: filled buttons on
+their own line (Connections, Confirm, Export…), hints in the bottom
+border (History, Saved…), and hints in the title (keys menu, palette);
+Connections even had two. Every popup now goes through one component
+(`ui/modal.rs`): a rounded frame with the title on top, sized to fit or
+tall, recorded for click-outside and the wheel, and its actions as hints
+in the bottom border, `<enter> connect · e edit · <esc> close`: the key
+in the key colour, then what it does, each one clickable; the main action
+bold, a destructive one red (with a red frame for confirmations). When a
+window is too narrow, hints are dropped from the end, the last one
+(close) kept. The connection form, which draws itself, uses the same hint
+row. Chosen over filled buttons, which read as dated in a terminal and
+cost a line, and close to how keyboard-first terminal tools show keys,
+while staying clickable.
+
 ### 2026-11-16 — Export: pick the format, the extension follows; alerts
 
 The export prompt was a one-line box where only the file's extension

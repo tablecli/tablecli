@@ -175,7 +175,7 @@ fn one_key(token: &str) -> String {
     if prefix.is_empty() {
         // A bare named key, else the text as written.
         return match token {
-            "⏎" | "⇧Tab" | "Tab" | "Esc" | "Space" | "←→" | "↑↓" => {
+            "⏎" | "⇧Tab" | "Tab" | "Esc" | "Space" => {
                 format!("<{}>", name(token).unwrap_or_default())
             }
             t if t.starts_with('F')

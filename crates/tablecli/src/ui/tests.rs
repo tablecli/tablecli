@@ -285,12 +285,12 @@ fn connections_picker_keys_and_highlight() {
     h.keys("c");
     assert!(h.contains(" Connections "), "{}", h.screen());
     for label in [
-        "Connect (⏎)",
-        "Edit (e)",
-        "Delete (d)",
-        "New (n)",
-        "Filter (/)",
-        "Close (Esc)",
+        "<enter> connect",
+        "e edit",
+        "d delete",
+        "n new",
+        "/ filter",
+        "<esc> close",
     ] {
         assert!(
             h.contains(label),
@@ -316,7 +316,7 @@ fn connections_picker_keys_and_highlight() {
     // A recent entry is saved/removed rather than edited/deleted.
     h.key(KeyCode::Char('G'));
     assert!(
-        h.contains("Edit (e)") && h.contains("Remove (d)"),
+        h.contains("e edit") && h.contains("d remove"),
         "{}",
         h.screen()
     );
@@ -342,7 +342,7 @@ fn edit_form_and_delete_confirm_stack_on_the_picker() {
 
     h.keys("d");
     assert!(h.contains("Delete the saved connection \"alpha\"?"));
-    h.click("Cancel (Esc)");
+    h.click("<esc> cancel");
     assert_eq!(h.connections_selected(), 0, "Cancel returns to the picker");
     assert_eq!(h.app.connection_rows(None).len(), 2, "nothing deleted");
 }
@@ -384,11 +384,11 @@ fn top_bar_and_modal_buttons_are_clickable() {
     assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
     h.click("beta");
     assert_eq!(h.connections_selected(), 1, "a click selects the row");
-    h.click("Edit (e)");
+    h.click("e edit");
     assert!(h.contains("Edit connection"));
-    h.click("Cancel (");
+    h.click("<esc> cancel");
     assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
-    h.click("Close (Esc)");
+    h.click("<esc> close");
     assert!(h.app.overlay.is_none());
 
     h.click("Keys (?)");
@@ -569,7 +569,7 @@ fn json_cells_open_as_a_tree() {
     h.key(KeyCode::Enter);
     assert!(h.contains("▾ user: { 2 }"), "{}", h.screen());
     assert!(h.contains("n: 1.10"), "numbers as stored");
-    assert!(h.contains("Copy path (p)"));
+    assert!(h.contains("p copy path"));
     // Down to "user", fold it.
     h.key(KeyCode::Down);
     h.key(KeyCode::Left);
@@ -674,7 +674,7 @@ fn shift_arrows_v_and_a_select_ranges() {
     // C opens the chooser; a format key closes it.
     h.keys("C");
     assert!(h.contains("Copy 4×3 cells as"), "{}", h.screen());
-    assert!(h.contains("Markdown (m)"));
+    assert!(h.contains("Markdown"));
     h.keys("m");
     assert!(h.app.overlay.is_none());
 }
@@ -791,8 +791,8 @@ fn clicking_the_name_opens_about() {
         env!("CARGO_PKG_REPOSITORY"),
         "MIT or Apache-2.0",
         "┏━━━┳━━┳━━┓",
-        "Copy details (c)",
-        "Close (Esc)",
+        "c copy details",
+        "<esc> close",
     ] {
         assert!(h.contains(text), "{text:?} missing:\n{}", h.screen());
     }
@@ -1340,3 +1340,4 @@ fn export_dialog_shows_formats() {
     h.click("JSON Lines");
     assert!(h.contains("query-1.jsonl"), "{}", h.screen());
 }
+
