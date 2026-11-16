@@ -20,6 +20,7 @@ mod adapter;
 mod blocking;
 mod catalog;
 mod dialect;
+pub mod erd;
 mod error;
 mod format;
 mod guard;

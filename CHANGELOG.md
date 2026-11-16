@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — A Mermaid diagram of the foreign keys (14.8)
+
+An ER diagram screen is too much for a terminal, but people want one in
+their docs. `:erd` (or `e` in the catalog's actions menu on a connection,
+database or schema) builds a Mermaid `erDiagram` of the tables below it:
+columns with their types, `PK`/`FK` marks, and one relationship per
+foreign key (optional when a key column may be NULL). It opens in a new
+tab (`:w` saves it) and is copied, ready to paste into Markdown, which
+code hosts and wikis draw. Built in core from the existing structure
+queries; system schemas and the server's other databases are left out,
+and one diagram holds at most 300 tables.
+
 ### 2026-11-16 — Reorder columns, remembered per table (14.7)
 
 Hiding columns (12.5) left wide tables with their key columns far apart.

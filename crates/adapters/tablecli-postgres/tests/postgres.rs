@@ -505,3 +505,48 @@ async fn timestamptz_follows_the_session_time_zone() {
     let (_, _, rows) = run(&conn, sql, None).await.expect("utc");
     assert_eq!(show(&rows)[0], "2026-01-15 12:00:00+00");
 }
+
+/// A Mermaid diagram of a schema, and of the whole connection (system
+/// schemas left out).
+#[tokio::test]
+async fn diagram_of_foreign_keys() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let schema = Schema::new(&conn, "erd").await;
+    let s = &schema.name;
+    for sql in [
+        format!("CREATE TABLE {s}.customers (id int PRIMARY KEY, name text)"),
+        format!(
+            "CREATE TABLE {s}.orders (id int PRIMARY KEY, customer int REFERENCES {s}.customers, total numeric(10,2))"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let sp = ObjectPath::root().child(ObjectKind::Schema, s.clone());
+    let (text, skipped) =
+        tablecli_core::erd::diagram(conn.as_ref(), tablecli_core::Dialect::Postgres, &sp)
+            .await
+            .expect("diagram");
+    assert_eq!(skipped, 0);
+    assert!(text.contains("    customers {"), "{text}");
+    assert!(text.contains("numeric(10_2) total"), "{text}");
+    assert!(
+        text.contains("customers |o--o{ orders : \"customer\""),
+        "{text}"
+    );
+    let paths = tablecli_core::erd::tables_under(conn.as_ref(), &ObjectPath::root())
+        .await
+        .expect("all tables");
+    assert!(
+        paths
+            .iter()
+            .all(|p| p.find(ObjectKind::Schema) != Some("pg_catalog"))
+    );
+    assert!(
+        paths
+            .iter()
+            .any(|p| p.find(ObjectKind::Schema) == Some(s.as_str()))
+    );
+    schema.drop().await;
+}

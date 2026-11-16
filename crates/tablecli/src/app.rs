@@ -122,6 +122,12 @@ pub(crate) enum Msg {
         title: String,
         result: Result<Option<String>, String>,
     },
+    /// A Mermaid diagram of foreign keys (`erd.rs`): text and tables left out.
+    Diagram {
+        session: SessionId,
+        title: String,
+        result: Result<(String, usize), String>,
+    },
     /// A table's structure loaded.
     Structure {
         session: SessionId,
@@ -698,6 +704,11 @@ impl App {
                 result,
                 then,
             } => self.on_structure(session, path, result, then),
+            Msg::Diagram {
+                session,
+                title,
+                result,
+            } => self.on_diagram(session, title, result),
             Msg::Ddl { title, result } => match result {
                 Ok(Some(text)) => {
                     self.overlay = Some(Overlay::Cell {

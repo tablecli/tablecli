@@ -13,7 +13,7 @@ features.
 | 14.5 | Compare two result sets: rows only in one, rows that differ | Planned |
 | 14.6 | Export to Parquet | Planned |
 | 14.7 | Reorder columns, remembered per table (with hiding, 12.5) | Done |
-| 14.8 | Foreign keys as a Mermaid diagram (`:erd`), to paste into docs | Planned |
+| 14.8 | Foreign keys as a Mermaid diagram (`:erd`), to paste into docs | Done |
 | 14.9 | Catalog cache on disk per connection: a big schema opens instantly, refreshed in the background | Planned |
 
 Notes:

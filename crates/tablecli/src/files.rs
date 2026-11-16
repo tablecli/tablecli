@@ -35,6 +35,8 @@ pub(crate) enum Command {
     },
     /// `:reopen`: the last closed tab.
     Reopen,
+    /// `:erd`: a Mermaid diagram of the selected database's foreign keys.
+    Diagram,
     /// `:suspend`: back to the shell until `fg`.
     Suspend,
     /// `:theme [name]`: pick or set the colour theme.
@@ -111,6 +113,7 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }
         "theme" => Ok(Command::Theme(arg)),
         "reopen" => Ok(Command::Reopen),
+        "erd" | "diagram" => Ok(Command::Diagram),
         "suspend" | "stop" => Ok(Command::Suspend),
         "col" | "column" => arg
             .map(Command::Column)
@@ -159,6 +162,7 @@ impl App {
             Ok(Command::Save(name)) => self.save_query(&name),
             Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Reopen) => self.reopen_tab(),
+            Ok(Command::Diagram) => self.open_diagram(),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),
             Ok(Command::Column(name)) => {
                 if self.jump_to_column(&name) {

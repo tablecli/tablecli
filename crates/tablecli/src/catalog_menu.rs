@@ -21,6 +21,7 @@ pub(crate) enum MenuAction {
     DatabaseInfo,
     IntegrityCheck,
     Vacuum,
+    Diagram,
 }
 
 impl MenuAction {
@@ -38,6 +39,7 @@ impl MenuAction {
             Self::DatabaseInfo => "Database info: size, pages, journal mode",
             Self::IntegrityCheck => "Integrity check",
             Self::Vacuum => "Vacuum (rebuild the file, reclaim space)…",
+            Self::Diagram => "Diagram of the foreign keys (Mermaid)",
         }
     }
 
@@ -55,6 +57,7 @@ impl MenuAction {
             Self::DatabaseInfo => 'n',
             Self::IntegrityCheck => 'k',
             Self::Vacuum => 'v',
+            Self::Diagram => 'e',
         }
     }
 }
@@ -167,6 +170,14 @@ impl App {
             actions.push(MenuAction::ShowDdl);
         }
         actions.push(MenuAction::Refresh);
+        // A diagram of what's under a connection, database or schema.
+        if matches!(
+            sel.kind,
+            None | Some(ObjectKind::Database | ObjectKind::Schema)
+        ) && info.capabilities.ddl
+        {
+            actions.push(MenuAction::Diagram);
+        }
         // File tools on a database (or the connection itself).
         let on_database = matches!(sel.kind, None | Some(ObjectKind::Database));
         match info.dialect {
@@ -287,6 +298,7 @@ impl App {
                     },
                 });
             }
+            MenuAction::Diagram => self.open_diagram(),
             MenuAction::CountRows => {
                 if let Some(q) = qualified {
                     self.run(vec![format!("SELECT count(*) FROM {q}")]);
@@ -332,6 +344,7 @@ mod tests {
             MenuAction::DatabaseInfo,
             MenuAction::IntegrityCheck,
             MenuAction::Vacuum,
+            MenuAction::Diagram,
         ];
         let mut keys: Vec<char> = all.iter().map(|a| a.key()).collect();
         keys.sort_unstable();

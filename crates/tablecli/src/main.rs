@@ -10,6 +10,7 @@ mod crash;
 mod demo;
 mod docker;
 mod edit;
+mod erd;
 mod explain;
 mod export;
 mod files;
