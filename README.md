@@ -9,82 +9,111 @@
 </p>
 
 <p align="center">
-  <a href="#install">install</a> · <a href="docs/usage.md">usage &amp; keys</a> · <a href="docs/plugins.md">plugins</a> · <a href="docs/plans/README.md">roadmap</a> · <a href="CHANGELOG.md">changelog</a>
+  <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="docs/usage.md">usage &amp; keys</a> · <a href="docs/benchmarks.md">benchmarks</a> · <a href="CHANGELOG.md">changelog</a>
 </p>
 
 ---
 
-![tablecli: catalog, editor with autocomplete, results and the cell viewer](docs/demo/demo.gif)
+![tablecli: catalog, editor with autocomplete, results, the JSON tree and the command palette](docs/demo/demo.gif)
 
-> **Status:** early development.
+> **Status:** pre-release (0.1.0 release candidates). Things work and are
+> tested against real servers; names and keys may still change.
 
-- **Many databases, one tool:** SQLite, PostgreSQL, MySQL/MariaDB,
-  SQL Server, ClickHouse and DynamoDB built in; DuckDB as a plugin that ships alongside (it queries
-  Parquet, CSV and JSON files directly); any ODBC data source with the
-  optional ODBC plugin.
-- **Fast and light:** a 10 MB binary that starts instantly. Results stream
-  into a virtualised grid, so the first rows show at once, and stop at a row
-  limit and a memory cap instead of exhausting RAM.
-- **Everything at hand:** a lazy catalog (schemas, tables, columns, indexes,
-  DDL), a SQL editor with highlighting and autocomplete, tabs that keep
-  running in the background and come back when you reopen a connection,
-  query history, a cell viewer that pretty-prints JSON, and copy that works
-  over SSH.
-- **Keyboard and mouse:** modal like vim (`?` lists every key),
-  with clickable buttons, tabs and resizable panes.
-- **Safe with secrets:** passwords live in the OS keychain or come from a
-  password command, never in config files or logs.
-- **Extensible:** a database is one small Rust crate, or a plugin in any
-  language that speaks a [small JSON protocol](docs/plugins.md).
-- **Robust:** crash reports instead of a garbled terminal, an opt-in debug
-  log, and light and dark themes picked from your terminal.
+## Why
+
+- **One binary, no runtime.** About 15 MB, starts in 5 ms, nothing to
+  install alongside it.
+- **Light on memory.** Results stream into a virtualised grid: a million
+  rows print in about 11 MiB, and the TUI holds 10,000 rows in under 15
+  MiB. A row limit and a memory cap keep a big query from eating your RAM;
+  on Postgres the server stops at the limit too.
+  [Numbers and the script to rerun them](docs/benchmarks.md).
+- **Keyboard first, mouse friendly.** `:` opens a command palette with
+  every command and action, `?` lists every key, and everything can be
+  clicked, scrolled and resized.
+
+## Databases
+
+| Built in | As a plugin |
+|---|---|
+| SQLite, PostgreSQL, MySQL / MariaDB, SQL Server, ClickHouse, DynamoDB | DuckDB (ships alongside; also opens CSV, Parquet and JSON files), any ODBC source |
+
+A new database is [one small Rust crate](docs/adapters.md), or a
+[plugin in any language](docs/plugins.md) speaking a small JSON protocol.
+
+## What it does
+
+- **Browse:** a lazy catalog of databases, schemas, tables, views and
+  columns, cached so big schemas open at once; find anything by name;
+  table structure with keys, indexes, checks and triggers; definitions
+  shown formatted.
+- **Query:** a SQL editor with highlighting, autocomplete that knows your
+  tables, aliases and CTEs, formatting, vim-style editing, `EXPLAIN` as a
+  tree, history and saved queries; tabs that keep running in the
+  background.
+- **Work with results:** sort, filter, hide and reorder columns, follow
+  foreign keys both ways, edit cells and rows (applied after review), view
+  JSON as a foldable tree, compare two result sets, copy as TSV, CSV,
+  Markdown, JSON or `INSERT`s, export to CSV, JSON or Parquet.
+- **Connect:** saved connections with folders, passwords in the OS
+  keychain (never in files), SSH tunnels or any port-forward command,
+  databases found in your Docker containers, and project connections and
+  queries shared through git in `.tablecli/`.
+- **Stay safe:** read-only mode, write protection per connection
+  (confirm writes, warn on `UPDATE` without `WHERE`), a `prod` badge.
+- **Script it:** `tablecli db -e "select …"` prints CSV, TSV, JSON or a
+  table without the TUI.
 
 ## Install
 
-> Prebuilt releases, the installers and the Homebrew tap arrive with v0.1.0.
-> Until then, [build from source](docs/usage.md#building-from-source).
+Prebuilt binaries, installers and a Homebrew tap come with the first
+release. Until then, build from source (Rust 1.88 or newer):
 
 ```sh
-brew install tgdn/tap/tablecli                                  # Homebrew (macOS, Linux)
-curl -LsSf https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.sh | sh
-nix run github:tgdn/tablecli                                    # Nix
 cargo install --locked --git https://github.com/tgdn/tablecli tablecli
 ```
 
-Windows: `powershell -ExecutionPolicy Bypass -c "irm https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"`.
-Archives for macOS, Linux (x86_64, arm64, glibc 2.35+) and Windows are on the
-[releases page](https://github.com/tgdn/tablecli/releases).
+[Building from source](docs/usage.md#building-from-source) covers the
+DuckDB and ODBC plugins and slimmer builds.
 
 ## Quick start
 
 ```sh
-tablecli                                   # the connections picker
-tablecli app.db                            # a SQLite file
-tablecli postgres://me@localhost/app       # asks for the password if needed
-tablecli analytics.duckdb                  # DuckDB, through the plugin
-tablecli sales.parquet                     # CSV, Parquet, JSON files, through DuckDB
-tablecli "local pg"                        # a saved connection, by name
-tablecli --demo                            # a sample database to try it on
-tablecli "local pg" -e "select * from users" > users.csv   # no TUI: print results
+tablecli                              # the connections picker
+tablecli --demo                       # a sample shop database to try it on
+tablecli app.db                       # a SQLite file
+tablecli postgres://me@localhost/app  # asks for the password if needed
+tablecli sales.parquet                # CSV, Parquet, JSON files, through DuckDB
+tablecli "local pg"                   # a saved connection, by name
+tablecli app.db -e "select * from users" > users.csv   # no TUI
 ```
 
-Press `n` to add a connection, `?` for keys. More in
-[docs/usage.md](docs/usage.md): every key, where files are stored, settings,
-and build options (including the ODBC plugin).
+| Key | Does |
+|---|---|
+| `:` | Command palette: every command and action |
+| `?` | Every key for where you are |
+| `Ctrl+Enter` (or `F5`) | Run the statement under the cursor |
+| `Esc` / `i` | Leave / start typing in the editor |
+| `1` `2` `3` | Catalog, editor, results |
+| `c` / `n` | Connections / new connection |
+
+Everything else, with settings and file locations, is in
+[docs/usage.md](docs/usage.md).
 
 ## Contributing
 
-- [Architecture](docs/architecture.md) — read this first
-- [Adding a database](docs/adapters.md) — one crate implementing two traits
-- [Plugins](docs/plugins.md) — the protocol, and a Python example in
-  [`examples/plugins`](examples/plugins)
-- [Benchmarks](docs/benchmarks.md) — startup, memory and speed, with the script to rerun them
-- [Plans and roadmap](docs/plans/README.md) · [Decision records](docs/decisions/README.md) ·
-  [Changelog](CHANGELOG.md) (every change and the reason for it)
+Start with [the architecture](docs/architecture.md). Plans are in
+[docs/plans](docs/plans/README.md), decisions in
+[docs/decisions](docs/decisions/README.md), and the
+[changelog](CHANGELOG.md) records every change and the reason for it.
+[Benchmarks](docs/benchmarks.md) come with the script that produced them.
+
+Questions and ideas: [GitHub Discussions](https://github.com/tgdn/tablecli/discussions).
+Bugs: [issues](https://github.com/tgdn/tablecli/issues).
 
 ## License
 
 Licensed under either of [Apache License 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. Unless you explicitly state otherwise,
-any contribution you submit shall be dual licensed as above, without any
-additional terms or conditions.
+[MIT license](LICENSE-MIT) at your option. Unless you explicitly state
+otherwise, any contribution you submit shall be dual licensed as above,
+without any additional terms or conditions.

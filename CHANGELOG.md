@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — README rewritten; demo re-recorded
+
+The README had fallen behind: a "10 MB binary", "clickable buttons",
+install commands for a Homebrew tap and Nix that don't exist yet, and
+none of what came since (command palette, compare, Parquet, the JSON
+tree, write protection, Docker, project files). It now says why (one
+binary, memory, keyboard and mouse, with the benchmark numbers), which
+databases are built in or plugins, what it does in six lines, how to
+build it until the first release, a quick start with the six keys that
+matter, and where to ask. The demo GIF is re-recorded on the current UI,
+ending with the keys menu and the command palette.
+
 ### 2026-11-16 — The palette lists each thing once
 
 Actions whose only key is a `:` command (Commit `:commit`, Rollback

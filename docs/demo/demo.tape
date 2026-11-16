@@ -92,6 +92,14 @@ Sleep 2.5s
 Escape
 Sleep 1s
 
+# --- Command palette: every command and action, filtered as you type. -------
+Type ":"
+Sleep 1.5s
+Type@150ms "comp"
+Sleep 2s
+Escape
+Sleep 1s
+
 # --- Connections list. -------------------------------------------------------
 Type "c"
 Sleep 2.5s
