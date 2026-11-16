@@ -49,7 +49,7 @@ pub use structure::{
     ColumnInfo, ForeignKey, IndexInfo, TableInfo, collect_rows, quote_literal, sql_literal,
     table_info,
 };
-pub use tokens::{Token, TokenKind, keywords, tokenize, type_names};
+pub use tokens::{Token, TokenKind, is_bare_identifier, keywords, tokenize, type_names};
 pub use url::ServerUrl;
 pub use value::{Column, Row, Value};
 

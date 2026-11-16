@@ -9,7 +9,7 @@ first; tested locally (servers in containers).
 | # | Task | Status |
 |---|---|---|
 | 11.1 | Postgres reconnects after the connection drops (server restart, network) | Done |
-| 11.2 | Completion and "insert name" quote reserved words (`order`, `user`) | Planned |
+| 11.2 | Completion and "insert name" quote reserved words (`order`, `user`) | Done |
 | 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Planned |
 | 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Planned |
 | 11.5 | ClickHouse adapter | Planned |

@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Reserved-word names are quoted (11.2)
+
+Completion and "insert name" wrote lower-case names bare, so a table
+`order` or a column `user` produced invalid SQL. `tablecli_core::is_bare_identifier`
+now also rejects words reserved in any supported dialect (one shared list
+of the reserved words that are plausible names, rather than one per
+dialect: quoting a word that one dialect would have accepted bare is
+harmless).
+
 ### 2026-11-16 — Postgres reconnects after a dropped connection (11.1)
 
 After a server restart or a network drop, every statement failed with

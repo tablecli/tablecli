@@ -2303,7 +2303,7 @@ impl App {
                 .qualified_name(&sel.path)
                 .unwrap_or_else(|| dialect.quote_ident(&sel.name)),
             Some(ObjectKind::Folder) | None => return,
-            Some(_) if is_plain_identifier(&sel.name) => sel.name.clone(),
+            Some(_) if tablecli_core::is_bare_identifier(&sel.name) => sel.name.clone(),
             Some(_) => dialect.quote_ident(&sel.name),
         };
         self.tabs[self.tab].editor.insert(&text);
@@ -2621,15 +2621,6 @@ async fn run_statements(
         }
     }
     send(QueryMsg::Finished);
-}
-
-/// `true` when `name` can be used unquoted in SQL (conservative).
-fn is_plain_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 fn plural(n: u64) -> &'static str {
@@ -3023,10 +3014,13 @@ mod tests {
 
     #[test]
     fn plain_identifiers() {
-        assert!(is_plain_identifier("user_id2"));
-        assert!(!is_plain_identifier("UserId"));
-        assert!(!is_plain_identifier("2fa"));
-        assert!(!is_plain_identifier("order by"));
+        use tablecli_core::is_bare_identifier;
+        assert!(is_bare_identifier("user_id2"));
+        assert!(!is_bare_identifier("UserId"));
+        assert!(!is_bare_identifier("2fa"));
+        assert!(!is_bare_identifier("order by"));
+        assert!(!is_bare_identifier("order"), "reserved");
+        assert!(!is_bare_identifier("user"), "reserved");
     }
 
     #[test]

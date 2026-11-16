@@ -130,15 +130,6 @@ fn rank(kind: ObjectKind) -> u8 {
     }
 }
 
-/// Plain identifiers can be inserted without quotes.
-fn is_plain(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
 /// A table referenced in the statement, with its alias.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TableRef {
@@ -456,7 +447,7 @@ pub(crate) fn suggest(
     };
     let matches = |s: &str| s.to_lowercase().starts_with(&prefix);
     let quote = |n: &str| {
-        if is_plain(n) {
+        if tablecli_core::is_bare_identifier(n) {
             n.to_owned()
         } else {
             dialect.quote_ident(n)
@@ -744,6 +735,20 @@ mod tests {
             |n| n == "users",
         );
         assert_eq!(refs.len(), 2, "{refs:?}");
+    }
+
+    #[test]
+    fn reserved_words_are_quoted() {
+        let names = [
+            (ObjectKind::Table, "order", None),
+            (ObjectKind::Column, "user", Some("order")),
+        ];
+        let ctx = context("select * from ord", 17, Dialect::Postgres).expect("ctx");
+        let items = suggest(&ctx, &names, Dialect::Postgres, &[]);
+        assert_eq!(items[0].text, "\"order\"");
+        let ctx = context("select \"order\".us", 17, Dialect::MySql).expect("ctx");
+        let items = suggest(&ctx, &names, Dialect::MySql, &[]);
+        assert_eq!(items[0].text, "`user`");
     }
 
     #[test]
