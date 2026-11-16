@@ -92,6 +92,12 @@ const MIGRATIONS: &[&str] = &[
         pinned_at INTEGER NOT NULL
     );
 ",
+    "
+    CREATE TABLE column_order (
+        source  TEXT PRIMARY KEY,            -- connection key + table path
+        columns TEXT NOT NULL                -- column names in display order, one per line
+    );
+",
 ];
 
 /// A query saved by name.
@@ -283,6 +289,43 @@ impl StateDb {
             self.conn
                 .execute(
                     "INSERT INTO hidden_columns (source, columns) VALUES (?1, ?2) \
+                     ON CONFLICT (source) DO UPDATE SET columns = excluded.columns",
+                    params![source, columns.join("\n")],
+                )
+                .map_err(db_error)?;
+        }
+        Ok(())
+    }
+
+    /// The column order remembered for `source` (empty: the table's own).
+    pub fn column_order(&self, source: &str) -> Result<Vec<String>> {
+        let text: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT columns FROM column_order WHERE source = ?1",
+                params![source],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        Ok(text
+            .map(|t| t.lines().map(str::to_owned).collect())
+            .unwrap_or_default())
+    }
+
+    /// Remembers the column order of `source`; an empty list forgets it.
+    pub fn set_column_order(&self, source: &str, columns: &[String]) -> Result<()> {
+        if columns.is_empty() {
+            self.conn
+                .execute(
+                    "DELETE FROM column_order WHERE source = ?1",
+                    params![source],
+                )
+                .map_err(db_error)?;
+        } else {
+            self.conn
+                .execute(
+                    "INSERT INTO column_order (source, columns) VALUES (?1, ?2) \
                      ON CONFLICT (source) DO UPDATE SET columns = excluded.columns",
                     params![source, columns.join("\n")],
                 )
@@ -603,6 +646,11 @@ mod tests {
         assert_eq!(db.hidden_columns("k/t").expect("read"), ["a", "b c"]);
         db.set_hidden_columns("k/t", &[]).expect("forget");
         assert!(db.hidden_columns("k/t").expect("read").is_empty());
+        db.set_column_order("k/t", &["b".into(), "a".into()])
+            .expect("order");
+        assert_eq!(db.column_order("k/t").expect("read"), ["b", "a"]);
+        db.set_column_order("k/t", &[]).expect("forget");
+        assert!(db.column_order("k/t").expect("read").is_empty());
     }
 
     use super::*;

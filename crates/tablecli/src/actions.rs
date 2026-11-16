@@ -349,7 +349,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "View the row, one field per line",
         false,
     ),
-    a(A::Columns, S::Results, "X", "Show / hide columns", false),
+    a(
+        A::Columns,
+        S::Results,
+        "X",
+        "Show, hide and reorder columns",
+        false,
+    ),
     a(
         A::ReferencingRows,
         S::Results,

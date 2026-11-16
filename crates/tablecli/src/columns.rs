@@ -1,7 +1,8 @@
-//! Hiding columns of the grid: `x` hides the cursor's column, `X` lists the
-//! columns to show or hide (Space toggles, `a` shows all). For a table's
-//! rows the choice is remembered per connection and table in `state.db`,
-//! and applied whenever that table is shown again.
+//! Hiding and reordering columns of the grid: `x` hides the cursor's
+//! column, `X` lists the columns in display order (Space shows or hides,
+//! `a` shows all, `K`/`J` or Shift+↑/↓ move one, `R` restores the order).
+//! For a table's rows both are remembered per connection and table in
+//! `state.db`, and applied whenever that table is shown again.
 
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -52,6 +53,29 @@ impl App {
         if !names.is_empty() {
             self.tabs[ti].streaming().hide_named(&names);
         }
+        let order = self
+            .state
+            .as_ref()
+            .and_then(|db| db.column_order(&key).ok())
+            .unwrap_or_default();
+        if !order.is_empty() {
+            self.tabs[ti].streaming().set_order_named(&order);
+        }
+    }
+
+    fn save_order(&mut self) {
+        let Some(key) = self.hidden_key() else {
+            return;
+        };
+        let names = self.tabs[self.tab]
+            .results()
+            .custom_order()
+            .unwrap_or_default();
+        if let Some(db) = &self.state
+            && let Err(e) = db.set_column_order(&key, &names)
+        {
+            self.status = Some(Outcome::Error(format!("Could not remember columns: {e}")));
+        }
     }
 
     /// `x`: hide the cursor's column.
@@ -82,19 +106,35 @@ impl App {
         let Some(Overlay::Columns { selected }) = &mut self.overlay else {
             return;
         };
+        let shift = key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::SHIFT);
         let r = self.tabs[self.tab].results_mut();
         let n = r.columns().len();
         match key.code {
             KeyCode::Esc | KeyCode::Enter => self.close_overlay(),
-            KeyCode::Down | KeyCode::Char('j') => {
+            KeyCode::Down | KeyCode::Char('j') if !shift => {
                 *selected = (*selected + 1).min(n.saturating_sub(1))
             }
-            KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+            KeyCode::Up | KeyCode::Char('k') if !shift => *selected = selected.saturating_sub(1),
             KeyCode::Char(' ') => {
-                let col = *selected;
-                let hidden = r.column_visibility().get(col).is_some_and(|(_, h)| *h);
-                r.set_hidden(col, !hidden);
+                let pos = *selected;
+                let hidden = r.column_visibility().get(pos).is_some_and(|(_, h)| *h);
+                r.set_hidden(r.column_at(pos), !hidden);
                 self.save_hidden();
+            }
+            // Move the selected column up (left) or down (right).
+            KeyCode::Char('K') | KeyCode::Up => {
+                *selected = r.move_column(*selected, -1);
+                self.save_order();
+            }
+            KeyCode::Char('J') | KeyCode::Down => {
+                *selected = r.move_column(*selected, 1);
+                self.save_order();
+            }
+            KeyCode::Char('R') => {
+                r.set_order_named(&[]);
+                self.save_order();
             }
             KeyCode::Char('a') => {
                 for col in 0..n {
@@ -162,6 +202,47 @@ mod tests {
         key(&mut app, KeyCode::Char('a'));
         key(&mut app, KeyCode::Enter);
         assert!(app.tabs[0].results().hidden_names().is_empty());
+
+        // Reorder: move c to the front, then a one place right.
+        key(&mut app, KeyCode::Char('X'));
+        for _ in 0..2 {
+            key(&mut app, KeyCode::Char('j'));
+        }
+        key(&mut app, KeyCode::Char('K'));
+        key(&mut app, KeyCode::Char('K'));
+        let names = |app: &App| {
+            app.tabs[0]
+                .results()
+                .column_visibility()
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&app), ["c", "a", "b"]);
+        app.on_event(Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::SHIFT,
+        )));
+        assert_eq!(names(&app), ["a", "c", "b"], "Shift+Down moves it back");
+        key(&mut app, KeyCode::Enter);
+        // The grid follows: moving right from the first column visits c,
+        // and a copied block is in display order.
+        let r = app.tabs[0].results_mut();
+        r.first_col();
+        assert_eq!(r.cursor_col(), 0, "a first");
+        r.move_by(0, 1);
+        assert_eq!(r.cursor_col(), 2, "then c");
+        r.select_all();
+        let (cols, rows) = r.selected_block();
+        assert_eq!(
+            cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["a", "c", "b"]
+        );
+        assert_eq!(&*rows[0], &[Value::Int(1), Value::Int(3), Value::Int(2)]);
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Char('X'));
+        key(&mut app, KeyCode::Char('R'));
+        assert_eq!(names(&app), ["a", "b", "c"], "R restores the order");
     }
 
     /// Hidden columns of a table come back when the table is opened again.
@@ -203,9 +284,26 @@ mod tests {
             KeyModifiers::NONE,
         )));
         assert_eq!(app.tabs[app.tab].results().hidden_names(), ["a"]);
+        // And an order: c first.
+        app.open_columns();
+        if let Some(Overlay::Columns { selected }) = &mut app.overlay {
+            *selected = 2;
+        }
+        for _ in 0..2 {
+            app.on_event(Event::Key(KeyEvent::new(
+                KeyCode::Char('K'),
+                KeyModifiers::SHIFT,
+            )));
+        }
+        app.close_overlay();
         app.open_path_in_tab(session, t, "t again".into());
         pump(&mut app, &mut rx).await;
         assert_eq!(app.tabs[app.tab].name, "t again");
-        assert_eq!(app.tabs[app.tab].results().hidden_names(), ["a"]);
+        let r = app.tabs[app.tab].results();
+        assert_eq!(r.hidden_names(), ["a"]);
+        assert_eq!(
+            r.custom_order(),
+            Some(vec!["c".into(), "a".into(), "b".into()])
+        );
     }
 }

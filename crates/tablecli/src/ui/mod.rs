@@ -738,7 +738,7 @@ fn draw_columns(frame: &mut Frame<'_>, app: &App, selected: usize) {
                 .border_type(BorderType::Rounded)
                 .border_style(theme.border_focused)
                 .title(" Columns ")
-                .title_bottom(" Show/hide (Space) · All (a) · Done (⏎) "),
+                .title_bottom(" Show/hide (Space) · All (a) · Move (K/J) · Reset (R) · Done (⏎) "),
         ),
         area,
     );

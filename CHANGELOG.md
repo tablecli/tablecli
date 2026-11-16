@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Reorder columns, remembered per table (14.7)
+
+Hiding columns (12.5) left wide tables with their key columns far apart.
+The column picker (`X`) now lists columns in display order and moves the
+selected one with `K`/`J` (or Shift+↑/↓); `R` restores the table's order.
+The grid keeps a display order over the result's columns, so sorting,
+edits, filters and keys still refer to the real columns; moving the
+cursor, the selection and copying follow what's on screen (exports keep
+the query's columns, as before). For a table's rows the order is
+remembered per connection and table in `state.db` (migration 8), like
+hidden columns.
+
 ### 2026-11-16 — Postgres `timestamptz` in the session time zone (14.3)
 
 `timestamptz` values were always shown in UTC (`+00`), while `psql` shows

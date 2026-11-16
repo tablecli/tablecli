@@ -1412,7 +1412,7 @@ impl App {
         let index = ((total.saturating_sub(1)) as f64 * fraction).round() as usize;
         match target {
             ScrollTarget::ResultsRows => self.tabs[self.tab].results_mut().jump_row(index),
-            ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_col(index),
+            ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_position(index),
             ScrollTarget::Catalog => self.catalog.jump(index),
             ScrollTarget::Editor => {
                 let t = &mut self.tabs[self.tab].editor.textarea;

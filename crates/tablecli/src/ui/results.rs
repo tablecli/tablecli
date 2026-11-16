@@ -71,6 +71,9 @@ pub(crate) struct Results {
     hidden: Vec<bool>,
     /// Columns whose width the user set (`{` `}`): not grown to fit.
     sized: Vec<bool>,
+    /// Display order: position on screen → column index (`X`, then `K`/`J`).
+    /// Column indices everywhere else stay those of the result.
+    order: Vec<usize>,
 }
 
 /// Changes made in the grid, not yet sent to the database (see `edit.rs`).
@@ -153,6 +156,7 @@ impl Results {
         self.numeric = vec![false; columns.len()];
         self.hidden = vec![false; columns.len()];
         self.sized = vec![false; columns.len()];
+        self.order = (0..columns.len()).collect();
         self.columns = columns;
     }
 
@@ -214,13 +218,65 @@ impl Results {
         }
     }
 
-    /// Columns as (name, hidden), for the picker.
+    /// Columns as (name, hidden) in display order, for the picker.
     pub(crate) fn column_visibility(&self) -> Vec<(String, bool)> {
-        self.columns
+        self.order
+            .iter()
+            .filter_map(|&i| Some((self.columns.get(i)?.name.clone(), self.is_hidden(i))))
+            .collect()
+    }
+
+    /// The column shown at screen position `pos`.
+    pub(crate) fn column_at(&self, pos: usize) -> usize {
+        self.order.get(pos).copied().unwrap_or(pos)
+    }
+
+    /// The screen position of column `col`.
+    fn position(&self, col: usize) -> usize {
+        self.order.iter().position(|&c| c == col).unwrap_or(col)
+    }
+
+    /// Moves the column at position `pos` by `delta` positions; returns its
+    /// new position.
+    pub(crate) fn move_column(&mut self, pos: usize, delta: isize) -> usize {
+        if pos >= self.order.len() {
+            return pos;
+        }
+        let to = offset(pos, delta, self.order.len());
+        let col = self.order.remove(pos);
+        self.order.insert(to, col);
+        to
+    }
+
+    /// Names of the columns in display order, if it isn't the result's.
+    pub(crate) fn custom_order(&self) -> Option<Vec<String>> {
+        self.order
             .iter()
             .enumerate()
-            .map(|(i, c)| (c.name.clone(), self.is_hidden(i)))
-            .collect()
+            .any(|(p, &c)| p != c)
+            .then(|| {
+                self.order
+                    .iter()
+                    .filter_map(|&i| self.columns.get(i).map(|c| c.name.clone()))
+                    .collect()
+            })
+    }
+
+    /// Shows the columns named in `names` in that order, then the others
+    /// (new columns, unknown names ignored); an empty list restores the
+    /// result's order.
+    pub(crate) fn set_order_named(&mut self, names: &[String]) {
+        let mut order: Vec<usize> = names
+            .iter()
+            .filter_map(|n| self.columns.iter().position(|c| &c.name == n))
+            .collect();
+        order.dedup();
+        for i in 0..self.columns.len() {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+        self.order = order;
     }
 
     pub(crate) fn append(&mut self, rows: Vec<Row>) {
@@ -528,23 +584,24 @@ impl Results {
             return;
         }
         self.row = offset(self.row, rows, self.shown());
-        // Step over hidden columns, one visible column per unit of `cols`.
-        let mut col = self.col;
+        // Step over hidden columns, one visible column per unit of `cols`,
+        // in display order.
+        let mut pos = self.position(self.col);
         for _ in 0..cols.unsigned_abs() {
-            let mut next = col;
+            let mut next = pos;
             loop {
-                let candidate = offset(next, cols.signum(), self.columns.len());
+                let candidate = offset(next, cols.signum(), self.order.len());
                 if candidate == next {
                     break;
                 }
                 next = candidate;
-                if !self.is_hidden(next) {
-                    col = next;
+                if !self.is_hidden(self.column_at(next)) {
+                    pos = next;
                     break;
                 }
             }
         }
-        self.col = col;
+        self.col = self.column_at(pos);
     }
 
     pub(crate) fn page_down(&mut self) {
@@ -564,14 +621,20 @@ impl Results {
     }
 
     pub(crate) fn first_col(&mut self) {
-        self.col = (0..self.columns.len())
+        self.col = self
+            .order
+            .iter()
+            .copied()
             .find(|&i| !self.is_hidden(i))
             .unwrap_or(0);
     }
 
     pub(crate) fn last_col(&mut self) {
-        self.col = (0..self.columns.len())
+        self.col = self
+            .order
+            .iter()
             .rev()
+            .copied()
             .find(|&i| !self.is_hidden(i))
             .unwrap_or(0);
     }
@@ -586,10 +649,14 @@ impl Results {
         self.scroll_into_view(area.width, body_height);
         self.grow_widths_for_visible_rows(body_height);
 
-        // Visible columns, starting at col_offset, as many as fit.
+        // Visible columns in display order, starting at position
+        // col_offset, as many as fit.
         let mut visible = Vec::new();
         let mut x = area.x;
-        for (i, &w) in self.widths.iter().enumerate().skip(self.col_offset) {
+        for &i in self.order.iter().skip(self.col_offset) {
+            let Some(&w) = self.widths.get(i) else {
+                continue;
+            };
             if self.is_hidden(i) {
                 continue;
             }
@@ -665,8 +732,8 @@ impl Results {
                 if row_selected {
                     style = style.patch(theme.cursor_line);
                 }
-                if range.is_some_and(|(r0, r1, c0, c1)| {
-                    (r0..=r1).contains(&row_idx) && (c0..=c1).contains(&i)
+                if range.is_some_and(|(r0, r1, p0, p1)| {
+                    (r0..=r1).contains(&row_idx) && (p0..=p1).contains(&self.position(i))
                 }) {
                     style = style.patch(theme.selection);
                 }
@@ -720,6 +787,12 @@ impl Results {
 
     pub(crate) fn jump_col(&mut self, col: usize) {
         self.col = col.min(self.columns.len().saturating_sub(1));
+    }
+
+    /// Moves the cursor to the column at screen position `pos` (a click on
+    /// the horizontal scrollbar).
+    pub(crate) fn jump_position(&mut self, pos: usize) {
+        self.col = self.column_at(pos.min(self.order.len().saturating_sub(1)));
     }
 
     /// Selects what is under screen position `(x, y)`.
@@ -802,9 +875,9 @@ impl Results {
         if self.shown() == 0 {
             return;
         }
-        self.anchor = Some((0, 0));
+        self.anchor = Some((0, self.column_at(0)));
         self.row = self.shown() - 1;
-        self.col = self.columns.len().saturating_sub(1);
+        self.col = self.column_at(self.order.len().saturating_sub(1));
     }
 
     /// Drops the range selection; returns whether there was one.
@@ -812,37 +885,36 @@ impl Results {
         self.anchor.take().is_some()
     }
 
-    /// The selected range as inclusive `(first row, last row, first column,
-    /// last column)`, or `None` without a range selection.
+    /// The selected range as inclusive `(first row, last row, first
+    /// position, last position)` (screen positions of columns, which are
+    /// their indices unless reordered), or `None` without a range selection.
     pub(crate) fn selection(&self) -> Option<(usize, usize, usize, usize)> {
         let (ar, ac) = self.anchor?;
-        Some((
-            ar.min(self.row),
-            ar.max(self.row),
-            ac.min(self.col),
-            ac.max(self.col),
-        ))
+        let (pa, pc) = (self.position(ac), self.position(self.col));
+        Some((ar.min(self.row), ar.max(self.row), pa.min(pc), pa.max(pc)))
     }
 
     /// The selected block (the range, or just the cursor cell) as its
     /// columns and rows, as edited, copied out for clipboard formats.
     pub(crate) fn selected_block(&self) -> (Vec<Column>, Vec<Row>) {
-        let (r0, r1, c0, c1) = self
-            .selection()
-            .unwrap_or((self.row, self.row, self.col, self.col));
+        let here = self.position(self.col);
+        let (r0, r1, p0, p1) = self.selection().unwrap_or((self.row, self.row, here, here));
         if self.shown() == 0 || self.columns.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let c1 = c1.min(self.columns.len() - 1);
-        // Hidden columns stay out of a copied block.
-        let keep: Vec<usize> = (c0..=c1).filter(|&i| !self.is_hidden(i)).collect();
+        let p1 = p1.min(self.order.len().saturating_sub(1));
+        // In display order; hidden columns stay out of a copied block.
+        let keep: Vec<usize> = (p0..=p1)
+            .map(|p| self.column_at(p))
+            .filter(|&i| !self.is_hidden(i))
+            .collect();
         let columns = keep.iter().map(|&i| self.columns[i].clone()).collect();
         let rows = self
-            .edited_rows(r0, r1, c0, c1)
+            .edited_rows(r0, r1, 0, self.columns.len() - 1)
             .into_iter()
             .map(|row| {
                 keep.iter()
-                    .map(|&i| row.get(i - c0).cloned().unwrap_or(Value::Null))
+                    .map(|&i| row.get(i).cloned().unwrap_or(Value::Null))
                     .collect::<Vec<_>>()
                     .into_boxed_slice()
             })
@@ -880,14 +952,17 @@ impl Results {
         } else if body_height > 0 && self.row >= self.row_offset + body_height {
             self.row_offset = self.row + 1 - body_height;
         }
-        if self.col < self.col_offset {
-            self.col_offset = self.col;
+        // Offsets are screen positions (display order).
+        let pos = self.position(self.col);
+        if pos < self.col_offset {
+            self.col_offset = pos;
         }
         // Move the column window right until the selected column fits.
-        while self.col_offset < self.col {
-            let used: u16 = (self.col_offset..=self.col)
+        while self.col_offset < pos {
+            let used: u16 = (self.col_offset..=pos)
+                .map(|p| self.column_at(p))
                 .filter(|&i| !self.is_hidden(i))
-                .map(|i| self.widths[i] + COL_GAP)
+                .map(|i| self.widths.get(i).copied().unwrap_or(0) + COL_GAP)
                 .sum();
             if used <= width + COL_GAP {
                 break;
