@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Milestone 15 planned: the ER diagram drawn in the terminal
+
+`:erd` only produced Mermaid text, to be drawn somewhere else. Milestone
+15 draws it in the results pane: tables as boxes with their columns, one
+line per foreign key, scrollable, with `/` to find a table. The 300-table
+limit stays: that many lay out in about 10 ms, into a large drawing the
+pane scrolls through. Choosing a subset of tables goes to the backlog.
+See [milestone 15](docs/plans/milestone-15.md).
+
 ### 2026-11-16 — README lists themes again
 
 Themes (dark, light, nord, gruvbox, dracula, solarized-light, with a live

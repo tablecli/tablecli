@@ -97,6 +97,12 @@ a release candidate, then comparing results, Parquet, column order, a
 Mermaid diagram of foreign keys and a catalog cache: see
 [milestone-14.md](milestone-14.md).
 
+## Milestone 15
+
+The ER diagram drawn in the terminal: `:erd` shows tables as boxes and
+their foreign keys as lines in the results pane: see
+[milestone-15.md](milestone-15.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -151,7 +157,8 @@ and headless mode are in milestone 10).
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
 - **Editor:** external `$EDITOR`, formatting.
-- **ER diagram:** not planned as a screen (too much for a terminal); the
-  Mermaid export is 14.8, a DOT (Graphviz) one could follow.
+- **ER diagram:** a subset of tables (`:erd orders customers`, or a table
+  and its neighbours), labels or cardinality on the lines, a DOT export
+  (milestone 15 draws it).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.
