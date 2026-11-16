@@ -82,7 +82,10 @@ impl ColType {
             (Self::Real, Dialect::Sqlite) => "REAL",
             (Self::Real, Dialect::MySql | Dialect::DuckDb) => "DOUBLE",
             (Self::Real, _) => "DOUBLE PRECISION",
+            (Self::Bool, Dialect::SqlServer) => "BIT",
             (Self::Bool, _) => "BOOLEAN",
+            // `text` is deprecated (and not comparable) on SQL Server.
+            (Self::Text | Self::Unknown, Dialect::SqlServer) => "NVARCHAR(MAX)",
             (Self::Text | Self::Unknown, _) => "TEXT",
         }
     }

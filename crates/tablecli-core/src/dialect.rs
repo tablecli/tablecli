@@ -24,11 +24,17 @@ pub enum Dialect {
     Sqlite,
     /// DuckDB: Postgres-like lexing.
     DuckDb,
+    /// SQL Server (T-SQL): `[ident]` (and `"ident"`), nested block comments,
+    /// `TOP n` instead of `LIMIT n`.
+    SqlServer,
 }
 
 impl Dialect {
     /// Quotes an identifier, escaping embedded quote characters.
     pub fn quote_ident(self, name: &str) -> String {
+        if self == Self::SqlServer {
+            return format!("[{}]", name.replace(']', "]]"));
+        }
         let q = match self {
             Self::MySql => '`',
             _ => '"',
@@ -68,10 +74,21 @@ impl Dialect {
         Some(parts.join("."))
     }
 
-    /// `SELECT * … LIMIT n` for the relation at `path`.
+    /// `SELECT * … LIMIT n` (`SELECT TOP n * …` on SQL Server) for the
+    /// relation at `path`.
     pub fn preview_sql(self, path: &ObjectPath, limit: u64) -> Option<String> {
         let name = self.qualified_name(path)?;
-        Some(format!("SELECT * FROM {name} LIMIT {limit}"))
+        Some(self.limited_select(&format!("* FROM {name}"), limit))
+    }
+
+    /// `SELECT <body>` returning at most `limit` rows, where `body` is
+    /// everything after `SELECT` (columns, `FROM`, `WHERE`, `ORDER BY`):
+    /// `SELECT body LIMIT n`, or `SELECT TOP n body` on SQL Server.
+    pub fn limited_select(self, body: &str, limit: u64) -> String {
+        match self {
+            Self::SqlServer => format!("SELECT TOP {limit} {body}"),
+            _ => format!("SELECT {body} LIMIT {limit}"),
+        }
     }
 
     pub(crate) fn dollar_quotes(self) -> bool {
@@ -79,7 +96,7 @@ impl Dialect {
     }
 
     pub(crate) fn nested_comments(self) -> bool {
-        matches!(self, Self::Postgres | Self::DuckDb)
+        matches!(self, Self::Postgres | Self::DuckDb | Self::SqlServer)
     }
 
     pub(crate) fn hash_comments(self) -> bool {
@@ -95,7 +112,7 @@ impl Dialect {
     }
 
     pub(crate) fn bracket_idents(self) -> bool {
-        matches!(self, Self::Sqlite)
+        matches!(self, Self::Sqlite | Self::SqlServer)
     }
 }
 
@@ -363,6 +380,30 @@ mod tests {
         assert_eq!(
             texts("select [a;b] from t; select 2", Dialect::Sqlite),
             vec!["select [a;b] from t", "select 2"]
+        );
+    }
+
+    #[test]
+    fn sql_server_brackets_and_top() {
+        assert_eq!(
+            texts(
+                "select [a;b] /* x /* y; */ z; */ from t; select 2",
+                Dialect::SqlServer
+            ),
+            vec!["select [a;b] /* x /* y; */ z; */ from t", "select 2"]
+        );
+        assert_eq!(Dialect::SqlServer.quote_ident("we]ird"), "[we]]ird]");
+        let path = ObjectPath::root()
+            .child(ObjectKind::Database, "shop")
+            .child(ObjectKind::Schema, "dbo")
+            .child(ObjectKind::Table, "orders");
+        assert_eq!(
+            Dialect::SqlServer.preview_sql(&path, 50).as_deref(),
+            Some("SELECT TOP 50 * FROM [shop].[dbo].[orders]")
+        );
+        assert_eq!(
+            Dialect::Ansi.limited_select("* FROM t ORDER BY a", 5),
+            "SELECT * FROM t ORDER BY a LIMIT 5"
         );
     }
 

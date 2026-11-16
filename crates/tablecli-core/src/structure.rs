@@ -104,7 +104,11 @@ impl TableInfo {
 
 /// A string literal for `dialect`.
 pub fn quote_literal(dialect: Dialect, text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
+    let mut out = String::with_capacity(text.len() + 3);
+    if dialect == Dialect::SqlServer {
+        // A Unicode literal: a plain '…' is converted to the column's code page.
+        out.push('N');
+    }
     out.push('\'');
     for c in text.chars() {
         match c {
@@ -123,6 +127,8 @@ pub fn quote_literal(dialect: Dialect, text: &str) -> String {
 pub fn sql_literal(dialect: Dialect, value: &Value) -> String {
     match value {
         Value::Null => "NULL".into(),
+        // T-SQL has no boolean literals; `bit` takes 1 and 0.
+        Value::Bool(b) if dialect == Dialect::SqlServer => if *b { "1" } else { "0" }.into(),
         Value::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
         Value::Int(i) => i.to_string(),
         Value::UInt(u) => u.to_string(),
@@ -132,6 +138,7 @@ pub fn sql_literal(dialect: Dialect, value: &Value) -> String {
             let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
             match dialect {
                 Dialect::Postgres => format!("'\\x{hex}'::bytea"),
+                Dialect::SqlServer => format!("0x{hex}"),
                 _ => format!("X'{hex}'"),
             }
         }
@@ -351,7 +358,7 @@ fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]
                 )),
             ]
         }
-        Dialect::DuckDb | Dialect::Ansi => return None,
+        Dialect::DuckDb | Dialect::Ansi | Dialect::SqlServer => return None,
     })
 }
 
@@ -585,6 +592,7 @@ async fn base_info(
         Dialect::DuckDb | Dialect::Ansi => information_schema(conn, dialect, path, &rel.name)
             .await
             .map(Some),
+        Dialect::SqlServer => Ok(None),
     }
 }
 
@@ -603,6 +611,7 @@ pub async fn referencing(
     let q = |s: &str| quote_literal(dialect, s);
     let table = q(&rel.name);
     let sql = match dialect {
+        Dialect::SqlServer => return Ok(Vec::new()),
         Dialect::Sqlite => {
             let db = dialect.quote_ident(path.find(ObjectKind::Database).unwrap_or("main"));
             let db_lit = q(path.find(ObjectKind::Database).unwrap_or("main"));

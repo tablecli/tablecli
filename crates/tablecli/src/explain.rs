@@ -196,6 +196,11 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<String, Str
             format!("EXPLAIN ANALYZE {sql}")
         }
         (Dialect::DuckDb | Dialect::Ansi, false) => format!("EXPLAIN {sql}"),
+        // Plans come from `SET SHOWPLAN_XML ON` in a batch of its own, which
+        // a single statement can't express.
+        (Dialect::SqlServer, _) => {
+            return Err("plans aren't available for SQL Server yet".into());
+        }
     })
 }
 

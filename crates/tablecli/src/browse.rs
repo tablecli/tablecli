@@ -79,6 +79,8 @@ fn contains(dialect: Dialect, col: &str, needle: &str) -> String {
         // Case-insensitive with the default collations.
         Dialect::MySql => format!("CAST({col} AS CHAR) LIKE {pattern}"),
         Dialect::Sqlite => format!("CAST({col} AS TEXT) LIKE {pattern}"),
+        // Case-insensitive with the default (`_CI_`) collations.
+        Dialect::SqlServer => format!("CAST({col} AS NVARCHAR(MAX)) LIKE {pattern}"),
         Dialect::Ansi => format!("LOWER(CAST({col} AS VARCHAR)) LIKE {pattern}"),
     }
 }
@@ -151,17 +153,16 @@ pub(crate) fn browse_sql(
     browse: &Browse,
     columns: &[Column],
 ) -> Option<String> {
-    let mut sql = format!("SELECT * {}", from_where(dialect, path, browse, columns)?);
+    let mut body = format!("* {}", from_where(dialect, path, browse, columns)?);
     if let Some((col, desc)) = &browse.sort {
-        sql.push_str(&format!(
+        body.push_str(&format!(
             " ORDER BY {}{}",
             dialect.quote_ident(col),
             if *desc { " DESC" } else { "" }
         ));
     }
     // One row more than shown says whether there are more.
-    sql.push_str(&format!(" LIMIT {}", browse.limit + 1));
-    Some(sql)
+    Some(dialect.limited_select(&body, browse.limit + 1))
 }
 
 fn count_sql(
@@ -195,6 +196,19 @@ fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
                 "SELECT TABLE_ROWS FROM information_schema.TABLES \
                  WHERE TABLE_SCHEMA = {db} AND TABLE_NAME = {}",
                 quote_literal(dialect, &table.name)
+            ))
+        }
+        Dialect::SqlServer => {
+            // Rows of the heap or clustered index, from the partition stats.
+            let qualified = dialect.qualified_name(path)?;
+            let sys = path.find(ObjectKind::Database).map_or_else(
+                || "sys".to_owned(),
+                |d| format!("{}.sys", dialect.quote_ident(d)),
+            );
+            Some(format!(
+                "SELECT CAST(SUM(rows) AS bigint) FROM {sys}.partitions \
+                 WHERE object_id = OBJECT_ID({}) AND index_id IN (0, 1)",
+                quote_literal(dialect, &qualified)
             ))
         }
         _ => None,
@@ -493,6 +507,13 @@ mod tests {
             count_sql(Dialect::Postgres, &path(), &b, &cols())
                 .expect("sql")
                 .ends_with("WHERE \"name\" IS NOT NULL")
+        );
+        b.filter = "name = Zoë".into();
+        assert_eq!(
+            browse_sql(Dialect::SqlServer, &path(), &b, &cols()).as_deref(),
+            Some(
+                "SELECT TOP 1001 * FROM [public].[users] WHERE [name] = N'Zoë' ORDER BY [order] DESC"
+            )
         );
     }
 

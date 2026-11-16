@@ -85,7 +85,7 @@ that version, reply with a `config` error. The result describes the adapter:
   "adapter": {
     "id": "csv",                       // lowercase letters, digits, - and _ (≤ 32)
     "name": "CSV files",
-    "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb: quoting and statement splitting
+    "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb | sqlserver: quoting and statement splitting
     "capabilities": {"cancel": true, "ddl": true, "transactions": true},
     "url_schemes": ["csv"],            // targets like csv://… on the command line
     "file_extensions": ["csv"],        // targets like sales.csv
