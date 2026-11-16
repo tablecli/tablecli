@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Folders, duplicate, demo database (12.15)
+
+- A connection's **Folder** field groups it in the connections list
+  (`Saved › work`). It's a plain connection option, so nothing changes in
+  the profile format or for adapters, and saved tabs (keyed by profile id)
+  survive moving a connection between folders.
+- `y` in the list duplicates a saved connection into a new form named
+  "… copy". The password isn't copied: reading it could trigger a keychain
+  prompt, and a copy is usually for a different user or server anyway; a
+  password command is copied.
+- `tablecli --demo` writes a small shop database (customers, products,
+  orders with foreign keys, an index, a view, a CHECK; a few thousand rows)
+  to `demo.db` in the state directory and opens it, so tablecli can be
+  tried, and screenshots made, without a database. The data is generated
+  by SQL at startup rather than shipped in the binary.
+
 ### 2026-11-16 — Suspend, column widths, text in BLOBs (12.16)
 
 - `Ctrl+Z` (when not typing, where it stays undo) or `:suspend` leaves the

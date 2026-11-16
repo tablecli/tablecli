@@ -1137,3 +1137,21 @@ fn column_width_bytes_as_text_and_suspend() {
     h.key_mod(KeyCode::Char('z'), KeyModifiers::CONTROL);
     assert!(h.app.suspend);
 }
+
+/// Saved connections group by folder; `y` duplicates one into a new form.
+#[test]
+fn folders_and_duplicate_in_the_picker() {
+    let mut h = Harness::new(110, 30).with_connections(&["alpha", "beta"]);
+    h.app.sessions[1]
+        .values
+        .insert(crate::ui::form::FOLDER.into(), "work".into());
+    h.key(KeyCode::Esc);
+    h.keys("c");
+    assert!(h.contains("Saved › work"), "{}", h.screen());
+    let rows = h.app.connection_rows(None);
+    assert_eq!(rows[0].label, "alpha", "no folder first");
+    assert_eq!(rows[1].folder.as_deref(), Some("work"));
+    h.keys("y");
+    let form = h.app.form.as_ref().expect("a form");
+    assert_eq!(form.name(), "alpha copy");
+}

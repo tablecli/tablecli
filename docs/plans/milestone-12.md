@@ -22,7 +22,7 @@ value; each item is independent.
 | 12.12 | Docker discovery: databases in running containers, connect in one key | Done |
 | 12.13 | Richer structure: column comments, CHECK constraints, triggers (unique ones are listed with indexes) | Done |
 | 12.14 | History: no duplicates, pin entries, append instead of replace, preview | Done |
-| 12.15 | Connections: folders, duplicate; a demo database to try tablecli without one | Planned |
+| 12.15 | Connections: folders, duplicate; a demo database to try tablecli without one | Done |
 | 12.16 | Small: suspend with `Ctrl+Z`; column width resize; show text stored in BLOBs as text | Done |
 
 Notes:

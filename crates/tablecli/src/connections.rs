@@ -560,6 +560,31 @@ impl App {
         self.show_form(form);
     }
 
+    /// `y` in the list: a new connection with the selected one's settings
+    /// (its password isn't copied: type it, or keep its password command).
+    pub(crate) fn duplicate_connection_row(&mut self) {
+        let Some(ConnItem::Saved(id)) = self.selected_conn_row().map(|r| r.item) else {
+            self.status = Some(Outcome::Info("Duplicate a saved connection".into()));
+            return;
+        };
+        let Some(s) = self.sessions.get(id) else {
+            return;
+        };
+        let mut values = s.values.clone();
+        if let Some(cmd) = &s.password_command {
+            values.insert(crate::ui::form::PASSWORD_COMMAND.to_owned(), cmd.clone());
+        }
+        let form = ConnectionForm::prefilled(
+            registry::adapters(),
+            s.adapter.info().id,
+            &format!("{} copy", s.label),
+            &values,
+            &[],
+            &BTreeMap::new(),
+        );
+        self.show_form(form);
+    }
+
     /// Saves the selected ad-hoc connection as a profile.
     pub(crate) fn open_save_form(&mut self) {
         if let Some(id) = self.selected_session() {
@@ -888,6 +913,8 @@ pub(crate) struct ConnRow {
     pub(crate) detail: String,
     pub(crate) opened_at: Option<u64>,
     pub(crate) connected: bool,
+    /// Saved connections: the folder they're filed under.
+    pub(crate) folder: Option<String>,
 }
 
 impl App {
@@ -964,6 +991,11 @@ impl App {
             .filter(|(_, s)| !s.removed && s.profile_id.is_some())
             .map(|(id, s)| ConnRow {
                 item: ConnItem::Saved(id),
+                folder: s
+                    .values
+                    .get(crate::ui::form::FOLDER)
+                    .filter(|f| !f.trim().is_empty())
+                    .cloned(),
                 label: s.label.clone(),
                 adapter: s.adapter.info().id,
                 detail: s.adapter.describe(&s.values),
@@ -971,9 +1003,11 @@ impl App {
                 connected: s.conn.is_some(),
             })
             .collect();
+        // By folder (none first), then most recently opened.
         saved.sort_by(|a, b| {
-            b.opened_at
-                .cmp(&a.opened_at)
+            a.folder
+                .cmp(&b.folder)
+                .then(b.opened_at.cmp(&a.opened_at))
                 .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
         });
         let adhoc = recent
@@ -990,6 +1024,7 @@ impl App {
                     detail: adapter.describe(&r.options),
                     opened_at: Some(r.opened_at),
                     connected,
+                    folder: None,
                     item: ConnItem::Recent(r),
                 })
             });
@@ -1008,6 +1043,7 @@ impl App {
                 detail: format!("{} · {}", f.image, adapter.describe(&values)),
                 opened_at: None,
                 connected,
+                folder: None,
                 item: ConnItem::Docker(Box::new(f.clone())),
             })
         });
@@ -1067,6 +1103,7 @@ impl App {
             KeyCode::Char('e') => self.edit_connection_row(),
             KeyCode::Char('d' | 'D') | KeyCode::Delete => self.delete_connection_row(),
             KeyCode::Char('x') => self.disconnect_connection_row(),
+            KeyCode::Char('y') => self.duplicate_connection_row(),
             _ => {}
         }
     }

@@ -7,6 +7,7 @@ mod catalog_menu;
 mod columns;
 mod connections;
 mod crash;
+mod demo;
 mod docker;
 mod edit;
 mod explain;
@@ -115,6 +116,11 @@ struct Cli {
     #[arg(long, value_name = "THEME")]
     theme: Option<tablecli_store::ThemeChoice>,
 
+    /// Open a small demo shop database (SQLite, recreated in the state
+    /// directory) to try tablecli without a database of your own.
+    #[arg(long, conflicts_with = "target")]
+    demo: bool,
+
     /// Mark a URL or file given here as `dev`, `staging` or `prod`: a badge
     /// in the top bar, and production asks before writes (saved connections
     /// have an Environment field).
@@ -216,6 +222,25 @@ fn main() -> ExitCode {
             Some(tablecli_store::StoreError::NoConfigDir.to_string()),
         ),
     };
+
+    if cli.demo {
+        let path = tablecli_store::state_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("demo.db");
+        let _ = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+        let built = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|rt| rt.block_on(demo::create(&path)));
+        match built {
+            Ok(target) => cli.target = Some(target),
+            Err(e) => {
+                eprintln!("tablecli: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
 
     // A target is a saved connection name, a URL or a file path. A data
     // file (CSV, Parquet, JSON) opens in DuckDB with `startup` SQL.

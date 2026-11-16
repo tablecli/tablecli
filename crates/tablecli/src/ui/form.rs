@@ -19,6 +19,13 @@ use super::theme::Theme;
 /// Key of the extra "password command" row (not an adapter option).
 pub(crate) const PASSWORD_COMMAND: &str = "password_command";
 
+/// Where a saved connection is filed in the connections list.
+pub(crate) const FOLDER: &str = "folder";
+
+static FOLDER_SPEC: OptionSpec = OptionSpec::new(FOLDER, "Folder", OptionKind::Text)
+    .placeholder("work")
+    .help("Optional: groups connections in the list");
+
 static PASSWORD_COMMAND_SPEC: OptionSpec =
     OptionSpec::new(PASSWORD_COMMAND, "Password command", OptionKind::Text)
         .placeholder("pass show db/prod")
@@ -211,6 +218,19 @@ impl ConnectionForm {
                 .unwrap_or_else(|| "false".into());
             self.fields.push(Field {
                 spec: READ_ONLY_SPEC,
+                value,
+                has_saved_secret: false,
+            });
+        }
+        // Any connection can be filed in a folder.
+        {
+            let value = values
+                .get(FOLDER)
+                .or_else(|| previous.get(FOLDER))
+                .cloned()
+                .unwrap_or_default();
+            self.fields.push(Field {
+                spec: FOLDER_SPEC,
                 value,
                 has_saved_secret: false,
             });

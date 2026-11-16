@@ -1336,16 +1336,23 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     }
     let mut section = None;
     for (i, row) in rows.iter().enumerate() {
-        let (key, title) = match row.item {
-            crate::connections::ConnItem::Saved(_) => (0, "Saved"),
-            crate::connections::ConnItem::Recent(_) => (1, "Recent files & URLs"),
-            crate::connections::ConnItem::Docker(_) => (2, "Docker containers"),
+        let (key, title) = match &row.item {
+            crate::connections::ConnItem::Saved(_) => match &row.folder {
+                Some(f) => (format!("0{f}"), format!("Saved › {f}")),
+                None => ("0".to_owned(), "Saved".to_owned()),
+            },
+            crate::connections::ConnItem::Recent(_) => {
+                ("1".to_owned(), "Recent files & URLs".to_owned())
+            }
+            crate::connections::ConnItem::Docker(_) => {
+                ("2".to_owned(), "Docker containers".to_owned())
+            }
         };
-        if section != Some(key) {
+        if section.as_ref() != Some(&key) {
             if y + 1 >= inner.bottom() {
                 break;
             }
-            buf.set_stringn(inner.x + 1, y, title, w, theme.header);
+            buf.set_stringn(inner.x + 1, y, &title, w, theme.header);
             section = Some(key);
             y += 1;
         }
@@ -1399,6 +1406,12 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         let delete = if recent { "Remove" } else { "Delete" };
         buttons.push(("Edit", "e", Action::OverlayKey('e')));
         buttons.push((delete, "d", Action::OverlayKey('d')));
+        let saved = rows
+            .get(selected)
+            .is_some_and(|r| matches!(r.item, crate::connections::ConnItem::Saved(_)));
+        if saved {
+            buttons.push(("Duplicate", "y", Action::OverlayKey('y')));
+        }
         if connected {
             buttons.push(("Disconnect", "x", Action::OverlayKey('x')));
         }
