@@ -151,7 +151,6 @@ and headless mode are in milestone 10).
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
 - **Editor:** external `$EDITOR`, formatting.
-- **Results:** export to Parquet.
 - **ER diagram:** not planned as a screen (too much for a terminal); the
   Mermaid export is 14.8, a DOT (Graphviz) one could follow.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).

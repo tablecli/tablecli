@@ -273,3 +273,53 @@ async fn concurrent_catalog_while_a_query_runs() {
         "catalog waited {catalog_took:?}"
     );
 }
+
+/// Parquet export: JSON Lines (as tablecli's exporter writes them) turned
+/// into Parquet by the plugin, with the statement `export.rs` sends.
+#[tokio::test]
+async fn writes_parquet_from_json_lines() {
+    let dir = std::env::temp_dir().join(format!("tablecli-parquet-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let jsonl = dir.join("rows.jsonl");
+    let target = dir.join("rows.parquet");
+    let _ = std::fs::remove_file(&target);
+    std::fs::write(
+        &jsonl,
+        "{\"id\":1,\"name\":\"ada\",\"ts\":\"2026-11-16 10:00:00\",\"ok\":true}\n\
+         {\"id\":2,\"name\":null,\"ts\":\"2026-11-17 11:30:00\",\"ok\":false}\n",
+    )
+    .expect("jsonl");
+    let plugin = plugin();
+    let conn = plugin
+        .connect(config(plugin, ":memory:"))
+        .await
+        .expect("connect");
+    let sql = format!(
+        "COPY (SELECT * FROM read_json_auto('{}', format = 'newline_delimited')) TO '{}' (FORMAT parquet)",
+        jsonl.display(),
+        target.display()
+    );
+    let (result, _, _) = run(conn.as_ref(), &sql, None, None).await;
+    result.expect("copy");
+    let (result, cols, rows) = run(
+        conn.as_ref(),
+        &format!(
+            "SELECT id, name, typeof(ts) AS ts_type, ok FROM '{}' ORDER BY id",
+            target.display()
+        ),
+        None,
+        None,
+    )
+    .await;
+    result.expect("read back");
+    assert_eq!(cols, ["id", "name", "ts_type", "ok"]);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][0].to_string(), "1");
+    assert_eq!(
+        rows[0][2].to_string(),
+        "TIMESTAMP",
+        "timestamps are detected"
+    );
+    assert!(rows[1][1].is_null());
+    let _ = std::fs::remove_dir_all(&dir);
+}

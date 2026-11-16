@@ -17,6 +17,9 @@ pub(crate) enum Format {
     Json,
     /// One JSON object per line.
     Jsonl,
+    /// Apache Parquet, written by the DuckDB plugin from a JSON Lines file
+    /// (see [`to_parquet`]); never by [`Writer`].
+    Parquet,
 }
 
 impl Format {
@@ -28,6 +31,7 @@ impl Format {
             "tsv" | "tab" => Self::Tsv,
             "json" => Self::Json,
             "jsonl" | "ndjson" => Self::Jsonl,
+            "parquet" => Self::Parquet,
             _ => return None,
         })
     }
@@ -52,7 +56,7 @@ impl<W: Write> Writer<W> {
                 writeln!(out, "{}", header.join(sep))?;
             }
             Format::Json => out.write_all(b"[")?,
-            Format::Jsonl => {}
+            Format::Jsonl | Format::Parquet => {}
         }
         Ok(Self {
             out,
@@ -77,7 +81,7 @@ impl<W: Write> Writer<W> {
                         .collect();
                     writeln!(self.out, "{}", fields.join(sep))?;
                 }
-                Format::Json | Format::Jsonl => {
+                Format::Json | Format::Jsonl | Format::Parquet => {
                     if self.format == Format::Json {
                         self.out
                             .write_all(if self.rows == 0 { b"\n" } else { b",\n" })?;
@@ -354,9 +358,24 @@ impl App {
         let path = expand_home(path);
         let Some(format) = Format::from_path(&path) else {
             self.status = Some(Outcome::Error(
-                "Export to a .csv, .tsv, .json or .jsonl file".into(),
+                "Export to a .csv, .tsv, .json, .jsonl or .parquet file".into(),
             ));
             return;
+        };
+        // Parquet: JSON Lines first, then the DuckDB plugin converts it.
+        let parquet = format == Format::Parquet;
+        if parquet && crate::registry::by_id("duckdb").is_none() {
+            self.status = Some(Outcome::Error(
+                "Parquet export needs the DuckDB plugin (tablecli-duckdb on your PATH; see docs/plugins.md)"
+                    .into(),
+            ));
+            return;
+        }
+        let format = if parquet { Format::Jsonl } else { format };
+        let written = if parquet {
+            path.with_extension("parquet.tablecli-tmp.jsonl")
+        } else {
+            path.clone()
         };
         if path.exists() {
             // Never overwrite silently.
@@ -389,7 +408,8 @@ impl App {
                     path.display()
                 )));
                 tokio::spawn(async move {
-                    let result = stream_to_file(conn, &sql, &target, format).await;
+                    let result = stream_to_file(conn, &sql, &written, format).await;
+                    let result = finish_parquet(result, parquet, &written, &target).await;
                     let _ = tx.send(Msg::Exported {
                         path: target,
                         result: result.map(|n| (n, true)),
@@ -403,8 +423,14 @@ impl App {
                 let rows = set.shown_rows();
                 // What is shown is the whole of what was asked for.
                 let complete = !truncated || set.is_viewed();
-                tokio::task::spawn_blocking(move || {
-                    let result = write_file(&target, format, &columns, &rows);
+                tokio::spawn(async move {
+                    let file = written.clone();
+                    let result = tokio::task::spawn_blocking(move || {
+                        write_file(&file, format, &columns, &rows)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                    let result = finish_parquet(result, parquet, &written, &target).await;
                     let _ = tx.send(Msg::Exported {
                         path: target,
                         result: result.map(|n| (n, complete)),
@@ -446,6 +472,53 @@ impl App {
             Err(e) => Outcome::Error(format!("Export failed: {e}")),
         });
     }
+}
+
+/// For a Parquet export, converts the JSON Lines file `written` into
+/// `target` and removes it; otherwise passes `result` through.
+async fn finish_parquet(
+    result: Result<u64, String>,
+    parquet: bool,
+    written: &Path,
+    target: &Path,
+) -> Result<u64, String> {
+    if !parquet {
+        return result;
+    }
+    let result = match result {
+        Ok(0) => Err("no rows to write: Parquet needs at least one to know the columns".into()),
+        Ok(n) => to_parquet(written, target).await.map(|()| n),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_file(written);
+    if result.is_err() {
+        let _ = std::fs::remove_file(target);
+    }
+    result
+}
+
+/// Writes the JSON Lines file `jsonl` as Parquet at `target`, through an
+/// in-memory database of the DuckDB plugin (which brings its Parquet
+/// writer; the main binary doesn't carry one).
+pub(crate) async fn to_parquet(jsonl: &Path, target: &Path) -> Result<(), String> {
+    let adapter = crate::registry::by_id("duckdb").ok_or("the DuckDB plugin isn't installed")?;
+    let parsed = adapter
+        .parse_target("duckdb::memory:")
+        .ok_or("the DuckDB plugin can't open an in-memory database")?;
+    let config =
+        tablecli_core::ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets)
+            .map_err(|e| e.to_string())?;
+    let conn = adapter.connect(config).await.map_err(|e| e.to_string())?;
+    let quote = |p: &Path| p.display().to_string().replace('\'', "''");
+    let sql = format!(
+        "COPY (SELECT * FROM read_json_auto('{}', format = 'newline_delimited')) TO '{}' (FORMAT parquet)",
+        quote(jsonl),
+        quote(target)
+    );
+    let (sink, _rx) = RowSink::channel(None);
+    let result = conn.execute(&sql, sink).await.map_err(|e| e.to_string());
+    let _ = conn.close().await;
+    result.map(|_| ())
 }
 
 /// `<tab name>.csv` in `dir`, made filename-safe, with `-2`, `-3`… if taken.

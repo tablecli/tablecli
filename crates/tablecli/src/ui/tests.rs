@@ -1251,7 +1251,10 @@ fn keys_menu_and_command_palette() {
     let results = screen.find("─── Results").expect("results heading");
     let global = screen.find("─── Global").expect("global heading");
     assert!(results < global, "this pane first");
-    assert!(h.contains("<ctrl+enter> <alt+enter> <f5>"), "keys as <ctrl+…>");
+    assert!(
+        h.contains("<ctrl+enter> <alt+enter> <f5>"),
+        "keys as <ctrl+…>"
+    );
     assert!(h.contains("by Thomas Gak-Deluen"));
     let (x, y) = h.find("─── Results").expect("heading");
     assert_eq!(

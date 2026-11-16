@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Export to Parquet through the DuckDB plugin (14.6)
+
+A `.parquet` file name in the export prompt (`E`) now writes Parquet. A
+Parquet writer (Arrow and friends) would add megabytes to a binary that
+is 14 MB for every database; the DuckDB plugin already has one. So the
+rows go to a temporary JSON Lines file the usual way (from the grid, or
+streamed by re-running a read-only query for every row), and an
+in-memory database of the plugin converts it with `COPY … TO … (FORMAT
+parquet)`, detecting numbers, booleans and timestamps; the temporary file
+is removed. Without the plugin installed, the prompt says what's needed.
+An empty result can't be written (Parquet needs a row to know the
+columns' types from JSON).
+
 ### 2026-11-16 — A command palette, and a keybindings menu that reads at a glance
 
 `:` only opened a one-line prompt in the editor, and commands such as

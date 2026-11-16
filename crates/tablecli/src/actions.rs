@@ -379,7 +379,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Jump to a column by name",
         false,
     ),
-    a(A::Export, S::Results, "E", "Export to CSV/TSV/JSON", true),
+    a(
+        A::Export,
+        S::Results,
+        "E",
+        "Export to CSV/TSV/JSON/Parquet",
+        true,
+    ),
     a(A::NextResult, S::Results, "K", "Next result set", false),
     a(A::PrevResult, S::Results, "J", "Previous result set", false),
     // Global
