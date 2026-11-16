@@ -78,6 +78,7 @@ and build options (including the ODBC plugin).
 - [Adding a database](docs/adapters.md) — one crate implementing two traits
 - [Plugins](docs/plugins.md) — the protocol, and a Python example in
   [`examples/plugins`](examples/plugins)
+- [Benchmarks](docs/benchmarks.md) — startup, memory and speed, with the script to rerun them
 - [Plans and roadmap](docs/plans/README.md) · [Decision records](docs/decisions/README.md) ·
   [Changelog](CHANGELOG.md) (every change and the reason for it)
 

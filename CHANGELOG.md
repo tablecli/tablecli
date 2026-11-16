@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Benchmarks, with a script anyone can rerun (13.2)
+
+"Fast and light" needed numbers. `scripts/bench.sh` builds the release
+binary, generates a million-row table, and measures binary size, startup,
+time and peak memory for small and large results on SQLite and (with
+`--postgres`, in a throwaway container) Postgres, plus the TUI's memory
+with a result on screen; results and method are in `docs/benchmarks.md`.
+It needs only tools macOS ships (Perl, `expect`, `/usr/bin/time`) and runs
+with an empty home directory so personal settings and saved tabs don't
+skew it. Headline: 11 MiB binary, 5 ms start, a million rows streamed in
+about 11 MiB, 15 MiB for the TUI with 10,000 rows, and 72 ms for the first
+10,000 rows of a 100-million-row Postgres join. Comparisons with other
+tools wait until the project is public.
+
 ### 2026-11-16 — JSON opens as a tree in the cell viewer (13.5)
 
 Indented JSON is readable but a large document is a long scroll. A JSON
