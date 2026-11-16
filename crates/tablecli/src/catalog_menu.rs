@@ -136,6 +136,7 @@ impl App {
             let result = sqlite_info_text(conn.as_ref(), &db).await;
             let _ = tx.send(crate::app::Msg::Ddl {
                 title: format!("{db} — database info"),
+                dialect: None,
                 result: result.map(Some),
             });
         });

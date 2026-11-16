@@ -533,7 +533,7 @@ fn json_cells_are_coloured() {
         title: "doc".into(),
         text,
         scroll: 0,
-        json: true,
+        kind: crate::app::CellKind::Json,
         tree: None,
     });
     h.draw();
@@ -1302,4 +1302,24 @@ fn long_connection_list_scrolls_with_the_wheel() {
     h.draw();
     assert!(h.contains("conn39"), "scrolled to the end: {}", h.screen());
     assert!(!h.contains("conn00"));
+}
+
+/// Definitions are coloured like the editor.
+#[test]
+fn definitions_are_coloured_sql() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    h.app.overlay = Some(Overlay::Cell {
+        title: "users".into(),
+        text: "CREATE TABLE users (\n    id integer\n);".into(),
+        scroll: 0,
+        kind: crate::app::CellKind::Sql(tablecli_core::Dialect::Postgres),
+        tree: None,
+    });
+    h.draw();
+    let (x, y) = h.find("CREATE").expect("drawn");
+    assert_eq!(
+        h.buf()[(x, y)].fg,
+        h.app.theme.syntax.keyword.fg.expect("colour")
+    );
 }

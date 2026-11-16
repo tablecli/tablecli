@@ -332,7 +332,7 @@ impl App {
                     title: if analyze { "Plan (analyzed)" } else { "Plan" }.into(),
                     text,
                     scroll: 0,
-                    json: false,
+                    kind: crate::app::CellKind::Text,
                     tree: None,
                 });
             }

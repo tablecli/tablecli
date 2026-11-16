@@ -375,6 +375,33 @@ impl Editor {
     }
 }
 
+/// `text` coloured as SQL, line by line, like the editor colours it (for
+/// definitions shown read-only).
+pub(crate) fn sql_text(
+    text: &str,
+    dialect: Dialect,
+    syntax: &Syntax,
+) -> ratatui::text::Text<'static> {
+    use ratatui::text::{Line, Span};
+    let mut lines: Vec<Line<'static>> = vec![Line::default()];
+    for token in tokenize(text, dialect) {
+        let piece = &text[token.range.clone()];
+        let style = style_for(token.kind, syntax).unwrap_or_default();
+        // A token can span lines (comments, strings, whitespace).
+        for (n, part) in piece.split('\n').enumerate() {
+            if n > 0 {
+                lines.push(Line::default());
+            }
+            if !part.is_empty()
+                && let Some(line) = lines.last_mut()
+            {
+                line.spans.push(Span::styled(part.to_owned(), style));
+            }
+        }
+    }
+    ratatui::text::Text::from(lines)
+}
+
 fn style_for(kind: TokenKind, s: &Syntax) -> Option<Style> {
     Some(match kind {
         TokenKind::Keyword => s.keyword,

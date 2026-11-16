@@ -695,9 +695,9 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             title,
             text,
             scroll,
-            json,
+            kind,
             tree,
-        } => draw_cell(frame, app, title, text, scroll, *json, tree.as_deref_mut()),
+        } => draw_cell(frame, app, title, text, scroll, *kind, tree.as_deref_mut()),
         Overlay::Confirm { message, action } => draw_confirm(frame, app, message, action),
         Overlay::History {
             filter,
@@ -1182,7 +1182,7 @@ fn draw_cell(
     title: &str,
     text: &str,
     scroll: &mut u16,
-    json: bool,
+    kind: crate::app::CellKind,
     tree: Option<&mut json_tree::JsonTree>,
 ) {
     let area = centered(frame.area(), 100, 30);
@@ -1226,10 +1226,12 @@ fn draw_cell(
         );
         return;
     }
-    let paragraph = if json {
-        Paragraph::new(json::highlight(text, &app.theme))
-    } else {
-        Paragraph::new(text)
+    let paragraph = match kind {
+        crate::app::CellKind::Json => Paragraph::new(json::highlight(text, &app.theme)),
+        crate::app::CellKind::Sql(dialect) => {
+            Paragraph::new(editor::sql_text(text, dialect, &app.theme.syntax))
+        }
+        crate::app::CellKind::Text => Paragraph::new(text),
     }
     .wrap(Wrap { trim: false });
     // Never scroll past the end.

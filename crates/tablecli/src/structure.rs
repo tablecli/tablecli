@@ -199,7 +199,7 @@ impl App {
                     title: format!("{title} — structure"),
                     text: structure_text(&info),
                     scroll: 0,
-                    json: false,
+                    kind: crate::app::CellKind::Text,
                     tree: None,
                 });
                 self.structures.insert((session, path), info);
@@ -693,5 +693,61 @@ mod tests {
         conn.execute(&format!("drop database {db}"), sink)
             .await
             .expect("cleanup");
+    }
+}
+
+/// A definition as shown: tables, views and indexes formatted like the
+/// editor's `F` does (databases print them in their own layouts, some on
+/// one line); routines and triggers kept as stored, since their bodies are
+/// written by hand.
+pub(crate) fn tidy_ddl(ddl: &str, dialect: tablecli_core::Dialect) -> String {
+    let words: Vec<String> = tablecli_core::tokenize(ddl, dialect)
+        .into_iter()
+        .filter(|t| t.kind == tablecli_core::TokenKind::Keyword)
+        .take(6)
+        .map(|t| ddl[t.range].to_ascii_uppercase())
+        .collect();
+    let object = words.iter().find(|w| {
+        !matches!(
+            w.as_str(),
+            "CREATE"
+                | "OR"
+                | "REPLACE"
+                | "TEMP"
+                | "TEMPORARY"
+                | "UNLOGGED"
+                | "GLOBAL"
+                | "LOCAL"
+                | "UNIQUE"
+                | "MATERIALIZED"
+        )
+    });
+    let formattable = words.first().is_some_and(|w| w == "CREATE")
+        && matches!(object.map(String::as_str), Some("TABLE" | "VIEW" | "INDEX"));
+    if formattable {
+        tablecli_core::format_sql(ddl, dialect)
+    } else {
+        ddl.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tidy_tests {
+    use tablecli_core::Dialect;
+
+    #[test]
+    fn tables_and_views_are_formatted_routines_kept() {
+        let table = super::tidy_ddl("CREATE TABLE t (a int, b text);", Dialect::Postgres);
+        assert_eq!(table, "CREATE TABLE t (\n    a int,\n    b text\n);");
+        let view = super::tidy_ddl(
+            "create or replace view v as select a from t",
+            Dialect::Postgres,
+        );
+        assert!(
+            view.contains("AS\nSELECT\n    a\nFROM t") || view.contains("SELECT a\nFROM t"),
+            "{view}"
+        );
+        let f = "CREATE FUNCTION f() RETURNS int AS $$ select 1; $$ LANGUAGE sql";
+        assert_eq!(super::tidy_ddl(f, Dialect::Postgres), f);
     }
 }

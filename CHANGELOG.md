@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Definitions coloured and laid out; the formatter knows CREATE TABLE
+
+The definition viewer (`s`) showed the database's text as plain,
+uncoloured lines, in whatever layout the database prints (some on one
+line), unlike the editor after `F`. Definitions of tables, views and
+indexes now go through the same formatter, and every definition is
+coloured like the editor; routines and triggers keep the layout they
+were written in. The formatter itself squashed a `CREATE TABLE` onto one
+line: its column and constraint list now gets one item per line, which
+also improves `F` in the editor (`CREATE TABLE … AS SELECT` keeps its
+query layout).
+
 ### 2026-11-16 — One scrollbar, the wheel everywhere, lists that scroll
 
 Scrollbars differed: a thin line on the panes, a full block in the keys

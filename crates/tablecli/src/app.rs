@@ -120,6 +120,8 @@ pub(crate) enum Msg {
     },
     Ddl {
         title: String,
+        /// SQL in this dialect (coloured, tidied); `None`: plain text.
+        dialect: Option<tablecli_core::Dialect>,
         result: Result<Option<String>, String>,
     },
     /// A Mermaid diagram of foreign keys (`erd.rs`): text and tables left out.
@@ -198,8 +200,8 @@ pub(crate) enum Overlay {
         title: String,
         text: String,
         scroll: u16,
-        /// Pretty-printed JSON, drawn with colours.
-        json: bool,
+        /// How the text is coloured.
+        kind: CellKind,
         /// The same JSON as a foldable tree (shown instead of the text).
         tree: Option<Box<crate::ui::json_tree::JsonTree>>,
     },
@@ -414,6 +416,16 @@ pub(crate) enum ScrollTarget {
     ResultsCols,
     Catalog,
     Editor,
+}
+
+/// How the cell viewer colours its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CellKind {
+    Text,
+    /// Pretty-printed JSON.
+    Json,
+    /// SQL (a definition), coloured like the editor.
+    Sql(tablecli_core::Dialect),
 }
 
 /// Lines (or rows) one wheel notch moves, everywhere.
@@ -731,13 +743,20 @@ impl App {
                 title,
                 result,
             } => self.on_diagram(session, title, result),
-            Msg::Ddl { title, result } => match result {
+            Msg::Ddl {
+                title,
+                dialect,
+                result,
+            } => match result {
                 Ok(Some(text)) => {
                     self.overlay = Some(Overlay::Cell {
                         title,
-                        text,
+                        text: match dialect {
+                            Some(d) => crate::structure::tidy_ddl(&text, d),
+                            None => text,
+                        },
                         scroll: 0,
-                        json: false,
+                        kind: dialect.map_or(CellKind::Text, CellKind::Sql),
                         tree: None,
                     });
                 }
@@ -1906,7 +1925,7 @@ impl App {
                 title,
                 text: pretty.unwrap_or(raw),
                 scroll: 0,
-                json,
+                kind: if json { CellKind::Json } else { CellKind::Text },
                 tree,
             });
         }
@@ -1942,7 +1961,7 @@ impl App {
             title,
             text,
             scroll: 0,
-            json: false,
+            kind: crate::app::CellKind::Text,
             tree: None,
         });
     }
@@ -2845,9 +2864,14 @@ impl App {
         };
         let tx = self.tx.clone();
         let title = sel.name.clone();
+        let dialect = Some(session.adapter.info().dialect);
         tokio::spawn(async move {
             let result = conn.ddl(&sel.path).await.map_err(|e| e.to_string());
-            let _ = tx.send(Msg::Ddl { title, result });
+            let _ = tx.send(Msg::Ddl {
+                title,
+                dialect,
+                result,
+            });
         });
     }
 

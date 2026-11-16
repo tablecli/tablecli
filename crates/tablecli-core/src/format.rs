@@ -75,6 +75,8 @@ const NO_BREAK_AFTER: &[&str] = &[
 #[derive(Debug, Clone)]
 struct Frame {
     subquery: bool,
+    /// A `CREATE TABLE`'s column and constraint list: one item per line.
+    definitions: bool,
     /// State to restore when the parenthesis closes.
     indent: usize,
     clause: Option<String>,
@@ -100,6 +102,10 @@ struct Writer {
     prev_kind: Option<TokenKind>,
     /// The `(` being written had a space before it in the input.
     spaced_paren: bool,
+    /// The statement's first keyword (`CREATE`, `SELECT`…).
+    first: Option<String>,
+    /// In a `CREATE … TABLE` before its column list.
+    create_table: bool,
 }
 
 impl Writer {
@@ -219,6 +225,8 @@ pub fn format_sql(sql: &str, dialect: Dialect) -> String {
         prev: String::new(),
         prev_kind: None,
         spaced_paren: false,
+        first: None,
+        create_table: false,
     };
     for (i, (kind, text)) in words.iter().enumerate() {
         let kind = *kind;
@@ -243,6 +251,16 @@ pub fn format_sql(sql: &str, dialect: Dialect) -> String {
         }
         if kind == TokenKind::Keyword {
             let up = text.to_ascii_uppercase();
+            if w.statement_start {
+                w.first = Some(up.clone());
+            }
+            if up == "TABLE" && w.first.as_deref() == Some("CREATE") && w.frames.is_empty() {
+                w.create_table = true;
+            }
+            // `CREATE TABLE … AS SELECT`: no column list.
+            if up == "AS" && w.frames.is_empty() {
+                w.create_table = false;
+            }
             let breaks = w.in_subquery_or_top()
                 && (CLAUSES.contains(&up.as_str()) && !NO_BREAK_AFTER.contains(&w.prev.as_str())
                     || up == "WITH" && w.statement_start
@@ -308,8 +326,13 @@ pub fn format_sql(sql: &str, dialect: Dialect) -> String {
                         || n.eq_ignore_ascii_case("with")
                         || n.eq_ignore_ascii_case("values")
                 });
+                let definitions = !subquery && w.create_table && w.frames.is_empty();
+                if definitions {
+                    w.create_table = false;
+                }
                 w.frames.push(Frame {
                     subquery,
+                    definitions,
                     indent: w.indent,
                     clause: w.clause.take(),
                     list: w.list,
@@ -320,10 +343,15 @@ pub fn format_sql(sql: &str, dialect: Dialect) -> String {
                 if subquery {
                     w.indent = w.line_indent + 1;
                 }
+                if definitions {
+                    w.indent = w.line_indent + 1;
+                    let indent = w.indent;
+                    w.newline(indent);
+                }
             }
             ")" => {
                 if let Some(f) = w.frames.pop() {
-                    if f.subquery {
+                    if f.subquery || f.definitions {
                         w.newline(f.line_indent);
                     }
                     w.indent = f.indent;
@@ -335,7 +363,10 @@ pub fn format_sql(sql: &str, dialect: Dialect) -> String {
             }
             "," => {
                 w.push(",", kind);
-                if w.in_subquery_or_top() {
+                if w.frames.last().is_some_and(|f| f.definitions) {
+                    let indent = w.indent;
+                    w.newline(indent);
+                } else if w.in_subquery_or_top() {
                     if w.list {
                         let indent = w.indent + 1;
                         w.newline(indent);
@@ -352,6 +383,8 @@ pub fn format_sql(sql: &str, dialect: Dialect) -> String {
                 w.clause = None;
                 w.list = false;
                 w.between = false;
+                w.create_table = false;
+                w.first = None;
                 if i + 1 < words.len() {
                     w.out.push_str("\n\n");
                     w.line_indent = 0;
@@ -414,6 +447,22 @@ mod tests {
              WHERE a = 1\n    AND b BETWEEN 2 AND 3\n    OR c IS NOT NULL\nGROUP BY\n    a,\n    b\n\
              ORDER BY a DESC\nLIMIT 10"
         );
+    }
+
+    #[test]
+    fn create_table_lists_one_definition_per_line() {
+        let sql = "create table public.users (id bigint not null, total numeric(10,2) default 0, \
+                   constraint users_pkey primary key (id), foreign key (org) references orgs (id) on delete cascade);";
+        let out = fmt(sql);
+        assert_eq!(
+            out,
+            "CREATE TABLE public.users (\n    id bigint NOT NULL,\n    total numeric(10, 2) DEFAULT 0,\n    \
+             CONSTRAINT users_pkey PRIMARY KEY (id),\n    FOREIGN KEY (org) REFERENCES orgs (id) ON DELETE CASCADE\n);"
+        );
+        assert!(same_tokens(sql, &out));
+        // Formatting again changes nothing; CREATE TABLE AS keeps its query.
+        assert_eq!(fmt(&out), out);
+        assert!(fmt("create table t as select 1").starts_with("CREATE TABLE t AS\nSELECT"));
     }
 
     #[test]
