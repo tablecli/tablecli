@@ -133,7 +133,7 @@ impl App {
             return;
         };
         let dialect = session.adapter.info().dialect;
-        let target = referenced_path(&src.path, &fk);
+        let target = sibling_path(&src.path, fk.ref_schema.as_deref(), &fk.ref_table);
         let Some(name) = dialect.qualified_name(&target) else {
             return;
         };
@@ -236,23 +236,27 @@ impl App {
 
 /// The path of the table `fk` references, next to `from` (same database,
 /// and same schema unless the key names another).
-fn referenced_path(from: &ObjectPath, fk: &tablecli_core::ForeignKey) -> ObjectPath {
+/// The path of table `table` (in `schema` when it differs) next to the
+/// table at `from`: same connection and database, the schema replaced.
+pub(crate) fn sibling_path(from: &ObjectPath, schema: Option<&str>, table: &str) -> ObjectPath {
     use tablecli_core::ObjectKind;
     let mut out = ObjectPath::root();
     for seg in from.segments() {
         if seg.kind.is_relation() {
             break;
         }
-        let name = match (seg.kind, &fk.ref_schema) {
+        let name = match (seg.kind, schema) {
             // MySQL calls its databases schemas; Postgres and DuckDB name the
             // schema. Either way the key's schema replaces the nearest one.
-            (ObjectKind::Schema, Some(s)) => s.clone(),
-            (ObjectKind::Database, Some(s)) if from.find(ObjectKind::Schema).is_none() => s.clone(),
+            (ObjectKind::Schema, Some(s)) => s.to_owned(),
+            (ObjectKind::Database, Some(s)) if from.find(ObjectKind::Schema).is_none() => {
+                s.to_owned()
+            }
             _ => seg.name.clone(),
         };
         out = out.child(seg.kind, name);
     }
-    out.child(ObjectKind::Table, fk.ref_table.clone())
+    out.child(ObjectKind::Table, table)
 }
 
 fn pad(text: &str, width: usize) -> String {
@@ -567,6 +571,23 @@ mod tests {
             "{:?}",
             info.indexes
         );
+        // Who points at orgs: users.org.
+        let orgs = ObjectPath::root()
+            .child(tablecli_core::ObjectKind::Schema, &schema)
+            .child(tablecli_core::ObjectKind::Table, "orgs");
+        let incoming =
+            tablecli_core::referencing(conn.as_ref(), tablecli_core::Dialect::Postgres, &orgs)
+                .await
+                .expect("incoming");
+        assert_eq!(incoming.len(), 1, "{incoming:?}");
+        assert_eq!(
+            (
+                incoming[0].table.as_str(),
+                incoming[0].columns.clone(),
+                incoming[0].ref_columns.clone()
+            ),
+            ("users", vec!["org".to_owned()], vec!["id".to_owned()])
+        );
         let (sink, _rx) = RowSink::channel(None);
         conn.execute(&format!("drop schema {schema} cascade"), sink)
             .await
@@ -622,6 +643,16 @@ mod tests {
             "{:?}",
             info.indexes
         );
+        let orgs = ObjectPath::root()
+            .child(tablecli_core::ObjectKind::Database, &db)
+            .child(tablecli_core::ObjectKind::Table, "orgs");
+        let incoming =
+            tablecli_core::referencing(conn.as_ref(), tablecli_core::Dialect::MySql, &orgs)
+                .await
+                .expect("incoming");
+        assert_eq!(incoming.len(), 1, "{incoming:?}");
+        assert_eq!(incoming[0].table, "users");
+        assert_eq!(incoming[0].columns, ["org"]);
         let (sink, _rx) = RowSink::channel(None);
         conn.execute(&format!("drop database {db}"), sink)
             .await

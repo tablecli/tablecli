@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Rows that reference a row (12.4)
+
+`o` followed a foreign key to the row it points to; `O` now goes the other
+way: it lists the tables with a foreign key to this table (`orders.customer`,
+`invoices.cust`) and opens the rows holding this row's key in a new tab
+(directly when there is only one). The incoming keys come from a new core
+query, `referencing`, per dialect (Postgres `pg_constraint`, MySQL
+`KEY_COLUMN_USAGE` filtered on the referenced schema so it stays fast on
+big servers, SQLite's `pragma_foreign_key_list` over the schema, standard
+`information_schema` elsewhere); a key declared without columns
+(`REFERENCES t` in SQLite) uses the table's primary key.
+
 ### 2026-11-16 — Completion finds tables in schemas not loaded yet (12.3)
 
 Completion already fetched the tables of up to 64 databases or schemas in

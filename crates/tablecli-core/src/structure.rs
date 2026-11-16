@@ -50,6 +50,20 @@ pub struct ForeignKey {
     pub ref_columns: Vec<String>,
 }
 
+/// A foreign key elsewhere that points at a table: rows of `table` whose
+/// `columns` hold values of the table's `ref_columns` (see [`referencing`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncomingKey {
+    /// The referencing table's schema (Postgres, DuckDB) or database
+    /// (MySQL), when known.
+    pub schema: Option<String>,
+    pub table: String,
+    pub columns: Vec<String>,
+    /// Columns of the referenced table; empty on SQLite for `REFERENCES t`
+    /// without columns (its primary key).
+    pub ref_columns: Vec<String>,
+}
+
 /// What [`table_info`] returns.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TableInfo {
@@ -457,6 +471,117 @@ pub async fn table_info(
             .await
             .map(Some),
     }
+}
+
+/// Foreign keys of other tables that reference the table at `path` ("who
+/// points here"), for opening a row's referencing rows. Empty where the
+/// dialect has no query here. Rows: name, schema, table, column, referenced
+/// column.
+pub async fn referencing(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    path: &ObjectPath,
+) -> Result<Vec<IncomingKey>> {
+    let Some(rel) = path.relation() else {
+        return Ok(Vec::new());
+    };
+    let q = |s: &str| quote_literal(dialect, s);
+    let table = q(&rel.name);
+    let sql = match dialect {
+        Dialect::Sqlite => {
+            let db = dialect.quote_ident(path.find(ObjectKind::Database).unwrap_or("main"));
+            let db_lit = q(path.find(ObjectKind::Database).unwrap_or("main"));
+            format!(
+                "SELECT m.name || ':' || p.id, NULL, m.name, p.\"from\", p.\"to\" \
+                 FROM {db}.sqlite_master m, pragma_foreign_key_list(m.name, {db_lit}) p \
+                 WHERE m.type = 'table' AND p.\"table\" = {table} COLLATE NOCASE \
+                 ORDER BY m.name, p.id, p.seq"
+            )
+        }
+        Dialect::Postgres => {
+            let schema = path.find(ObjectKind::Schema).unwrap_or("public");
+            let rel_lit = q(&format!(
+                "{}.{}",
+                dialect.quote_ident(schema),
+                dialect.quote_ident(&rel.name)
+            ));
+            format!(
+                "SELECT c.conname, n.nspname, cl.relname, a.attname, fa.attname \
+                 FROM pg_constraint c \
+                 JOIN pg_class cl ON cl.oid = c.conrelid \
+                 JOIN pg_namespace n ON n.oid = cl.relnamespace \
+                 CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY k(col, ref, o) \
+                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col \
+                 JOIN pg_attribute fa ON fa.attrelid = c.confrelid AND fa.attnum = k.ref \
+                 WHERE c.confrelid = to_regclass({rel_lit}) AND c.contype = 'f' \
+                 ORDER BY n.nspname, cl.relname, c.conname, k.o"
+            )
+        }
+        Dialect::MySql => {
+            let schema = path
+                .find(ObjectKind::Database)
+                .map_or_else(|| "DATABASE()".to_owned(), q);
+            format!(
+                "SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, \
+                 REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE \
+                 WHERE REFERENCED_TABLE_SCHEMA = {schema} AND REFERENCED_TABLE_NAME = {table} \
+                 ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
+            )
+        }
+        Dialect::DuckDb | Dialect::Ansi => {
+            let mut filter = format!("r.table_name = {table}");
+            if let Some(s) = path.find(ObjectKind::Schema) {
+                filter.push_str(&format!(" AND r.table_schema = {}", q(s)));
+            }
+            format!(
+                "SELECT tc.constraint_name, k.table_schema, k.table_name, k.column_name, r.column_name \
+                 FROM information_schema.table_constraints tc \
+                 JOIN information_schema.key_column_usage k \
+                   ON k.constraint_name = tc.constraint_name \
+                  AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
+                 JOIN information_schema.referential_constraints rc \
+                   ON rc.constraint_name = tc.constraint_name \
+                  AND rc.constraint_schema = tc.table_schema \
+                 JOIN information_schema.key_column_usage r \
+                   ON r.constraint_name = rc.unique_constraint_name \
+                  AND r.table_schema = rc.unique_constraint_schema \
+                  AND r.ordinal_position = k.position_in_unique_constraint \
+                 WHERE {filter} AND tc.constraint_type = 'FOREIGN KEY' \
+                 ORDER BY k.table_schema, k.table_name, tc.constraint_name, k.ordinal_position"
+            )
+        }
+    };
+    let rows = match dialect {
+        // Databases without these catalogs answer with an error: no keys.
+        Dialect::Ansi => rows(conn, &sql).await.unwrap_or_default(),
+        _ => rows(conn, &sql).await?,
+    };
+    let mut out: Vec<(Option<String>, IncomingKey)> = Vec::new();
+    for r in &rows {
+        let name = text(r.first());
+        let Some(table) = text(r.get(2)) else {
+            continue;
+        };
+        let schema = text(r.get(1));
+        let column = text(r.get(3)).unwrap_or_default();
+        let ref_column = text(r.get(4));
+        match out.last_mut() {
+            Some((n, last)) if *n == name && last.table == table && last.schema == schema => {
+                last.columns.push(column);
+                last.ref_columns.extend(ref_column);
+            }
+            _ => out.push((
+                name,
+                IncomingKey {
+                    schema,
+                    table,
+                    columns: vec![column],
+                    ref_columns: ref_column.into_iter().collect(),
+                },
+            )),
+        }
+    }
+    Ok(out.into_iter().map(|(_, k)| k).collect())
 }
 
 /// Standard `information_schema` queries (DuckDB, ODBC databases).

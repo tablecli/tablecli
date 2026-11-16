@@ -17,6 +17,7 @@ mod keymap;
 mod keys;
 mod logging;
 mod protect;
+mod references;
 mod registry;
 mod saved;
 mod search;

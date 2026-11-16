@@ -135,6 +135,14 @@ pub(crate) enum Msg {
         path: std::path::PathBuf,
         result: Result<(u64, bool), String>,
     },
+    /// Foreign keys referencing a table, for `O` on one of its rows.
+    Referencing {
+        tab: u64,
+        session: SessionId,
+        path: ObjectPath,
+        row: Vec<(String, tablecli_core::Value)>,
+        result: Result<Vec<tablecli_core::IncomingKey>, String>,
+    },
     /// A row count of a browsed table (`#`, or the catalog's estimate).
     Counted {
         tab: u64,
@@ -201,6 +209,11 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// Tables whose rows reference the selected row (`O`).
+    References {
+        items: Vec<crate::references::Reference>,
+        selected: usize,
+    },
     /// The theme picker (`:theme`); Esc puts `before` back.
     Themes { selected: usize, before: Box<Theme> },
     /// Catalog search (`/` in the catalog).
@@ -644,6 +657,13 @@ impl App {
                 exact,
                 result,
             } => self.on_counted(tab, filter, exact, result),
+            Msg::Referencing {
+                tab,
+                session,
+                path,
+                row,
+                result,
+            } => self.on_referencing(tab, session, path, row, result),
             Msg::Imported {
                 session,
                 table,
@@ -2023,6 +2043,10 @@ impl App {
             self.on_themes_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::References { .. })) {
+            self.on_references_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::EditCell { .. })) {
             self.on_edit_cell_key(key);
             return;
@@ -2266,6 +2290,7 @@ impl App {
             KeyCode::Char('/') => self.open_filter(),
             KeyCode::Char('f') => self.open_jump_column(),
             KeyCode::Char('#') => self.browse_count(),
+            KeyCode::Char('O') => self.open_referencing(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {

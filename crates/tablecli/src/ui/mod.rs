@@ -670,7 +670,49 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             selected,
         } => draw_catalog_search(frame, app, query, *selected, hits),
         Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
+        Overlay::References { items, selected } => draw_references(frame, app, items, *selected),
     }
+}
+
+/// Tables whose rows reference the selected row.
+fn draw_references(
+    frame: &mut Frame<'_>,
+    app: &App,
+    items: &[crate::references::Reference],
+    selected: usize,
+) {
+    let theme = &app.theme;
+    let width = items
+        .iter()
+        .map(|i| unicode_width::UnicodeWidthStr::width(i.label.as_str()))
+        .max()
+        .unwrap_or(20)
+        .max(36) as u16
+        + 4;
+    let area = centered(frame.area(), width, items.len() as u16 + 4);
+    let lines: Vec<Line<'_>> = items
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let line = Line::raw(format!(" {}", r.label));
+            if i == selected {
+                line.style(theme.list_selected)
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" Rows referencing this row ")
+                .title_bottom(" Open (⏎) · Close (Esc) "),
+        ),
+        area,
+    );
 }
 
 /// The theme picker; the app behind already shows the highlighted theme.
