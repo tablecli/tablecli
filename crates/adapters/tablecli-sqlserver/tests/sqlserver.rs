@@ -66,6 +66,7 @@ async fn sqlserver() {
     errors_and_transactions(&conn).await;
     encryption(&db.url).await;
     catalog_and_ddl(&conn, &name).await;
+    structure(&conn, &name).await;
 
     ok(&conn, "USE master").await;
     ok(&conn, &format!("DROP DATABASE [{name}]")).await;
@@ -360,4 +361,86 @@ async fn catalog_and_ddl(conn: &Arc<dyn Connection>, db: &str) {
         .await
         .expect("function ddl");
     assert!(function.is_some_and(|f| f.starts_with("CREATE FUNCTION sales.twice")));
+}
+
+/// Table structure (`I`) and foreign keys both ways, through the core's
+/// dialect queries. Uses the tables `catalog_and_ddl` made.
+async fn structure(conn: &Arc<dyn Connection>, db: &str) {
+    use tablecli_core::{Dialect, referencing, table_info};
+    ok(
+        conn,
+        "EXEC sp_addextendedproperty 'MS_Description', N'Order total', \
+         'SCHEMA', 'sales', 'TABLE', 'orders', 'COLUMN', 'total'",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE TRIGGER sales.orders_audit ON sales.orders AFTER INSERT, UPDATE AS SET NOCOUNT ON",
+    )
+    .await;
+    let sales = ObjectPath::root()
+        .child(ObjectKind::Database, db)
+        .child(ObjectKind::Schema, "sales");
+    let orders = sales.child(ObjectKind::Table, "orders");
+    let info = table_info(conn.as_ref(), Dialect::SqlServer, &orders)
+        .await
+        .expect("structure")
+        .expect("a table");
+    let cols: Vec<(&str, &str, bool)> = info
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.type_name.as_str(), c.nullable))
+        .collect();
+    assert_eq!(
+        cols,
+        [
+            ("id", "bigint", false),
+            ("customer_id", "int", false),
+            ("total", "decimal(12,2)", false),
+            ("placed", "datetime2(3)", true),
+            ("doubled", "decimal(14,2)", true),
+        ]
+    );
+    assert_eq!(info.primary_key(), ["id"]);
+    let fk = info.foreign_key_of("customer_id").expect("fk");
+    assert_eq!(fk.ref_table, "customers");
+    assert_eq!(fk.ref_schema, None, "same schema");
+    assert_eq!(fk.ref_columns, ["id"]);
+    assert!(
+        info.indexes
+            .iter()
+            .any(|i| i.name == "ix_orders_placed" && !i.unique)
+    );
+    assert_eq!(
+        info.comments,
+        [("total".to_owned(), "Order total".to_owned())]
+    );
+    assert_eq!(
+        info.checks,
+        [("ck_total".to_owned(), "([total]>=(0))".to_owned())]
+    );
+    assert_eq!(
+        info.triggers,
+        [("orders_audit".to_owned(), "AFTER INSERT, UPDATE".to_owned())]
+    );
+
+    let customers = sales.child(ObjectKind::Table, "customers");
+    let info = table_info(conn.as_ref(), Dialect::SqlServer, &customers)
+        .await
+        .expect("structure")
+        .expect("a table");
+    assert_eq!(
+        info.columns[2].default.as_deref(),
+        Some("('EU')"),
+        "{:?}",
+        info.columns
+    );
+    let incoming = referencing(conn.as_ref(), Dialect::SqlServer, &customers)
+        .await
+        .expect("incoming");
+    assert_eq!(incoming.len(), 1, "{incoming:?}");
+    assert_eq!(incoming[0].schema.as_deref(), Some("sales"));
+    assert_eq!(incoming[0].table, "orders");
+    assert_eq!(incoming[0].columns, ["customer_id"]);
+    assert_eq!(incoming[0].ref_columns, ["id"]);
 }

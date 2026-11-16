@@ -358,9 +358,58 @@ fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]
                 )),
             ]
         }
-        Dialect::DuckDb | Dialect::Ansi | Dialect::SqlServer => return None,
+        Dialect::SqlServer => {
+            let (sys, object) = sql_server_object(path)?;
+            [
+                Some(format!(
+                    "SELECT c.name, CAST(ep.value AS nvarchar(4000)) FROM {sys}.columns c \
+                     JOIN {sys}.extended_properties ep ON ep.class = 1 \
+                      AND ep.major_id = c.object_id AND ep.minor_id = c.column_id \
+                      AND ep.name = 'MS_Description' \
+                     WHERE c.object_id = {object} ORDER BY c.column_id"
+                )),
+                Some(format!(
+                    "SELECT name, definition FROM {sys}.check_constraints \
+                     WHERE parent_object_id = {object} ORDER BY name"
+                )),
+                Some(format!(
+                    "SELECT t.name, CASE WHEN t.is_instead_of_trigger = 1 \
+                       THEN 'INSTEAD OF ' ELSE 'AFTER ' END \
+                     + STUFF((SELECT ', ' + te.type_desc FROM {sys}.trigger_events te \
+                       WHERE te.object_id = t.object_id FOR XML PATH('')), 1, 2, '') \
+                     FROM {sys}.triggers t WHERE t.parent_id = {object} ORDER BY t.name"
+                )),
+            ]
+        }
+        Dialect::DuckDb | Dialect::Ansi => return None,
     })
 }
+
+/// SQL Server: the `[db].sys` prefix of the relation's database (the
+/// current one without a database segment) and `OBJECT_ID(N'…')` of the
+/// relation.
+fn sql_server_object(path: &ObjectPath) -> Option<(String, String)> {
+    let dialect = Dialect::SqlServer;
+    let name = dialect.qualified_name(path)?;
+    let sys = path.find(ObjectKind::Database).map_or_else(
+        || "sys".to_owned(),
+        |d| format!("{}.sys", dialect.quote_ident(d)),
+    );
+    Some((sys, format!("OBJECT_ID({})", quote_literal(dialect, &name))))
+}
+
+/// SQL Server: a column's type as declared (`nvarchar(50)`,
+/// `decimal(10,2)`), from `sys.types t` and `sys.columns c`.
+const SQL_SERVER_TYPE: &str = "CASE \
+    WHEN t.name IN ('varchar', 'char', 'varbinary', 'binary') THEN t.name + '(' \
+      + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length AS varchar(10)) END + ')' \
+    WHEN t.name IN ('nvarchar', 'nchar') THEN t.name + '(' \
+      + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(c.max_length / 2 AS varchar(10)) END + ')' \
+    WHEN t.name IN ('decimal', 'numeric') THEN t.name + '(' \
+      + CAST(c.precision AS varchar(3)) + ',' + CAST(c.scale AS varchar(3)) + ')' \
+    WHEN t.name IN ('datetime2', 'time', 'datetimeoffset') THEN t.name + '(' \
+      + CAST(c.scale AS varchar(3)) + ')' \
+    ELSE t.name END";
 
 async fn base_info(
     conn: &dyn Connection,
@@ -592,7 +641,76 @@ async fn base_info(
         Dialect::DuckDb | Dialect::Ansi => information_schema(conn, dialect, path, &rel.name)
             .await
             .map(Some),
-        Dialect::SqlServer => Ok(None),
+        Dialect::SqlServer => {
+            let Some((sys, object)) = sql_server_object(path) else {
+                return Ok(None);
+            };
+            let columns = rows(
+                conn,
+                &format!(
+                    "SELECT c.name, {SQL_SERVER_TYPE}, c.is_nullable, dc.definition, \
+                     CAST(CASE WHEN EXISTS (SELECT 1 FROM {sys}.index_columns ic \
+                       JOIN {sys}.indexes i ON i.object_id = ic.object_id \
+                        AND i.index_id = ic.index_id \
+                       WHERE i.is_primary_key = 1 AND ic.object_id = c.object_id \
+                         AND ic.column_id = c.column_id) THEN 1 ELSE 0 END AS bit) \
+                     FROM {sys}.all_columns c \
+                     JOIN {sys}.types t ON t.user_type_id = c.user_type_id \
+                     LEFT JOIN {sys}.default_constraints dc ON dc.object_id = c.default_object_id \
+                     WHERE c.object_id = {object} ORDER BY c.column_id"
+                ),
+            )
+            .await?;
+            let indexes = rows(
+                conn,
+                &format!(
+                    "SELECT i.name, i.is_unique, i.is_primary_key, c.name \
+                     FROM {sys}.indexes i \
+                     JOIN {sys}.index_columns ic ON ic.object_id = i.object_id \
+                      AND ic.index_id = i.index_id AND ic.key_ordinal > 0 \
+                     JOIN {sys}.columns c ON c.object_id = ic.object_id \
+                      AND c.column_id = ic.column_id \
+                     WHERE i.object_id = {object} AND i.index_id > 0 AND i.is_hypothetical = 0 \
+                     ORDER BY i.is_primary_key DESC, i.name, ic.key_ordinal"
+                ),
+            )
+            .await?;
+            let fks = rows(
+                conn,
+                &format!(
+                    "SELECT fk.name, rs.name, rt.name, pc.name, rc.name \
+                     FROM {sys}.foreign_keys fk \
+                     JOIN {sys}.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+                     JOIN {sys}.columns pc ON pc.object_id = fkc.parent_object_id \
+                      AND pc.column_id = fkc.parent_column_id \
+                     JOIN {sys}.columns rc ON rc.object_id = fkc.referenced_object_id \
+                      AND rc.column_id = fkc.referenced_column_id \
+                     JOIN {sys}.objects rt ON rt.object_id = fk.referenced_object_id \
+                     JOIN {sys}.schemas rs ON rs.schema_id = rt.schema_id \
+                     WHERE fk.parent_object_id = {object} \
+                     ORDER BY fk.name, fkc.constraint_column_id"
+                ),
+            )
+            .await?;
+            Ok(Some(TableInfo {
+                comments: Vec::new(),
+                checks: Vec::new(),
+                triggers: Vec::new(),
+                columns: columns
+                    .iter()
+                    .map(|r| ColumnInfo {
+                        name: text(r.first()).unwrap_or_default(),
+                        type_name: text(r.get(1)).unwrap_or_default(),
+                        nullable: truthy(r.get(2)),
+                        default: text(r.get(3)),
+                        primary_key: truthy(r.get(4)),
+                    })
+                    .collect(),
+                indexes: group_indexes(&indexes),
+                foreign_keys: group_foreign_keys(&fks, path.find(ObjectKind::Schema)),
+                rowid: false,
+            }))
+        }
     }
 }
 
@@ -611,7 +729,24 @@ pub async fn referencing(
     let q = |s: &str| quote_literal(dialect, s);
     let table = q(&rel.name);
     let sql = match dialect {
-        Dialect::SqlServer => return Ok(Vec::new()),
+        Dialect::SqlServer => {
+            let Some((sys, object)) = sql_server_object(path) else {
+                return Ok(Vec::new());
+            };
+            format!(
+                "SELECT fk.name, ps.name, pt.name, pc.name, rc.name \
+                 FROM {sys}.foreign_keys fk \
+                 JOIN {sys}.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id \
+                 JOIN {sys}.columns pc ON pc.object_id = fkc.parent_object_id \
+                  AND pc.column_id = fkc.parent_column_id \
+                 JOIN {sys}.columns rc ON rc.object_id = fkc.referenced_object_id \
+                  AND rc.column_id = fkc.referenced_column_id \
+                 JOIN {sys}.objects pt ON pt.object_id = fk.parent_object_id \
+                 JOIN {sys}.schemas ps ON ps.schema_id = pt.schema_id \
+                 WHERE fk.referenced_object_id = {object} \
+                 ORDER BY ps.name, pt.name, fk.name, fkc.constraint_column_id"
+            )
+        }
         Dialect::Sqlite => {
             let db = dialect.quote_ident(path.find(ObjectKind::Database).unwrap_or("main"));
             let db_lit = q(path.find(ObjectKind::Database).unwrap_or("main"));
