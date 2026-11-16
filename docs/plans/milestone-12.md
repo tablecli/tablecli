@@ -9,7 +9,7 @@ value; each item is independent.
 | # | Task | Status |
 |---|---|---|
 | 12.1 | Write protection per connection: off / confirm deletes / confirm all writes; warn on `UPDATE`/`DELETE` without `WHERE`; a coloured "prod" badge | Done |
-| 12.2 | Browse every database of a Postgres or MySQL server from one connection | Planned |
+| 12.2 | Browse every database of a Postgres or MySQL server from one connection | Done |
 | 12.3 | Completion for tables not loaded yet (names fetched per schema in the background, capped) | Planned |
 | 12.4 | Reverse foreign keys: from a row, open the rows that reference it | Planned |
 | 12.5 | Hide and reorder columns, remembered per table | Planned |

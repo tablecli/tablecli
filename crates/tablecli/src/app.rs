@@ -63,6 +63,9 @@ pub(crate) struct Session {
     pub(crate) prefetched: usize,
     /// Shell command printing the password (saved connections).
     pub(crate) password_command: Option<String>,
+    /// Another database of a saved connection's server: the profile whose
+    /// keychain secrets it uses (it isn't that profile itself).
+    pub(crate) secrets_of: Option<String>,
 }
 
 /// Background catalog loads per session for autocomplete (databases and
@@ -1079,6 +1082,9 @@ impl App {
                     }
                     // Double-click: open relations in a tab, toggle others.
                     if self.is_double_click(mouse.column, mouse.row) {
+                        if self.open_other_database() {
+                            return;
+                        }
                         let relation = self
                             .catalog
                             .selection()
@@ -2254,6 +2260,14 @@ impl App {
 
     fn on_catalog_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = crate::keys::cmd(&key);
+        // One of the server's other databases: open it as a connection.
+        if matches!(
+            key.code,
+            KeyCode::Enter | KeyCode::Char('o' | 'l') | KeyCode::Right
+        ) && self.open_other_database()
+        {
+            return true;
+        }
         let c = &mut self.catalog;
         let request = match key.code {
             KeyCode::Down | KeyCode::Char('j') => {
@@ -3076,6 +3090,7 @@ mod tests {
                 tabs_restored: false,
                 prefetched: 0,
                 password_command: None,
+                secrets_of: None,
             }
         };
         {
@@ -3210,6 +3225,7 @@ mod tests {
                 tabs_restored: false,
                 prefetched: 0,
                 password_command: None,
+                secrets_of: None,
             });
         }
         let mut options = OptionValues::new();
@@ -3304,6 +3320,7 @@ mod tests {
             tabs_restored: false,
             prefetched: 0,
             password_command: None,
+            secrets_of: None,
         });
         a.active = Some(2);
         a.disconnect(2);
@@ -3365,6 +3382,7 @@ mod read_only_tests {
             tabs_restored: false,
             prefetched: 0,
             password_command: None,
+            secrets_of: None,
         });
         app.ensure_connected(0);
         let msg = tokio::time::timeout(Duration::from_secs(10), rx.recv())

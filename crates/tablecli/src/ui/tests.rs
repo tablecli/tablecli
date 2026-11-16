@@ -68,6 +68,7 @@ impl Harness {
                 tabs_restored: false,
                 prefetched: 0,
                 password_command: None,
+                secrets_of: None,
             });
         }
         self.draw();
@@ -437,6 +438,7 @@ async fn auth_failure_asks_for_a_password_and_retries() {
         tabs_restored: false,
         prefetched: 0,
         password_command: None,
+        secrets_of: None,
     });
     h.app.dismiss_overlays();
 

@@ -167,6 +167,7 @@ impl App {
                     tabs_restored: false,
                     prefetched: 0,
                     password_command: profile.password_command.clone(),
+                    secrets_of: None,
                 },
                 wanted,
             );
@@ -190,6 +191,7 @@ impl App {
                         tabs_restored: false,
                         prefetched: 0,
                         password_command: None,
+                        secrets_of: None,
                     },
                     true,
                 );
@@ -207,6 +209,59 @@ impl App {
             // modal, like TablePlus.
             self.open_connections();
         }
+    }
+
+    /// When the catalog's selection is one of a server's other databases
+    /// (Postgres' "Other databases" folder), connects to it as its own
+    /// session with the same settings and credentials, or selects that
+    /// session if already open. Returns whether it was one.
+    pub(crate) fn open_other_database(&mut self) -> bool {
+        let Some(sel) = self.catalog.selection() else {
+            return false;
+        };
+        let other = matches!(
+            sel.path.segments(),
+            [f, d] if f.kind == tablecli_core::ObjectKind::Folder
+                && f.name == tablecli_core::OTHER_DATABASES
+                && d.kind == tablecli_core::ObjectKind::Database
+        );
+        let Some(s) = self.sessions.get(sel.session).filter(|_| other) else {
+            return false;
+        };
+        let mut values = s.values.clone();
+        values.insert("database".into(), sel.name.clone());
+        let secrets_of = s.profile_id.clone().or_else(|| s.secrets_of.clone());
+        let existing = self.sessions.iter().position(|o| {
+            !o.removed
+                && o.adapter.info().id == s.adapter.info().id
+                && o.values == values
+                && o.profile_id.is_none()
+        });
+        if let Some(id) = existing {
+            self.catalog.select_session(id);
+            self.active = Some(id);
+            return true;
+        }
+        // "prod › analytics" from "prod" (or from an earlier "prod › app").
+        let base = s.label.split(" › ").next().unwrap_or(&s.label).to_owned();
+        let session = Session {
+            adapter: s.adapter,
+            label: format!("{base} › {}", sel.name),
+            profile_id: None,
+            values,
+            adhoc_secrets: clone_secrets(&s.adhoc_secrets),
+            conn: None,
+            connecting: false,
+            removed: false,
+            tabs_restored: false,
+            prefetched: 0,
+            password_command: s.password_command.clone(),
+            secrets_of,
+        };
+        let id = self.add_session(session, true);
+        self.catalog.select_session(id);
+        self.active = Some(id);
+        true
     }
 
     /// Registers a session and its catalog root; connects right away when
@@ -239,7 +294,7 @@ impl App {
             values.insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
         }
         let secrets = clone_secrets(&s.adhoc_secrets);
-        let profile_id = s.profile_id.clone();
+        let profile_id = s.profile_id.clone().or_else(|| s.secrets_of.clone());
         let password_command = s.password_command.clone();
         tokio::spawn(async move {
             let result = open_connection(
@@ -654,6 +709,7 @@ impl App {
                         tabs_restored: false,
                         prefetched: 0,
                         password_command,
+                        secrets_of: None,
                     },
                     false,
                 );
@@ -1017,6 +1073,7 @@ impl App {
                 tabs_restored: false,
                 prefetched: 0,
                 password_command: None,
+                secrets_of: None,
             },
             false,
         )
@@ -1135,5 +1192,74 @@ mod tests {
             app.status
         );
         assert!(app.startup.is_none());
+    }
+
+    /// A test Postgres (`crate::testdb`): another database on the server
+    /// opens from the "Other databases" folder as its own connection.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn opens_another_database_of_the_server() {
+        let Some((db, conn)) = crate::testdb::postgres().await else {
+            return;
+        };
+        let name = format!("tablecli_other_{}", std::process::id());
+        for sql in [
+            format!("DROP DATABASE IF EXISTS {name}"),
+            format!("CREATE DATABASE {name}"),
+        ] {
+            let (sink, _rx) = tablecli_core::RowSink::channel(None);
+            conn.execute(&sql, sink).await.expect(&sql);
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = crate::app::App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        let pump = async |app: &mut crate::app::App,
+                          rx: &mut tokio::sync::mpsc::UnboundedReceiver<_>| {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(std::time::Duration::from_millis(400), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        };
+        let adapter = crate::registry::by_id("postgres").expect("pg");
+        let parsed = adapter.parse_target(&db.url).expect("url");
+        app.init_connections(Some(super::StartTarget::Adhoc(adapter, parsed)));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        // Find the folder, expand it, select the new database.
+        app.catalog.first();
+        let mut found = false;
+        for _ in 0..200 {
+            let Some(sel) = app.catalog.selection() else {
+                break;
+            };
+            if sel.name == tablecli_core::OTHER_DATABASES
+                && let Some(r) = app.catalog.expand()
+            {
+                app.spawn_load(r);
+                pump(&mut app, &mut rx).await;
+            }
+            if sel.name == name {
+                found = true;
+                break;
+            }
+            app.catalog.move_by(1);
+        }
+        assert!(found, "the database is listed");
+        assert!(app.open_other_database());
+        pump(&mut app, &mut rx).await;
+        let id = app.active.expect("selected");
+        let s = &app.sessions[id];
+        assert!(s.label.ends_with(&format!(" › {name}")), "{}", s.label);
+        assert!(s.conn.is_some(), "connected: {:?}", app.status);
+        // Opening it again selects the same session.
+        let before = app.sessions.len();
+        app.catalog.select_session(id);
+        drop(conn);
+        assert_eq!(app.sessions.len(), before);
     }
 }

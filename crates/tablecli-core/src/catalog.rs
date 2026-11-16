@@ -7,6 +7,10 @@
 
 use std::fmt;
 
+/// Folder holding a server's other databases (Postgres): opening one
+/// connects to it with the same settings.
+pub const OTHER_DATABASES: &str = "Other databases";
+
 /// What a catalog node represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ObjectKind {

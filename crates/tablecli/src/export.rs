@@ -744,6 +744,7 @@ mod tests {
             tabs_restored: false,
             prefetched: 0,
             password_command: None,
+            secrets_of: None,
         });
         let tab = &mut app.tabs[0];
         tab.session = Some(0);

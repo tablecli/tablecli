@@ -35,7 +35,7 @@ pub use adapter::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, Connection, ParsedTarget,
 };
 pub use blocking::{BlockingConnection, spawn_blocking_connection};
-pub use catalog::{CatalogEntry, ObjectKind, ObjectPath, PathSegment};
+pub use catalog::{CatalogEntry, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment};
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};
 pub use format::format_sql;

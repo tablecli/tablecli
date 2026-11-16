@@ -5,7 +5,9 @@
 //! Object names are always passed as bind parameters (`to_regclass($1)`),
 //! never interpolated.
 
-use tablecli_core::{CatalogEntry, Dialect, Error, ObjectKind, ObjectPath, Result};
+use tablecli_core::{
+    CatalogEntry, Dialect, Error, OTHER_DATABASES, ObjectKind, ObjectPath, Result,
+};
 use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Row};
 
@@ -43,6 +45,7 @@ pub(crate) async fn children(client: &Client, parent: &ObjectPath) -> Result<Vec
     use ObjectKind::{Folder, Schema};
     match parent.segments() {
         [] => schemas(client).await,
+        [f] if f.kind == Folder && f.name == OTHER_DATABASES => other_databases(client).await,
         [s] if s.kind == Schema => schema_objects(client, &s.name).await,
         [s, f] if s.kind == Schema && f.kind == Folder && f.name == FUNCTIONS => {
             functions(client, &s.name).await
@@ -71,7 +74,8 @@ async fn schemas(client: &Client) -> Result<Vec<CatalogEntry>> {
         &[],
     )
     .await?;
-    rows.iter()
+    let mut out = rows
+        .iter()
         .map(|r| {
             let entry = CatalogEntry::branch(ObjectKind::Schema, text(r, 0)?);
             Ok(if flag(r, 1)? {
@@ -79,6 +83,41 @@ async fn schemas(client: &Client) -> Result<Vec<CatalogEntry>> {
             } else {
                 entry
             })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // The server's other databases, each opened as its own connection.
+    let others = query(
+        client,
+        "SELECT count(*) FROM pg_database \
+         WHERE datallowconn AND NOT datistemplate AND datname <> current_database()",
+        &[],
+    )
+    .await?;
+    if others
+        .first()
+        .and_then(|r| r.try_get::<_, i64>(0).ok())
+        .unwrap_or(0)
+        > 0
+    {
+        out.push(CatalogEntry::branch(ObjectKind::Folder, OTHER_DATABASES));
+    }
+    Ok(out)
+}
+
+/// Databases on the server other than this connection's, as leaves: the
+/// app opens one as a new connection.
+async fn other_databases(client: &Client) -> Result<Vec<CatalogEntry>> {
+    let rows = query(
+        client,
+        "SELECT datname::text FROM pg_database \
+         WHERE datallowconn AND NOT datistemplate AND datname <> current_database() \
+         ORDER BY datname",
+        &[],
+    )
+    .await?;
+    rows.iter()
+        .map(|r| {
+            Ok(CatalogEntry::leaf(ObjectKind::Database, text(r, 0)?).with_detail("open (Enter)"))
         })
         .collect()
 }

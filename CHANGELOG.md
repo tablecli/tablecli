@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Every database of a Postgres server (12.2)
+
+A Postgres connection is bound to one database, so the catalog only showed
+that one. Its root now ends with an **Other databases** folder listing the
+server's other connectable databases; `Enter` on one opens it as its own
+session (`prod › analytics`) with the same host, user, tunnel and password
+(a saved connection's keychain entry or password command is reused without
+creating a new profile). A separate session per database, rather than
+switching one connection back and forth, keeps tabs, browsing, editing and
+transactions unambiguous about which database they run in. MySQL and
+ClickHouse already listed every database.
+
 ### 2026-11-16 — Production connections: environment badge and write confirmation (12.1)
 
 Between "anything goes" and `--read-only` there was nothing, and
