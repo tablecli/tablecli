@@ -31,6 +31,7 @@ mod themes;
 mod transactions;
 mod tunnel;
 mod ui;
+mod vim;
 
 use std::process::ExitCode;
 use std::time::Duration;

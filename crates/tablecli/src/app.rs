@@ -431,6 +431,8 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// Vim keys in progress in the editor's NORMAL mode (`vim.rs`).
+    pub(crate) vim: crate::vim::Vim,
     /// Closed tabs, newest last, for `U`.
     pub(crate) closed_tabs: Vec<crate::tabs::ClosedTab>,
     /// Spaces per indent level and per Tab (`tab_width` in settings).
@@ -516,6 +518,7 @@ impl App {
             show_catalog: true,
             zoomed: false,
             closed_tabs: Vec::new(),
+            vim: crate::vim::Vim::default(),
             tab_width: 4,
             startup: None,
             layout: Layout::default(),
@@ -1897,6 +1900,31 @@ impl App {
     /// Editor keys in NORMAL mode: enter INSERT, run, move the cursor.
     fn on_editor_normal_key(&mut self, key: KeyEvent) -> bool {
         use ratatui_textarea::CursorMove;
+        // Vim keys first while one is in progress, and for keys tablecli
+        // doesn't use itself.
+        let vim_first = self.vim_busy()
+            || matches!(
+                key.code,
+                KeyCode::Char(
+                    '1'..='9'
+                        | 'd'
+                        | 'c'
+                        | 'y'
+                        | 'x'
+                        | 'D'
+                        | 'C'
+                        | 'A'
+                        | 'I'
+                        | 'O'
+                        | 'p'
+                        | 'P'
+                        | 'V'
+                        | 'e'
+                )
+            );
+        if vim_first && self.vim_key(key) {
+            return true;
+        }
         let t = &mut self.tabs[self.tab].editor.textarea;
         match key.code {
             KeyCode::Char('i') | KeyCode::Enter => self.insert = true,

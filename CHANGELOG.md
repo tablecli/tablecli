@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Vim editing in the editor (12.8)
+
+The editor's NORMAL mode had movement only; it now has the vim editing
+people reach for: `d` and `y` with motions (`h j k l w b e 0 $ g G`), `dd`
+`yy` (line-wise, `p`/`P` put lines below/above), `x` `D` `C` `A` `I` `O` `e`,
+counts, and `V` for whole lines (extend with `j`/`k`, then `d` `y` `c` `>`
+`<`, or `r` to run just those lines). The rule was that tablecli's own keys
+keep their meaning, so the key list bends where vim's clashes: `r` still
+runs, `R` runs all, `v` opens `$EDITOR`, `X` explains, `F` formats, `c`
+opens connections (so no `c` operator; `C` changes to the end of the line),
+and `1` `2` `3` still switch panes, so a count starts with 4–9 (any digit
+continues one or follows an operator: `d2w`, `12j`). The modeless preset
+has no NORMAL mode and is unaffected.
+
 ### 2026-11-16 — Copy rows as INSERT; duplicate a row (12.7)
 
 `C` then `i` copies the selected rows (or the cursor's) as `INSERT`

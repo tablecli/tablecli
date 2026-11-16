@@ -15,7 +15,7 @@ value; each item is independent.
 | 12.5 | Hide columns, remembered per table (reordering later) | Done |
 | 12.6 | Row view: one row as field per line; edit a long cell in `$EDITOR` | Done |
 | 12.7 | Copy rows as `INSERT` statements; duplicate a row (empty strings already work; DEFAULT is what an untouched new cell gets) | Done |
-| 12.8 | Vim editing in the editor: operators with motions, counts, visual mode, `dd`/`yy`/`p` | Planned |
+| 12.8 | Vim editing in the editor: operators with motions, counts, line-wise visual mode, `dd`/`yy`/`p` | Done |
 | 12.9 | Project files: `./.tablecli/` with connections and saved queries as `.sql` files, shareable in git | Planned |
 | 12.10 | `${env:VAR}` in connection fields; `--password-stdin` for scripts | Planned |
 | 12.11 | Pre-connect commands (`kubectl port-forward`, SSM…) with wait-for-port, beyond `ssh -L` | Planned |
