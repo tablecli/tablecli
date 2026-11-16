@@ -69,6 +69,11 @@ struct Cli {
     #[arg(short = 'f', long, value_name = "PATH")]
     file: Option<std::path::PathBuf>,
 
+    /// With -e/-f: read the password from the first line of stdin (for
+    /// scripts and CI; nothing is stored).
+    #[arg(long, requires = "sql_input")]
+    password_stdin: bool,
+
     /// Output of -e/-f: table (default on a terminal), csv (default when
     /// piped), tsv, json or jsonl.
     #[arg(long, value_name = "FORMAT", requires = "sql_input")]
@@ -411,6 +416,33 @@ fn headless_main(
             }
         }
     };
+    let mut target = target;
+    if cli.password_stdin {
+        if cli.execute.as_deref() == Some("-") {
+            eprintln!("tablecli: --password-stdin and -e - both read stdin; use -f for the SQL");
+            return ExitCode::FAILURE;
+        }
+        let Some(key) = connections::secret_keys(target.adapter).first().copied() else {
+            eprintln!(
+                "tablecli: {} connections have no password",
+                target.adapter.info().name
+            );
+            return ExitCode::FAILURE;
+        };
+        let mut line = String::new();
+        if let Err(e) = std::io::stdin().read_line(&mut line) {
+            eprintln!("tablecli: reading the password from stdin: {e}");
+            return ExitCode::FAILURE;
+        }
+        let password = line.trim_end_matches(['\r', '\n']).to_owned();
+        target.secrets.insert(
+            key.to_owned(),
+            tablecli_core::secrecy::SecretString::from(password),
+        );
+        // Used instead of the keychain or a password command.
+        target.profile_id = None;
+        target.password_command = None;
+    }
     let sql = match (&cli.execute, &cli.file) {
         (Some(e), _) if e == "-" => {
             let mut s = String::new();

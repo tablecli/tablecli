@@ -162,8 +162,10 @@ pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> 
 pub(crate) async fn connect(
     adapter: &'static dyn Adapter,
     mut values: OptionValues,
-    secrets: BTreeMap<String, SecretString>,
+    mut secrets: BTreeMap<String, SecretString>,
 ) -> Result<Arc<dyn Connection>, String> {
+    // `${env:NAME}` in any setting (also for the form's Test button).
+    crate::connections::interpolate_all(&mut values, &mut secrets)?;
     let dest = values
         .remove(SSH_OPTION)
         .map(|d| d.trim().to_owned())

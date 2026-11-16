@@ -45,6 +45,16 @@ echo "select count(*) from orders" | tablecli app.db -e -
   size its columns) and says so on stderr when it stops.
 - `--read-only`, `--timeout` and `--ssh` apply. The first error stops the
   run: the message goes to stderr and the exit code is 1.
+- `--password-stdin` reads the password from the first line of stdin (for
+  CI: `echo "$DB_PASSWORD" | tablecli postgres://app@db/app --password-stdin -f q.sql`).
+
+### Environment variables in settings
+
+Any connection setting, saved or in a URL, can take `${env:NAME}` (or
+`${NAME}`): `${env:DB_HOST}` as the host, `${env:PGPASSWORD}` as the
+password. It is read when connecting; a variable that isn't set is an
+error. `$${` writes a literal `${`. Quote URLs in the shell so it doesn't
+expand them first: `tablecli 'postgres://app:${env:PW}@db/app'`.
 
 ### Read-only mode
 

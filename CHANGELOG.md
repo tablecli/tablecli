@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Environment variables in settings; --password-stdin (12.10)
+
+Connection settings and secrets can hold `${env:NAME}` (or `${NAME}`),
+replaced when connecting, so one saved connection can point at different
+hosts per shell, or take its password from the environment CI already
+sets. It happens in the one function both connecting and the form's Test
+button use, before the SSH tunnel. An unset variable is an error, not an
+empty string (an empty host or password fails later with a confusing
+message); `$${` escapes. For scripts, `--password-stdin` reads the password
+from stdin's first line instead of the keychain, so it never appears in the
+process list or shell history.
+
 ### 2026-11-16 — Vim editing in the editor (12.8)
 
 The editor's NORMAL mode had movement only; it now has the vim editing

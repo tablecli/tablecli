@@ -89,7 +89,61 @@ fn wants_password(error: &str) -> bool {
 }
 
 /// Keys of the adapter's secret options.
-fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
+/// Replaces `${env:NAME}` (or `${NAME}`) with the environment variable's
+/// value, so saved connections can take hosts, users or passwords from the
+/// environment. `$${` keeps a literal `${`. A variable that isn't set is an
+/// error rather than an empty string.
+pub(crate) fn interpolate(
+    text: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("${") {
+        if rest[..i].ends_with('$') {
+            out.push_str(&rest[..i - 1]);
+            out.push_str("${");
+            rest = &rest[i + 2..];
+            continue;
+        }
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 2..];
+        let Some(end) = after.find('}') else {
+            return Err(format!("unclosed ${{ in “{text}”"));
+        };
+        let name = after[..end].trim();
+        let name = name.strip_prefix("env:").unwrap_or(name).trim();
+        match env(name) {
+            Some(v) => out.push_str(&v),
+            None => return Err(format!("environment variable {name} is not set")),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// [`interpolate`] over every value and secret, with the process
+/// environment.
+pub(crate) fn interpolate_all(
+    values: &mut tablecli_core::OptionValues,
+    secrets: &mut BTreeMap<String, SecretString>,
+) -> Result<(), String> {
+    let env = |n: &str| std::env::var(n).ok();
+    for v in values.values_mut() {
+        if v.contains("${") {
+            *v = interpolate(v, env)?;
+        }
+    }
+    for s in secrets.values_mut() {
+        if s.expose_secret().contains("${") {
+            *s = SecretString::from(interpolate(s.expose_secret(), env)?);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
     adapter
         .options()
         .iter()
@@ -1162,6 +1216,31 @@ mod tests {
                 .expect_err("empty")
                 .contains("nothing")
         );
+    }
+
+    #[test]
+    fn interpolates_environment_variables() {
+        let env = |n: &str| match n {
+            "DB_HOST" => Some("db.internal".to_owned()),
+            "USER" => Some("me".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            super::interpolate("${env:DB_HOST}:5432", env).as_deref(),
+            Ok("db.internal:5432")
+        );
+        assert_eq!(super::interpolate("${USER}@x", env).as_deref(), Ok("me@x"));
+        assert_eq!(
+            super::interpolate("cost $${x}", env).as_deref(),
+            Ok("cost ${x}")
+        );
+        assert_eq!(super::interpolate("plain", env).as_deref(), Ok("plain"));
+        assert!(
+            super::interpolate("${MISSING}", env)
+                .expect_err("unset")
+                .contains("MISSING")
+        );
+        assert!(super::interpolate("${OPEN", env).is_err());
     }
 
     /// A data file's startup SQL runs once connected, in a tab named after
