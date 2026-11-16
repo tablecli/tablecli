@@ -86,7 +86,7 @@ connection organisation: see [milestone-12.md](milestone-12.md).
 
 ## Milestone 13
 
-Measured, and bigger servers: macOS shortcuts and dialog clicks,
+Measured, and bigger servers (done): macOS shortcuts and dialog clicks,
 benchmarks, SQL Server, Postgres server-side cursors, a JSON tree: see
 [milestone-13.md](milestone-13.md).
 
