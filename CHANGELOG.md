@@ -38,6 +38,12 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — README lists themes again
+
+Themes (dark, light, nord, gruvbox, dracula, solarized-light, with a live
+preview in `:theme`) had dropped out of the shortened feature list; they
+are one of the first things people look for in a terminal tool.
+
 ### 2026-11-16 — README shorter; databases listed as supported and planned
 
 The Why and feature lists went into more detail than someone browsing

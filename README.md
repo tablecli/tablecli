@@ -56,6 +56,8 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
   shared in git.
 - 🔒 **Secure by default:** passwords in the OS keychain, never in files;
   read-only mode, confirm writes, warn on `UPDATE` without `WHERE`.
+- 🎨 **Themes:** dark, light, nord, gruvbox, dracula, solarized; preview
+  with `:theme`, change any colour.
 - 🤖 **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
 
 ## Install
