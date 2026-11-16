@@ -21,6 +21,12 @@ Notes:
 - 14.1: `GO` splits a script into batches only for SQL Server (a line
   holding just `GO`, optionally with a count), so procedure bodies with
   `;` run whole.
+  Done: once a `GO` line appears, batches are cut at `GO` only; without
+  one, `;` splits as before. EXPLAIN reads showplan XML (estimated, and
+  actual with `analyze`) through the new optional `Connection::plan`.
+  aws-lc-rs can't be removed without changing tiberius (it enables
+  `tokio-rustls`' defaults and calls aws-lc-rs in its code); it costs
+  1.8 MB, see ADR 0012.
 - 14.6 must not pull a large dependency into the default build; if
   Parquet needs Arrow, it ships behind a feature or through the DuckDB
   plugin.

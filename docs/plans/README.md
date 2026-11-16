@@ -148,8 +148,8 @@ and headless mode are in milestone 10).
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
 - **SQL Server follow-ups** (ADR 0012): cancel that keeps the session (needs
   tiberius to read the attention acknowledgement), stopping a result at the
-  row limit on the server, `GO` as a batch separator, plans through
-  `SHOWPLAN_XML`, Windows and Entra ID authentication.
+  row limit on the server, Windows and Entra ID authentication, dropping
+  aws-lc-rs once tiberius lets it go.
 - **Editor:** external `$EDITOR`, formatting.
 - **Results:** export to Parquet.
 - **ER diagram:** not planned as a screen (too much for a terminal); the
