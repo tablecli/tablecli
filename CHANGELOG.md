@@ -38,6 +38,54 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — SQL Server adapter (milestone 13.3)
+
+- **`tablecli-sqlserver`, on by default:** `tablecli
+  sqlserver://sa@host:1433/shop` (or `mssql://`), the connection form, and
+  SQL Server containers in the Docker list. *Why:* the most requested
+  database we didn't speak. **tiberius 0.13** (pure-Rust TDS, MIT/Apache)
+  with rustls and the ring provider: one binary, no OpenSSL or platform
+  TLS. See [ADR 0012](docs/decisions/0012-sqlserver-driver.md).
+  *Cost:* the release binary grows from 11.8 to 14.3 MB (macOS arm64),
+  partly because tiberius' rustls feature also compiles aws-lc-rs.
+- **Encrypted and verified by default.** *Trust server certificate* for
+  self-signed servers (the official images), *Strict* for TDS 8.0,
+  *Disable* for local servers; URL parameters use the connection-string
+  names (`encrypt`, `trustServerCertificate`). *Why:* safe by default, and
+  every common setup is one option away.
+- **A `SqlServer` dialect in core:** `[name]` quoting, nested comments,
+  `N'…'` literals, and `Dialect::limited_select` writing `SELECT TOP n`
+  where the others write `LIMIT n`, used by previews and table browsing.
+  The browse filter, row estimate, CSV import types and `EXPLAIN` (not
+  available yet) know it too. *Why:* T-SQL has no `LIMIT`, so browsing
+  needed dialect knowledge; it belongs next to the other dialects, and core
+  stays driver- and UI-free.
+- **Catalog:** databases › schemas › tables, views, routines › columns,
+  indexes, from each database's `sys` views, on a second session (READ
+  UNCOMMITTED, 5 s lock timeout) so browsing never waits behind a running
+  statement or an open transaction. DDL: a reconstructed `CREATE TABLE`
+  with constraints and indexes; views, procedures and functions from
+  `sys.sql_modules`. Table structure (`I`) and foreign-key following work
+  through the core's dialect queries.
+- **Values:** decimal/numeric/money as exact text, `time`/`datetime2` with
+  their full 7-digit fraction, `datetimeoffset` with its offset, GUIDs,
+  bytes, xml as text. Statements without rows report `@@ROWCOUNT`; `BEGIN`
+  becomes `BEGIN TRANSACTION`, so manual-commit mode works.
+- **Read-only:** SQL Server has no read-only session; the adapter asks for
+  `ApplicationIntent=ReadOnly` (routes to a readable secondary in an
+  availability group) and the app's guard checks every statement. *Why:*
+  the honest equivalent; the docs say the guard is what protects a
+  standalone server.
+- **Cancel reopens the session.** The attention signal stops the batch,
+  but tiberius 0.13 reads only the first of the server's two replies, which
+  would leave the session out of step for good; so the session is closed
+  and the error says temporary tables and an open transaction are gone.
+  Rows past the row limit are read and dropped (like MySQL) for the same
+  reason. *Trade-off:* stopping a runaway statement over keeping session
+  state.
+- **Tests** start `mcr.microsoft.com/mssql/server:2022-latest` (amd64,
+  emulated on Apple silicon) through `tablecli-testdb`, or use
+  `TABLECLI_TEST_SQLSERVER_URL`.
 ### 2026-11-16 — Shell editing keys stay shell keys
 
 The previous entry made `Ctrl+J` run and `Ctrl+B`, `Ctrl+F`, `Ctrl+T`

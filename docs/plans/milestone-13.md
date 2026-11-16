@@ -8,7 +8,7 @@ full, and JSON that can be explored instead of read.
 |---|---|---|
 | 13.1 | Shortcuts that reach the app on macOS (Ctrl everywhere, ⌘ where it arrives); a click outside a dialog closes it | Done |
 | 13.2 | Benchmarks: startup time, memory, time to the first rows and to a million rows, binary size; a script anyone can rerun | Done |
-| 13.3 | SQL Server adapter (TDS, pure Rust): catalog, DDL, cancel, read-only, tests in a container | Planned |
+| 13.3 | SQL Server adapter (TDS, pure Rust): catalog, DDL, cancel, read-only, tests in a container | Done |
 | 13.4 | Postgres: queries with a row limit read through a server-side cursor, so the server stops sending at the limit | Done |
 | 13.5 | JSON tree in the cell viewer: fold and unfold objects and arrays, copy a value or its path | Done |
 

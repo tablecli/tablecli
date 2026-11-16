@@ -12,6 +12,7 @@ tablecli 'logs/*.parquet'                  # a glob: every file as one view
 tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported); asks for the password
 tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli clickhouse://me@ch.local:8123/logs  # ClickHouse over HTTP (8443 or ?secure=true for TLS)
+tablecli sqlserver://sa@db.local:1433/shop   # SQL Server (also mssql://); TLS on, see below
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
 tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC plugin, see below)
 tablecli "local pg"                        # a saved connection, by name
@@ -65,12 +66,14 @@ checkbox does it for one saved connection. The top bar then says
 
 - **The database**, where it has a mode for it: SQLite and DuckDB open the
   file read-only; Postgres sets `default_transaction_read_only`; MySQL runs
-  `SET SESSION TRANSACTION READ ONLY`; ClickHouse sends `readonly=2`.
+  `SET SESSION TRANSACTION READ ONLY`; ClickHouse sends `readonly=2`;
+  SQL Server asks for `ApplicationIntent=ReadOnly`, which only an
+  availability group acts on (it routes to a readable secondary).
 - **tablecli**, before sending anything: only reads run (`SELECT`, `WITH`,
   `SHOW`, `EXPLAIN`, `VALUES`, …). A script with one write runs nothing.
   This also blocks `BEGIN READ WRITE` and `SET TRANSACTION READ WRITE`,
-  which would otherwise lift the server's mode, and covers DynamoDB and
-  ODBC, which have no server-side mode.
+  which would otherwise lift the server's mode, and covers DynamoDB,
+  ODBC and a standalone SQL Server, which have no server-side mode.
 
 Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
 recognised from the SQL; for full guarantees, also connect as a database
@@ -98,11 +101,41 @@ are set.
 
 The connections list (`c`) also shows databases running in local Docker
 containers: Postgres (and images built on it: PostGIS, pgvector,
-TimescaleDB), MySQL, MariaDB and ClickHouse. `Enter` connects with the user,
-password and database the container was started with
-(`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, …) on its published port. A
+TimescaleDB), MySQL, MariaDB, ClickHouse and SQL Server (`mssql/server`,
+`azure-sql-edge`). `Enter` connects with the user, password and database the
+container was started with (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`,
+`MSSQL_SA_PASSWORD`, …) on its published port. A
 container that doesn't publish its database port isn't listed, since it
 can't be reached from the host. Without Docker, the section stays empty.
+
+### SQL Server
+
+`sqlserver://user@host:1433/database` (or `mssql://`), or the connection
+form. Connections are encrypted and the server's certificate is verified
+by default. Options (URL parameters in brackets):
+
+- **Trust server certificate** (`trustServerCertificate=true`): encrypt
+  without verifying the certificate, for servers with a self-signed one
+  such as the official Docker images.
+- **Encryption** (`encrypt=`): *Require* (the default), *Strict* (TDS 8.0,
+  `encrypt=strict`) or *Disable* (`encrypt=false`, nothing encrypted; local
+  servers only).
+
+SQL logins only (no Windows or Entra ID authentication yet). The catalog
+lists every database on the server, then schemas, tables, views and
+routines; `s` shows a table's `CREATE TABLE` (rebuilt from the catalog,
+with constraints and indexes) or a view's or routine's source. `BEGIN`
+opens a transaction (`BEGIN TRANSACTION`). Statements are split on `;`
+(`GO` is not a separator), so a procedure or trigger body must not contain
+`;` (T-SQL rarely needs it inside one).
+
+Cancelling (`Esc`, `Ctrl+C`, `--timeout`) stops the statement on the
+server but also closes the session; the next statement opens a new one, so
+temporary tables, `SET` options, `USE` and an open transaction (rolled
+back) are gone, as the error message says. A query that returns far more
+rows than the row limit transfers all of them before the next statement
+runs (opening a table adds `TOP`, so browsing isn't affected). See
+[ADR 0012](decisions/0012-sqlserver-driver.md).
 
 ### Production connections
 
@@ -158,7 +191,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Any mode | `Alt+Enter` run (on macOS: Option+Enter with Option as Meta, see below), `Ctrl+Enter` where the terminal tells it apart from Enter, or `F5` · `Ctrl+C` cancel · `Ctrl+S` save to a file · `Ctrl+O` open a file · where the terminal passes ⌘ through: `⌘T`/`⌘W` new/close tab, `⌘1`…`⌘9` jump to tab, `⌘B` toggle catalog, `⌘F` find · `Ctrl+Q` quit now · `Ctrl+Z` (when not typing) or `:suspend` back to the shell, `fg` returns · F-keys as aliases |
 | Editor (INSERT) | `Tab`/`Shift+Tab` indent/dedent the selected lines · `Ctrl+/` toggle comment (any mode) · `Ctrl+S` save · `Ctrl+O` open · shell editing keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, `Ctrl+B`/`F`, `Ctrl+T`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion (tables, columns of the tables in the statement, `alias.` columns, CTEs and `(SELECT …) AS x` subqueries with their columns, keywords) · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` `A` `I` `O` type · vim editing: `d`/`y` with a motion (`dw`, `d$`, `yj`), `dd` `yy` `x` `D` `C` `p` `P` `e`, counts (`4j`, `d2w`; a count starts with 4–9 because `1` `2` `3` switch panes), `V` selects lines (`j`/`k` extend; then `d` `y` `c` `>` `<`, or `r` to run them) · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo · `/` find, then `n`/`N` next/previous (`Esc` ends the search) · `:` command: a line number, `w [file]` save, `w! file` overwrite, `e file` open in a new tab · `#` toggle comment · `F` (or `:fmt`) format the selection or the whole buffer · `X` (or `:explain`) show the statement's plan as a tree, the step doing the most work marked; `:explain analyze` runs it for real timings (reads only; MariaDB shows its JSON plan) · `v` edit in `$VISUAL`/`$EDITOR` |
-| Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `/` find a table, view or schema by name across connected databases (fuzzy: `oi` finds `order_items`; schemas not loaded yet are loaded), `Enter` jumps to it · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `I` structure (columns with comments, primary and foreign keys, indexes, checks, triggers) · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect (closes an unsaved one) · `m` or right-click: actions menu (open, preview, count rows, copy name, insert name, DDL, refresh, drop with confirmation; no drop in read-only mode; on a SQLite database: database info, integrity check, vacuum; on DuckDB: database size) · `:attach other.db as other` adds a second SQLite or DuckDB file to the connection · on Postgres, **Other databases** lists the server's other databases: `Enter` connects to one with the same settings (shown as `name › database`); MySQL and ClickHouse list every database already |
+| Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `/` find a table, view or schema by name across connected databases (fuzzy: `oi` finds `order_items`; schemas not loaded yet are loaded), `Enter` jumps to it · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `I` structure (columns with comments, primary and foreign keys, indexes, checks, triggers) · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect (closes an unsaved one) · `m` or right-click: actions menu (open, preview, count rows, copy name, insert name, DDL, refresh, drop with confirmation; no drop in read-only mode; on a SQLite database: database info, integrity check, vacuum; on DuckDB: database size) · `:attach other.db as other` adds a second SQLite or DuckDB file to the connection · on Postgres, **Other databases** lists the server's other databases: `Enter` connects to one with the same settings (shown as `name › database`); MySQL, ClickHouse and SQL Server list every database already |
 | Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `{` `}` narrow / widen the column · `x` hide the column, `X` show or hide columns (Space, `a` all; remembered per table) · `#` count the rows of a browsed table · `f` jump to a column by typing part of its name (`Esc` goes back; `:col name` from the editor) · `Enter` view cell · `r` view the row, one field per line · select a range with `Shift`+arrows, a mouse drag, or `V` then motions (`A` all, `Esc` clears) · `y` copy cell or selection (tab-separated) · `Y` copy row(s) · `C` copy as TSV/CSV/Markdown/JSON or `INSERT` statements · `J`/`K` previous/next result set (or click its label) · `E` export to a file (Esc cancels; a sorted or filtered grid exports what it shows) · `s` (or a click on a column name) sort ascending, descending, off · on a table's rows (preview or opened), the header shows `PK` and `→ table` for keys, and `o` on a foreign key opens the row it points to in a new tab; `O` lists the tables whose rows reference this row and opens them · `/` filter rows as you type: text anywhere, `col = 5`, `col > 5`, `col ~ text` (contains), `col is null` |
 | Connections list | `↑↓` (`j k`) select · click selects, double-click opens · `Enter`/`o` connect · `e` edit (a recent entry becomes a saved connection) · `d` delete (for a recent entry: remove it from the list; the file or database is untouched; asks first) · `x` disconnect · `y` duplicate a saved connection (its password isn't copied) · `n` new · `/` filter · a connection's **Folder** groups it under `Saved › folder` · `Esc` close — or use the buttons |
 | About (click "tablecli" in the top bar) | `s` source · `i` issues (opens the browser; copies the link over SSH) · `c` copies the version, platform and adapters for a bug report · `Esc` close |
@@ -198,7 +231,7 @@ and later ones join it, until `:commit` or `:rollback`. The status bar shows
 `MANUAL COMMIT`, then `TRANSACTION OPEN`. A `BEGIN` typed by hand is
 tracked the same way in auto-commit mode. Quitting with a transaction open
 asks first; closing the connection rolls it back. Available for SQLite,
-Postgres, MySQL and DuckDB (not ClickHouse, DynamoDB or ODBC).
+Postgres, MySQL, SQL Server and DuckDB (not ClickHouse, DynamoDB or ODBC).
 
 In Postgres a failed statement leaves the transaction unusable until
 `:rollback`, and catalog queries share the connection, so they fail too
@@ -417,7 +450,7 @@ them in the same directory. Adapters are Cargo features:
 
 ```sh
 # without DuckDB (no plugin binary)
-cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb
+cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver
 # DuckDB inside one self-contained binary instead of a plugin
 cargo build --release --locked --features duckdb
 ```

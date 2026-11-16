@@ -180,7 +180,7 @@ statements through `execute`. Absent means false.
 
 A table's **structure** (`I` in the catalog) needs nothing from a plugin:
 tablecli reads it with catalog queries through `execute`, chosen by the
-`dialect` (SQLite pragmas, Postgres `pg_catalog`, MySQL and others
+`dialect` (SQLite pragmas, Postgres `pg_catalog`, SQL Server `sys` views, MySQL and others
 `information_schema`). A plugin whose engine answers those gets it for free.
 
 #### `children`

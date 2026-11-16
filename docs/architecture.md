@@ -70,7 +70,7 @@ pub trait Connection: Send + Sync {
 
 - **`AdapterInfo`** is static metadata: `id` (`"sqlite"`), display name, URL
   schemes, whether the target is file-based, the SQL `Dialect` (quoting, statement
-  splitting) and `Capabilities` flags (cancel, multiple databases, schemas,
+  splitting, `LIMIT n` or SQL Server's `TOP n`) and `Capabilities` flags (cancel, multiple databases, schemas,
   transactions, DDL lookup). The UI reads capabilities instead of probing.
 - **`OptionSpec`** declares each connection field: key, label, kind (`Text`,
   `Port`, `Path`, `Bool`, `Select`, `Secret`), required, default, placeholder and
