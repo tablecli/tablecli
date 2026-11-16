@@ -34,6 +34,10 @@ pub(crate) struct DiagramView {
     pub(crate) view: (usize, usize),
     /// The table found with `/`, outlined.
     pub(crate) found: Option<usize>,
+    /// The connection the diagram was read from, and each table's path and
+    /// name (by index), to open a table from it.
+    pub(crate) session: Option<SessionId>,
+    pub(crate) paths: Vec<(ObjectPath, String)>,
 }
 
 impl DiagramView {
@@ -170,6 +174,12 @@ impl App {
             links: diagram.links().len(),
             skipped: diagram.skipped,
             mermaid: mermaid.clone(),
+            session: Some(session),
+            paths: diagram
+                .tables
+                .iter()
+                .map(|t| (t.path.clone(), t.name.clone()))
+                .collect(),
             ..DiagramView::default()
         };
         self.active = Some(session);
@@ -181,12 +191,12 @@ impl App {
         self.set_focus(Focus::Results);
         self.status = Some(Outcome::Info(if diagram.skipped > 0 {
             format!(
-                "Diagram of the first {} tables ({} more left out): / finds a table, y copies the Mermaid",
+                "Diagram of the first {} tables ({} more left out): / finds a table, Enter opens it",
                 tablecli_core::erd::MAX_TABLES,
                 diagram.skipped
             )
         } else {
-            "Diagram: / finds a table, y copies the Mermaid".to_owned()
+            "Diagram: / finds a table, Enter opens it, y copies the Mermaid".to_owned()
         }));
     }
 
@@ -223,9 +233,29 @@ impl App {
             KeyCode::Char('/') if !ctrl => self.open_diagram_find(),
             KeyCode::Char('y') if !ctrl => self.copy_diagram(),
             KeyCode::Esc if view.found.is_some() => view.found = None,
+            KeyCode::Enter => self.open_diagram_table(),
             _ => return false,
         }
         true
+    }
+
+    /// Enter on a diagram (or a double-click on a box): the outlined
+    /// table's rows in a new tab, as from the catalog.
+    pub(crate) fn open_diagram_table(&mut self) {
+        let Some(view) = self.tabs[self.tab].diagram.as_ref() else {
+            return;
+        };
+        let Some(table) = view.found else {
+            self.status = Some(Outcome::Info(
+                "Outline a table first: / finds one, or click its box".into(),
+            ));
+            return;
+        };
+        let (Some(session), Some((path, name))) = (view.session, view.paths.get(table).cloned())
+        else {
+            return;
+        };
+        self.open_path_in_tab(session, path, name);
     }
 
     /// `y` on a diagram: the Mermaid text to the clipboard.
@@ -391,7 +421,15 @@ mod tests {
             text.contains("customers ||--o{ orders : \"customer\""),
             "{text}"
         );
+        // Enter opens the outlined table in a new tab, as from the catalog.
+        let diagram_tab = app.tab;
+        key(&mut app, crossterm::event::KeyCode::Enter);
+        assert_ne!(app.tab, diagram_tab);
+        assert_eq!(app.tabs[app.tab].name, "orders");
+        let sql = app.tabs[app.tab].editor.text();
+        assert!(sql.contains("orders"), "{sql}");
         // Running a query in the tab replaces the drawing.
+        app.select_tab(diagram_tab);
         app.run(vec!["select 1".into()]);
         assert!(app.tabs[app.tab].diagram.is_none());
     }

@@ -132,6 +132,7 @@ pub(crate) enum Action {
     Rollback,
     DiagramFind,
     DiagramCopy,
+    DiagramOpen,
     TabList,
 }
 
@@ -396,6 +397,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::PrevResult, S::Results, "J", "Previous result set", false),
     // Diagram (`:erd`)
     a(A::DiagramFind, S::Diagram, "/", "Find a table", true),
+    a(
+        A::DiagramOpen,
+        S::Diagram,
+        "⏎",
+        "Open the outlined table (or double-click it)",
+        true,
+    ),
     a(
         A::DiagramCopy,
         S::Diagram,
@@ -705,13 +713,16 @@ impl App {
             A::DeleteRows => self.delete_rows(),
             A::UndoEdit => self.undo_edit(),
             A::ReviewEdits => self.review_edits(),
-            A::DiagramFind | A::DiagramCopy if self.tabs[self.tab].diagram.is_none() => {
+            A::DiagramFind | A::DiagramCopy | A::DiagramOpen
+                if self.tabs[self.tab].diagram.is_none() =>
+            {
                 self.status = Some(crate::app::Outcome::Error(
                     "No diagram in this tab: :erd draws one".into(),
                 ));
             }
             A::DiagramFind => self.open_diagram_find(),
             A::DiagramCopy => self.copy_diagram(),
+            A::DiagramOpen => self.open_diagram_table(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }

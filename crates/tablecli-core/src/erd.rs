@@ -53,7 +53,12 @@ pub async fn diagram(
         if let Some(info) = table_info(conn, dialect, &path).await? {
             let schema = path.find(ObjectKind::Schema).map(str::to_owned);
             let name = path.last().map(|s| s.name.clone()).unwrap_or_default();
-            tables.push(DiagramTable { schema, name, info });
+            tables.push(DiagramTable {
+                schema,
+                name,
+                info,
+                path,
+            });
         }
     }
     Ok(Diagram { tables, skipped })
@@ -181,6 +186,8 @@ pub struct DiagramTable {
     pub schema: Option<String>,
     pub name: String,
     pub info: TableInfo,
+    /// Where the table is in the catalog (to open it).
+    pub path: ObjectPath,
 }
 
 /// The `erDiagram` text for `tables`. Tables are named `schema.table` when
@@ -282,6 +289,7 @@ mod tests {
         DiagramTable {
             schema: schema.map(str::to_owned),
             name: name.into(),
+            path: ObjectPath::root().child(ObjectKind::Table, name),
             info: TableInfo {
                 columns,
                 foreign_keys: fks,

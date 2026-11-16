@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Open a table from the diagram (16.4)
+
+`Enter` on the outlined table (found with `/` or clicked), or a
+double-click on its box, opens its rows in a new tab, as Enter does in the
+catalog. A diagram is often where you spot the table you want; going back
+to the catalog to find it again was a detour. Each diagram table now keeps
+its catalog path (`DiagramTable::path`) for this.
+
 ### 2026-11-16 — Tab list: `'` or `:tabs` (16.3)
 
 A popup lists every tab as `number:name` (the current one marked, running

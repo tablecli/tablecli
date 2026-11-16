@@ -315,6 +315,7 @@ mod tests {
         DiagramTable {
             schema: None,
             name: name.into(),
+            path: tablecli_core::ObjectPath::root().child(tablecli_core::ObjectKind::Table, name),
             info: TableInfo {
                 columns,
                 foreign_keys,

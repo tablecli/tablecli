@@ -1278,6 +1278,10 @@ impl App {
                     let x = usize::from(mouse.column.saturating_sub(r.x + 1)) + view.scroll.0;
                     let y = usize::from(mouse.row.saturating_sub(r.y + 1)) + view.scroll.1;
                     view.found = view.drawing.box_at(x, y).map(|b| b.table);
+                    // A double-click on a box opens its table.
+                    if view.found.is_some() && self.is_double_click(mouse.column, mouse.row) {
+                        self.open_diagram_table();
+                    }
                     return;
                 }
                 self.selecting = hit == Some(Focus::Results)
