@@ -98,6 +98,15 @@ const MIGRATIONS: &[&str] = &[
         columns TEXT NOT NULL                -- column names in display order, one per line
     );
 ",
+    "
+    CREATE TABLE catalog_cache (
+        connection TEXT NOT NULL,            -- connection key
+        path       TEXT NOT NULL,            -- catalog path, as JSON
+        entries    TEXT NOT NULL,            -- its children, as JSON
+        saved_at   INTEGER NOT NULL,
+        PRIMARY KEY (connection, path)
+    );
+",
 ];
 
 /// A query saved by name.
@@ -331,6 +340,43 @@ impl StateDb {
                 )
                 .map_err(db_error)?;
         }
+        Ok(())
+    }
+
+    /// The catalog children cached for `path` of `connection` (JSON).
+    pub fn catalog_cache(&self, connection: &str, path: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT entries FROM catalog_cache WHERE connection = ?1 AND path = ?2",
+                params![connection, path],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)
+    }
+
+    /// Caches the catalog children of `path` of `connection`.
+    pub fn set_catalog_cache(&self, connection: &str, path: &str, entries: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO catalog_cache (connection, path, entries, saved_at) \
+                 VALUES (?1, ?2, ?3, CAST(strftime('%s', 'now') AS INTEGER)) \
+                 ON CONFLICT (connection, path) DO UPDATE SET entries = excluded.entries, \
+                 saved_at = excluded.saved_at",
+                params![connection, path, entries],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Forgets the cached catalog of `connection` (e.g. when it's deleted).
+    pub fn clear_catalog_cache(&self, connection: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "DELETE FROM catalog_cache WHERE connection = ?1",
+                params![connection],
+            )
+            .map_err(db_error)?;
         Ok(())
     }
 
@@ -651,6 +697,15 @@ mod tests {
         assert_eq!(db.column_order("k/t").expect("read"), ["b", "a"]);
         db.set_column_order("k/t", &[]).expect("forget");
         assert!(db.column_order("k/t").expect("read").is_empty());
+        assert_eq!(db.catalog_cache("k", "[]").expect("read"), None);
+        db.set_catalog_cache("k", "[]", "[1]").expect("cache");
+        db.set_catalog_cache("k", "[]", "[2]").expect("replace");
+        assert_eq!(
+            db.catalog_cache("k", "[]").expect("read").as_deref(),
+            Some("[2]")
+        );
+        db.clear_catalog_cache("k").expect("clear");
+        assert_eq!(db.catalog_cache("k", "[]").expect("read"), None);
     }
 
     use super::*;

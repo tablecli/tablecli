@@ -14,4 +14,7 @@ pub mod host;
 pub mod server;
 mod wire;
 
-pub use wire::{PLUGIN_ARG, PROTOCOL, value_from_json, value_to_json};
+pub use wire::{
+    PLUGIN_ARG, PROTOCOL, entries_from_json, entries_to_json, path_to_json, value_from_json,
+    value_to_json,
+};

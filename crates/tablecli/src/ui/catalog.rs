@@ -337,6 +337,12 @@ impl Catalog {
         roots.into_iter().map(|r| self.reload(r)).collect()
     }
 
+    /// Whether the node at `path` shows loaded children (not loading).
+    pub(crate) fn is_loaded(&self, session: SessionId, path: &ObjectPath) -> bool {
+        self.find(session, path)
+            .is_some_and(|i| self.nodes[i].load == Load::Loaded)
+    }
+
     fn reload(&mut self, idx: usize) -> LoadRequest {
         // Old descendants become unreachable; they are dropped on the next
         // compaction. Catalogs are small, so we keep this simple.

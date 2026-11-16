@@ -451,6 +451,11 @@ pub(crate) struct App {
     pub(crate) suspend: bool,
     /// Databases found in running Docker containers (`docker.rs`).
     pub(crate) docker: Vec<crate::docker::Found>,
+    /// Catalog nodes loaded once this run, with the cached listing shown
+    /// for them, if any (`catalog_cache.rs`).
+    pub(crate) catalog_cached: std::collections::HashMap<(SessionId, ObjectPath), Option<String>>,
+    /// Catalog nodes listed by the database this run.
+    pub(crate) catalog_fresh: std::collections::HashSet<(SessionId, ObjectPath)>,
     /// Vim keys in progress in the editor's NORMAL mode (`vim.rs`).
     pub(crate) vim: crate::vim::Vim,
     /// Closed tabs, newest last, for `U`.
@@ -540,6 +545,8 @@ impl App {
             closed_tabs: Vec::new(),
             vim: crate::vim::Vim::default(),
             docker: Vec::new(),
+            catalog_cached: std::collections::HashMap::new(),
+            catalog_fresh: std::collections::HashSet::new(),
             suspend: false,
             project: None,
             tab_width: 4,
@@ -656,8 +663,19 @@ impl App {
                 path,
                 result,
             } => {
-                for request in self.catalog.loaded(session, &path, result) {
-                    self.spawn_load(request);
+                // Already on screen from the cache: nothing to redraw.
+                let unchanged = matches!(&result, Ok(entries)
+                    if self.unchanged_since_cache(session, &path, entries))
+                    && self.catalog.is_loaded(session, &path);
+                if unchanged {
+                    // Its cached children still need listing.
+                    for request in self.cached_children(session, &path) {
+                        self.spawn_load(request);
+                    }
+                } else {
+                    for request in self.catalog.loaded(session, &path, result) {
+                        self.spawn_load(request);
+                    }
                 }
                 // Know tables for autocomplete without expanding the tree.
                 if let Some(s) = self.sessions.get_mut(session) {
@@ -815,6 +833,13 @@ impl App {
 
     /// Loads catalog children in the background.
     pub(crate) fn spawn_load(&mut self, request: LoadRequest) {
+        if self.sessions.get(request.session).is_none() {
+            return;
+        }
+        // The first time this run: show the cached listing at once.
+        for follow in self.serve_cached(&request) {
+            self.spawn_load(follow);
+        }
         let Some(session) = self.sessions.get(request.session) else {
             return;
         };

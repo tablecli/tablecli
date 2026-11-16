@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — The catalog opens from a cache (14.9)
+
+On a big or distant database the tree, and the table names that
+autocomplete uses, waited for every listing on each start. Each listing
+is now cached per connection in `state.db` (migration 9, in the plugin
+protocol's JSON form). The first time a node opens in a run, its cached
+children show at once (even before the connection is up), and the
+database is listed in the background; the tree only changes if the
+listing did, and the cached nodes below are listed in turn. `r` always
+asks the database. Deleting a saved connection forgets its cache. The
+cache holds names only (tables, columns, types), like the rest of
+`state.db`.
+
 ### 2026-11-16 — Compare two result sets (14.5)
 
 Checking a migration, a fix or a replica meant eyeballing two grids.

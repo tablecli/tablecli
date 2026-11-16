@@ -918,6 +918,7 @@ impl App {
     }
 
     pub(crate) fn delete_session(&mut self, id: SessionId) {
+        let cache_key = self.session_key(id);
         let Some(s) = self.sessions.get_mut(id) else {
             return;
         };
@@ -953,6 +954,9 @@ impl App {
         }
         if let (Some(state), Some(pid)) = (&self.state, &s.profile_id) {
             let _ = state.forget_profile(pid);
+            if let Some(key) = &cache_key {
+                let _ = state.clear_catalog_cache(key);
+            }
         }
         s.removed = true;
         close_connection(s.conn.take());

@@ -234,7 +234,8 @@ fn kind_from_name(n: &str) -> ObjectKind {
         .map_or(ObjectKind::Folder, |(k, _)| *k)
 }
 
-pub(crate) fn path_to_json(p: &ObjectPath) -> Json {
+/// A catalog path as JSON (`[[kind, name], …]`), as the protocol sends it.
+pub fn path_to_json(p: &ObjectPath) -> Json {
     p.segments()
         .iter()
         .map(|s| json!([kind_name(s.kind), s.name]))
@@ -257,7 +258,8 @@ pub(crate) fn path_from_json(j: &Json) -> Result<ObjectPath, String> {
     Ok(path)
 }
 
-pub(crate) fn entries_to_json(entries: &[CatalogEntry]) -> Json {
+/// Catalog entries as JSON, as the protocol sends them.
+pub fn entries_to_json(entries: &[CatalogEntry]) -> Json {
     entries
         .iter()
         .map(|e| {
@@ -271,7 +273,8 @@ pub(crate) fn entries_to_json(entries: &[CatalogEntry]) -> Json {
         .collect()
 }
 
-pub(crate) fn entries_from_json(j: &Json) -> Result<Vec<CatalogEntry>, String> {
+/// Catalog entries from their JSON form ([`entries_to_json`]).
+pub fn entries_from_json(j: &Json) -> Result<Vec<CatalogEntry>, String> {
     j.as_array()
         .ok_or("children must be an array")?
         .iter()

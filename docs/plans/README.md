@@ -155,5 +155,4 @@ and headless mode are in milestone 10).
 - **ER diagram:** not planned as a screen (too much for a terminal); the
   Mermaid export is 14.8, a DOT (Graphviz) one could follow.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
-- **Catalog:** on-disk cache per connection (search is 10.5).
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.
