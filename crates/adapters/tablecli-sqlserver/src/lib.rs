@@ -7,7 +7,8 @@
 //! result set report `@@ROWCOUNT` as the rows affected. Catalog queries
 //! use a second, lazily opened session (reading uncommitted catalog rows,
 //! with a lock timeout) so browsing never waits behind a long statement or
-//! the user's open transaction.
+//! the user's open transaction. Query plans come from showplan XML on the
+//! user's session (`Connection::plan`).
 //!
 //! See ADR 0012 for the driver, TLS and read-only choices.
 
@@ -407,6 +408,48 @@ async fn rows_affected(
         .filter(|n| *n > 0))
 }
 
+/// Sends `sql` and reads its whole reply, keeping the showplan documents
+/// (result sets with one column named `… XML Showplan`); the statement's
+/// own result sets are dropped.
+async fn showplans(
+    client: &mut Tds,
+    sql: &str,
+) -> std::result::Result<Vec<String>, tiberius::error::Error> {
+    let mut items = client.simple_query(sql).await?;
+    let mut plan_sets = Vec::new();
+    let mut docs = Vec::new();
+    while let Some(item) = items.try_next().await? {
+        match item {
+            QueryItem::Metadata(meta) => {
+                if let [column] = meta.columns()
+                    && column.name().ends_with("Showplan")
+                {
+                    plan_sets.push(meta.result_index());
+                }
+            }
+            QueryItem::Row(row) if plan_sets.contains(&row.result_index()) => {
+                for data in row {
+                    match data {
+                        tiberius::ColumnData::String(Some(s)) => docs.push(s.into_owned()),
+                        tiberius::ColumnData::Xml(Some(x)) => {
+                            docs.push(x.into_owned().into_string())
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            QueryItem::Row(_) => {}
+        }
+    }
+    Ok(docs)
+}
+
+/// Runs a batch and discards its reply.
+async fn run_batch(client: &mut Tds, sql: &str) -> std::result::Result<(), tiberius::error::Error> {
+    client.simple_query(sql).await?.into_results().await?;
+    Ok(())
+}
+
 #[async_trait]
 impl Connection for MsConnection {
     async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
@@ -463,6 +506,43 @@ impl Connection for MsConnection {
                 Err(query_error(&e))
             }
         }
+    }
+
+    /// Showplan XML on the user's session (so temporary tables and `USE`
+    /// apply): `SET SHOWPLAN_XML ON` compiles without running (estimated
+    /// plan); `SET STATISTICS XML ON` runs the statement and adds actual
+    /// counts. Each `SET` must be a batch of its own, so the three batches
+    /// run while holding the session; the setting is always switched off
+    /// again, and if that fails the session is dropped rather than left
+    /// returning plans for the next statement.
+    async fn plan(&self, sql: &str, analyze: bool) -> Result<Option<Vec<String>>> {
+        let sql = translate(sql);
+        let setting = if analyze {
+            "STATISTICS XML"
+        } else {
+            "SHOWPLAN_XML"
+        };
+        let mut guard = self.exec.lock().await;
+        if guard.is_none() {
+            *guard = Some(open(&self.config).await?);
+        }
+        let Some(client) = guard.as_mut() else {
+            return Err(Error::Closed);
+        };
+        if let Err(e) = run_batch(client, &format!("SET {setting} ON")).await {
+            if !session_ok(&e) {
+                *guard = None;
+            }
+            return Err(query_error(&e));
+        }
+        let result = showplans(client, &sql).await;
+        let reset = run_batch(client, &format!("SET {setting} OFF")).await;
+        if reset.is_err() || result.as_ref().is_err_and(|e| !session_ok(e)) {
+            *guard = None;
+        }
+        let docs = result.map_err(|e| query_error(&e))?;
+        reset.map_err(|e| query_error(&e))?;
+        Ok(Some(docs))
     }
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {

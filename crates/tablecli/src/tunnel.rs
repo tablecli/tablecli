@@ -371,6 +371,10 @@ impl Connection for Tunneled {
         self.inner.ddl(path).await
     }
 
+    async fn plan(&self, sql: &str, analyze: bool) -> tablecli_core::Result<Option<Vec<String>>> {
+        self.inner.plan(sql, analyze).await
+    }
+
     fn canceller(&self) -> Option<Canceller> {
         self.inner.canceller()
     }

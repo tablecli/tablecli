@@ -38,6 +38,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — SQL Server: EXPLAIN from showplan XML
+
+`X` / `:explain` on SQL Server shows the estimated plan, `:explain
+analyze` the actual one, as the same tree as Postgres and SQLite (operator,
+object and index, estimated cost and rows, the filter; actual rows and
+milliseconds when analyzed; the step with the highest cost of its own
+marked). SQL Server has no `EXPLAIN` statement: `SET SHOWPLAN_XML ON` (or
+`SET STATISTICS XML ON`) must be a batch of its own before the statement,
+on the same session, and must be switched off after, or the next
+statement returns a plan instead of rows. A single `execute` can't do
+that, and three separate ones could interleave with a query the user
+starts meanwhile, so `Connection` gains an optional `plan(sql, analyze)`
+(default: none) that the adapter implements while holding its session;
+it always switches the setting off, and drops the session if that fails.
+The XML is read by a small element reader in the binary rather than a
+new dependency: showplan documents are machine-written, need no DTD, CDATA
+or text content. Analyze keeps the read-only rule of the other databases
+(only reads run). The marked step uses estimated cost in both modes:
+SQL Server's elapsed times include child operators in row mode but not in
+batch mode, so "own time" can't be derived reliably.
+
 ### 2026-11-16 — SQL Server: `GO` cuts a script into batches
 
 For SQL Server only, a line holding just `GO` (any case, optionally a

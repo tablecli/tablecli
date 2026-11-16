@@ -6,7 +6,11 @@
 //! become a tree with cost and rows, the step doing the most work marked.
 //! MySQL (`FORMAT=TREE`) and DuckDB already print trees, shown as they are.
 //! MariaDB has neither `FORMAT=TREE` nor `EXPLAIN ANALYZE`: its JSON plan is
-//! shown, indented.
+//! shown, indented. SQL Server's plan isn't a statement's result: the
+//! adapter returns showplan XML ([`tablecli_core::Connection::plan`]), which
+//! becomes the same tree.
+
+mod showplan;
 
 use std::fmt::Write as _;
 
@@ -184,9 +188,10 @@ fn tree_text(nodes: &[Node]) -> String {
     out.trim_end().to_owned()
 }
 
-/// The `EXPLAIN` statement for `sql` in `dialect`.
-fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<String, String> {
-    Ok(match (dialect, analyze) {
+/// The `EXPLAIN` statement for `sql` in `dialect`, or `None` when the
+/// connection makes the plan itself ([`tablecli_core::Connection::plan`]).
+fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<String>, String> {
+    Ok(Some(match (dialect, analyze) {
         (Dialect::Postgres, false) => format!("EXPLAIN (FORMAT JSON) {sql}"),
         (Dialect::Postgres, true) => format!("EXPLAIN (ANALYZE, FORMAT JSON) {sql}"),
         (Dialect::Sqlite, false) => format!("EXPLAIN QUERY PLAN {sql}"),
@@ -196,12 +201,10 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<String, Str
             format!("EXPLAIN ANALYZE {sql}")
         }
         (Dialect::DuckDb | Dialect::Ansi, false) => format!("EXPLAIN {sql}"),
-        // Plans come from `SET SHOWPLAN_XML ON` in a batch of its own, which
-        // a single statement can't express.
-        (Dialect::SqlServer, _) => {
-            return Err("plans aren't available for SQL Server yet".into());
-        }
-    })
+        // `SET SHOWPLAN_XML ON` (or `STATISTICS XML`) must be a batch of
+        // its own around the statement: the adapter does that.
+        (Dialect::SqlServer, _) => return Ok(None),
+    }))
 }
 
 /// The plan as text from the `EXPLAIN` rows.
@@ -241,7 +244,14 @@ async fn fetch_plan(
     sql: &str,
     analyze: bool,
 ) -> Result<String, String> {
-    let query = explain_sql(dialect, sql, analyze)?;
+    let Some(query) = explain_sql(dialect, sql, analyze)? else {
+        let docs = conn
+            .plan(sql, analyze)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("this connection has no query plans")?;
+        return Ok(tree_text(&showplan::nodes(&docs, analyze)?));
+    };
     match tablecli_core::collect_rows(conn, &query).await {
         Ok(rows) => plan_text(dialect, &rows, analyze),
         // MariaDB refuses FORMAT=TREE (1791) and EXPLAIN ANALYZE (1064).
@@ -389,14 +399,96 @@ mod tests {
     #[test]
     fn explain_statements_per_dialect() {
         assert_eq!(
-            explain_sql(Dialect::Postgres, "select 1", true).as_deref(),
-            Ok("EXPLAIN (ANALYZE, FORMAT JSON) select 1")
+            explain_sql(Dialect::Postgres, "select 1", true),
+            Ok(Some("EXPLAIN (ANALYZE, FORMAT JSON) select 1".into()))
         );
         assert!(explain_sql(Dialect::Sqlite, "select 1", true).is_err());
         assert_eq!(
-            explain_sql(Dialect::MySql, "select 1", false).as_deref(),
-            Ok("EXPLAIN FORMAT=TREE select 1")
+            explain_sql(Dialect::MySql, "select 1", false),
+            Ok(Some("EXPLAIN FORMAT=TREE select 1".into()))
         );
+        assert_eq!(explain_sql(Dialect::SqlServer, "select 1", true), Ok(None));
+    }
+
+    /// Showplan XML as written by SQL Server 2022 (trimmed).
+    #[test]
+    fn sql_server_showplans_become_trees() {
+        let xml = r#"<?xml version="1.0" encoding="utf-16"?>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.564">
+<BatchSequence><Batch><Statements>
+<StmtSimple StatementText="SELECT a.n FROM t a JOIN t b ON b.id = a.n / 10 WHERE a.n &gt; 5"
+  StatementType="SELECT" StatementSubTreeCost="0.00673492" StatementEstRows="2">
+<QueryPlan CachedPlanSize="24"><MemoryGrantInfo SerialRequiredMemory="0"/>
+<RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="2"
+  EstimatedTotalSubtreeCost="0.00673492">
+ <OutputList><ColumnReference Table="t" Alias="[a]" Column="n"/></OutputList>
+ <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="2" ActualElapsedms="1"/></RunTimeInformation>
+ <NestedLoops Optimized="0">
+  <RelOp NodeId="2" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan"
+    EstimateRows="2" EstimatedTotalSubtreeCost="0.0032842">
+   <IndexScan Ordered="0"><Object Database="[db]" Schema="[dbo]" Table="[t]" Index="[pk_t]" Alias="[a]"/>
+    <Predicate><ScalarOperator ScalarString="[db].[dbo].[t].[n] as [a].[n]&gt;(5)"/></Predicate>
+   </IndexScan>
+  </RelOp>
+  <RelOp NodeId="3" PhysicalOp="Clustered Index Seek" LogicalOp="Clustered Index Seek"
+    EstimateRows="1" EstimatedTotalSubtreeCost="0.0032831">
+   <RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1"/>
+    <RunTimeCountersPerThread Thread="1" ActualRows="1"/></RunTimeInformation>
+   <IndexScan Ordered="1"><Object Database="[db]" Schema="[dbo]" Table="[t]" Index="[pk_t]" Alias="[b]"/></IndexScan>
+  </RelOp>
+ </NestedLoops>
+</RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
+        let docs = [xml.to_owned()];
+        let text = tree_text(&showplan::nodes(&docs, false).expect("plan"));
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0], "Nested Loops (Inner Join)  (cost 0.00673 · ~2 rows)",
+            "{text}"
+        );
+        assert_eq!(
+            lines[1],
+            "├─ Clustered Index Scan on [dbo].[t] [a] using [pk_t]  \
+             (cost 0.00328 · ~2 rows · where [db].[dbo].[t].[n] as [a].[n]>(5))  ◀ most work",
+            "{text}"
+        );
+        assert!(lines[2].starts_with("└─ Clustered Index Seek on [dbo].[t] [b]"));
+        // Several statements: one root each.
+        let two = [xml.to_owned(), xml.replace("SELECT\"", "UPDATE\"")];
+        let text = tree_text(&showplan::nodes(&two, false).expect("plan"));
+        assert!(
+            text.starts_with("├─ SELECT  (cost 0.00673 · ~2 rows)\n│  └─ Nested"),
+            "{text}"
+        );
+        assert!(text.contains("\n└─ UPDATE  (cost"), "{text}");
+        let text = tree_text(&showplan::nodes(&docs, true).expect("plan"));
+        assert!(
+            text.contains("Nested Loops (Inner Join)  (2 rows · 1 ms · cost"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Seek on [dbo].[t] [b] using [pk_t]  (2 rows · cost"),
+            "{text}"
+        );
+        assert!(showplan::nodes(&["<ShowPlanXML/>".to_owned()], false).is_err());
+    }
+
+    /// A test SQL Server (`crate::testdb`): estimated and actual plans.
+    #[cfg(feature = "sqlserver")]
+    #[tokio::test]
+    async fn explains_on_sqlserver() {
+        let Some((_db, conn)) = crate::testdb::sqlserver().await else {
+            return;
+        };
+        let sql =
+            "SELECT o.name FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id";
+        for analyze in [false, true] {
+            let text = fetch_plan(conn.as_ref(), Dialect::SqlServer, sql, analyze)
+                .await
+                .expect("plan");
+            assert!(text.contains("Index"), "{text}");
+            assert!(text.contains("◀ most work"), "{text}");
+            assert_eq!(analyze, text.contains(" ms · cost"), "{text}");
+        }
     }
 
     /// a test Postgres (`crate::testdb`): a real plan, analyzed.
@@ -408,7 +500,9 @@ mod tests {
         };
         let sql = "select * from generate_series(1, 100) g join pg_class c on c.oid = g";
         for analyze in [false, true] {
-            let q = explain_sql(Dialect::Postgres, sql, analyze).expect("sql");
+            let q = explain_sql(Dialect::Postgres, sql, analyze)
+                .expect("sql")
+                .expect("a statement");
             let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
                 .await
                 .expect("explain");
@@ -460,7 +554,9 @@ mod tests {
                 .await
                 .expect(sql);
         }
-        let q = explain_sql(Dialect::Sqlite, "select * from t where n = 3", false).expect("sql");
+        let q = explain_sql(Dialect::Sqlite, "select * from t where n = 3", false)
+            .expect("sql")
+            .expect("a statement");
         let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
             .await
             .expect("explain");

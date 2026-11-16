@@ -116,6 +116,16 @@ pub trait Connection: Send + Sync {
         Ok(None)
     }
 
+    /// The query plan of `sql` as documents in the database's own format, for
+    /// databases whose plan isn't the result of a single `EXPLAIN` statement
+    /// (SQL Server's showplan XML needs session settings around the
+    /// statement, so the adapter runs them together). With `analyze` the
+    /// statement runs and the plan carries actual counts. `None`: not
+    /// supported here; the application uses the dialect's `EXPLAIN`.
+    async fn plan(&self, _sql: &str, _analyze: bool) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+
     /// A handle that cancels the currently running statement from any task.
     fn canceller(&self) -> Option<Canceller> {
         None

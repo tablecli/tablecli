@@ -64,7 +64,7 @@ pub trait Connection: Send + Sync {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary>;
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>>;
     fn canceller(&self) -> Option<Canceller>;
-    // optional, with defaults: ddl(), preview_sql(), close()
+    // optional, with defaults: ddl(), plan(), preview_sql(), close()
 }
 ```
 

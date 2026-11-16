@@ -66,6 +66,7 @@ async fn sqlserver() {
     errors_and_transactions(&conn).await;
     encryption(&db.url).await;
     go_batches(&conn).await;
+    plans(&conn).await;
     catalog_and_ddl(&conn, &name).await;
     structure(&conn, &name).await;
     cancel(&conn).await;
@@ -227,6 +228,49 @@ async fn go_batches(conn: &Arc<dyn Connection>) {
     let (_, _, rows) = ok(conn, "SELECT COUNT(*) FROM dbo.go_log").await;
     assert_eq!(rows, vec![vec![Value::Int(4)]]);
     ok(conn, "DROP PROCEDURE dbo.go_twice; DROP TABLE dbo.go_log").await;
+}
+
+/// Showplan XML on the user's session: estimated (nothing runs) and
+/// actual; the session returns rows normally afterwards.
+async fn plans(conn: &Arc<dyn Connection>) {
+    ok(conn, "CREATE TABLE #plan_t (id int PRIMARY KEY, n int)").await;
+    ok(conn, "INSERT INTO #plan_t VALUES (1, 10), (2, 20)").await;
+    let sql = "SELECT a.n FROM #plan_t a JOIN #plan_t b ON b.id = a.n / 10 WHERE a.n > 5";
+    let estimated = conn
+        .plan(sql, false)
+        .await
+        .expect("plan")
+        .expect("supported");
+    assert_eq!(estimated.len(), 1, "{estimated:?}");
+    assert!(estimated[0].contains("<RelOp"), "{}", estimated[0]);
+    assert!(!estimated[0].contains("RunTimeCountersPerThread"));
+    // Estimated plans don't run writes.
+    conn.plan("DELETE FROM #plan_t", false)
+        .await
+        .expect("plan of a delete");
+    let actual = conn
+        .plan(sql, true)
+        .await
+        .expect("analyze")
+        .expect("supported");
+    assert!(
+        actual
+            .iter()
+            .any(|d| d.contains("RunTimeCountersPerThread")),
+        "{actual:?}"
+    );
+    let (_, cols, rows) = ok(conn, "SELECT COUNT(*) AS n FROM #plan_t").await;
+    assert_eq!(cols[0].name, "n");
+    assert_eq!(rows, vec![vec![Value::Int(2)]]);
+    // A failing statement switches the setting off too.
+    assert!(
+        conn.plan("SELECT * FROM nope_missing", false)
+            .await
+            .is_err()
+    );
+    let (_, _, rows) = ok(conn, "SELECT 7").await;
+    assert_eq!(rows, vec![vec![Value::Int(7)]]);
+    ok(conn, "DROP TABLE #plan_t").await;
 }
 
 fn names(entries: &[CatalogEntry]) -> Vec<&str> {

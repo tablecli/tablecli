@@ -123,6 +123,10 @@ parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
 - `ddl(path)`: definition text; set `capabilities.ddl = true`.
 - `canceller()`: a `Canceller` that interrupts the running statement; set
   `capabilities.cancel = true`.
+- `plan(sql, analyze)`: the query plan as documents in the database's own
+  format, only when it can't come from one `EXPLAIN` statement (SQL Server's
+  showplan XML); the app then needs a reader for that format in
+  `crates/tablecli/src/explain`.
 - `Adapter::preview_sql` / `describe`: override if the dialect defaults don't fit.
 
 ## 5. Register it

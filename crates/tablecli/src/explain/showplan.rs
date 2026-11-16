@@ -1,0 +1,386 @@
+//! SQL Server showplan XML (`SET SHOWPLAN_XML` / `SET STATISTICS XML`) as
+//! plan steps: each statement, then its operators (`RelOp`) nested as they
+//! run.
+//!
+//! The documents are machine-written, so a small element reader does: tags,
+//! attributes and the five entities plus character references. Text content,
+//! comments, CDATA and processing instructions are skipped.
+
+use std::fmt::Write as _;
+
+use super::Node;
+
+/// An XML element: its name (without a namespace prefix), attributes and
+/// child elements.
+#[derive(Debug, Default)]
+struct Element {
+    name: String,
+    attrs: Vec<(String, String)>,
+    children: Vec<Element>,
+}
+
+impl Element {
+    fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn num(&self, name: &str) -> Option<f64> {
+        self.attr(name)?.parse().ok()
+    }
+
+    /// The first descendant named `name` that belongs to this operator, not
+    /// to a nested one.
+    fn own(&self, name: &str) -> Option<&Element> {
+        self.children.iter().find_map(|c| {
+            if c.name == name {
+                Some(c)
+            } else if c.name == "RelOp" {
+                None
+            } else {
+                c.own(name)
+            }
+        })
+    }
+}
+
+/// Replaces `&lt;`, `&gt;`, `&amp;`, `&quot;`, `&apos;` and `&#…;`.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let Some(semi) = rest.find(';') else {
+            break;
+        };
+        let entity = &rest[1..semi];
+        let c = match entity {
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "amp" => Some('&'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .map(|h| u32::from_str_radix(h, 16).ok())
+                .unwrap_or_else(|| entity.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match c {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[semi + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `name="value" name='value' …` up to the end of a tag.
+fn attributes(s: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = s.trim_start();
+    while let Some(eq) = rest.find('=') {
+        let name = rest[..eq].trim();
+        let after = rest[eq + 1..].trim_start();
+        let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            break;
+        };
+        let Some(close) = after[1..].find(quote) else {
+            break;
+        };
+        out.push((local(name).to_owned(), unescape(&after[1..=close])));
+        rest = after[close + 2..].trim_start();
+    }
+    out
+}
+
+/// `ns:name` → `name`.
+fn local(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
+}
+
+/// The root element of `xml`.
+fn parse(xml: &str) -> Result<Element, String> {
+    let mut stack: Vec<Element> = vec![Element::default()];
+    let mut rest = xml;
+    while let Some(lt) = rest.find('<') {
+        rest = &rest[lt..];
+        let skip_to = |end: &str| rest.find(end).map(|i| i + end.len());
+        let consumed = if rest.starts_with("<!--") {
+            skip_to("-->")
+        } else if rest.starts_with("<![CDATA[") {
+            skip_to("]]>")
+        } else if rest.starts_with("<?") {
+            skip_to("?>")
+        } else if rest.starts_with("<!") {
+            skip_to(">")
+        } else {
+            // A tag: `>` can't appear inside a quoted attribute value here
+            // (the server escapes it), but be safe and skip quoted runs.
+            let mut quote = None;
+            let end = rest.char_indices().skip(1).find_map(|(i, c)| {
+                match (quote, c) {
+                    (None, '"' | '\'') => quote = Some(c),
+                    (Some(q), c) if c == q => quote = None,
+                    (None, '>') => return Some(i),
+                    _ => {}
+                }
+                None
+            });
+            let Some(end) = end else {
+                return Err("unterminated tag in the plan".into());
+            };
+            let tag = &rest[1..end];
+            if let Some(name) = tag.strip_prefix('/') {
+                let done = stack.pop().filter(|_| !stack.is_empty());
+                let (Some(done), Some(parent)) = (done, stack.last_mut()) else {
+                    return Err(format!("unexpected </{}> in the plan", name.trim()));
+                };
+                parent.children.push(done);
+            } else {
+                let (tag, closed) = match tag.strip_suffix('/') {
+                    Some(t) => (t, true),
+                    None => (tag, false),
+                };
+                let name_end = tag
+                    .find(|c: char| c.is_ascii_whitespace())
+                    .unwrap_or(tag.len());
+                let element = Element {
+                    name: local(&tag[..name_end]).to_owned(),
+                    attrs: attributes(&tag[name_end..]),
+                    children: Vec::new(),
+                };
+                if closed {
+                    if let Some(parent) = stack.last_mut() {
+                        parent.children.push(element);
+                    }
+                } else {
+                    stack.push(element);
+                }
+            }
+            Some(end + 1)
+        };
+        let Some(consumed) = consumed else {
+            return Err("unterminated markup in the plan".into());
+        };
+        rest = &rest[consumed..];
+    }
+    if stack.len() != 1 {
+        return Err("the plan ended early".into());
+    }
+    stack
+        .pop()
+        .and_then(|doc| doc.children.into_iter().next())
+        .ok_or_else(|| "empty plan".into())
+}
+
+/// `0.00673492` → `0.0067`; `1234.5` → `1235`: about three significant
+/// digits, as costs span many orders of magnitude.
+fn cost(c: f64) -> String {
+    if c >= 100.0 {
+        format!("{c:.0}")
+    } else if c >= 1.0 {
+        format!("{c:.2}")
+    } else if c == 0.0 {
+        "0".into()
+    } else {
+        let digits = (-c.log10()).ceil().clamp(0.0, 12.0) as usize + 2;
+        format!("{c:.digits$}")
+    }
+}
+
+fn rows(r: f64) -> String {
+    if r.fract() == 0.0 || r >= 100.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.1}")
+    }
+}
+
+/// `[dbo].[orders] [o]`, `using [ix]` from an operator's `Object`.
+fn object_label(object: &Element) -> String {
+    let mut out = String::new();
+    let name: Vec<&str> = ["Schema", "Table"]
+        .iter()
+        .filter_map(|k| object.attr(k))
+        .collect();
+    if !name.is_empty() {
+        let _ = write!(out, " on {}", name.join("."));
+    }
+    if let Some(alias) = object.attr("Alias")
+        && Some(alias) != object.attr("Table")
+    {
+        let _ = write!(out, " {alias}");
+    }
+    if let Some(index) = object.attr("Index") {
+        let _ = write!(out, " using {index}");
+    }
+    out
+}
+
+fn relop(op: &Element, analyze: bool) -> Node {
+    let physical = op.attr("PhysicalOp").unwrap_or("?");
+    let mut label = physical.to_owned();
+    if let Some(logical) = op.attr("LogicalOp").filter(|l| *l != physical) {
+        let _ = write!(label, " ({logical})");
+    }
+    if let Some(object) = op.own("Object") {
+        label.push_str(&object_label(object));
+    }
+    let total = op.num("EstimatedTotalSubtreeCost").unwrap_or(0.0);
+    let mut detail = Vec::new();
+    if analyze && let Some(runtime) = op.own("RunTimeInformation") {
+        let threads = runtime
+            .children
+            .iter()
+            .filter(|t| t.name == "RunTimeCountersPerThread");
+        let (mut actual, mut ms) = (0.0, None::<f64>);
+        for t in threads {
+            actual += t.num("ActualRows").unwrap_or(0.0);
+            if let Some(e) = t.num("ActualElapsedms") {
+                ms = Some(ms.map_or(e, |m| m.max(e)));
+            }
+        }
+        detail.push(format!("{} rows", rows(actual)));
+        if let Some(ms) = ms {
+            detail.push(format!("{ms} ms"));
+        }
+    }
+    detail.push(format!("cost {}", cost(total)));
+    if let Some(r) = op.num("EstimateRows") {
+        detail.push(format!("~{} rows", rows(r)));
+    }
+    if let Some(filter) = op
+        .own("Predicate")
+        .and_then(|p| p.children.first())
+        .and_then(|s| s.attr("ScalarString"))
+    {
+        detail.push(format!("where {filter}"));
+    }
+    let children = steps(op, analyze);
+    let below: f64 = children_costs(op);
+    Node {
+        label,
+        detail: detail.join(" · "),
+        own: (total - below).max(0.0),
+        children,
+    }
+}
+
+/// Subtree costs of the operators directly below `el`.
+fn children_costs(el: &Element) -> f64 {
+    el.children
+        .iter()
+        .map(|c| {
+            if c.name == "RelOp" {
+                c.num("EstimatedTotalSubtreeCost").unwrap_or(0.0)
+            } else {
+                children_costs(c)
+            }
+        })
+        .sum()
+}
+
+/// A statement: its type, estimated cost and rows, then its plan.
+fn statement(stmt: &Element, analyze: bool) -> Node {
+    let mut detail = Vec::new();
+    if let Some(c) = stmt.num("StatementSubTreeCost") {
+        detail.push(format!("cost {}", cost(c)));
+    }
+    if let Some(r) = stmt.num("StatementEstRows") {
+        detail.push(format!("~{} rows", rows(r)));
+    }
+    Node {
+        label: stmt.attr("StatementType").unwrap_or("statement").to_owned(),
+        detail: detail.join(" · "),
+        own: 0.0,
+        children: steps(stmt, analyze),
+    }
+}
+
+/// The statements and operators directly below `el` (looking through
+/// wrapper elements such as `QueryPlan` or `NestedLoops`).
+fn steps(el: &Element, analyze: bool) -> Vec<Node> {
+    let mut out = Vec::new();
+    for c in &el.children {
+        if c.name == "RelOp" {
+            out.push(relop(c, analyze));
+        } else if c.name.starts_with("Stmt") && c.attr("StatementType").is_some() {
+            out.push(statement(c, analyze));
+        } else {
+            out.extend(steps(c, analyze));
+        }
+    }
+    out
+}
+
+/// Plan steps from showplan documents: one root per statement, or the plan
+/// itself for a single statement (its top operator has the same cost and
+/// rows).
+pub(super) fn nodes(docs: &[String], analyze: bool) -> Result<Vec<Node>, String> {
+    fn is_statement(el: &Element) -> bool {
+        el.name.starts_with("Stmt") && el.attr("StatementType").is_some()
+    }
+    fn statements(el: &Element) -> usize {
+        usize::from(is_statement(el)) + el.children.iter().map(statements).sum::<usize>()
+    }
+    let mut out = Vec::new();
+    let mut count = 0;
+    for doc in docs {
+        let root = parse(doc)?;
+        count += statements(&root);
+        out.extend(steps(&root, analyze));
+    }
+    if count == 1 && out.len() == 1 && !out[0].children.is_empty() {
+        out = std::mem::take(&mut out[0].children);
+    }
+    if out.is_empty() {
+        return Err("no plan".into());
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_elements_attributes_and_entities() {
+        let root = parse(
+            "<?xml version=\"1.0\"?><!-- c --><a x=\"1 &lt; 2 &amp;&#65;&#x42;\" y='q\"'>\
+             text<b/><p:c z=\"&gt;\"></p:c></a>",
+        )
+        .expect("parsed");
+        assert_eq!(root.name, "a");
+        assert_eq!(root.attr("x"), Some("1 < 2 &AB"));
+        assert_eq!(root.attr("y"), Some("q\""));
+        assert_eq!(root.children.len(), 2);
+        assert_eq!(root.children[1].name, "c");
+        assert_eq!(root.children[1].attr("z"), Some(">"));
+        assert!(parse("<a><b></a>").is_err());
+        assert!(parse("<a").is_err());
+        assert!(parse("</a>").is_err());
+        assert!(parse("").is_err());
+        assert_eq!(unescape("a & b &bogus; c"), "a & b &bogus; c");
+    }
+
+    #[test]
+    fn costs_keep_three_digits() {
+        assert_eq!(cost(0.00673492), "0.00673");
+        assert_eq!(cost(0.5), "0.500");
+        assert_eq!(cost(12.3456), "12.35");
+        assert_eq!(cost(1234.4), "1234");
+        assert_eq!(cost(0.0), "0");
+        assert_eq!(rows(2.0), "2");
+        assert_eq!(rows(1.53), "1.5");
+    }
+}
