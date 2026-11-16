@@ -430,6 +430,8 @@ impl Connection for MsConnection {
             }
         };
         let outcome = tokio::select! {
+            // A statement that finished wins over a late cancel.
+            biased;
             result = work => Some(result),
             () = stop.notified() => None,
         };
@@ -443,9 +445,10 @@ impl Connection for MsConnection {
             // the first, which leaves the session one reply behind for
             // good. So unless the acknowledgement was read, the session
             // is dropped and the next statement opens a new one.
-            return match client.cancel_query().await {
-                Ok(()) => Err(Error::Cancelled),
-                Err(_) => {
+            let ack = tokio::time::timeout(CONNECT_TIMEOUT, client.cancel_query()).await;
+            return match ack {
+                Ok(Ok(())) => Err(Error::Cancelled),
+                Ok(Err(_)) | Err(_) => {
                     *guard = None;
                     Err(Error::Query(CANCEL_RESET.into()))
                 }
