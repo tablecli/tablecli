@@ -100,6 +100,25 @@ Sleep 2s
 Escape
 Sleep 1s
 
+# --- ER diagram: :erd draws the tables and their keys; / finds a table. -----
+Type ":"
+Sleep 600ms
+Type@150ms "erd"
+Sleep 800ms
+Enter
+Sleep 3s
+Type "/"
+Sleep 600ms
+Type@150ms "items"
+Sleep 1s
+Enter
+Sleep 2s
+# `z` zooms the pane to the whole window, and back.
+Type "z"
+Sleep 3s
+Type "z"
+Sleep 1s
+
 # --- Connections list. -------------------------------------------------------
 Type "c"
 Sleep 2.5s

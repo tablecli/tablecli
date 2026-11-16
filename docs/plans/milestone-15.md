@@ -12,7 +12,7 @@ tab's editor, to save or copy.
 | 15.3 | Drawing: tables as boxes with their columns (PK/FK marked), one line per foreign key, arrows to the referencing table | Done |
 | 15.4 | Results pane shows the drawing for a diagram tab: scroll both ways (keys, wheel, scrollbars), theme colours, `y` copies the Mermaid | Done |
 | 15.5 | Find a table in the diagram: `/` jumps to it by name | Done |
-| 15.6 | Docs, README, demo | Planned |
+| 15.6 | Docs, README, demo | Done |
 
 Notes:
 

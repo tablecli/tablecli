@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Diagram documented; the README demo shows it (15.6)
+
+The usage guide has a Diagram row (keys, limits, the Mermaid text in the
+editor) and the catalog and palette entries point to it; the README lists
+the diagram under Catalog. The demo now runs `:erd`, finds `order_items`
+with `/` and zooms the pane with `z`; the GIF grew to about 3 MB, worth
+it for the feature people are least likely to expect in a terminal.
+
 ### 2026-11-16 — `:erd` draws the diagram in the results pane (15.3–15.5)
 
 `:erd` opens a tab whose results pane shows the tables as boxes (name,

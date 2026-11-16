@@ -46,7 +46,7 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
 ## Features
 
 - 🗂️ **Catalog:** browse and search tables and columns; structure, keys and
-  definitions.
+  definitions; an ER diagram drawn right in the terminal.
 - ✍️ **Editor:** highlighting, schema-aware autocomplete, formatting, vim
   keys, history and saved queries.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
