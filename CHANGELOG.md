@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Postgres stops at the row limit on the server (13.4)
+
+A query returning more rows than the grid keeps used to make the driver
+read and discard the rest of the result: on a huge table the session
+stayed busy (and the server kept working) long after the grid was full.
+Row-returning statements run with a row limit now read through a
+server-side cursor, `FETCH`ing 1000 rows at a time and closing it at the
+limit. Outside a transaction the cursor has its own `BEGIN … COMMIT`;
+inside the user's, a savepoint keeps a statement that can't be a cursor
+from aborting it, and such statements run as before. A million-row
+`SELECT` with a per-row delay now returns its first rows in about a
+second. See [ADR 0013](docs/decisions/0013-postgres-server-side-cursors.md).
+
 ### 2026-11-16 — Milestone 13 planned
 
 Next: the macOS shortcut and dialog fixes, benchmarks to back the

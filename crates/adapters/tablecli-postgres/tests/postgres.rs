@@ -347,3 +347,118 @@ async fn reconnects_after_the_server_drops_the_connection() {
     let after = after.expect("reconnected");
     assert_ne!(after, before, "a new session");
 }
+
+/// Whether the session is inside a transaction block (`SAVEPOINT` fails
+/// outside one).
+async fn in_transaction(conn: &Arc<dyn Connection>) -> bool {
+    let inside = run(conn, "SAVEPOINT probe", None).await.is_ok();
+    if inside {
+        run(conn, "RELEASE SAVEPOINT probe", None)
+            .await
+            .expect("release");
+    }
+    inside
+}
+
+/// With a row limit, a query reads through a cursor: the server stops at
+/// the limit (a million-row result returns at once), the session is left
+/// outside any transaction, and what a cursor can't hold falls back.
+#[tokio::test]
+async fn row_limit_reads_through_a_server_side_cursor() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let schema = Schema::new(&conn, "cursor").await;
+    let t = format!("{}.t", schema.name);
+
+    // `pg_sleep` per row makes reading everything take ~20 minutes; the
+    // cursor stops after one FETCH (1000 rows ≈ 1 s).
+    let started = std::time::Instant::now();
+    let (summary, cols, rows) = run(
+        &conn,
+        "SELECT i, pg_sleep(0.001) FROM generate_series(1, 1000000) i",
+        Some(5),
+    )
+    .await
+    .expect("cursor select");
+    assert_eq!(rows.len(), 5);
+    assert!(summary.truncated);
+    assert_eq!(cols[0].name, "i");
+    assert_eq!(rows[0][0], Value::Int(1));
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "stopped at the limit: {:?}",
+        started.elapsed()
+    );
+    assert!(!in_transaction(&conn).await, "its own transaction ended");
+
+    // Results smaller than a FETCH, exactly one, and empty.
+    for (n, want) in [(3, 3), (1000, 1000), (2500, 2500), (0, 0)] {
+        let (_, _, rows) = run(
+            &conn,
+            &format!("SELECT * FROM generate_series(1, {n})"),
+            Some(10_000),
+        )
+        .await
+        .expect("select");
+        assert_eq!(rows.len(), want);
+    }
+
+    // A data-modifying WITH can't be a cursor: it runs as usual, and commits.
+    run(&conn, &format!("CREATE TABLE {t} (id int)"), None)
+        .await
+        .expect("create");
+    run(&conn, &format!("INSERT INTO {t} VALUES (1), (2)"), None)
+        .await
+        .expect("insert");
+    let (_, _, rows) = run(
+        &conn,
+        &format!("WITH d AS (DELETE FROM {t} WHERE id = 1 RETURNING id) SELECT * FROM d"),
+        Some(100),
+    )
+    .await
+    .expect("modifying with");
+    assert_eq!(rows, vec![vec![Value::Int(1)]]);
+    let (_, _, rows) = run(&conn, &format!("SELECT count(*) FROM {t}"), Some(100))
+        .await
+        .expect("count");
+    assert_eq!(rows[0][0], Value::Int(1));
+    assert!(!in_transaction(&conn).await);
+
+    // Errors are the statement's own, and leave no transaction open.
+    let err = run(&conn, "SELECT * FROM no_such_table", Some(100))
+        .await
+        .expect_err("missing table");
+    assert!(err.to_string().contains("no_such_table"), "{err}");
+    let err = run(&conn, "SELECT 1 / (i - 3) FROM generate_series(1, 5) i", Some(100))
+        .await
+        .expect_err("division by zero while fetching");
+    assert!(err.to_string().contains("division by zero"), "{err}");
+    assert!(!in_transaction(&conn).await);
+
+    // Inside the user's transaction: cursors don't end it, and a statement
+    // that falls back doesn't abort it.
+    run(&conn, "BEGIN", None).await.expect("begin");
+    run(&conn, &format!("INSERT INTO {t} VALUES (3)"), None)
+        .await
+        .expect("insert in tx");
+    let (_, _, rows) = run(&conn, &format!("SELECT id FROM {t} ORDER BY id"), Some(100))
+        .await
+        .expect("select in tx");
+    assert_eq!(rows.len(), 2);
+    run(
+        &conn,
+        &format!("WITH d AS (DELETE FROM {t} WHERE id = 3 RETURNING id) SELECT * FROM d"),
+        Some(100),
+    )
+    .await
+    .expect("modifying with in tx");
+    assert!(in_transaction(&conn).await, "still in the user's transaction");
+    run(&conn, "ROLLBACK", None).await.expect("rollback");
+    let (_, _, rows) = run(&conn, &format!("SELECT id FROM {t}"), Some(100))
+        .await
+        .expect("after rollback");
+    assert_eq!(rows, vec![vec![Value::Int(2)]], "the transaction rolled back");
+
+    schema.drop().await;
+}

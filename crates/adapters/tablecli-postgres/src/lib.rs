@@ -4,6 +4,14 @@
 //! streamed with the extended protocol and decoded from the binary format by
 //! [`decode`].
 //!
+//! A row-returning query with a row limit (the grid's) reads through a
+//! server-side cursor (`DECLARE … CURSOR`, `FETCH n`), so the server stops
+//! producing rows at the limit instead of sending the whole result for the
+//! driver to discard. Outside a transaction the cursor gets its own
+//! `BEGIN … COMMIT`; inside the user's, a savepoint lets a statement that
+//! can't be a cursor (`WITH … DELETE … RETURNING`) fall back to the plain
+//! path without aborting it. See ADR 0013.
+//!
 //! A connection whose socket closed (server restart, network drop) is opened
 //! again on the next statement; the statement that hit the closed socket
 //! fails rather than being retried, since it may have written.
@@ -13,6 +21,7 @@ mod decode;
 mod tls;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::{StreamExt, pin_mut};
 use tablecli_core::{
@@ -174,6 +183,7 @@ impl Adapter for PostgresAdapter {
             tls,
             client: tokio::sync::Mutex::new(Arc::new(client)),
             cancel,
+            in_transaction: AtomicBool::new(false),
         }))
     }
 }
@@ -200,6 +210,9 @@ struct PgConnection {
     /// Replaced when the old one's socket has closed.
     client: tokio::sync::Mutex<Arc<Client>>,
     cancel: Arc<PgCancel>,
+    /// A transaction is open on the session, from the `BEGIN`/`COMMIT`
+    /// statements run on it (decides how a cursor is wrapped).
+    in_transaction: AtomicBool,
 }
 
 impl PgConnection {
@@ -212,6 +225,8 @@ impl PgConnection {
                 *token = client.cancel_token();
             }
             *guard = Arc::new(client);
+            // A new session has no transaction.
+            self.in_transaction.store(false, Ordering::SeqCst);
         }
         Ok(guard.clone())
     }
@@ -253,41 +268,19 @@ const NO_PARAMS: [&(dyn ToSql + Sync); 0] = [];
 
 #[async_trait]
 impl Connection for PgConnection {
-    async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+    async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
         let client = self.client().await?;
-        let stmt = client.prepare(sql).await.map_err(query_error)?;
-        if stmt.columns().is_empty() {
-            let n = client
-                .execute_raw(&stmt, NO_PARAMS)
-                .await
-                .map_err(query_error)?;
-            return Ok(sink.finish((n > 0).then_some(n)).await);
+        let result = if sink.limit().is_some() && cursor_candidate(sql) {
+            self.execute_with_cursor(&client, sql, sink).await
+        } else {
+            execute_plain(&client, sql, sink).await
+        };
+        if result.is_ok()
+            && let Some(open) = tablecli_core::transaction_effect(sql)
+        {
+            self.in_transaction.store(open, Ordering::SeqCst);
         }
-        sink.set_columns(
-            stmt.columns()
-                .iter()
-                .map(|c| Column::new(c.name(), type_name(c.type_())))
-                .collect(),
-        );
-        let width = stmt.columns().len();
-        let rows = client
-            .query_raw(&stmt, NO_PARAMS)
-            .await
-            .map_err(query_error)?;
-        pin_mut!(rows);
-        while let Some(row) = rows.next().await {
-            let row = row.map_err(query_error)?;
-            let values = (0..width)
-                .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
-                .collect::<std::result::Result<Vec<Value>, _>>()
-                .map_err(query_error)?;
-            if sink.push(values).await.is_break() {
-                // Remaining rows are drained by the driver and discarded; see
-                // CHANGELOG (server-side cursors are in the backlog).
-                break;
-            }
-        }
-        Ok(sink.finish(None).await)
+        result
     }
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
@@ -301,6 +294,161 @@ impl Connection for PgConnection {
     fn canceller(&self) -> Option<Canceller> {
         Some(Canceller::new(SharedCancel(self.cancel.clone())))
     }
+}
+
+/// Rows per `FETCH`: small enough that the first rows show at once and
+/// little is read past the limit, large enough to keep round trips few.
+const FETCH_ROWS: usize = 1000;
+
+/// The cursor's (and savepoint's) name; one statement runs at a time on a
+/// session, so one name is enough.
+const CURSOR: &str = "tablecli_cursor";
+
+/// Statements `DECLARE … CURSOR FOR` accepts, by first keyword (a data-
+/// modifying `WITH` is refused by the server and falls back).
+fn cursor_candidate(sql: &str) -> bool {
+    let first = tablecli_core::tokenize(sql, Dialect::Postgres)
+        .into_iter()
+        .find(|t| {
+            !matches!(
+                t.kind,
+                tablecli_core::TokenKind::Whitespace | tablecli_core::TokenKind::Comment
+            )
+        })
+        .map(|t| sql[t.range].to_ascii_lowercase());
+    matches!(
+        first.as_deref(),
+        Some("select" | "with" | "values" | "table")
+    )
+}
+
+impl PgConnection {
+    async fn execute_with_cursor(
+        &self,
+        client: &Client,
+        sql: &str,
+        sink: RowSink,
+    ) -> Result<ExecSummary> {
+        let in_tx = self.in_transaction.load(Ordering::SeqCst);
+        let (open, undo, done) = if in_tx {
+            (
+                format!("SAVEPOINT {CURSOR}"),
+                format!("ROLLBACK TO SAVEPOINT {CURSOR}; RELEASE SAVEPOINT {CURSOR}"),
+                format!("CLOSE {CURSOR}; RELEASE SAVEPOINT {CURSOR}"),
+            )
+        } else {
+            (
+                "BEGIN".to_owned(),
+                "ROLLBACK".to_owned(),
+                format!("CLOSE {CURSOR}; COMMIT"),
+            )
+        };
+        // One round trip: open, then declare (a failed DECLARE leaves the
+        // transaction aborted, which `undo` clears).
+        let body = sql.trim_end().trim_end_matches(';');
+        let declare = format!("{open}; DECLARE {CURSOR} NO SCROLL CURSOR FOR {body}");
+        if let Err(e) = client.batch_execute(&declare).await {
+            let _ = client.batch_execute(&undo).await;
+            if e.code() == Some(&SqlState::QUERY_CANCELED) {
+                return Err(Error::Cancelled);
+            }
+            // Not something a cursor can hold: run it as usual (which also
+            // reports a genuine error in the statement).
+            return execute_plain(client, sql, sink).await;
+        }
+        match fetch_all(client, sink).await {
+            Ok(summary) => {
+                client.batch_execute(&done).await.map_err(query_error)?;
+                Ok(summary)
+            }
+            Err(e) => {
+                // Our own transaction is rolled back, as autocommit would
+                // have; in the user's, the error aborts it as usual.
+                if !in_tx {
+                    let _ = client.batch_execute("ROLLBACK").await;
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Reads the open cursor `FETCH_ROWS` at a time until it's exhausted or the
+/// sink is full.
+async fn fetch_all(client: &Client, mut sink: RowSink) -> Result<ExecSummary> {
+    let fetch = client
+        .prepare(&format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}"))
+        .await
+        .map_err(query_error)?;
+    sink.set_columns(
+        fetch
+            .columns()
+            .iter()
+            .map(|c| Column::new(c.name(), type_name(c.type_())))
+            .collect(),
+    );
+    let width = fetch.columns().len();
+    loop {
+        let rows = client
+            .query_raw(&fetch, NO_PARAMS)
+            .await
+            .map_err(query_error)?;
+        pin_mut!(rows);
+        let mut got = 0;
+        while let Some(row) = rows.next().await {
+            let row = row.map_err(query_error)?;
+            got += 1;
+            let values = (0..width)
+                .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
+                .collect::<std::result::Result<Vec<Value>, _>>()
+                .map_err(query_error)?;
+            if sink.push(values).await.is_break() {
+                // The rest of this batch (at most FETCH_ROWS) is drained by
+                // the driver; the server produces nothing more.
+                return Ok(sink.finish(None).await);
+            }
+        }
+        if got < FETCH_ROWS {
+            return Ok(sink.finish(None).await);
+        }
+    }
+}
+
+/// Prepares `sql` (to learn its columns) and streams every row.
+async fn execute_plain(client: &Client, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+    let stmt = client.prepare(sql).await.map_err(query_error)?;
+    if stmt.columns().is_empty() {
+        let n = client
+            .execute_raw(&stmt, NO_PARAMS)
+            .await
+            .map_err(query_error)?;
+        return Ok(sink.finish((n > 0).then_some(n)).await);
+    }
+    sink.set_columns(
+        stmt.columns()
+            .iter()
+            .map(|c| Column::new(c.name(), type_name(c.type_())))
+            .collect(),
+    );
+    let width = stmt.columns().len();
+    let rows = client
+        .query_raw(&stmt, NO_PARAMS)
+        .await
+        .map_err(query_error)?;
+    pin_mut!(rows);
+    while let Some(row) = rows.next().await {
+        let row = row.map_err(query_error)?;
+        let values = (0..width)
+            .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
+            .collect::<std::result::Result<Vec<Value>, _>>()
+            .map_err(query_error)?;
+        if sink.push(values).await.is_break() {
+            // Remaining rows are drained by the driver and discarded
+            // (queries with a row limit use a cursor instead).
+            break;
+        }
+    }
+    Ok(sink.finish(None).await)
 }
 
 /// Display name for a column type: `text[]` rather than the internal `_text`.
