@@ -23,3 +23,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0011](0011-clickhouse-over-http.md) | ClickHouse over the HTTP interface, no session | Accepted |
 | [0012](0012-sqlserver-driver.md) | SQL Server over TDS with tiberius and rustls; read-only by guard + ApplicationIntent; cancel reopens the session | Accepted |
 | [0013](0013-postgres-server-side-cursors.md) | Postgres reads results with a row limit through a server-side cursor | Accepted |
+| [0014](0014-erd-layout-engine.md) | The ER diagram is laid out by ascii-dag; MSRV 1.92 | Accepted |

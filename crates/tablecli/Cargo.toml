@@ -68,6 +68,7 @@ tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 unicode-width.workspace = true
 terminal-colorsaurus = "1.0.3"
+ascii-dag = "0.11"
 
 [dev-dependencies]
 tablecli-testdb.workspace = true

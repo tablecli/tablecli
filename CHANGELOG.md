@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — ER diagram layout by ascii-dag; Rust 1.92 or newer (15.1)
+
+Drawing the diagram needs a graph layout (levels, crossing reduction,
+routing lines between boxes). The `ascii-dag` crate does that, with nodes
+of any size whose contents we paint, and has no dependencies of its own.
+A Mermaid-to-text renderer was tried first: fine on a few tables, but its
+grid placement broke the lines on a twelve-table schema. The crate needs
+Rust 1.92, so the minimum supported version goes from 1.88 to 1.92.
+See [ADR 0014](docs/decisions/0014-erd-layout-engine.md).
+
 ### 2026-11-16 — Milestone 15 planned: the ER diagram drawn in the terminal
 
 `:erd` only produced Mermaid text, to be drawn somewhere else. Milestone

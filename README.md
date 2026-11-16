@@ -63,7 +63,7 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
 ## Install
 
 Prebuilt binaries, installers and a Homebrew tap come with the first
-release. Until then, build from source (Rust 1.88 or newer):
+release. Until then, build from source (Rust 1.92 or newer):
 
 ```sh
 cargo install --locked --git https://github.com/tgdn/tablecli tablecli
