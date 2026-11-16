@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Suspend, column widths, text in BLOBs (12.16)
+
+- `Ctrl+Z` (when not typing, where it stays undo) or `:suspend` leaves the
+  TUI and stops tablecli like any shell job; `fg` brings it back as it was.
+  The terminal is restored before stopping and set up again after.
+- `{` and `}` narrow and widen the cursor's column (up to 200 columns); a
+  column sized this way is no longer grown to fit its values.
+- The cell viewer shows bytes that are valid, printable UTF-8 as text
+  ("bytes as text"), since JSON or text in BLOB columns is common; other
+  bytes stay hex.
+
 ### 2026-11-16 — Databases in Docker containers (12.12)
 
 Local databases usually run in Docker, and connecting meant reading the

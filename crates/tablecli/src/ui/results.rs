@@ -69,6 +69,8 @@ pub(crate) struct Results {
     pub(crate) server_filter: String,
     /// Columns hidden from the grid (`x`, `X`); same length as `columns`.
     hidden: Vec<bool>,
+    /// Columns whose width the user set (`{` `}`): not grown to fit.
+    sized: Vec<bool>,
 }
 
 /// Changes made in the grid, not yet sent to the database (see `edit.rs`).
@@ -150,7 +152,25 @@ impl Results {
             .collect();
         self.numeric = vec![false; columns.len()];
         self.hidden = vec![false; columns.len()];
+        self.sized = vec![false; columns.len()];
         self.columns = columns;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn column_widths(&self) -> &[u16] {
+        &self.widths
+    }
+
+    /// `{` / `}`: narrows or widens the cursor's column by `delta`.
+    pub(crate) fn resize_column(&mut self, delta: i16) {
+        let col = self.col;
+        let Some(w) = self.widths.get_mut(col) else {
+            return;
+        };
+        *w = w.saturating_add_signed(delta).clamp(MIN_COL_WIDTH, 200);
+        if let Some(s) = self.sized.get_mut(col) {
+            *s = true;
+        }
     }
 
     fn is_hidden(&self, col: usize) -> bool {
@@ -845,8 +865,10 @@ impl Results {
         for i in start..end {
             let Some(row) = self.row_at(i) else { break };
             let grown: Vec<u16> = row.iter().map(|v| clamp_width(display_width(v))).collect();
-            for (w, g) in self.widths.iter_mut().zip(grown) {
-                *w = (*w).max(g);
+            for (i, (w, g)) in self.widths.iter_mut().zip(grown).enumerate() {
+                if !self.sized.get(i).copied().unwrap_or(false) {
+                    *w = (*w).max(g);
+                }
             }
         }
     }

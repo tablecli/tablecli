@@ -35,6 +35,8 @@ pub(crate) enum Command {
     },
     /// `:reopen`: the last closed tab.
     Reopen,
+    /// `:suspend`: back to the shell until `fg`.
+    Suspend,
     /// `:theme [name]`: pick or set the colour theme.
     Theme(Option<String>),
     /// `:col name`: jump to a result column.
@@ -109,6 +111,7 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }
         "theme" => Ok(Command::Theme(arg)),
         "reopen" => Ok(Command::Reopen),
+        "suspend" | "stop" => Ok(Command::Suspend),
         "col" | "column" => arg
             .map(Command::Column)
             .ok_or_else(|| "Which column? e.g. :col created_at".to_owned()),
@@ -156,6 +159,7 @@ impl App {
             Ok(Command::Save(name)) => self.save_query(&name),
             Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Reopen) => self.reopen_tab(),
+            Ok(Command::Suspend) => self.suspend = cfg!(unix),
             Ok(Command::Column(name)) => {
                 if self.jump_to_column(&name) {
                     self.set_focus(crate::app::Focus::Results);

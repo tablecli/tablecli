@@ -433,6 +433,8 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// Suspend to the shell at the next loop turn (`Ctrl+Z`, `:suspend`).
+    pub(crate) suspend: bool,
     /// Databases found in running Docker containers (`docker.rs`).
     pub(crate) docker: Vec<crate::docker::Found>,
     /// Vim keys in progress in the editor's NORMAL mode (`vim.rs`).
@@ -524,6 +526,7 @@ impl App {
             closed_tabs: Vec::new(),
             vim: crate::vim::Vim::default(),
             docker: Vec::new(),
+            suspend: false,
             tab_width: 4,
             startup: None,
             layout: Layout::default(),
@@ -1204,6 +1207,12 @@ impl App {
                 self.should_quit = true;
                 return;
             }
+            // Ctrl+Z suspends to the shell (`fg` comes back) when not typing;
+            // while typing it undoes.
+            KeyCode::Char('z') if ctrl && !self.is_inserting() && cfg!(unix) => {
+                self.suspend = true;
+                return;
+            }
             // Ctrl+Enter is only distinguishable in kitty-protocol terminals;
             // Alt+Enter and ⌘↵ cover the rest. No other Ctrl letters here:
             // Ctrl+W/U/A/E/B/F/T/J/R are terminal (readline) editing keys.
@@ -1744,9 +1753,23 @@ impl App {
                 }
                 _ => None,
             };
+            // Bytes holding readable text (a BLOB of JSON or UTF-8) as text.
+            let (raw, title) = match v {
+                tablecli_core::Value::Bytes(b)
+                    if std::str::from_utf8(b).is_ok_and(|t| {
+                        !t.chars().any(|c| c.is_control() && !c.is_whitespace())
+                    }) =>
+                {
+                    (
+                        String::from_utf8_lossy(b).into_owned(),
+                        format!("{} (bytes as text)", c.name),
+                    )
+                }
+                _ => (raw, c.name.clone()),
+            };
             let json = pretty.is_some();
             self.overlay = Some(Overlay::Cell {
-                title: c.name.clone(),
+                title,
                 text: pretty.unwrap_or(raw),
                 scroll: 0,
                 json,
@@ -2412,6 +2435,8 @@ impl App {
             KeyCode::Char('x') => self.hide_column(),
             KeyCode::Char('r') => self.view_row(),
             KeyCode::Char('D') => self.duplicate_row(),
+            KeyCode::Char('{') => self.tabs[self.tab].results_mut().resize_column(-4),
+            KeyCode::Char('}') => self.tabs[self.tab].results_mut().resize_column(4),
             KeyCode::Char('X') => self.open_columns(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}

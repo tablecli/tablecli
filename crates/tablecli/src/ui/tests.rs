@@ -1107,3 +1107,33 @@ fn history_pins_and_previews() {
     assert!(h.contains("★"), "{}", h.screen());
     assert!(h.contains("from t"), "preview shows the whole statement");
 }
+
+/// `{`/`}` size a column (and it stays so); text stored as bytes is shown
+/// as text; Ctrl+Z asks to suspend when not typing.
+#[test]
+fn column_width_bytes_as_text_and_suspend() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(100, 24);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(0, vec![Column::new("doc", "blob")]);
+    tab.streaming().append(vec![
+        vec![Value::Bytes(b"{\"a\": 1}".to_vec().into())].into(),
+    ]);
+    h.app.focus = Focus::Results;
+    let width = |h: &Harness| h.app.tabs[0].results().column_widths()[0];
+    let before = width(&h);
+    h.keys("}}");
+    assert_eq!(width(&h), before + 8);
+    h.draw();
+    assert_eq!(width(&h), before + 8, "drawing doesn't undo it");
+    h.key(KeyCode::Enter);
+    let Some(Overlay::Cell { title, text, .. }) = &h.app.overlay else {
+        panic!("viewer");
+    };
+    assert_eq!(title, "doc (bytes as text)");
+    assert_eq!(text, "{\"a\": 1}");
+    h.key(KeyCode::Esc);
+    h.key_mod(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    assert!(h.app.suspend);
+}

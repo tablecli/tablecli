@@ -595,6 +595,17 @@ async fn run(
             _ = tick.tick(), if app.is_busy() => {}
             _ = persist.tick() => app.persist_tabs(),
         }
+        if std::mem::take(&mut app.suspend) {
+            // Like any shell job: leave TUI mode, stop until `fg`, come back.
+            drop(events);
+            terminal::restore();
+            let _ = std::process::Command::new("kill")
+                .args(["-TSTP", &std::process::id().to_string()])
+                .status();
+            terminal::resume()?;
+            tui.clear()?;
+            events = EventStream::new();
+        }
         if std::mem::take(&mut app.external_edit) {
             // Hand the terminal to the editor: stop reading input (or the
             // editor loses keystrokes), leave TUI mode, then come back.
