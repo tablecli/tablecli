@@ -53,6 +53,8 @@ pub(crate) struct Tab {
     pub(crate) restore_cursor: Option<(usize, usize)>,
     /// The next run isn't recorded in history (a browse page).
     pub(crate) quiet: bool,
+    /// An ER diagram shown instead of results (`:erd`), until a run.
+    pub(crate) diagram: Option<crate::erd::DiagramView>,
 }
 
 impl Tab {
@@ -76,6 +78,7 @@ impl Tab {
             source: None,
             restore_cursor: None,
             quiet: false,
+            diagram: None,
         }
     }
 
@@ -101,6 +104,7 @@ impl Tab {
 
     /// Forgets every result set (a new run starts).
     pub(crate) fn clear_results(&mut self) {
+        self.diagram = None;
         let page = self.sets[self.active].page_size();
         self.sets = vec![Results::default()];
         self.sets[0].reset_keeping_page(page);

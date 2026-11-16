@@ -1,11 +1,104 @@
 //! `:erd` (or `e` in the catalog's actions menu on a database or schema):
-//! the foreign keys of the selected database or schema as a Mermaid
-//! diagram, opened in a new tab (`:w` saves it) and copied.
+//! the tables of the selected database or schema and their foreign keys,
+//! drawn in a new tab's results pane (boxes and lines, scrollable, `/`
+//! finds a table), with the Mermaid text in its editor (`:w` saves it, `y`
+//! in the drawing copies it).
 
+pub(crate) mod draw;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use tablecli_core::erd::Diagram;
 use tablecli_core::{ObjectKind, ObjectPath};
 
-use crate::app::{App, Msg, Outcome};
+use crate::app::{App, Focus, Msg, Outcome, Overlay};
 use crate::ui::catalog::SessionId;
+
+/// A diagram read and laid out, ready to show.
+#[derive(Debug)]
+pub(crate) struct Loaded {
+    pub(crate) diagram: Diagram,
+    pub(crate) drawing: draw::Drawing,
+}
+
+/// The drawing shown in a tab's results pane, and where it's scrolled.
+#[derive(Debug, Default)]
+pub(crate) struct DiagramView {
+    pub(crate) drawing: draw::Drawing,
+    pub(crate) mermaid: String,
+    pub(crate) tables: usize,
+    pub(crate) links: usize,
+    pub(crate) skipped: usize,
+    /// Top-left of the visible part: (column, row).
+    pub(crate) scroll: (usize, usize),
+    /// Size of the visible part at the last frame: (columns, rows).
+    pub(crate) view: (usize, usize),
+    /// The table found with `/`, outlined.
+    pub(crate) found: Option<usize>,
+}
+
+impl DiagramView {
+    fn max_scroll(&self) -> (usize, usize) {
+        (
+            self.drawing.width.saturating_sub(self.view.0),
+            self.drawing.height().saturating_sub(self.view.1),
+        )
+    }
+
+    /// Keeps the scroll inside the drawing (after a resize too).
+    pub(crate) fn clamp(&mut self) {
+        let (mx, my) = self.max_scroll();
+        self.scroll = (self.scroll.0.min(mx), self.scroll.1.min(my));
+    }
+
+    pub(crate) fn scroll_by(&mut self, dx: isize, dy: isize) {
+        self.scroll = (
+            self.scroll.0.saturating_add_signed(dx),
+            self.scroll.1.saturating_add_signed(dy),
+        );
+        self.clamp();
+    }
+
+    /// Scrolls so table `table`'s box is in the middle (or as near as the
+    /// edges allow) and outlines it.
+    pub(crate) fn center_on(&mut self, table: usize) {
+        let Some(b) = self.drawing.boxes.iter().find(|b| b.table == table) else {
+            return;
+        };
+        let cx = (b.x + b.width / 2).saturating_sub(self.view.0 / 2);
+        let cy = if b.height >= self.view.1 {
+            b.y
+        } else {
+            (b.y + b.height / 2).saturating_sub(self.view.1 / 2)
+        };
+        self.scroll = (cx, cy);
+        self.clamp();
+        self.found = Some(table);
+    }
+
+    /// Table labels matching `query` (fuzzy), best first; all, in order,
+    /// when it's empty.
+    pub(crate) fn find(&self, query: &str) -> Vec<(usize, String)> {
+        let mut hits: Vec<(i64, usize, String)> = self
+            .drawing
+            .boxes
+            .iter()
+            .filter_map(|b| {
+                let score = if query.is_empty() {
+                    Some(0)
+                } else {
+                    crate::fuzzy::score(query, &b.label)
+                };
+                score.map(|s| (s, b.table, b.label.clone()))
+            })
+            .collect();
+        if query.is_empty() {
+            hits.sort_by(|a, b| a.2.cmp(&b.2));
+        } else {
+            hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
+        }
+        hits.into_iter().map(|(_, t, l)| (t, l)).collect()
+    }
+}
 
 impl App {
     /// Draws the database or schema around the catalog's selection.
@@ -39,6 +132,11 @@ impl App {
         tokio::spawn(async move {
             let result = tablecli_core::erd::diagram(conn.as_ref(), dialect, &parent)
                 .await
+                .map(|diagram| {
+                    // About 10 ms for the 300-table maximum.
+                    let drawing = draw::draw(&diagram);
+                    Box::new(Loaded { diagram, drawing })
+                })
                 .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Diagram {
                 session: id,
@@ -52,31 +150,155 @@ impl App {
         &mut self,
         session: SessionId,
         title: String,
-        result: Result<tablecli_core::erd::Diagram, String>,
+        result: Result<Box<Loaded>, String>,
     ) {
-        let diagram = match result {
-            Ok(d) => d,
+        let Loaded { diagram, drawing } = match result {
+            Ok(d) => *d,
             Err(e) => {
                 self.status = Some(Outcome::Error(format!("Diagram: {e}")));
                 return;
             }
         };
-        let skipped = diagram.skipped;
-        let text = diagram.mermaid();
         if diagram.tables.is_empty() {
             self.status = Some(Outcome::Info(format!("No tables in {title}")));
             return;
         }
+        let mermaid = diagram.mermaid();
+        let view = DiagramView {
+            drawing,
+            tables: diagram.tables.len(),
+            links: diagram.links().len(),
+            skipped: diagram.skipped,
+            mermaid: mermaid.clone(),
+            ..DiagramView::default()
+        };
         self.active = Some(session);
         self.new_tab(Some(format!("{title} diagram")));
-        self.tabs[self.tab].editor.set_text(&text);
-        self.copy(&text, "the Mermaid diagram");
-        if skipped > 0 {
-            self.status = Some(Outcome::Info(format!(
-                "Diagram of the first {} tables ({skipped} more left out); copied",
-                tablecli_core::erd::MAX_TABLES
-            )));
+        let tab = &mut self.tabs[self.tab];
+        tab.editor.set_text(&mermaid);
+        tab.diagram = Some(view);
+        self.insert = false;
+        self.set_focus(Focus::Results);
+        self.status = Some(Outcome::Info(if diagram.skipped > 0 {
+            format!(
+                "Diagram of the first {} tables ({} more left out): / finds a table, y copies the Mermaid",
+                tablecli_core::erd::MAX_TABLES,
+                diagram.skipped
+            )
+        } else {
+            "Diagram: / finds a table, y copies the Mermaid".to_owned()
+        }));
+    }
+
+    /// Keys on a diagram in the results pane; false for keys it leaves to
+    /// the rest (pane numbers, `?`, `:`, Tab…).
+    pub(crate) fn on_diagram_key(&mut self, key: KeyEvent) -> bool {
+        let ctrl = crate::keys::cmd(&key);
+        let Some(view) = self.tabs[self.tab].diagram.as_mut() else {
+            return false;
+        };
+        let page = view.view.1.max(2) as isize - 1;
+        let wide = view.view.0.max(2) as isize / 2;
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => view.scroll_by(0, 1),
+            KeyCode::Up | KeyCode::Char('k') => view.scroll_by(0, -1),
+            KeyCode::Right | KeyCode::Char('l') => view.scroll_by(4, 0),
+            KeyCode::Left | KeyCode::Char('h') => view.scroll_by(-4, 0),
+            KeyCode::Char('L') => view.scroll_by(wide, 0),
+            KeyCode::Char('H') => view.scroll_by(-wide, 0),
+            KeyCode::PageDown | KeyCode::Char(' ') => view.scroll_by(0, page),
+            KeyCode::Char('d') if ctrl => view.scroll_by(0, page),
+            KeyCode::PageUp => view.scroll_by(0, -page),
+            KeyCode::Char('u') if ctrl => view.scroll_by(0, -page),
+            KeyCode::Home | KeyCode::Char('g') => view.scroll = (0, 0),
+            KeyCode::End | KeyCode::Char('G') => {
+                view.scroll.1 = usize::MAX;
+                view.clamp();
+            }
+            KeyCode::Char('0' | '^') => view.scroll.0 = 0,
+            KeyCode::Char('$') => {
+                view.scroll.0 = usize::MAX;
+                view.clamp();
+            }
+            KeyCode::Char('/') if !ctrl => self.open_diagram_find(),
+            KeyCode::Char('y') if !ctrl => self.copy_diagram(),
+            KeyCode::Esc if view.found.is_some() => view.found = None,
+            _ => return false,
         }
+        true
+    }
+
+    /// `y` on a diagram: the Mermaid text to the clipboard.
+    pub(crate) fn copy_diagram(&mut self) {
+        if let Some(text) = self.tabs[self.tab]
+            .diagram
+            .as_ref()
+            .map(|v| v.mermaid.clone())
+        {
+            self.copy(&text, "the Mermaid diagram");
+        }
+    }
+
+    /// The wheel over a diagram (`dx`: Shift or a sideways wheel).
+    pub(crate) fn scroll_diagram(&mut self, dx: isize, dy: isize) -> bool {
+        match self.tabs[self.tab].diagram.as_mut() {
+            Some(view) => {
+                view.scroll_by(dx, dy);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// `/` on a diagram: pick a table by name to scroll to.
+    pub(crate) fn open_diagram_find(&mut self) {
+        if self.tabs[self.tab].diagram.is_some() {
+            self.push_overlay(Overlay::DiagramFind {
+                query: String::new(),
+                selected: 0,
+            });
+        }
+    }
+
+    pub(crate) fn on_diagram_find_key(&mut self, key: KeyEvent) {
+        let hits = match (&self.overlay, self.tabs[self.tab].diagram.as_ref()) {
+            (Some(Overlay::DiagramFind { query, .. }), Some(view)) => view.find(query),
+            _ => return self.close_overlay(),
+        };
+        let Some(Overlay::DiagramFind { query, selected }) = &mut self.overlay else {
+            return;
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let last = hits.len().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc => self.close_overlay(),
+            KeyCode::Down => *selected = (*selected + 1).min(last),
+            KeyCode::Char('n') if ctrl => *selected = (*selected + 1).min(last),
+            KeyCode::Up => *selected = selected.saturating_sub(1),
+            KeyCode::Char('p') if ctrl => *selected = selected.saturating_sub(1),
+            KeyCode::PageDown => *selected = (*selected + 10).min(last),
+            KeyCode::PageUp => *selected = selected.saturating_sub(10),
+            KeyCode::Enter => {
+                let pick = hits.get(*selected).map(|h| h.0);
+                self.close_overlay();
+                if let (Some(table), Some(view)) = (pick, self.tabs[self.tab].diagram.as_mut()) {
+                    view.center_on(table);
+                }
+            }
+            _ => {
+                if crate::keys::edit_line(query, &key) {
+                    *selected = 0;
+                }
+            }
+        }
+    }
+
+    /// A click on table `i` of the find list.
+    pub(crate) fn click_diagram_find(&mut self, i: usize) {
+        if let Some(Overlay::DiagramFind { selected, .. }) = &mut self.overlay {
+            *selected = i;
+        }
+        self.on_diagram_find_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     }
 }
 
@@ -140,6 +362,27 @@ mod tests {
         app.catalog.first();
         app.run_command(":erd");
         pump(&mut app, &mut rx).await;
+        // Drawn in the results pane, which has the focus.
+        let view = app.tabs[app.tab].diagram.as_ref().expect("a drawing");
+        assert_eq!((view.tables, view.links), (2, 1));
+        assert_eq!(app.focus, crate::app::Focus::Results);
+        assert_eq!(app.scope(), crate::actions::Scope::Diagram);
+        // `/` finds a table; Enter outlines it.
+        let key = |app: &mut App, code| {
+            app.on_key(crossterm::event::KeyEvent::new(
+                code,
+                crossterm::event::KeyModifiers::NONE,
+            ));
+        };
+        key(&mut app, crossterm::event::KeyCode::Char('/'));
+        for c in "ord".chars() {
+            key(&mut app, crossterm::event::KeyCode::Char(c));
+        }
+        key(&mut app, crossterm::event::KeyCode::Enter);
+        let view = app.tabs[app.tab].diagram.as_ref().expect("a drawing");
+        let orders = view.drawing.boxes.iter().find(|b| b.label == "orders");
+        assert_eq!(view.found, orders.map(|b| b.table));
+        assert!(app.overlay.is_none());
         let text = app.tabs[app.tab].editor.text();
         assert!(text.starts_with("erDiagram"), "{text}\n{:?}", app.status);
         assert!(text.contains("    customers {"), "{text}");
@@ -148,5 +391,8 @@ mod tests {
             text.contains("customers ||--o{ orders : \"customer\""),
             "{text}"
         );
+        // Running a query in the tab replaces the drawing.
+        app.run(vec!["select 1".into()]);
+        assert!(app.tabs[app.tab].diagram.is_none());
     }
 }

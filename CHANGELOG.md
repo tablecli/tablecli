@@ -38,6 +38,32 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — `:erd` draws the diagram in the results pane (15.3–15.5)
+
+`:erd` opens a tab whose results pane shows the tables as boxes (name,
+then each column with its type and `PK`/`FK`) and each foreign key as a
+line from the referenced table down to the one holding the key; the
+Mermaid text is in the tab's editor, to save (`:w`) or copy (`y`).
+
+- **Scrolling:** arrows or `hjkl`, `H`/`L` half a screen across, PgUp/PgDn,
+  `g`/`G`, `0`/`$`, the wheel (Shift or a sideways wheel goes across), and
+  scrollbars both ways that can be clicked.
+- **Finding a table:** `/` lists the tables, typing filters them (fuzzy),
+  Enter scrolls to one and outlines it; a click on a box outlines it too.
+- **Keys:** a "Diagram" scope in the keys menu (`?`) and the hint bar,
+  instead of the grid's keys, which don't apply.
+- **Wide tables:** at most 24 columns per box, keys first, then `… N
+  more`; long names and types are cut with `…`.
+- **Two keys between the same tables** share one line.
+- **Running a query** in the tab replaces the drawing with its results,
+  like any tab.
+- The layout is computed with the catalog read, off the UI thread, once.
+- The Mermaid text is no longer copied by itself when the diagram opens:
+  the clipboard isn't overwritten unasked, and `y` copies it.
+
+*Why:* a diagram you can read where you work beats text to paste
+somewhere else; see [ADR 0014](docs/decisions/0014-erd-layout-engine.md).
+
 ### 2026-11-16 — The diagram is data in core (15.2)
 
 `erd::diagram` returns the tables (`Diagram`) instead of Mermaid text, with

@@ -4,6 +4,7 @@
 pub(crate) mod about;
 pub(crate) mod catalog;
 pub(crate) mod complete;
+mod diagram;
 pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod json;
@@ -211,6 +212,9 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    if app.tabs[app.tab].diagram.is_some() {
+        return diagram::draw(frame, app, area);
+    }
     let theme = app.theme.clone();
     let mut title = vec![Span::raw(" [3] Results ")];
     if app.tabs[app.tab].results().has_result_set() {
@@ -569,7 +573,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 ("⇧Tab", "Next pane", None),
             ]
         } else {
-            let mut hints: Vec<_> = crate::actions::hints(app.focus)
+            let mut hints: Vec<_> = crate::actions::hints(app.scope())
                 .map(|i| {
                     let (label, key) = crate::actions::hint_text(i);
                     (key, label, Some(i.action))
@@ -716,6 +720,9 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             hits,
             selected,
         } => draw_catalog_search(frame, app, query, *selected, hits),
+        Overlay::DiagramFind { query, selected } => {
+            diagram::draw_find(frame, app, query, *selected);
+        }
         Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
         Overlay::References { items, selected } => draw_references(frame, app, items, *selected),
         Overlay::Columns { selected } => draw_columns(frame, app, *selected),
@@ -1919,7 +1926,10 @@ fn scrollbar(
     if total <= visible || visible == 0 || pane.width < 3 || pane.height < 3 {
         return;
     }
-    let horizontal = target == ScrollTarget::ResultsCols;
+    let horizontal = matches!(
+        target,
+        ScrollTarget::ResultsCols | ScrollTarget::DiagramCols
+    );
     let bar = scrollbar_widget(!horizontal, &app.theme);
     // Positions range over [0, total - visible] so the thumb reaches the end.
     let mut state = ScrollbarState::new(total.saturating_sub(visible))

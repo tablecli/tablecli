@@ -15,6 +15,8 @@ pub(crate) enum Scope {
     Catalog,
     Editor,
     Results,
+    /// The results pane showing an ER diagram (`:erd`).
+    Diagram,
 }
 
 impl Scope {
@@ -32,6 +34,7 @@ impl Scope {
             Self::Catalog => "Catalog",
             Self::Editor => "Editor",
             Self::Results => "Results",
+            Self::Diagram => "Diagram",
         }
     }
 }
@@ -127,6 +130,8 @@ pub(crate) enum Action {
     ToggleTransactionMode,
     Commit,
     Rollback,
+    DiagramFind,
+    DiagramCopy,
 }
 
 /// Registry entry.
@@ -388,6 +393,15 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     ),
     a(A::NextResult, S::Results, "K", "Next result set", false),
     a(A::PrevResult, S::Results, "J", "Previous result set", false),
+    // Diagram (`:erd`)
+    a(A::DiagramFind, S::Diagram, "/", "Find a table", true),
+    a(
+        A::DiagramCopy,
+        S::Diagram,
+        "y",
+        "Copy the Mermaid text",
+        true,
+    ),
     // Global
     a(A::Connections, S::Global, "c", "Connections", false),
     a(A::NewConnection, S::Global, "n", "New connection", false),
@@ -544,13 +558,13 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
 
 /// Actions for the `?` menu: the focused pane's, the global ones, then
 /// the other panes'.
-pub(crate) fn menu_entries(focus: Focus) -> Vec<&'static ActionInfo> {
-    let scope = Scope::of(focus);
+pub(crate) fn menu_entries(scope: Scope) -> Vec<&'static ActionInfo> {
     let mut order = vec![scope, Scope::Global];
     order.extend(
         [Scope::Catalog, Scope::Editor, Scope::Results]
             .into_iter()
-            .filter(|s| *s != scope),
+            // A diagram replaces the grid: the grid's keys don't apply.
+            .filter(|s| *s != scope && !(scope == Scope::Diagram && *s == Scope::Results)),
     );
     order
         .into_iter()
@@ -559,8 +573,7 @@ pub(crate) fn menu_entries(focus: Focus) -> Vec<&'static ActionInfo> {
 }
 
 /// Hint-bar entries for the focused pane.
-pub(crate) fn hints(focus: Focus) -> impl Iterator<Item = &'static ActionInfo> {
-    let scope = Scope::of(focus);
+pub(crate) fn hints(scope: Scope) -> impl Iterator<Item = &'static ActionInfo> {
     ACTIONS
         .iter()
         .filter(move |i| i.hint && i.scope == scope)
@@ -572,6 +585,16 @@ pub(crate) fn hints(focus: Focus) -> impl Iterator<Item = &'static ActionInfo> {
 }
 
 impl App {
+    /// Whose keys apply: the focused pane's, or the diagram's when the
+    /// results pane shows one.
+    pub(crate) fn scope(&self) -> Scope {
+        if self.focus == Focus::Results && self.tabs[self.tab].diagram.is_some() {
+            Scope::Diagram
+        } else {
+            Scope::of(self.focus)
+        }
+    }
+
     /// Runs an action (from a click, the `?` menu, or a key handler).
     pub(crate) fn perform(&mut self, action: Action) {
         match action {
@@ -673,6 +696,13 @@ impl App {
             A::DeleteRows => self.delete_rows(),
             A::UndoEdit => self.undo_edit(),
             A::ReviewEdits => self.review_edits(),
+            A::DiagramFind | A::DiagramCopy if self.tabs[self.tab].diagram.is_none() => {
+                self.status = Some(crate::app::Outcome::Error(
+                    "No diagram in this tab: :erd draws one".into(),
+                ));
+            }
+            A::DiagramFind => self.open_diagram_find(),
+            A::DiagramCopy => self.copy_diagram(),
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }
@@ -705,7 +735,7 @@ mod tests {
 
     #[test]
     fn menu_lists_pane_actions_first() {
-        let entries = menu_entries(Focus::Results);
+        let entries = menu_entries(Scope::Results);
         assert_eq!(entries[0].scope, Scope::Results);
         assert!(entries.iter().any(|e| e.action == Action::Quit));
     }

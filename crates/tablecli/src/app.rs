@@ -128,7 +128,7 @@ pub(crate) enum Msg {
     Diagram {
         session: SessionId,
         title: String,
-        result: Result<tablecli_core::erd::Diagram, String>,
+        result: Result<Box<crate::erd::Loaded>, String>,
     },
     /// A table's structure loaded.
     Structure {
@@ -236,6 +236,8 @@ pub(crate) enum Overlay {
     },
     /// The theme picker (`:theme`); Esc puts `before` back.
     Themes { selected: usize, before: Box<Theme> },
+    /// Finding a table in a diagram (`/` on the drawing).
+    DiagramFind { query: String, selected: usize },
     /// Catalog search (`/` in the catalog).
     CatalogSearch {
         query: String,
@@ -420,6 +422,8 @@ enum Split {
 pub(crate) enum ScrollTarget {
     ResultsRows,
     ResultsCols,
+    DiagramRows,
+    DiagramCols,
     Catalog,
     Editor,
 }
@@ -1170,6 +1174,10 @@ impl App {
                 } else if let (Some(&(_, i)), Some(Overlay::Command { .. })) = (row, &self.overlay)
                 {
                     self.click_palette(i);
+                } else if let (Some(&(_, i)), Some(Overlay::DiagramFind { .. })) =
+                    (row, &self.overlay)
+                {
+                    self.click_diagram_find(i);
                 } else if let (Some(&(_, i)), Some(Overlay::Export { path, format })) =
                     (row, &mut self.overlay)
                 {
@@ -1232,6 +1240,16 @@ impl App {
                 if let Some(f) = hit {
                     self.set_focus(f);
                 }
+                // A click on a diagram's table outlines it.
+                if hit == Some(Focus::Results)
+                    && let Some(view) = self.tabs[self.tab].diagram.as_mut()
+                {
+                    let r = self.areas.results;
+                    let x = usize::from(mouse.column.saturating_sub(r.x + 1)) + view.scroll.0;
+                    let y = usize::from(mouse.row.saturating_sub(r.y + 1)) + view.scroll.1;
+                    view.found = view.drawing.box_at(x, y).map(|b| b.table);
+                    return;
+                }
                 self.selecting = hit == Some(Focus::Results)
                     && matches!(
                         mouse.kind,
@@ -1280,6 +1298,25 @@ impl App {
                         }
                     }
                 }
+            }
+            // A diagram scrolls both ways (Shift or a sideways wheel: across).
+            MouseEventKind::ScrollDown
+            | MouseEventKind::ScrollUp
+            | MouseEventKind::ScrollLeft
+            | MouseEventKind::ScrollRight
+                if hit == Some(Focus::Results) && self.tabs[self.tab].diagram.is_some() =>
+            {
+                let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
+                let step = WHEEL_STEP as isize;
+                let (dx, dy) = match mouse.kind {
+                    MouseEventKind::ScrollDown if shift => (step * 2, 0),
+                    MouseEventKind::ScrollUp if shift => (-step * 2, 0),
+                    MouseEventKind::ScrollDown => (0, step),
+                    MouseEventKind::ScrollUp => (0, -step),
+                    MouseEventKind::ScrollRight => (step * 2, 0),
+                    _ => (-step * 2, 0),
+                };
+                self.scroll_diagram(dx, dy);
             }
             MouseEventKind::ScrollDown
                 if hit == Some(Focus::Results) && mouse.modifiers.contains(KeyModifiers::SHIFT) =>
@@ -1351,6 +1388,15 @@ impl App {
             && self.tabs[self.tab].running.is_some()
         {
             return self.cancel();
+        }
+
+        // A diagram in the results pane takes its scrolling keys first.
+        if self.focus == Focus::Results
+            && !self.is_inserting()
+            && self.tabs[self.tab].diagram.is_some()
+            && self.on_diagram_key(key)
+        {
+            return;
         }
 
         // The user's own bindings come first, then the preset's.
@@ -1519,7 +1565,7 @@ impl App {
     /// Jumps to the position of a click on a scrollbar track.
     fn scroll_to(&mut self, rect: Rect, target: ScrollTarget, total: usize, x: u16, y: u16) {
         let fraction = match target {
-            ScrollTarget::ResultsCols => {
+            ScrollTarget::ResultsCols | ScrollTarget::DiagramCols => {
                 f64::from(x - rect.x) / f64::from(rect.width.saturating_sub(1).max(1))
             }
             _ => f64::from(y - rect.y) / f64::from(rect.height.saturating_sub(1).max(1)),
@@ -1529,6 +1575,17 @@ impl App {
             ScrollTarget::ResultsRows => self.tabs[self.tab].results_mut().jump_row(index),
             ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_position(index),
             ScrollTarget::Catalog => self.catalog.jump(index),
+            ScrollTarget::DiagramRows | ScrollTarget::DiagramCols => {
+                if let Some(view) = self.tabs[self.tab].diagram.as_mut() {
+                    // `total` counts the scroll positions (content - view).
+                    if target == ScrollTarget::DiagramRows {
+                        view.scroll.1 = index;
+                    } else {
+                        view.scroll.0 = index;
+                    }
+                    view.clamp();
+                }
+            }
             ScrollTarget::Editor => {
                 let t = &mut self.tabs[self.tab].editor.textarea;
                 t.move_cursor(ratatui_textarea::CursorMove::Jump(
@@ -1863,7 +1920,7 @@ impl App {
     /// Entries of the `?` menu matching its filter.
     pub(crate) fn keys_entries(&self, filter: &str) -> Vec<&'static crate::actions::ActionInfo> {
         let needle = filter.to_lowercase();
-        crate::actions::menu_entries(self.focus)
+        crate::actions::menu_entries(self.scope())
             .into_iter()
             .filter(|e| {
                 needle.is_empty()
@@ -2357,6 +2414,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::CatalogSearch { .. })) {
             self.on_catalog_search_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::DiagramFind { .. })) {
+            self.on_diagram_find_key(key);
             return;
         }
         if matches!(self.overlay, Some(Overlay::Themes { .. })) {
