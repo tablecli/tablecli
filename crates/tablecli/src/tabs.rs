@@ -216,6 +216,7 @@ impl App {
         for (i, st) in saved.iter().enumerate() {
             self.next_tab_id += 1;
             let mut tab = Tab::new(self.next_tab_id, st.name.clone(), Some(id), &self.theme);
+            tab.editor.textarea.set_tab_length(self.tab_width);
             tab.editor.set_text(&st.sql);
             tab.editor
                 .textarea
@@ -282,7 +283,8 @@ impl App {
         self.next_tab_id += 1;
         let id = self.next_tab_id;
         let name = name.unwrap_or_else(|| format!("Query {id}"));
-        let tab = Tab::new(id, name, self.active, &self.theme);
+        let mut tab = Tab::new(id, name, self.active, &self.theme);
+        tab.editor.textarea.set_tab_length(self.tab_width);
         self.tabs.push(tab);
         self.select_tab(self.tabs.len() - 1);
         // A new tab is for writing a query: start typing in it.

@@ -97,6 +97,9 @@ pub struct Settings {
     /// absent: no limit). `--timeout` overrides it.
     #[serde(default)]
     pub query_timeout: Option<u64>,
+    /// Spaces per indent level and per Tab in the editor (default 4).
+    #[serde(default)]
+    pub tab_width: Option<u8>,
     /// The built-in key set; `[keys]` applies on top of it.
     #[serde(default)]
     pub key_preset: KeyPreset,

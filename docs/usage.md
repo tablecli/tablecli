@@ -244,9 +244,11 @@ cancels a running export and removes the partial file.
 theme = "auto"       # "auto" (default), "dark", "light", or a preset (below); --theme overrides
 query_timeout = 30   # seconds; 0 or absent = no limit; --timeout overrides
 key_preset = "default"  # or "modeless" (see "Modeless keys"); --keys overrides
+tab_width = 4        # spaces per indent level and per Tab in the editor
 
 [keys]               # your own keys, see "Your own keys" above
 format_sql = "="
+accept_completion = "tab"   # keys that take a suggestion (default Tab and Enter)
 
 [colors]             # change any colour of the theme, see "Themes" below
 keyword = "#c678dd"

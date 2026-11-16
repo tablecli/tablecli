@@ -199,6 +199,9 @@ impl std::fmt::Debug for Binding {
 pub(crate) struct Keymap {
     bindings: Vec<Binding>,
     modeless: bool,
+    /// Keys that accept a completion (`accept_completion` in `[keys]`);
+    /// empty means the default, Tab and Enter.
+    accept: Vec<Chord>,
 }
 
 /// The registry entry for an action name. `run` is listed for the editor
@@ -223,6 +226,20 @@ impl Keymap {
         };
         let mut errors = Vec::new();
         for (name, list) in keys {
+            // Not an action: which keys take the completion popup's choice.
+            if name == "accept_completion" {
+                let texts = match list {
+                    KeyList::One(k) => std::slice::from_ref(k),
+                    KeyList::Many(ks) => ks.as_slice(),
+                };
+                for text in texts {
+                    match parse_chord(text) {
+                        Ok(c) => map.accept.push(c),
+                        Err(e) => errors.push(format!("[keys] accept_completion: {e}")),
+                    }
+                }
+                continue;
+            }
             let Some(info) = find_action(name) else {
                 errors.push(format!(
                     "[keys] unknown action “{name}” (the ? menu lists them)"
@@ -277,6 +294,16 @@ impl Keymap {
 
     /// The action bound to `key` for the focused pane, if any. The user's
     /// keys win over the preset's, and the pane's over global ones.
+    /// Whether `key` accepts the completion popup's choice.
+    pub(crate) fn accepts_completion(&self, key: &KeyEvent) -> bool {
+        if self.accept.is_empty() {
+            return matches!(key.code, KeyCode::Tab | KeyCode::Enter)
+                && key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        }
+        let chord = Chord::from_event(key);
+        self.accept.contains(&chord)
+    }
+
     pub(crate) fn lookup(&self, key: &KeyEvent, focus: Focus, inserting: bool) -> Option<Action> {
         let chord = Chord::from_event(key);
         let pane = Scope::of(focus);
@@ -341,6 +368,21 @@ mod tests {
         assert!(parse_chord("hyper+x").is_err());
         assert!(parse_chord("ctrl+").is_err());
         assert!(parse_chord("bogus").is_err());
+    }
+
+    #[test]
+    fn completion_keys_are_configurable() {
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let (map, errors) = Keymap::from_settings(&BTreeMap::new(), KeyPreset::Default);
+        assert!(
+            errors.is_empty() && map.accepts_completion(&tab) && map.accepts_completion(&enter)
+        );
+        let mut keys = BTreeMap::new();
+        keys.insert("accept_completion".into(), KeyList::One("tab".into()));
+        let (map, errors) = Keymap::from_settings(&keys, KeyPreset::Default);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(map.accepts_completion(&tab) && !map.accepts_completion(&enter));
     }
 
     #[test]

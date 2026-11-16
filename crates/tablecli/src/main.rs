@@ -326,6 +326,7 @@ fn main() -> ExitCode {
             query_timeout,
             keymap,
             startup,
+            tab_width: settings.tab_width,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
@@ -459,6 +460,7 @@ struct RunOptions {
     keymap: keymap::Keymap,
     /// SQL to run once connected, in a tab with this name (a data file).
     startup: Option<(String, String)>,
+    tab_width: Option<u8>,
 }
 
 async fn run(
@@ -480,6 +482,9 @@ async fn run(
     app.query_timeout = options.query_timeout;
     app.keymap = options.keymap;
     app.startup = options.startup;
+    if let Some(w) = options.tab_width {
+        app.set_tab_width(w);
+    }
     match tablecli_store::state_dir().map(|d| tablecli_store::StateDb::open(&d)) {
         Some(Ok(db)) => {
             app.state = Some(db);

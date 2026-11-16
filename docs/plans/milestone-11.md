@@ -14,7 +14,7 @@ first; tested locally (servers in containers).
 | 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Done |
 | 11.5 | ClickHouse adapter | Done |
 | 11.6 | Custom themes in settings.toml | Done |
-| 11.7 | Configurable tab width and completion accept keys | Planned |
+| 11.7 | Configurable tab width and completion accept keys | Done |
 | 11.8 | Reopen a closed tab | Planned |
 | 11.9 | Browse big tables: pages, filter and sort on the server, honest row counts | Planned |
 | 11.10 | Fixes: active tab hidden when tabs overflow; paste ignored outside the editor; control characters in headless table output | Planned |

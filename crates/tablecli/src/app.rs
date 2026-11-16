@@ -371,6 +371,8 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// Spaces per indent level and per Tab (`tab_width` in settings).
+    pub(crate) tab_width: u8,
     /// Run once the command-line connection connects, in a new tab with
     /// this name: a data file's view (see `registry::data_file_target`).
     pub(crate) startup: Option<(String, String)>,
@@ -451,6 +453,7 @@ impl App {
             insert: true,
             show_catalog: true,
             zoomed: false,
+            tab_width: 4,
             startup: None,
             layout: Layout::default(),
             dragging: None,
@@ -492,6 +495,14 @@ impl App {
     }
 
     /// Switches the colour theme (chosen at startup).
+    /// Sets the indent width of every editor (`tab_width`, 1–16).
+    pub(crate) fn set_tab_width(&mut self, width: u8) {
+        self.tab_width = width.clamp(1, 16);
+        for tab in &mut self.tabs {
+            tab.editor.textarea.set_tab_length(self.tab_width);
+        }
+    }
+
     pub(crate) fn set_theme(&mut self, theme: Theme) {
         for tab in &mut self.tabs {
             tab.editor.apply_theme(&theme);
@@ -1127,9 +1138,11 @@ impl App {
 
         // INSERT mode: the editor gets the keys; Esc returns to NORMAL.
         if self.is_inserting() {
+            if self.completion.is_some() && self.keymap.accepts_completion(&key) {
+                return self.accept_completion();
+            }
             if let Some(c) = &mut self.completion {
                 match key.code {
-                    KeyCode::Tab | KeyCode::Enter => return self.accept_completion(),
                     KeyCode::Esc => {
                         self.completion = None;
                         return;

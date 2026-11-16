@@ -127,4 +127,18 @@ mod tests {
         assert!(app.overlay.is_none());
         assert_ne!(format!("{:?}", app.theme.syntax.keyword), original);
     }
+
+    #[test]
+    fn tab_width_applies_to_every_editor() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        app.set_tab_width(2);
+        app.new_tab(None);
+        assert!(app.tabs.iter().all(|t| t.editor.textarea.tab_length() == 2));
+    }
 }

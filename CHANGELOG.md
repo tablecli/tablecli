@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Tab width and completion keys (11.7)
+
+`tab_width` in settings.toml (default 4, 1–16) sets the indent of every
+editor. `accept_completion` in `[keys]` chooses which keys take a
+suggestion (default Tab and Enter), so with `accept_completion = "tab"`
+Enter always starts a new line. It lives in `[keys]` with the actions,
+although it isn't one, because that is where people look for key settings.
+
 ### 2026-11-16 — Themes: presets, a picker, colour overrides (11.6)
 
 `theme` accepts four presets (nord, gruvbox, dracula, solarized-light) as
