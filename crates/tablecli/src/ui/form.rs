@@ -24,7 +24,7 @@ pub(crate) const FOLDER: &str = "folder";
 
 static FOLDER_SPEC: OptionSpec = OptionSpec::new(FOLDER, "Folder", OptionKind::Text)
     .placeholder("work")
-    .help("Optional: groups connections in the list");
+    .help("Optional: groups connections in the list; in a project, “this project” saves it to the shared .tablecli/connections.toml");
 
 static PASSWORD_COMMAND_SPEC: OptionSpec =
     OptionSpec::new(PASSWORD_COMMAND, "Password command", OptionKind::Text)
@@ -181,6 +181,11 @@ impl ConnectionForm {
 
     pub(crate) fn name(&self) -> &str {
         self.name.trim()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_name(&mut self, name: &str) {
+        self.name = name.to_owned();
     }
 
     fn rebuild_fields(&mut self, values: &OptionValues, saved_secrets: &[&str]) {

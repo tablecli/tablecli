@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Project connections are edited in the app
+
+Project connections were read-only in the app, which made the connection
+form behave differently depending on where a connection came from. The
+form's Folder field now decides where a connection is saved: "this
+project" writes the project's `.tablecli/connections.toml` (editing a
+project connection saves it back there, and a new one can be created
+there), any other folder the user's own file; changing it moves the
+connection between the two. Deleting removes it from whichever file holds
+it. The "this project" folder itself isn't written to the file, and
+passwords still go only to each person's keychain.
+
 ### 2026-11-16 — Project files: .tablecli/ in a repository (12.9)
 
 Teams want the connections and queries of a project next to its code. A

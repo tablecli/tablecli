@@ -144,10 +144,7 @@ pub(crate) fn interpolate_all(
 }
 
 /// The folder project connections are listed under.
-const PROJECT_FOLDER: &str = "this project";
-
-const PROJECT_EDIT: &str =
-    "This connection comes from the project's .tablecli/connections.toml: edit it there";
+pub(crate) const PROJECT_FOLDER: &str = "this project";
 
 pub(crate) fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
     adapter
@@ -563,10 +560,6 @@ impl App {
     }
 
     pub(crate) fn open_edit_form_for(&mut self, id: SessionId) {
-        if self.is_project_session(id) {
-            self.status = Some(Outcome::Info(PROJECT_EDIT.into()));
-            return;
-        }
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -744,24 +737,59 @@ impl App {
             form.message = Some((false, "Name is required".into()));
             return;
         }
-        let Some(profiles) = self.profiles.as_mut() else {
+        let profile_id = form.profile_id.clone().unwrap_or_else(new_profile_id);
+        let editing = form.editing;
+        let mut values = values;
+        // The folder "this project" means the project's shared file.
+        let to_project = self.project.is_some()
+            && values.get(crate::ui::form::FOLDER).map(|f| f.trim()) == Some(PROJECT_FOLDER);
+        if to_project {
+            values.remove(crate::ui::form::FOLDER);
+        }
+        let file_values = values.clone();
+        if to_project {
+            values.insert(crate::ui::form::FOLDER.into(), PROJECT_FOLDER.into());
+        }
+        // Moving between the two files: off the other one.
+        let (target, other) = if to_project {
+            (
+                self.project.as_mut().map(|p| &mut p.profiles),
+                self.profiles.as_mut(),
+            )
+        } else {
+            (
+                self.profiles.as_mut(),
+                self.project.as_mut().map(|p| &mut p.profiles),
+            )
+        };
+        if let Some(other) = other
+            && other.get(&profile_id).is_some()
+        {
+            let mut updated = other.clone();
+            updated.remove(&profile_id);
+            if let Err(e) = updated.save() {
+                form.message = Some((false, e.to_string()));
+                return;
+            }
+            *other = updated;
+        }
+        let Some(profiles) = target else {
             form.message = Some((
                 false,
                 "Saving is disabled: connections.toml could not be loaded (see status)".into(),
             ));
             return;
         };
-        let profile_id = form.profile_id.clone().unwrap_or_else(new_profile_id);
-        let editing = form.editing;
-        let mut values = values;
         let password_command = values
             .remove(crate::ui::form::PASSWORD_COMMAND)
             .filter(|c| !c.trim().is_empty());
+        let mut file_values = file_values;
+        file_values.remove(crate::ui::form::PASSWORD_COMMAND);
         let profile = Profile {
             id: profile_id.clone(),
             name: name.clone(),
             adapter: adapter.info().id.to_owned(),
-            options: values.clone(),
+            options: file_values,
             password_command: password_command.clone(),
         };
         let mut updated = profiles.clone();
@@ -871,22 +899,7 @@ impl App {
         }
     }
 
-    /// Whether session `id` is one of the project's connections (defined in
-    /// `.tablecli/connections.toml`, so not edited in the app).
-    pub(crate) fn is_project_session(&self, id: SessionId) -> bool {
-        let Some(pid) = self.sessions.get(id).and_then(|s| s.profile_id.as_deref()) else {
-            return false;
-        };
-        self.project
-            .as_ref()
-            .is_some_and(|p| p.profiles.get(pid).is_some())
-    }
-
     pub(crate) fn confirm_delete_for(&mut self, id: SessionId) {
-        if self.is_project_session(id) {
-            self.status = Some(Outcome::Info(PROJECT_EDIT.into()));
-            return;
-        }
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -909,7 +922,17 @@ impl App {
             return;
         };
         if let Some(pid) = s.profile_id.clone() {
-            let Some(profiles) = self.profiles.as_mut() else {
+            // From whichever file holds it: the project's or the user's.
+            let in_project = self
+                .project
+                .as_ref()
+                .is_some_and(|p| p.profiles.get(&pid).is_some());
+            let profiles = if in_project {
+                self.project.as_mut().map(|p| &mut p.profiles)
+            } else {
+                self.profiles.as_mut()
+            };
+            let Some(profiles) = profiles else {
                 self.status = Some(Outcome::Error("Saving is disabled".into()));
                 return;
             };

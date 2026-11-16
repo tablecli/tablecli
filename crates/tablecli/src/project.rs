@@ -7,8 +7,9 @@
 //! - `.tablecli/queries/*.sql`: saved queries, one file each, named after
 //!   the file. `:save` writes here when a project is open.
 //!
-//! Project connections are listed under "Saved › this project" and are
-//! edited in the file, not in the app.
+//! Project connections are listed under "Saved › this project". The form's
+//! Folder field decides where a connection is saved: "this project" writes
+//! the project's file, anything else the user's own.
 
 use std::path::{Path, PathBuf};
 
@@ -199,8 +200,17 @@ mod tests {
             .iter()
             .position(|s| s.label == "team db")
             .expect("session");
+        // Editing it saves back to the project's file.
         app.open_edit_form_for(id);
-        assert!(app.form.is_none(), "edited in the file, not here");
+        let form = app.form.as_mut().expect("a form");
+        form.set_name("team db (renamed)");
+        app.save_form();
+        let text = std::fs::read_to_string(dir.join("connections.toml")).expect("file");
+        assert!(text.contains("team db (renamed)"), "{text}");
+        assert!(
+            !text.contains("this project"),
+            "the folder isn't written: {text}"
+        );
         app.dismiss_overlays();
         app.tabs[0].editor.set_text("select 42");
         app.run_command(":save answer");

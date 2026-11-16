@@ -315,9 +315,12 @@ shares through git:
 
 - `.tablecli/connections.toml`: connections, in the same format as your
   own `connections.toml`. They're listed under **Saved › this project**,
-  and `tablecli "name"` finds them. Edit them in the file; passwords never
-  go there: each person's keychain (asked on first connect), a
-  `password_command`, or `${env:NAME}`. A relative SQLite or DuckDB `path`
+  and `tablecli "name"` finds them. The form's **Folder** field decides
+  where a connection is saved: `this project` writes the project's file
+  (new ones too), anything else your own; editing a project connection
+  saves it back to the project's file. Passwords never go there: each
+  person's keychain (asked on first connect), a `password_command`, or
+  `${env:NAME}`. A relative SQLite or DuckDB `path`
   is relative to the repository.
 - `.tablecli/queries/*.sql`: saved queries, one file per query. In a
   project, `:save name` writes `queries/name.sql`, and `L` lists the
