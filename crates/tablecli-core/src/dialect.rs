@@ -119,9 +119,11 @@ impl Dialect {
 /// A statement found by [`split_statements`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Statement {
-    /// Byte range of the statement text, trimmed, without the terminating `;`.
+    /// Byte range of the statement text, trimmed, without the terminating `;`
+    /// (or `GO` line).
     pub range: Range<usize>,
-    /// Byte offset just past the terminating `;` (or the end of input).
+    /// Byte offset just past the terminating `;` (the end of the `GO` line,
+    /// before its line break; or the end of input).
     pub end: usize,
 }
 
@@ -132,23 +134,73 @@ impl Statement {
     }
 }
 
+/// The largest repeat count `GO n` accepts; a larger one makes the line
+/// ordinary code (which the server then rejects).
+const GO_MAX_COUNT: usize = 9999;
+
 /// Splits `sql` into statements on top-level `;`, skipping chunks that contain
 /// only whitespace and comments.
+///
+/// SQL Server scripts may instead be cut into batches by `GO` lines, as in
+/// its own tools: a line holding only `GO` (any case), optionally followed by
+/// a repeat count (`GO 3`, at most 9999) and a `--` comment, with
+/// nothing but whitespace before it. `GO` inside a string, quoted name or
+/// comment is not a separator. **Once one `GO` line appears anywhere in
+/// `sql`, batches are delimited by `GO` only** and `;` no longer splits, so
+/// a procedure body with `;` inside stays whole; a batch is the text from
+/// one `GO` line to the next (or the start/end of input). `GO n` repeats its
+/// batch: it appears `n` times in the result, with the same range. Without
+/// any `GO` line, statements split on `;` as in every other dialect, so
+/// ordinary scripts behave the same everywhere.
 pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
     let bytes = sql.as_bytes();
+    let batches = dialect == Dialect::SqlServer;
     let mut out = Vec::new();
     let mut code_start: Option<usize> = None;
     let mut code_end = 0;
+    // GO mode: the current batch, and the batches cut so far.
+    let mut batch_start: Option<usize> = None;
+    let mut batch_end = 0;
+    let mut go_batches: Vec<Statement> = Vec::new();
+    let mut saw_go = false;
+    // Only whitespace since the last line break (or the start).
+    let mut line_blank = true;
     let mut i = 0;
 
     while i < bytes.len() {
         let b = bytes[i];
         let next = bytes.get(i + 1).copied();
+        if b == b'\n' {
+            line_blank = true;
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if batches
+            && line_blank
+            && let Some((count, line_end)) = go_line(bytes, i)
+        {
+            saw_go = true;
+            if let Some(start) = batch_start.take() {
+                let batch = Statement {
+                    range: start..batch_end,
+                    end: line_end,
+                };
+                go_batches.extend(std::iter::repeat_n(batch, count));
+            }
+            i = line_end;
+            continue;
+        }
         // Comments do not count as code.
         if b == b'-' && next == Some(b'-') || b == b'#' && dialect.hash_comments() {
             i = skip_line(bytes, i);
+            line_blank = true;
             continue;
         }
+        line_blank = false;
         if b == b'/' && next == Some(b'*') {
             i = skip_block_comment(bytes, i, dialect.nested_comments());
             continue;
@@ -160,15 +212,15 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
                     end: i + 1,
                 });
             }
-            i += 1;
-            continue;
-        }
-        if b.is_ascii_whitespace() {
+            // Ordinary code inside a GO batch.
+            batch_start.get_or_insert(i);
+            batch_end = i + 1;
             i += 1;
             continue;
         }
         // Everything else is code; find where this token ends.
         code_start.get_or_insert(i);
+        batch_start.get_or_insert(i);
         let token_end = match b {
             b'\'' => {
                 let escapes = dialect.backslash_escapes() || is_escape_string_prefix(bytes, i);
@@ -181,7 +233,17 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
             _ => i + 1,
         };
         code_end = token_end;
+        batch_end = token_end;
         i = token_end;
+    }
+    if saw_go {
+        if let Some(start) = batch_start {
+            go_batches.push(Statement {
+                range: start..batch_end,
+                end: bytes.len(),
+            });
+        }
+        return go_batches;
     }
     if let Some(cs) = code_start {
         out.push(Statement {
@@ -192,9 +254,60 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
     out
 }
 
+/// A `GO` batch separator line starting at `i` (its first non-blank byte):
+/// the repeat count and the offset of the line's end (its `\n`, or the end
+/// of input).
+fn go_line(bytes: &[u8], i: usize) -> Option<(usize, usize)> {
+    let word = bytes.get(i..i + 2)?;
+    if !word.eq_ignore_ascii_case(b"go") || bytes.get(i + 2).is_some_and(|&b| is_ident_byte(b)) {
+        return None;
+    }
+    let blank = |j: &mut usize| {
+        while bytes
+            .get(*j)
+            .is_some_and(|&b| b.is_ascii_whitespace() && b != b'\n')
+        {
+            *j += 1;
+        }
+    };
+    let mut j = i + 2;
+    blank(&mut j);
+    let digits = j;
+    while bytes.get(j).is_some_and(u8::is_ascii_digit) {
+        j += 1;
+    }
+    let count = if j == digits {
+        1
+    } else {
+        let n: usize = std::str::from_utf8(&bytes[digits..j]).ok()?.parse().ok()?;
+        if n == 0 || n > GO_MAX_COUNT {
+            return None;
+        }
+        n
+    };
+    blank(&mut j);
+    if bytes.get(j..j + 2) == Some(b"--") {
+        let end = skip_line(bytes, j);
+        return Some((
+            count,
+            if bytes.get(end - 1) == Some(&b'\n') {
+                end - 1
+            } else {
+                end
+            },
+        ));
+    }
+    match bytes.get(j) {
+        None | Some(b'\n') => Some((count, j)),
+        Some(_) => None,
+    }
+}
+
 /// The statement the cursor (a byte offset) is in: the first statement whose
 /// end (just past its `;`) is at or after the cursor, else the last statement.
-/// A cursor right after `select 1;|` therefore runs `select 1`.
+/// A cursor right after `select 1;|` therefore runs `select 1`. In `GO` mode
+/// (see [`split_statements`]) this is the batch around the cursor, once (a
+/// cursor on a `GO` line picks the batch above it).
 pub fn statement_at(sql: &str, dialect: Dialect, cursor: usize) -> Option<Statement> {
     let statements = split_statements(sql, dialect);
     let idx = statements
@@ -404,6 +517,94 @@ mod tests {
         assert_eq!(
             Dialect::Ansi.limited_select("* FROM t ORDER BY a", 5),
             "SELECT * FROM t ORDER BY a LIMIT 5"
+        );
+    }
+
+    #[test]
+    fn go_lines_cut_sql_server_batches() {
+        let sql = "create procedure p as\nbegin\n  select 1;\n  select 2;\nend\ngo\n\
+                   select 3; select 4\n  GO  -- done\nexec p";
+        assert_eq!(
+            texts(sql, Dialect::SqlServer),
+            vec![
+                "create procedure p as\nbegin\n  select 1;\n  select 2;\nend",
+                "select 3; select 4",
+                "exec p",
+            ]
+        );
+        // Other dialects never treat GO specially.
+        assert_eq!(
+            texts("select 1\ngo\nselect 2; select 3", Dialect::Ansi),
+            vec!["select 1\ngo\nselect 2", "select 3"]
+        );
+        // Without a GO line, `;` splits as before.
+        assert_eq!(
+            texts("select 1; select 2", Dialect::SqlServer),
+            vec!["select 1", "select 2"]
+        );
+    }
+
+    #[test]
+    fn go_counts_and_edge_cases() {
+        let sql = "insert into t default values;\r\nGO 3\r\nselect 1\n";
+        assert_eq!(
+            texts(sql, Dialect::SqlServer),
+            vec![
+                "insert into t default values;",
+                "insert into t default values;",
+                "insert into t default values;",
+                "select 1",
+            ]
+        );
+        // Not separators: in strings, comments and names, mid-line, a longer
+        // word, a zero or oversized count, trailing text.
+        for sql in [
+            "select 'a\ngo\nb'",
+            "select 1 /*\ngo\n*/",
+            "select [x\ngo\n] from t",
+            "select 1 go",
+            "select 1\ngoto",
+            "select 1\ngo 0",
+            "select 1\ngo 10000",
+            "select 1\ngo x",
+            "select 1\ngo;",
+        ] {
+            assert_eq!(
+                split_statements(sql, Dialect::SqlServer).len(),
+                1,
+                "{sql:?}"
+            );
+        }
+        // Empty batches (only comments, or GO GO) are skipped.
+        assert_eq!(
+            texts("go\n-- c\ngo\nselect 1\ngo\n\ngo", Dialect::SqlServer),
+            vec!["select 1"]
+        );
+        assert_eq!(
+            texts("select 1\n  Go 2  ", Dialect::SqlServer),
+            vec!["select 1", "select 1"]
+        );
+    }
+
+    #[test]
+    fn batch_under_cursor() {
+        let sql = "select 1;\nselect 2\nGO\nselect 3\n";
+        let at = |c| statement_at(sql, Dialect::SqlServer, c).map(|s| s.text(sql).to_owned());
+        assert_eq!(at(0).as_deref(), Some("select 1;\nselect 2"));
+        assert_eq!(at(12).as_deref(), Some("select 1;\nselect 2"));
+        let go = sql.find("GO").expect("go");
+        assert_eq!(
+            at(go + 2).as_deref(),
+            Some("select 1;\nselect 2"),
+            "on the GO line"
+        );
+        assert_eq!(at(go + 3).as_deref(), Some("select 3"));
+        assert_eq!(at(sql.len()).as_deref(), Some("select 3"));
+        // A counted batch runs once under the cursor.
+        let sql = "select 1\ngo 5\nselect 2";
+        assert_eq!(
+            statement_at(sql, Dialect::SqlServer, 0).map(|s| s.text(sql).to_owned()),
+            Some("select 1".to_owned())
         );
     }
 

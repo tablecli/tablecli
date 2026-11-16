@@ -65,6 +65,7 @@ async fn sqlserver() {
     limits_and_result_sets(&conn).await;
     errors_and_transactions(&conn).await;
     encryption(&db.url).await;
+    go_batches(&conn).await;
     catalog_and_ddl(&conn, &name).await;
     structure(&conn, &name).await;
     cancel(&conn).await;
@@ -209,6 +210,23 @@ async fn encryption(url: &str) {
     )
     .await;
     assert_eq!(rows, vec![vec![Value::text("FALSE")]]);
+}
+
+/// A script cut by `GO`: the procedure body keeps its `;`, and `GO 2`
+/// repeats a batch.
+async fn go_batches(conn: &Arc<dyn Connection>) {
+    let script = "CREATE TABLE dbo.go_log (n int);\nGO\n\
+                  CREATE PROCEDURE dbo.go_twice AS\nBEGIN\n  \
+                  INSERT INTO dbo.go_log VALUES (1);\n  INSERT INTO dbo.go_log VALUES (2);\nEND\n\
+                  go -- the procedure ends here\nEXEC dbo.go_twice;\nGO 2\n";
+    let batches = tablecli_core::split_statements(script, tablecli_core::Dialect::SqlServer);
+    assert_eq!(batches.len(), 4, "{batches:?}");
+    for batch in &batches {
+        ok(conn, batch.text(script)).await;
+    }
+    let (_, _, rows) = ok(conn, "SELECT COUNT(*) FROM dbo.go_log").await;
+    assert_eq!(rows, vec![vec![Value::Int(4)]]);
+    ok(conn, "DROP PROCEDURE dbo.go_twice; DROP TABLE dbo.go_log").await;
 }
 
 fn names(entries: &[CatalogEntry]) -> Vec<&str> {

@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — SQL Server: `GO` cuts a script into batches
+
+For SQL Server only, a line holding just `GO` (any case, optionally a
+repeat count up to 9999 and a `--` comment) separates batches, as in
+SQL Server's own tools. Once such a line appears anywhere in the text,
+batches are delimited by `GO` alone and `;` stops splitting: that is what
+lets `CREATE PROCEDURE … BEGIN …; …; END` run whole, which splitting on
+`;` made impossible. Text without a `GO` line still splits on `;`, so
+ordinary scripts, and scripts written for other databases, behave as
+before. `GO n` repeats its batch `n` times when the whole script runs;
+the batch under the cursor runs once. `GO` inside strings, quoted names
+and comments, or after other text on its line, is ordinary code.
 ### 2026-11-16 — The catalog opens from a cache (14.9)
 
 On a big or distant database the tree, and the table names that

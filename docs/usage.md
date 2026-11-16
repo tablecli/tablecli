@@ -125,9 +125,16 @@ SQL logins only (no Windows or Entra ID authentication yet). The catalog
 lists every database on the server, then schemas, tables, views and
 routines; `s` shows a table's `CREATE TABLE` (rebuilt from the catalog,
 with constraints and indexes) or a view's or routine's source. `BEGIN`
-opens a transaction (`BEGIN TRANSACTION`). Statements are split on `;`
-(`GO` is not a separator), so a procedure or trigger body must not contain
-`;` (T-SQL rarely needs it inside one).
+opens a transaction (`BEGIN TRANSACTION`).
+
+Statements are split on `;` until the buffer holds a `GO` line: a line
+with only `GO` (any case), optionally a repeat count (`GO 3` runs the batch
+three times) and a `-- comment`. Then the script is cut into batches at
+`GO` lines only and `;` no longer splits, so a procedure or trigger body
+runs whole. `GO` inside a string or comment doesn't count. Running the
+statement under the cursor runs the batch around it (once, whatever its
+count). Each batch is sent as one; when it returns several result sets,
+the first one with columns is shown.
 
 Cancelling (`Esc`, `Ctrl+C`, `--timeout`) stops the statement on the
 server but also closes the session; the next statement opens a new one, so
