@@ -459,6 +459,11 @@ pub(crate) struct Areas {
     pub(crate) overlay: Option<Rect>,
     /// The cell viewer's JSON tree, when shown: a click selects a row.
     pub(crate) json_tree: Option<Rect>,
+    /// The tab bar: the wheel over it moves between tabs.
+    pub(crate) tab_bar: Rect,
+    /// The tab bar's `‹ N` / `N ›` markers for hidden tabs, and the tab a
+    /// click on each selects.
+    pub(crate) tab_arrows: Vec<(Rect, usize)>,
 }
 
 #[derive(Debug)]
@@ -1053,6 +1058,26 @@ impl App {
                 self.on_overlay_key(KeyEvent::new(code, KeyModifiers::NONE));
             }
             return;
+        }
+        // The tab bar: the wheel moves between tabs, and the markers for
+        // hidden tabs select the nearest one on their side.
+        if self.overlay.is_none() && self.areas.tab_bar.contains(pos) {
+            match mouse.kind {
+                MouseEventKind::ScrollDown | MouseEventKind::ScrollRight => {
+                    return self.next_tab();
+                }
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollLeft => {
+                    return self.prev_tab();
+                }
+                MouseEventKind::Down(_) => {
+                    if let Some(&(_, i)) =
+                        self.areas.tab_arrows.iter().find(|(r, _)| r.contains(pos))
+                    {
+                        return self.select_tab(i);
+                    }
+                }
+                _ => {}
+            }
         }
         // Resizing: drag the editor's left border (catalog width) or the
         // editor/results border (split).

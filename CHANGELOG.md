@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Hidden tabs are reachable with the mouse
+
+When tabs don't fit, the bar showed a bare `…` that did nothing, so the
+tabs past it were only reachable with `[` `]`. Now `‹ N` and `N ›` say how
+many tabs are hidden on each side and a click selects the nearest one, and
+the wheel over the bar moves to the previous or next tab. The bar still
+scrolls to keep the active tab in view. A list of all tabs to pick from
+(for many tabs with long names) is left for later, in the backlog.
+
 ### 2026-11-16 — Esc leaves the zoom
 
 `Esc` now unzooms when it has nothing else to do: it still closes a popup,

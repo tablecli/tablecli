@@ -37,6 +37,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.areas.clickable.clear();
     app.areas.menu_rows.clear();
     app.areas.scrollbars.clear();
+    app.areas.tab_arrows.clear();
+    app.areas.tab_bar = Rect::default();
     draw_top_bar(frame, app, top);
 
     // Zoomed: the focused pane takes the whole middle (the others aren't
@@ -1576,9 +1578,11 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             (label, w)
         })
         .collect();
+    app.areas.tab_bar = area;
     // Scroll so the active tab is always shown: start at the first tab from
-    // which everything up to the active one fits (room for `‹`, `…`, `+`).
-    let room = area.width.saturating_sub(8);
+    // which everything up to the active one fits (room for the `‹ N` and
+    // `N ›` markers and `+`).
+    let room = area.width.saturating_sub(14);
     let mut start = 0;
     while start < app.tab
         && labels[start..=app.tab]
@@ -1591,14 +1595,30 @@ fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
     let mut x = area.x;
     if start > 0 {
-        buf.set_stringn(x, area.y, "‹ ", 2, theme.dim);
-        x += 2;
+        // Hidden tabs on the left: a click selects the nearest one.
+        let marker = format!("‹ {start} ");
+        let w = marker.chars().count() as u16;
+        buf.set_stringn(x, area.y, &marker, w as usize, theme.button);
+        app.areas
+            .tab_arrows
+            .push((Rect::new(x, area.y, w, 1), start - 1));
+        x += w + 1;
     }
     for (i, (label, w)) in labels.iter().enumerate().skip(start) {
         let w = *w;
-        if x + w + 6 > area.right() {
-            buf.set_stringn(x, area.y, "…", 1, theme.dim);
-            x += 2;
+        let rest = labels.len() - i;
+        let marker = format!(" {rest} › ");
+        let marker_w = marker.chars().count() as u16;
+        // Room for this tab and its `×`, and for the marker and `+` when
+        // tabs remain after it.
+        let tail = if rest > 1 { marker_w + 4 } else { 3 };
+        if x + w + 3 + tail > area.right() {
+            // Hidden tabs on the right: a click selects the nearest one.
+            buf.set_stringn(x, area.y, &marker, marker_w as usize, theme.button);
+            app.areas
+                .tab_arrows
+                .push((Rect::new(x, area.y, marker_w, 1), i));
+            x += marker_w + 1;
             break;
         }
         let style = if i == app.tab {

@@ -258,6 +258,50 @@ fn tab_bar_has_close_buttons_and_new_tab() {
     assert_eq!(h.app.tabs.len(), 1, "× closes an empty tab");
 }
 
+/// Tabs that don't fit: `‹ N` and `N ›` say how many are hidden on each
+/// side and a click selects the nearest one; the wheel over the bar moves
+/// between tabs.
+#[test]
+fn hidden_tabs_are_reachable_with_the_mouse() {
+    let mut h = Harness::new(80, 30);
+    h.app.dismiss_overlays();
+    for _ in 0..9 {
+        h.app.new_tab(None);
+    }
+    h.app.select_tab(0);
+    h.draw();
+    let bar = h.row(1);
+    assert!(bar.contains(" ›"), "{bar}");
+    assert!(!bar.contains('‹'), "{bar}");
+    let shown = |h: &Harness| {
+        (0..h.app.tabs.len())
+            .filter(|i| h.row(1).contains(&format!("{}:Query", i + 1)))
+            .count()
+    };
+    let visible = shown(&h);
+    assert!(visible < 10, "{bar}");
+    h.click("›");
+    assert_eq!(h.app.tab, visible, "the first hidden tab");
+    assert!(h.row(1).contains(&format!("{}:Query", visible + 1)));
+    assert!(h.row(1).contains("‹ "), "{}", h.row(1));
+    h.click("‹");
+    assert!(h.app.tab < visible, "{}", h.app.tab);
+    let wheel = |h: &mut Harness, kind| {
+        h.app.on_event(Event::Mouse(MouseEvent {
+            kind,
+            column: h.app.areas.tab_bar.x + 2,
+            row: h.app.areas.tab_bar.y,
+            modifiers: KeyModifiers::NONE,
+        }));
+        h.draw();
+    };
+    let before = h.app.tab;
+    wheel(&mut h, MouseEventKind::ScrollDown);
+    assert_eq!(h.app.tab, before + 1);
+    wheel(&mut h, MouseEventKind::ScrollUp);
+    assert_eq!(h.app.tab, before);
+}
+
 #[test]
 fn closing_a_tab_with_text_asks_first() {
     let mut h = Harness::new(100, 30);

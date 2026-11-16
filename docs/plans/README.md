@@ -160,5 +160,7 @@ and headless mode are in milestone 10).
 - **ER diagram:** a subset of tables (`:erd orders customers`, or a table
   and its neighbours), labels or cardinality on the lines, a DOT export
   (milestone 15 draws it).
+- **Tab list:** a popup listing every tab (fuzzy filter, Enter goes to
+  one), for many tabs with long names; also a `:tabs` command.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.
