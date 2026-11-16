@@ -9,7 +9,8 @@
 use std::sync::Arc;
 
 use tablecli_core::{
-    Adapter, Column, ConnectConfig, Connection, Error, ExecSummary, ResultEvent, RowSink, Value,
+    Adapter, CatalogEntry, Column, ConnectConfig, Connection, Error, ExecSummary, ObjectKind,
+    ObjectPath, ResultEvent, RowSink, Value,
 };
 use tablecli_sqlserver::SqlServerAdapter;
 
@@ -64,6 +65,7 @@ async fn sqlserver() {
     limits_and_result_sets(&conn).await;
     errors_and_transactions(&conn).await;
     encryption(&db.url).await;
+    catalog_and_ddl(&conn, &name).await;
 
     ok(&conn, "USE master").await;
     ok(&conn, &format!("DROP DATABASE [{name}]")).await;
@@ -204,4 +206,158 @@ async fn encryption(url: &str) {
     )
     .await;
     assert_eq!(rows, vec![vec![Value::text("FALSE")]]);
+}
+
+fn names(entries: &[CatalogEntry]) -> Vec<&str> {
+    entries.iter().map(|e| e.name.as_str()).collect()
+}
+
+async fn catalog_and_ddl(conn: &Arc<dyn Connection>, db: &str) {
+    ok(conn, "CREATE SCHEMA sales").await;
+    ok(
+        conn,
+        "CREATE TABLE sales.customers (id int IDENTITY(1,1) NOT NULL, \
+         email nvarchar(100) NOT NULL, region char(2) NULL CONSTRAINT df_region DEFAULT ('EU'), \
+         CONSTRAINT pk_customers PRIMARY KEY CLUSTERED (id), \
+         CONSTRAINT uq_email UNIQUE (email))",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE TABLE sales.orders (id bigint NOT NULL PRIMARY KEY, customer_id int NOT NULL, \
+         total decimal(12,2) NOT NULL, placed datetime2(3) NULL, \
+         doubled AS (total * 2) PERSISTED, \
+         CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) \
+           REFERENCES sales.customers (id) ON DELETE CASCADE, \
+         CONSTRAINT ck_total CHECK (total >= 0))",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE INDEX ix_orders_placed ON sales.orders (placed DESC) INCLUDE (total) \
+         WHERE placed IS NOT NULL",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE VIEW sales.big_orders AS SELECT id, total FROM sales.orders WHERE total > 100",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE FUNCTION sales.twice(@x int) RETURNS int AS BEGIN RETURN @x * 2 END",
+    )
+    .await;
+
+    let root = conn.children(&ObjectPath::root()).await.expect("databases");
+    let dbs = names(&root);
+    assert!(dbs.contains(&db), "{dbs:?}");
+    let master = root.iter().find(|e| e.name == "master").expect("master");
+    assert_eq!(master.detail.as_deref(), Some("system"));
+    assert!(
+        dbs.iter().position(|n| *n == db) < dbs.iter().position(|n| *n == "master"),
+        "user databases first: {dbs:?}"
+    );
+
+    let db_path = ObjectPath::root().child(ObjectKind::Database, db);
+    let schemas = conn.children(&db_path).await.expect("schemas");
+    let schema_names = names(&schemas);
+    assert_eq!(schema_names[0], "dbo", "{schema_names:?}");
+    assert!(schema_names.contains(&"sales"));
+    assert!(!schema_names.contains(&"db_owner"), "{schema_names:?}");
+
+    let sales = db_path.child(ObjectKind::Schema, "sales");
+    let objects = conn.children(&sales).await.expect("objects");
+    assert_eq!(
+        names(&objects),
+        ["customers", "orders", "big_orders", "Routines"]
+    );
+    assert_eq!(objects[2].kind, ObjectKind::View);
+    let routines = conn
+        .children(&sales.child(ObjectKind::Folder, "Routines"))
+        .await
+        .expect("routines");
+    assert_eq!(names(&routines), ["twice"]);
+    assert_eq!(routines[0].kind, ObjectKind::Function);
+
+    let orders = sales.child(ObjectKind::Table, "orders");
+    let columns = conn.children(&orders).await.expect("columns");
+    assert_eq!(
+        names(&columns),
+        ["id", "customer_id", "total", "placed", "doubled", "Indexes"]
+    );
+    assert_eq!(columns[0].detail.as_deref(), Some("bigint pk not null"));
+    assert_eq!(columns[2].detail.as_deref(), Some("decimal(12,2) not null"));
+    assert_eq!(columns[3].detail.as_deref(), Some("datetime2(3)"));
+    let indexes = conn
+        .children(&orders.child(ObjectKind::Folder, "Indexes"))
+        .await
+        .expect("indexes");
+    assert_eq!(indexes.len(), 2);
+    assert!(
+        indexes[0]
+            .detail
+            .as_deref()
+            .unwrap_or("")
+            .starts_with("primary")
+    );
+    assert_eq!(indexes[1].name, "ix_orders_placed");
+
+    // Reconstructed CREATE TABLEs that run.
+    let ddl = conn.ddl(&orders).await.expect("ddl").expect("some ddl");
+    for part in [
+        "CREATE TABLE [sales].[orders] (",
+        "[id] bigint NOT NULL",
+        "[total] decimal(12,2) NOT NULL",
+        "[doubled] AS ([total]*(2)) PERSISTED",
+        "CONSTRAINT [fk_orders_customer] FOREIGN KEY ([customer_id]) \
+         REFERENCES [sales].[customers] ([id]) ON DELETE CASCADE",
+        "CONSTRAINT [ck_total] CHECK ([total]>=(0))",
+        "CREATE NONCLUSTERED INDEX [ix_orders_placed] ON [sales].[orders] ([placed] DESC) \
+         INCLUDE ([total]) WHERE ([placed] IS NOT NULL);",
+    ] {
+        assert!(ddl.contains(part), "missing {part:?} in\n{ddl}");
+    }
+    let customers = conn
+        .ddl(&sales.child(ObjectKind::Table, "customers"))
+        .await
+        .expect("ddl")
+        .expect("some ddl");
+    for part in [
+        "[id] int IDENTITY(1,1) NOT NULL",
+        "[region] char(2) NULL CONSTRAINT [df_region] DEFAULT ('EU')",
+        "CONSTRAINT [pk_customers] PRIMARY KEY CLUSTERED ([id])",
+        "CONSTRAINT [uq_email] UNIQUE NONCLUSTERED ([email])",
+    ] {
+        assert!(customers.contains(part), "missing {part:?} in\n{customers}");
+    }
+    // Constraint names are unique per schema: the same DDL runs in another.
+    ok(conn, "CREATE SCHEMA copy").await;
+    for script in [&customers, &ddl] {
+        let script = script.replace("[sales].", "[copy].");
+        for statement in tablecli_core::split_statements(&script, tablecli_core::Dialect::SqlServer)
+        {
+            ok(conn, statement.text(&script)).await;
+        }
+    }
+
+    let view = conn
+        .ddl(&sales.child(ObjectKind::View, "big_orders"))
+        .await
+        .expect("view ddl");
+    assert_eq!(
+        view.as_deref(),
+        Some(
+            "CREATE VIEW sales.big_orders AS SELECT id, total FROM sales.orders WHERE total > 100"
+        )
+    );
+    let function = conn
+        .ddl(
+            &sales
+                .child(ObjectKind::Folder, "Routines")
+                .child(ObjectKind::Function, "twice"),
+        )
+        .await
+        .expect("function ddl");
+    assert!(function.is_some_and(|f| f.starts_with("CREATE FUNCTION sales.twice")));
 }

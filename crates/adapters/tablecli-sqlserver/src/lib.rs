@@ -4,10 +4,14 @@
 //! temporary tables and transactions behave as in other SQL Server clients.
 //! Each statement is sent as a batch; the first result set that has columns
 //! is streamed into the sink and the rest are drained. Statements without a
-//! result set report `@@ROWCOUNT` as the rows affected.
+//! result set report `@@ROWCOUNT` as the rows affected. Catalog queries
+//! use a second, lazily opened session (reading uncommitted catalog rows,
+//! with a lock timeout) so browsing never waits behind a long statement or
+//! the user's open transaction.
 //!
 //! See ADR 0012 for the driver, TLS and read-only choices.
 
+mod catalog;
 mod value;
 
 use std::borrow::Cow;
@@ -35,7 +39,7 @@ static INFO: AdapterInfo = AdapterInfo {
     dialect: Dialect::SqlServer,
     capabilities: Capabilities {
         cancel: false,
-        ddl: false,
+        ddl: true,
         transactions: true,
     },
     url_schemes: &["sqlserver", "mssql"],
@@ -185,6 +189,7 @@ impl Adapter for SqlServerAdapter {
         Ok(Arc::new(MsConnection {
             config: tds,
             exec: Mutex::new(Some(exec)),
+            meta: Mutex::new(None),
         }))
     }
 }
@@ -278,6 +283,44 @@ struct MsConnection {
     /// The session running user statements; `None` after it broke (it is
     /// opened again on the next statement).
     exec: Mutex<Option<Tds>>,
+    /// Side session for the catalog and DDL, opened on first use.
+    meta: Mutex<Option<Tds>>,
+}
+
+/// How long a catalog query waits for a lock (held by someone's open
+/// transaction) before failing, in milliseconds.
+const CATALOG_LOCK_TIMEOUT_MS: u32 = 5000;
+
+impl MsConnection {
+    /// Runs `f` on the side session, (re)opening it if needed.
+    async fn with_meta<T>(&self, f: impl AsyncFnOnce(&mut Tds) -> Result<T>) -> Result<T> {
+        let mut guard = self.meta.lock().await;
+        if guard.is_none() {
+            let mut config = self.config.clone();
+            config.command_timeout(Some(Duration::from_secs(60)));
+            let mut client = open(&config).await?;
+            client
+                .simple_query(format!(
+                    "SET LOCK_TIMEOUT {CATALOG_LOCK_TIMEOUT_MS}; \
+                     SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED"
+                ))
+                .await
+                .map_err(|e| query_error(&e))?
+                .into_results()
+                .await
+                .map_err(|e| query_error(&e))?;
+            *guard = Some(client);
+        }
+        let Some(client) = guard.as_mut() else {
+            return Err(Error::Closed);
+        };
+        let result = f(client).await;
+        if result.is_err() {
+            // Drop a possibly broken session; the next call reconnects.
+            *guard = None;
+        }
+        result
+    }
 }
 
 /// Sends `sql` and streams its first result set with columns into `sink`;
@@ -381,11 +424,22 @@ impl Connection for MsConnection {
         }
     }
 
-    async fn children(&self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
-        Ok(Vec::new())
+    async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        let parent = parent.clone();
+        self.with_meta(async move |c| catalog::children(c, &parent).await)
+            .await
+    }
+
+    async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
+        let path = path.clone();
+        self.with_meta(async move |c| catalog::ddl(c, &path).await)
+            .await
     }
 
     async fn close(&self) -> Result<()> {
+        if let Some(client) = self.meta.lock().await.take() {
+            let _ = client.close().await;
+        }
         if let Some(client) = self.exec.lock().await.take() {
             client.close().await.map_err(|e| query_error(&e))?;
         }
