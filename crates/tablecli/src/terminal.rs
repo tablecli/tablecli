@@ -50,8 +50,25 @@ pub(crate) fn init() -> io::Result<Tui> {
         )?;
     }
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
-    terminal.clear()?;
+    clear(&mut terminal)?;
     Ok(terminal)
+}
+
+/// Clears the screen and makes the next draw repaint everything.
+///
+/// Not `Terminal::clear`, which first asks the terminal where the cursor is
+/// and fails when nothing answers (a pseudo-terminal without an emulator,
+/// some serial consoles); in the alternate screen there is no cursor
+/// position worth keeping.
+pub(crate) fn clear(tui: &mut Tui) -> io::Result<()> {
+    execute!(
+        io::stderr(),
+        crossterm::terminal::Clear(crossterm::terminal::ClearType::All)
+    )?;
+    // Swapping twice resets both buffers, so nothing is skipped as unchanged.
+    tui.swap_buffers();
+    tui.swap_buffers();
+    Ok(())
 }
 
 /// Re-enters TUI mode after [`restore`] (e.g. when the external editor

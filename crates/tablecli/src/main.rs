@@ -659,7 +659,7 @@ async fn run(
                 .args(["-TSTP", &std::process::id().to_string()])
                 .status();
             terminal::resume()?;
-            tui.clear()?;
+            terminal::clear(tui)?;
             events = EventStream::new();
         }
         if std::mem::take(&mut app.external_edit) {
@@ -670,7 +670,7 @@ async fn run(
             let text = app.external_text();
             let result = files::run_external_editor(&files::editor_command(), &text);
             terminal::resume()?;
-            tui.clear()?;
+            terminal::clear(tui)?;
             events = EventStream::new();
             app.finish_external_edit(result);
         }

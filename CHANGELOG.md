@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Start in terminals that don't report the cursor
+
+Found while benchmarking: under a pseudo-terminal with no emulator behind
+it (`script`, some serial consoles and remote shells) tablecli exited at
+start with "The cursor position could not be read". ratatui's
+`Terminal::clear` asks the terminal for the cursor position so it can put
+it back; in the alternate screen there is nothing to put back, so the
+screen is now cleared directly and both of ratatui's buffers reset (the
+same full repaint, without the query). Also used when coming back from
+`$EDITOR` and from `Ctrl+Z`.
+
 ### 2026-11-16 — Benchmarks, with a script anyone can rerun (13.2)
 
 "Fast and light" needed numbers. `scripts/bench.sh` builds the release
