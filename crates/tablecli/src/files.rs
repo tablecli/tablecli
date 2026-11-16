@@ -35,6 +35,11 @@ pub(crate) enum Command {
     },
     /// `:reopen`: the last closed tab.
     Reopen,
+    /// `:compare [tab] [by col, …]` (`compare.rs`).
+    Compare {
+        tab: Option<usize>,
+        key: Vec<String>,
+    },
     /// `:erd`: a Mermaid diagram of the selected database's foreign keys.
     Diagram,
     /// `:suspend`: back to the shell until `fg`.
@@ -114,6 +119,30 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         "theme" => Ok(Command::Theme(arg)),
         "reopen" => Ok(Command::Reopen),
         "erd" | "diagram" => Ok(Command::Diagram),
+        "compare" | "diff" => {
+            let arg = arg.unwrap_or_default();
+            let (tab, key) = match arg
+                .split_once("by ")
+                .or_else(|| arg.strip_prefix("by").map(|k| ("", k)))
+            {
+                Some((t, k)) => (t.trim().to_owned(), k.to_owned()),
+                None => (arg.trim().to_owned(), String::new()),
+            };
+            let tab = if tab.is_empty() {
+                None
+            } else {
+                Some(
+                    tab.parse::<usize>()
+                        .map_err(|_| ":compare [tab number] [by col, …]".to_owned())?,
+                )
+            };
+            let key = key
+                .split(',')
+                .map(|k| k.trim().to_owned())
+                .filter(|k| !k.is_empty())
+                .collect();
+            Ok(Command::Compare { tab, key })
+        }
         "suspend" | "stop" => Ok(Command::Suspend),
         "col" | "column" => arg
             .map(Command::Column)
@@ -163,6 +192,7 @@ impl App {
             Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Reopen) => self.reopen_tab(),
             Ok(Command::Diagram) => self.open_diagram(),
+            Ok(Command::Compare { tab, key }) => self.compare(tab, key),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),
             Ok(Command::Column(name)) => {
                 if self.jump_to_column(&name) {

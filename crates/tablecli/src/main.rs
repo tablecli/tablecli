@@ -5,6 +5,7 @@ mod app;
 mod browse;
 mod catalog_menu;
 mod columns;
+mod compare;
 mod connections;
 mod crash;
 mod demo;

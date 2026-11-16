@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Compare two result sets (14.5)
+
+Checking a migration, a fix or a replica meant eyeballing two grids.
+`:compare` diffs the first two result sets of a tab (two queries run
+together), and `:compare 2` diffs tab 2's result (before) with this tab's
+(after). Rows are matched by `by col, …`, else by the table's primary key
+when both sides have it, else compared whole (as multisets, so duplicates
+count). The differences open in a new tab with a `change` column —
+`added`, `removed`, or a `changed: before` / `changed: after` pair — and
+the columns of both sides matched by name; identical rows are left out
+and counted in the status line. Values compare as shown, so an integer
+and a decimal that print the same are equal across databases. A side cut
+at the row limit is flagged, since only its first rows were compared.
+
 ### 2026-11-16 — A Mermaid diagram of the foreign keys (14.8)
 
 An ER diagram screen is too much for a terminal, but people want one in
