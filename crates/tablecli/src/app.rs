@@ -1250,16 +1250,16 @@ impl App {
                 self.suspend = true;
                 return;
             }
-            // macOS terminals keep ⌘ for their own menus and multiplexers
-            // drop it, so every shortcut has a Ctrl key that reaches us
-            // anywhere (`ctrl` also accepts ⌘ where it does arrive).
-            // Ctrl+Enter is only told apart from Enter in kitty-protocol
-            // terminals; Ctrl+J (a distinct byte in raw mode) works in all.
-            // Ctrl+W/U/A/E/K stay the editor's readline keys.
+            // Shell editing keys (Ctrl+W/U/A/E/K/B/F/T/J…) are never taken
+            // over: they edit text as in the shell. App shortcuts use ⌘
+            // where the terminal passes it through, and keys a shell
+            // doesn't use for editing (Ctrl+S, Ctrl+O) everywhere; every
+            // action also has a NORMAL-mode key. Ctrl+Enter is only told
+            // apart from Enter in kitty-protocol terminals; Alt+Enter
+            // (Option as Meta on macOS) and F5 work in the rest.
             KeyCode::Enter if ctrl || alt => return self.run_selection(),
-            KeyCode::Char('j') if ctrl => return self.run_selection(),
-            KeyCode::Char('b') if ctrl => return self.toggle_catalog(),
-            KeyCode::Char('t') if ctrl => {
+            KeyCode::Char('b') if crate::keys::super_key(&key) => return self.toggle_catalog(),
+            KeyCode::Char('t') if crate::keys::super_key(&key) => {
                 self.new_tab(None);
                 return;
             }
@@ -1282,7 +1282,7 @@ impl App {
                 // the terminal.
                 return self.tabs[self.tab].editor.toggle_comment();
             }
-            KeyCode::Char('f') if ctrl && self.focus == Focus::Editor => {
+            KeyCode::Char('f') if crate::keys::super_key(&key) && self.focus == Focus::Editor => {
                 return self.open_find();
             }
             KeyCode::Char('s') if ctrl => {
@@ -3428,42 +3428,34 @@ mod tests {
         assert_eq!(a.tabs[a.tab].editor.text(), "select some ");
         a.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
         assert_eq!(a.tabs[a.tab].editor.text(), "");
+        a.on_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert_eq!(a.tabs.len(), 2, "Ctrl+T must not open a tab");
         a.on_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::SUPER));
         assert_eq!(a.tabs.len(), 1, "⌘W closes the (empty) tab");
     }
 
-    /// ⌘ rarely reaches a terminal app on macOS, so each shortcut has a
-    /// Ctrl key that works in INSERT mode too.
+    /// Shell editing keys keep editing while typing; Ctrl+S and Ctrl+O,
+    /// which a line editor doesn't use, save and open everywhere.
     #[test]
-    fn ctrl_shortcuts_work_where_cmd_never_arrives() {
+    fn shell_keys_edit_and_ctrl_s_saves() {
         let ctrl =
             |a: &mut App, c| a.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
         let mut a = app();
         assert!(a.is_inserting());
-        ctrl(&mut a, 't');
-        assert_eq!(a.tabs.len(), 2, "Ctrl+T opens a tab");
         let shown = a.show_catalog;
-        ctrl(&mut a, 'b');
-        assert_ne!(a.show_catalog, shown, "Ctrl+B toggles the catalog");
-        a.set_focus(Focus::Editor);
-        ctrl(&mut a, 'f');
-        assert!(
-            matches!(a.overlay, Some(Overlay::Find { .. })),
-            "Ctrl+F finds"
-        );
-        a.dismiss_overlays();
+        for c in ['b', 'f', 't', 'j'] {
+            ctrl(&mut a, c);
+        }
+        assert_eq!(a.tabs.len(), 1, "Ctrl+T doesn't open a tab");
+        assert_eq!(a.show_catalog, shown, "Ctrl+B doesn't toggle the catalog");
+        assert!(a.overlay.is_none(), "Ctrl+F doesn't open find");
+        assert!(a.tabs[a.tab].running.is_none(), "Ctrl+J doesn't run");
         a.tabs[a.tab].editor.set_text("select 1");
         ctrl(&mut a, 's');
         assert!(
             matches!(a.overlay, Some(Overlay::Command { .. })),
             "Ctrl+S asks where to save: {:?}",
             a.overlay
-        );
-        a.dismiss_overlays();
-        ctrl(&mut a, 'j');
-        assert!(
-            a.tabs[a.tab].running.is_some() || a.status.is_some(),
-            "Ctrl+J runs (or says why it can't)"
         );
     }
 

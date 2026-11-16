@@ -59,7 +59,7 @@ Apple M3 Pro (12 cores, 36 GB), macOS 15.7, Rust 1.99, tablecli 0.1.0-rc.2
   `/usr/bin/time` (`-l` on macOS, `-v` on Linux).
 - The TUI is measured by running it in a pseudo-terminal with `expect`,
   which answers the terminal's queries, types the query and runs it with
-  `Ctrl+J`; its resident memory is read once the result is on screen.
+  `Alt+Enter`; its resident memory is read once the result is on screen.
 - Headless runs (`-e`) write CSV to `/dev/null`, so the time is the
   database plus decoding and formatting, not a terminal's drawing speed.
 - Rerun on your machine before comparing: numbers depend on the disk, the

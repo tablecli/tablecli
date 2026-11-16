@@ -232,13 +232,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::StartTyping, S::Editor, "i", "Type (INSERT mode)", true),
     a(A::Run, S::Editor, "r", "Run statement / selection", true),
     a(A::RunAll, S::Editor, "R", "Run all statements", true),
-    a(
-        A::Find,
-        S::Editor,
-        "/",
-        "Find (then n / N; Ctrl+F in any mode)",
-        false,
-    ),
+    a(A::Find, S::Editor, "/", "Find (then n / N; ⌘F)", false),
     a(A::FindNext, S::Editor, "n", "Next match", false),
     a(A::FindPrev, S::Editor, "N", "Previous match", false),
     a(
@@ -398,7 +392,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Saved queries",
         false,
     ),
-    a(A::Run, S::Global, "^J ^⏎ ⌥⏎ F5", "Run (any mode)", false),
+    a(A::Run, S::Global, "^⏎ ⌥⏎ F5", "Run (any mode)", false),
     a(
         A::Cancel,
         S::Global,
@@ -412,7 +406,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(
         A::ToggleCatalog,
         S::Global,
-        "B ^B",
+        "B ⌘B",
         "Show / hide catalog",
         false,
     ),
@@ -423,7 +417,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Zoom the focused pane / back",
         false,
     ),
-    a(A::NewTab, S::Global, "t ^T", "New tab", false),
+    a(A::NewTab, S::Global, "t ⌘T", "New tab", false),
     a(A::CloseTab, S::Global, "W ⌘W, ×", "Close tab", false),
     a(
         A::ReopenTab,
@@ -474,12 +468,12 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
 ];
 
 /// How the run shortcut is shown: Ctrl+Enter where the terminal tells it
-/// apart from Enter, else Ctrl+J (which works in every terminal).
+/// apart from Enter, else Alt+Enter (Option+Enter with Option as Meta).
 pub(crate) fn run_key() -> &'static str {
     if crate::terminal::keyboard_enhanced() {
         "^⏎"
     } else {
-        "^J"
+        "⌥⏎"
     }
 }
 
@@ -488,7 +482,7 @@ pub(crate) fn run_key_long() -> &'static str {
     if crate::terminal::keyboard_enhanced() {
         "Ctrl+Enter"
     } else {
-        "Ctrl+J"
+        "Alt+Enter"
     }
 }
 
@@ -497,7 +491,7 @@ pub(crate) static TOP_BAR: &[(Action, &str, &str)] = &[
     (A::Connections, "Connections", "c"),
     (A::History, "History", "H"),
     // The key is filled in when drawn ([`run_key`]).
-    (A::Run, "▶ Run", "^J"),
+    (A::Run, "▶ Run", "⌥⏎"),
     (A::Keys, "Keys", "?"),
 ];
 

@@ -155,8 +155,8 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Where | Keys |
 |---|---|
 | Anywhere (NORMAL) | `1` `2` `3` focus catalog/editor/results · `Tab` next pane · `?` keys · `q` quit (asks) · `c` connections · `H` history (each statement once, newest first; `Enter` inserts it at the cursor, `Ctrl+P` pins it to the top, the selected one is shown in full) · `L` saved queries (`:save name` keeps the editor's text; Enter opens one in a new tab, `Ctrl+D` deletes) · `n` new connection · `t` new tab · `W` close tab (or click its `×`, or middle-click) · `U` (or `:reopen`) reopen the last closed tab · `T` rename tab · `[` `]` switch tabs · `B` toggle catalog · `z` zoom the focused pane to the whole window and back (switching panes keeps the zoom) · `<` `>` `+` `-` resize panes (or drag the borders) · `Esc` cancel running query |
-| Any mode | `Ctrl+J` run (also `Ctrl+Enter` or `Alt+Enter` where the terminal sends them, and `F5`) · `Ctrl+C` cancel · `Ctrl+T` new tab · `Ctrl+B` toggle catalog · `Ctrl+S` save to a file · `Ctrl+O` open a file · `⌘W` close tab and `⌘1`…`⌘9` jump to tab where the terminal passes ⌘ through · `Ctrl+Q` quit now · `Ctrl+Z` (when not typing) or `:suspend` back to the shell, `fg` returns · F-keys as aliases |
-| Editor (INSERT) | `Tab`/`Shift+Tab` indent/dedent the selected lines · `Ctrl+/` toggle comment (any mode) · `Ctrl+F` find · `Ctrl+S` save · `Ctrl+O` open · readline keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion (tables, columns of the tables in the statement, `alias.` columns, CTEs and `(SELECT …) AS x` subqueries with their columns, keywords) · `↑↓` choose · `Esc` close popup, then NORMAL mode |
+| Any mode | `Alt+Enter` run (on macOS: Option+Enter with Option as Meta, see below), `Ctrl+Enter` where the terminal tells it apart from Enter, or `F5` · `Ctrl+C` cancel · `Ctrl+S` save to a file · `Ctrl+O` open a file · where the terminal passes ⌘ through: `⌘T`/`⌘W` new/close tab, `⌘1`…`⌘9` jump to tab, `⌘B` toggle catalog, `⌘F` find · `Ctrl+Q` quit now · `Ctrl+Z` (when not typing) or `:suspend` back to the shell, `fg` returns · F-keys as aliases |
+| Editor (INSERT) | `Tab`/`Shift+Tab` indent/dedent the selected lines · `Ctrl+/` toggle comment (any mode) · `Ctrl+S` save · `Ctrl+O` open · shell editing keys (`Ctrl+W` word, `Ctrl+U` line, `Ctrl+A`/`E`, `Ctrl+K`, `Ctrl+B`/`F`, `Ctrl+T`, …) · `Ctrl+Z` undo · `Tab`/`Enter` accept suggestion (tables, columns of the tables in the statement, `alias.` columns, CTEs and `(SELECT …) AS x` subqueries with their columns, keywords) · `↑↓` choose · `Esc` close popup, then NORMAL mode |
 | Editor (NORMAL) | `i` `a` `o` `A` `I` `O` type · vim editing: `d`/`y` with a motion (`dw`, `d$`, `yj`), `dd` `yy` `x` `D` `C` `p` `P` `e`, counts (`4j`, `d2w`; a count starts with 4–9 because `1` `2` `3` switch panes), `V` selects lines (`j`/`k` extend; then `d` `y` `c` `>` `<`, or `r` to run them) · `r` run statement/selection · `R` run all · `hjkl w b 0 $ g G` move · `u` undo · `/` find, then `n`/`N` next/previous (`Esc` ends the search) · `:` command: a line number, `w [file]` save, `w! file` overwrite, `e file` open in a new tab · `#` toggle comment · `F` (or `:fmt`) format the selection or the whole buffer · `X` (or `:explain`) show the statement's plan as a tree, the step doing the most work marked; `:explain analyze` runs it for real timings (reads only; MariaDB shows its JSON plan) · `v` edit in `$VISUAL`/`$EDITOR` |
 | Catalog | `↑↓` (`j k`) move · `←→` (`h l`) collapse/expand · `/` find a table, view or schema by name across connected databases (fuzzy: `oi` finds `order_items`; schemas not loaded yet are loaded), `Enter` jumps to it · `Enter`/`o`/double-click open table in a new tab · `p` preview rows · `s` show DDL · `I` structure (columns with comments, primary and foreign keys, indexes, checks, triggers) · `i` insert name · `r` refresh · `n` new connection · `e` edit · `S` save ad-hoc connection · `D` delete · `x` disconnect (closes an unsaved one) · `m` or right-click: actions menu (open, preview, count rows, copy name, insert name, DDL, refresh, drop with confirmation; no drop in read-only mode; on a SQLite database: database info, integrity check, vacuum; on DuckDB: database size) · `:attach other.db as other` adds a second SQLite or DuckDB file to the connection · on Postgres, **Other databases** lists the server's other databases: `Enter` connects to one with the same settings (shown as `name › database`); MySQL and ClickHouse list every database already |
 | Results | click a cell · double-click to view · wheel / Shift+wheel scroll · `h j k l` move · `PgUp PgDn` page · `g G` first/last row · `0 $` first/last column · `{` `}` narrow / widen the column · `x` hide the column, `X` show or hide columns (Space, `a` all; remembered per table) · `#` count the rows of a browsed table · `f` jump to a column by typing part of its name (`Esc` goes back; `:col name` from the editor) · `Enter` view cell · `r` view the row, one field per line · select a range with `Shift`+arrows, a mouse drag, or `V` then motions (`A` all, `Esc` clears) · `y` copy cell or selection (tab-separated) · `Y` copy row(s) · `C` copy as TSV/CSV/Markdown/JSON or `INSERT` statements · `J`/`K` previous/next result set (or click its label) · `E` export to a file (Esc cancels; a sorted or filtered grid exports what it shows) · `s` (or a click on a column name) sort ascending, descending, off · on a table's rows (preview or opened), the header shows `PK` and `→ table` for keys, and `o` on a foreign key opens the row it points to in a new tab; `O` lists the tables whose rows reference this row and opens them · `/` filter rows as you type: text anywhere, `col = 5`, `col > 5`, `col ~ text` (contains), `col is null` |
@@ -164,22 +164,28 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | About (click "tablecli" in the top bar) | `s` source · `i` issues (opens the browser; copies the link over SSH) · `c` copies the version, platform and adapters for a bug report · `Esc` close |
 | Transactions | `M` toggles auto-commit / manual commit for the active connection · `:commit` · `:rollback` (or click them in the status bar while a transaction is open) |
 | Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close · JSON opens as a tree: `↑↓` (`j k`) move, `→`/`←` (`l h`) unfold/fold (or step in, or go to the parent), `Enter`/`Space`/double-click fold or unfold, `+`/`-` unfold/fold all, `y` copy the value (strings without quotes), `p` copy its path (`.items[2].name`), `c` copy the whole document, `t` switch to the indented text and back |
-| Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `Ctrl+T` test · `Ctrl+S` save · `Esc` cancel · a click outside closes it unless something was typed |
+| Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `Ctrl+T` (or `⌘T`) test · `Ctrl+S` save · `Esc` cancel · a click outside closes it unless something was typed |
 
 Copying uses `pbcopy` on a local Mac, and the terminal's clipboard escape
 (OSC 52) elsewhere, which also works over SSH in terminals that support it
 (iTerm2, kitty, WezTerm, Alacritty, tmux with `set-clipboard on`).
 
-Shortcuts use Ctrl on every platform, macOS included: macOS terminals keep
-⌘ for their own menus (⌘T opens a terminal tab, ⌘W closes it, ⌘F searches the scrollback),
-Terminal.app never passes it on, and multiplexers (tmux, Zellij, Herdr) drop
-it. Where ⌘ does arrive (kitty, WezTerm or Ghostty with the shortcut not
-bound by the terminal), it works like Ctrl. `Ctrl+Enter` is only told apart
-from Enter in terminals with the kitty keyboard protocol, so `Ctrl+J` runs
-everywhere; the hint bar shows whichever works in your terminal.
+Shell editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`, `Ctrl+E`, `Ctrl+K`,
+`Ctrl+B`, `Ctrl+F`, `Ctrl+T`, `Ctrl+J`, …) are never taken over: they edit
+text as in your shell, also over SSH. Every action has a key in NORMAL
+mode (`Esc`, then `r` runs, `t` opens a tab, `/` finds…), and `Ctrl+S` /
+`Ctrl+O`, which a line editor doesn't use, save and open in any mode.
 
-The editor's own editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`, `Ctrl+E`,
-`Ctrl+K`) behave as in your shell; arrows replace readline's `Ctrl+B`/`F`.
+On macOS, ⌘ rarely reaches a terminal program: terminals keep it for their
+own menus (⌘T opens a terminal tab, ⌘W closes it, ⌘F searches the
+scrollback), Terminal.app never passes it on, and multiplexers (tmux,
+Zellij, Herdr) drop it. Where it does arrive (kitty, WezTerm or Ghostty
+with the key not bound by the terminal), the ⌘ shortcuts work. To run
+while typing, use Option+Enter: turn on Option as Meta (Terminal.app:
+Settings › Profiles › Keyboard › "Use Option as Meta key"; iTerm2: Profiles
+› Keys › Left Option key: Esc+; Ghostty: `macos-option-as-alt = true`).
+`Ctrl+Enter` works in terminals with the kitty keyboard protocol; the hint
+bar shows whichever applies.
 
 Clicking outside a dialog closes it, as `Esc` would (a confirmation is
 declined, a filter undone), and the click then reaches what's underneath.

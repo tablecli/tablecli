@@ -69,7 +69,7 @@ s2() { awk -v s="$1" 'BEGIN { printf "%.2f s", s }'; }
 # Resident memory of the TUI (MiB) showing the result of $2 on target $1:
 # `expect` runs it in a pseudo-terminal, answers the queries a terminal
 # would (cursor position, device attributes), types the query, runs it
-# with Ctrl+J and reads the process's memory a few seconds later.
+# with Alt+Enter and reads the process's memory a few seconds later.
 cat >"$TMP/tui.exp" <<'EXP'
 set timeout 2
 lassign $argv bin target sql
@@ -83,7 +83,7 @@ expect {
     timeout {}
 }
 send -- $sql
-send "\n"
+send "\033\r"
 set timeout 4
 expect {
     -re "\033\\\[6n" { send "\033\[1;1R"; exp_continue }

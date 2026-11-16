@@ -1,10 +1,11 @@
 //! Key helpers shared by the app and its widgets.
 //!
-//! Shortcuts use Ctrl everywhere, macOS included: macOS terminals keep ⌘
-//! for their own menus, Terminal.app never sends it, and multiplexers drop
-//! it. Terminals that speak the kitty keyboard protocol (kitty, WezTerm,
-//! Ghostty) report ⌘ as the Super modifier when they don't use the key
-//! themselves, so every Ctrl shortcut accepts ⌘ too.
+//! Shell editing keys (`Ctrl+W/U/A/E/K/B/F/T/J`) are never taken over.
+//! macOS terminals keep most ⌘ keys for their own menus, Terminal.app never
+//! sends ⌘, and multiplexers drop it; where it does arrive (kitty, WezTerm,
+//! Ghostty report it as Super), ⌘ shortcuts work. Every action also has a
+//! NORMAL-mode key, and keys a line editor doesn't use (`Ctrl+S`, `Ctrl+O`)
+//! work everywhere.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_textarea::{CursorMove, TextArea};

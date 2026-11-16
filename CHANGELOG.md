@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Shell editing keys stay shell keys
+
+The previous entry made `Ctrl+J` run and `Ctrl+B`, `Ctrl+F`, `Ctrl+T`
+toggle the catalog, find and open a tab, in every mode. That broke the
+rule that shell editing keys are never taken over: people who edit with
+`Ctrl+B`/`F` (back/forward), `Ctrl+T` (transpose) and `Ctrl+J` (newline)
+lost them while typing. They are back to editing. App shortcuts are the
+NORMAL-mode keys, ⌘ where the terminal passes it through, and only
+`Ctrl+S` / `Ctrl+O`, which a line editor doesn't use, in every mode (the
+connection form keeps `Ctrl+T` for Test: its fields aren't shell lines).
+To run while typing on macOS: Option+Enter with Option as Meta (the docs
+say where to turn it on per terminal), `Ctrl+Enter` in kitty-protocol
+terminals, or `F5`; the hint bar shows `⌥⏎` or `^⏎` accordingly.
+
 ### 2026-11-16 — Start in terminals that don't report the cursor
 
 Found while benchmarking: under a pseudo-terminal with no emulator behind
