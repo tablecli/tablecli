@@ -21,10 +21,10 @@
 
 ## Why
 
-- **One binary, no runtime.** About 15 MB, starts in 5 ms.
-- **Light on memory.** Written in Rust; results stream into a virtualised
+- 📦 **One binary, no runtime.** About 15 MB, starts in 5 ms.
+- 🪶 **Light on memory.** Written in Rust; results stream into a virtualised
   grid, so a big query won't eat your RAM. [Benchmarks](docs/benchmarks.md).
-- **Keyboard first, mouse friendly.** `:` for every command, `?` for every
+- ⌨️ **Keyboard first, mouse friendly.** `:` for every command, `?` for every
   key; click, scroll and resize anything.
 
 ## Databases
@@ -45,18 +45,18 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
 
 ## Features
 
-- **Catalog:** browse and search tables and columns; structure, keys and
+- 🗂️ **Catalog:** browse and search tables and columns; structure, keys and
   definitions.
-- **Editor:** highlighting, schema-aware autocomplete, formatting, vim
+- ✍️ **Editor:** highlighting, schema-aware autocomplete, formatting, vim
   keys, history and saved queries.
-- **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
+- 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
   tree, compare two results.
-- **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
-- **Connections:** passwords in the OS keychain, SSH tunnels, Docker
-  discovery, project connections shared in git.
-- **Safe by default:** read-only mode, confirm writes, warn on `UPDATE`
-  without `WHERE`.
-- **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
+- 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
+- 🔌 **Connections:** SSH tunnels, Docker discovery, project connections
+  shared in git.
+- 🔒 **Secure by default:** passwords in the OS keychain, never in files;
+  read-only mode, confirm writes, warn on `UPDATE` without `WHERE`.
+- 🤖 **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
 
 ## Install
 

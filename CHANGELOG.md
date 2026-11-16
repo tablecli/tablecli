@@ -48,6 +48,9 @@ Scriptable) and one line each. Databases are a two-column table,
 supported (✅) and planned (⏳, from the backlog), so the state is clear
 at a glance; built in versus plugin is left out, since only DuckDB and
 ODBC are plugins and that matters only when building from source.
+Each reason and feature has an emoji so the lists scan quickly; the OS
+keychain moved from Connections to "Secure by default", next to
+read-only mode and write confirmation.
 
 ### 2026-11-16 — Demo recorded on a larger screen
 
