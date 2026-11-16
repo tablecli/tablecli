@@ -139,6 +139,98 @@ impl App {
         }
     }
 
+    /// `D`: a copy of the cursor's row as a new row (pending), without its
+    /// primary key, so the database assigns one.
+    pub(crate) fn duplicate_row(&mut self) {
+        if !self.check_editable() {
+            return;
+        }
+        let Some(src) = self.result_source().cloned() else {
+            return;
+        };
+        let pk: Vec<String> = self
+            .structure(src.session, &src.path)
+            .map(|i| i.primary_key().into_iter().map(str::to_owned).collect())
+            .unwrap_or_default();
+        let r = self.tabs[self.tab].results();
+        let Some(row) = r.selected_rows().into_iter().next() else {
+            return;
+        };
+        let values: Vec<Value> = r
+            .columns()
+            .iter()
+            .zip(row.iter())
+            .map(|(c, v)| {
+                if pk.contains(&c.name) {
+                    Value::Null
+                } else {
+                    v.clone()
+                }
+            })
+            .collect();
+        self.tabs[self.tab].results_mut().add_row_with(values);
+        self.status = Some(Outcome::Info(
+            "Duplicated (without the primary key): w reviews and applies".into(),
+        ));
+    }
+
+    /// The selected rows (or the cursor's) as `INSERT` statements, copied:
+    /// into the table they come from, else a `table_name` placeholder.
+    pub(crate) fn copy_inserts(&mut self) {
+        if let Some((text, n)) = self.inserts_text() {
+            self.copy(
+                &text,
+                &format!("{n} INSERT statement{}", if n == 1 { "" } else { "s" }),
+            );
+        }
+    }
+
+    /// The text of [`App::copy_inserts`] and its statement count.
+    pub(crate) fn inserts_text(&self) -> Option<(String, usize)> {
+        let dialect = self.tabs[self.tab]
+            .session
+            .or(self.active)
+            .and_then(|s| self.sessions.get(s))
+            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+        let table = self
+            .result_source()
+            .and_then(|s| dialect.qualified_name(&s.path))
+            .unwrap_or_else(|| "table_name".to_owned());
+        let r = self.tabs[self.tab].results();
+        let rows = r.selected_rows();
+        if rows.is_empty() {
+            return None;
+        }
+        let hidden = r.hidden_names();
+        let keep: Vec<usize> = r
+            .columns()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !hidden.contains(&c.name))
+            .map(|(i, _)| i)
+            .collect();
+        let names = keep
+            .iter()
+            .map(|&i| dialect.quote_ident(&r.columns()[i].name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = rows
+            .iter()
+            .map(|row| {
+                let values = keep
+                    .iter()
+                    .map(|&i| {
+                        tablecli_core::sql_literal(dialect, row.get(i).unwrap_or(&Value::Null))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("INSERT INTO {table} ({names}) VALUES ({values});")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some((text, rows.len()))
+    }
+
     /// `a`: add a row.
     pub(crate) fn add_row(&mut self) {
         if self.check_editable() {
@@ -495,6 +587,33 @@ mod tests {
         assert_eq!(app.tabs[app.tab].results().row_count(), 3);
         assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
         assert!(!app.tx_state(session).open);
+
+        // Copy as INSERT: the cursor's row into the same table.
+        app.tabs[app.tab].results_mut().first_row();
+        let (text, n) = app.inserts_text().expect("text");
+        assert_eq!(n, 1);
+        assert!(
+            text.starts_with(&format!(
+                "INSERT INTO {table} ({id}, {name}, {n_col}) VALUES (1, 'o''neil', NULL);",
+                n_col = q("n")
+            )),
+            "{text}"
+        );
+        // Duplicate: a new row with everything but the key.
+        app.tabs[app.tab].results_mut().jump_to(1, 0);
+        typing(&mut app, "D");
+        typing(&mut app, "w");
+        let Some(Overlay::Confirm { message, .. }) = &app.overlay else {
+            panic!("review expected: {:?}", app.status);
+        };
+        assert!(
+            message.contains(&format!(
+                "INSERT INTO {table} ({name}, {n_col}) VALUES ('it''s', 3)",
+                n_col = q("n")
+            )),
+            "{message}"
+        );
+        key(&mut app, KeyCode::Esc);
     }
 
     /// Real SQLite file.

@@ -2170,6 +2170,11 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::CopyAs)) {
             use crate::export::CopyFormat;
+            if key.code == KeyCode::Char('i') {
+                self.close_overlay();
+                self.copy_inserts();
+                return;
+            }
             let format = match key.code {
                 KeyCode::Char('t') => Some(CopyFormat::Tsv),
                 KeyCode::Char('c') => Some(CopyFormat::Csv),
@@ -2334,6 +2339,7 @@ impl App {
             KeyCode::Char('O') => self.open_referencing(),
             KeyCode::Char('x') => self.hide_column(),
             KeyCode::Char('r') => self.view_row(),
+            KeyCode::Char('D') => self.duplicate_row(),
             KeyCode::Char('X') => self.open_columns(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
@@ -2579,7 +2585,7 @@ impl App {
         self.copy(text, what);
     }
 
-    fn copy(&mut self, text: &str, what: &str) {
+    pub(crate) fn copy(&mut self, text: &str, what: &str) {
         self.status = Some(match terminal::copy_to_clipboard(text) {
             Ok(()) => Outcome::Info(format!("Copied {what} to clipboard")),
             Err(e) => Outcome::Error(format!("Copy failed: {e}")),

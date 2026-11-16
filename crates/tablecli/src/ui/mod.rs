@@ -1555,7 +1555,7 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
 
 fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
     let (cols, rows) = app.tabs[app.tab].results().selected_block();
-    let area = centered(frame.area(), 64, 5);
+    let area = centered(frame.area(), 76, 5);
     frame.render_widget(Clear, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -1575,6 +1575,7 @@ fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
             ("CSV", "c", Action::OverlayKey('c')),
             ("Markdown", "m", Action::OverlayKey('m')),
             ("JSON", "j", Action::OverlayKey('j')),
+            ("INSERT", "i", Action::OverlayKey('i')),
             ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
         ],
     );

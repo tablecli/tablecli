@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Copy rows as INSERT; duplicate a row (12.7)
+
+`C` then `i` copies the selected rows (or the cursor's) as `INSERT`
+statements, into the table they came from (qualified and quoted for the
+dialect) or a `table_name` placeholder for other queries, hidden columns
+left out: handy for moving a few rows between databases or into a test
+fixture. `D` adds a pending copy of the cursor's row without its primary
+key, so the database assigns one; `w` reviews it like any edit. No DEFAULT
+value was added for editing: an untouched cell of a new row already gets
+the column's default, and an empty string is what an emptied cell gives.
+
 ### 2026-11-16 — Row view and editing a cell in $EDITOR (12.6)
 
 `r` shows the cursor's row with one field per line, names aligned, so a

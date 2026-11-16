@@ -399,6 +399,20 @@ impl Results {
         self.pending.undo.push(Undo::Cell { row, col, before });
     }
 
+    /// Adds a row (pending) holding `values` where they aren't NULL, and
+    /// moves to it (`D`, duplicate).
+    pub(crate) fn add_row_with(&mut self, values: Vec<Value>) {
+        self.add_row();
+        let Some(raw) = self.raw(self.row) else {
+            return;
+        };
+        for (col, v) in values.into_iter().enumerate().take(self.columns.len()) {
+            if !v.is_null() {
+                self.pending.changed.insert((raw, col), v);
+            }
+        }
+    }
+
     /// Adds an empty row at the end (pending) and moves to it.
     pub(crate) fn add_row(&mut self) {
         if self.columns.is_empty() {

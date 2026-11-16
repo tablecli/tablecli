@@ -14,7 +14,7 @@ value; each item is independent.
 | 12.4 | Reverse foreign keys: from a row, open the rows that reference it | Done |
 | 12.5 | Hide columns, remembered per table (reordering later) | Done |
 | 12.6 | Row view: one row as field per line; edit a long cell in `$EDITOR` | Done |
-| 12.7 | Copy rows as `INSERT` statements; duplicate a row; DEFAULT and empty string when editing | Planned |
+| 12.7 | Copy rows as `INSERT` statements; duplicate a row (empty strings already work; DEFAULT is what an untouched new cell gets) | Done |
 | 12.8 | Vim editing in the editor: operators with motions, counts, visual mode, `dd`/`yy`/`p` | Planned |
 | 12.9 | Project files: `./.tablecli/` with connections and saved queries as `.sql` files, shareable in git | Planned |
 | 12.10 | `${env:VAR}` in connection fields; `--password-stdin` for scripts | Planned |
