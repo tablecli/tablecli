@@ -124,9 +124,9 @@ impl Item {
 /// Actions the palette offers: not opening it again, nor the ones whose
 /// only key is a `:` command (`:commit`), listed as commands already.
 fn palette_actions() -> impl Iterator<Item = &'static ActionInfo> {
-    ACTIONS.iter().filter(|a| {
-        !matches!(a.action, Action::Command | Action::Keys) && !a.keys.starts_with(':')
-    })
+    ACTIONS
+        .iter()
+        .filter(|a| !matches!(a.action, Action::Command | Action::Keys) && !a.keys.starts_with(':'))
 }
 
 /// The suggestions for `text`: commands, then actions, matching the first

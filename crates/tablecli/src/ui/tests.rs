@@ -1340,4 +1340,3 @@ fn export_dialog_shows_formats() {
     h.click("JSON Lines");
     assert!(h.contains("query-1.jsonl"), "{}", h.screen());
 }
-
