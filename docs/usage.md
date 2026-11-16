@@ -105,6 +105,10 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close |
 | Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `⌘T` test · `Ctrl+S`/`⌘S` save · `Esc` cancel |
 
+Copying uses `pbcopy` on a local Mac, and the terminal's clipboard escape
+(OSC 52) elsewhere, which also works over SSH in terminals that support it
+(iTerm2, kitty, WezTerm, Alacritty, tmux with `set-clipboard on`).
+
 Terminal editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`, …) are never taken over,
 so they behave as in your shell — also over SSH. `⌘` is used for app
 shortcuts, and `Ctrl+Enter`/`⌘↵` are distinguishable

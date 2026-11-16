@@ -121,13 +121,36 @@ pub(crate) fn open_in_browser(url: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Copies text to the system clipboard using the OSC 52 escape sequence. Works
-/// over SSH and needs no clipboard library; terminals that don't support it
-/// ignore it.
+/// Whether this is a local macOS session (not over SSH), where `pbcopy` and
+/// `pbpaste` reach the user's clipboard.
+fn local_macos() -> bool {
+    cfg!(target_os = "macos")
+        && std::env::var_os("SSH_CONNECTION").is_none()
+        && std::env::var_os("SSH_TTY").is_none()
+}
+
+/// Copies text to the system clipboard: with `pbcopy` on a local macOS
+/// session (Terminal.app ignores OSC 52, iTerm2 asks first), otherwise with
+/// the OSC 52 escape sequence, which works over SSH and needs no clipboard
+/// library; terminals that don't support it ignore it.
 pub(crate) fn copy_to_clipboard(text: &str) -> io::Result<()> {
     // Tests would set the clipboard of the terminal running them.
     if cfg!(test) {
         return Ok(());
+    }
+    if local_macos() {
+        let mut child = std::process::Command::new("pbcopy")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(text.as_bytes())?;
+        }
+        let status = child.wait()?;
+        if status.success() {
+            return Ok(());
+        }
     }
     let mut err = io::stderr();
     write!(err, "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
@@ -137,9 +160,7 @@ pub(crate) fn copy_to_clipboard(text: &str) -> io::Result<()> {
 /// The system clipboard's text, on a local macOS session (`pbpaste`);
 /// `None` elsewhere, where terminals paste with their own key.
 pub(crate) fn read_clipboard() -> Option<String> {
-    let local =
-        std::env::var_os("SSH_CONNECTION").is_none() && std::env::var_os("SSH_TTY").is_none();
-    if cfg!(test) || !cfg!(target_os = "macos") || !local {
+    if cfg!(test) || !local_macos() {
         return None;
     }
     let out = std::process::Command::new("pbpaste").output().ok()?;

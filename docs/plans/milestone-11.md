@@ -10,7 +10,7 @@ first; tested locally (servers in containers).
 |---|---|---|
 | 11.1 | Postgres reconnects after the connection drops (server restart, network) | Done |
 | 11.2 | Completion and "insert name" quote reserved words (`order`, `user`) | Done |
-| 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Planned |
+| 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Done |
 | 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Planned |
 | 11.5 | ClickHouse adapter | Planned |
 | 11.6 | Custom themes in settings.toml | Planned |
@@ -36,7 +36,7 @@ and not keywords of the dialect; otherwise they are quoted.
 ## 11.3 Copy on macOS
 
 OSC 52 needs terminal support that Terminal.app lacks (and iTerm2 has off
-by default). On a local macOS session copying also pipes to `pbcopy`; over
+by default). On a local macOS session copying pipes to `pbcopy` instead (falling back to OSC 52 if it fails); over
 SSH OSC 52 stays the only way.
 
 ## 11.4 Data files

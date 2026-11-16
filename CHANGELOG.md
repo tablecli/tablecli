@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Copy works in Terminal.app (11.3)
+
+Copying only wrote the OSC 52 escape sequence, which Terminal.app ignores
+and iTerm2 only honours after a prompt or setting: on the default macOS
+terminal, `y` did nothing. On a local macOS session copying now pipes to
+`pbcopy` (as pasting already used `pbpaste`); over SSH, or if `pbcopy`
+fails, OSC 52 is still used.
+
 ### 2026-11-16 — Reserved-word names are quoted (11.2)
 
 Completion and "insert name" wrote lower-case names bare, so a table
