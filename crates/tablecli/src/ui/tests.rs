@@ -534,6 +534,7 @@ fn json_cells_are_coloured() {
         text,
         scroll: 0,
         json: true,
+        tree: None,
     });
     h.draw();
     let fg = |s: &str| {
@@ -548,6 +549,47 @@ fn json_cells_are_coloured() {
     assert_eq!(Some(fg("987654")), syntax.number.fg);
     assert_eq!(Some(fg("true")), h.app.theme.boolean.fg);
     assert_ne!(fg("\"name\""), fg("\"Ada\""), "keys and values differ");
+}
+
+#[test]
+fn json_cells_open_as_a_tree() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(0, vec![Column::new("doc", "jsonb")]);
+    tab.streaming().append(vec![
+        vec![Value::Json(
+            r#"{"user": {"name": "Ada", "langs": ["en", "fr"]}, "n": 1.10}"#.into(),
+        )]
+        .into(),
+    ]);
+    h.app.set_focus(Focus::Results);
+    h.draw();
+    h.key(KeyCode::Enter);
+    assert!(h.contains("▾ user: { 2 }"), "{}", h.screen());
+    assert!(h.contains("n: 1.10"), "numbers as stored");
+    assert!(h.contains("Copy path (p)"));
+    // Down to "user", fold it.
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Left);
+    assert!(h.contains("▸ user: {…} 2 keys"), "{}", h.screen());
+    assert!(!h.contains("langs"));
+    // Enter folds/unfolds rather than closing.
+    h.key(KeyCode::Enter);
+    assert!(h.contains("langs: [ 2 ]"));
+    assert!(h.app.overlay.is_some());
+    // `t` shows the indented text, and back.
+    h.key(KeyCode::Char('t'));
+    assert!(h.contains("\"langs\": ["), "{}", h.screen());
+    h.key(KeyCode::Char('t'));
+    assert!(h.contains("langs: [ 2 ]"));
+    // A click selects a row.
+    let (x, y) = h.find("langs").expect("langs row");
+    h.click_at(x, y, MouseButton::Left);
+    assert!(h.contains(".user.langs"), "the footer shows its path");
+    h.key(KeyCode::Esc);
+    assert!(h.app.overlay.is_none());
 }
 
 #[test]

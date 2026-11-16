@@ -163,7 +163,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | Connections list | `↑↓` (`j k`) select · click selects, double-click opens · `Enter`/`o` connect · `e` edit (a recent entry becomes a saved connection) · `d` delete (for a recent entry: remove it from the list; the file or database is untouched; asks first) · `x` disconnect · `y` duplicate a saved connection (its password isn't copied) · `n` new · `/` filter · a connection's **Folder** groups it under `Saved › folder` · `Esc` close — or use the buttons |
 | About (click "tablecli" in the top bar) | `s` source · `i` issues (opens the browser; copies the link over SSH) · `c` copies the version, platform and adapters for a bug report · `Esc` close |
 | Transactions | `M` toggles auto-commit / manual commit for the active connection · `:commit` · `:rollback` (or click them in the status bar while a transaction is open) |
-| Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close |
+| Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close · JSON opens as a tree: `↑↓` (`j k`) move, `→`/`←` (`l h`) unfold/fold (or step in, or go to the parent), `Enter`/`Space`/double-click fold or unfold, `+`/`-` unfold/fold all, `y` copy the value (strings without quotes), `p` copy its path (`.items[2].name`), `c` copy the whole document, `t` switch to the indented text and back |
 | Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · buttons Test/Save/Cancel · `Ctrl+T` test · `Ctrl+S` save · `Esc` cancel · a click outside closes it unless something was typed |
 
 Copying uses `pbcopy` on a local Mac, and the terminal's clipboard escape

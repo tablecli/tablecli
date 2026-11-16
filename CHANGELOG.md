@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — JSON opens as a tree in the cell viewer (13.5)
+
+Indented JSON is readable but a large document is a long scroll. A JSON
+cell now opens as a tree: objects and arrays fold and unfold (arrows,
+Enter, double-click, `+`/`-` for all), folded nodes show how many keys or
+items they hold, and `y` copies the selected value while `p` copies its
+jq-style path (`.items[2].name`); `t` switches to the indented text. Small
+documents open fully expanded, bigger ones (300 nodes or more) two levels
+deep. The tree has its own small parser instead of `serde_json`, which
+would sort the keys and rewrite numbers (`1.10` → `1.1`): the viewer shows
+the document as stored.
+
 ### 2026-11-16 — Postgres stops at the row limit on the server (13.4)
 
 A query returning more rows than the grid keeps used to make the driver

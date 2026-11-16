@@ -140,7 +140,7 @@ and headless mode are in milestone 10).
 - **More adapters:** SQL Server, Redis, MongoDB,
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
 - **Editor:** external `$EDITOR`, formatting.
-- **Results:** cell viewer with JSON tree, export to Parquet.
+- **Results:** export to Parquet.
 - **ER diagram:** not planned as a screen (too much for a terminal); a
   Mermaid or DOT export of the foreign keys could come after 9.2.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).

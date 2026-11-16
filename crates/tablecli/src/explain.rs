@@ -318,6 +318,7 @@ impl App {
                     text,
                     scroll: 0,
                     json: false,
+                    tree: None,
                 });
             }
             Err(e) => self.status = Some(Outcome::Error(format!("Explain: {e}"))),

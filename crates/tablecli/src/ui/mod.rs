@@ -7,6 +7,7 @@ pub(crate) mod complete;
 pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod json;
+pub(crate) mod json_tree;
 pub(crate) mod results;
 pub(crate) mod rowview;
 #[cfg(test)]
@@ -116,6 +117,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         app.areas.menu_rows.clear();
     }
     app.areas.overlay = None;
+    app.areas.json_tree = None;
     if let Some(mut overlay) = app.overlay.take() {
         POPUP.set(None);
         draw_overlay(frame, app, &mut overlay);
@@ -677,7 +679,8 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             text,
             scroll,
             json,
-        } => draw_cell(frame, app, title, text, scroll, *json),
+            tree,
+        } => draw_cell(frame, app, title, text, scroll, *json, tree.as_deref_mut()),
         Overlay::Confirm { message, action } => draw_confirm(frame, app, message, action),
         Overlay::History {
             filter,
@@ -1117,6 +1120,7 @@ fn draw_cell(
     text: &str,
     scroll: &mut u16,
     json: bool,
+    tree: Option<&mut json_tree::JsonTree>,
 ) {
     let area = centered(frame.area(), 100, 30);
     popup(frame, area);
@@ -1132,6 +1136,33 @@ fn draw_cell(
         Constraint::Length(1),
     ])
     .areas(inner);
+    if let Some(tree) = tree.filter(|t| !t.show_text) {
+        tree.render(body, frame.buffer_mut(), &app.theme);
+        app.areas.json_tree = Some(body);
+        let path = tree.selected_path();
+        let buf = frame.buffer_mut();
+        let x = draw_buttons(
+            buf,
+            app,
+            footer.x,
+            footer.y,
+            footer.right(),
+            &[
+                ("Copy value", "y", Action::OverlayKey('y')),
+                ("Copy path", "p", Action::OverlayKey('p')),
+                ("Text", "t", Action::OverlayKey('t')),
+                ("Close", "Esc", Action::OverlayKey('\u{1b}')),
+            ],
+        );
+        buf.set_stringn(
+            x + 1,
+            footer.y,
+            format!("{path} · ←→ fold · +/- all"),
+            footer.right().saturating_sub(x + 1) as usize,
+            app.theme.dim,
+        );
+        return;
+    }
     let paragraph = if json {
         Paragraph::new(json::highlight(text, &app.theme))
     } else {

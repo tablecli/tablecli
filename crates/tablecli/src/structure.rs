@@ -200,6 +200,7 @@ impl App {
                     text: structure_text(&info),
                     scroll: 0,
                     json: false,
+                    tree: None,
                 });
                 self.structures.insert((session, path), info);
             }

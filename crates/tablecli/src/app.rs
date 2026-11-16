@@ -194,6 +194,8 @@ pub(crate) enum Overlay {
         scroll: u16,
         /// Pretty-printed JSON, drawn with colours.
         json: bool,
+        /// The same JSON as a foldable tree (shown instead of the text).
+        tree: Option<Box<crate::ui::json_tree::JsonTree>>,
     },
     Confirm {
         message: String,
@@ -423,6 +425,8 @@ pub(crate) struct Areas {
     pub(crate) menu_rows: Vec<(Rect, usize)>,
     /// The top overlay's area, if one is open: a click outside closes it.
     pub(crate) overlay: Option<Rect>,
+    /// The cell viewer's JSON tree, when shown: a click selects a row.
+    pub(crate) json_tree: Option<Rect>,
 }
 
 #[derive(Debug)]
@@ -701,6 +705,7 @@ impl App {
                         text,
                         scroll: 0,
                         json: false,
+                        tree: None,
                     });
                 }
                 Ok(None) => {
@@ -1046,6 +1051,21 @@ impl App {
             }
             // Other overlays: their rows and buttons; clicks elsewhere are
             // ignored rather than reaching the panes underneath.
+            if let (Some(rect), Some(Overlay::Cell { tree: Some(_), .. })) =
+                (self.areas.json_tree, &self.overlay)
+                && rect.contains(pos)
+            {
+                // A click selects a row of the JSON tree; a double-click
+                // folds or unfolds it.
+                let double = self.is_double_click(mouse.column, mouse.row);
+                if let Some(Overlay::Cell { tree: Some(t), .. }) = &mut self.overlay {
+                    t.click(rect, mouse.row);
+                    if double {
+                        t.on_key(KeyCode::Enter);
+                    }
+                }
+                return;
+            }
             if self.overlay.is_some() {
                 let row = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos));
                 if let (Some(&(_, i)), Some(Overlay::CatalogMenu { .. })) = (row, &self.overlay) {
@@ -1789,11 +1809,16 @@ impl App {
                 _ => (raw, c.name.clone()),
             };
             let json = pretty.is_some();
+            let tree = json
+                .then(|| crate::ui::json_tree::parse(&raw))
+                .flatten()
+                .map(|root| Box::new(crate::ui::json_tree::JsonTree::new(root)));
             self.overlay = Some(Overlay::Cell {
                 title,
                 text: pretty.unwrap_or(raw),
                 scroll: 0,
                 json,
+                tree,
             });
         }
     }
@@ -1829,6 +1854,7 @@ impl App {
             text,
             scroll: 0,
             json: false,
+            tree: None,
         });
     }
 
@@ -2406,6 +2432,23 @@ impl App {
                 }
             }
             return;
+        }
+        // The JSON tree: `t` switches to the text and back; its own keys
+        // move, fold and copy.
+        if let Some(Overlay::Cell {
+            tree: Some(tree), ..
+        }) = &mut self.overlay
+        {
+            if key.code == KeyCode::Char('t') {
+                tree.show_text = !tree.show_text;
+                return;
+            }
+            if !tree.show_text && !matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | 'c')) {
+                if let crate::ui::json_tree::TreeAction::Copy(text, what) = tree.on_key(key.code) {
+                    self.copy(&text, what);
+                }
+                return;
+            }
         }
         match (&mut self.overlay, key.code) {
             (_, KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(1) | KeyCode::Enter) => {

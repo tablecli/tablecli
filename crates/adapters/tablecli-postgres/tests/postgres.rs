@@ -430,9 +430,13 @@ async fn row_limit_reads_through_a_server_side_cursor() {
         .await
         .expect_err("missing table");
     assert!(err.to_string().contains("no_such_table"), "{err}");
-    let err = run(&conn, "SELECT 1 / (i - 3) FROM generate_series(1, 5) i", Some(100))
-        .await
-        .expect_err("division by zero while fetching");
+    let err = run(
+        &conn,
+        "SELECT 1 / (i - 3) FROM generate_series(1, 5) i",
+        Some(100),
+    )
+    .await
+    .expect_err("division by zero while fetching");
     assert!(err.to_string().contains("division by zero"), "{err}");
     assert!(!in_transaction(&conn).await);
 
@@ -453,12 +457,19 @@ async fn row_limit_reads_through_a_server_side_cursor() {
     )
     .await
     .expect("modifying with in tx");
-    assert!(in_transaction(&conn).await, "still in the user's transaction");
+    assert!(
+        in_transaction(&conn).await,
+        "still in the user's transaction"
+    );
     run(&conn, "ROLLBACK", None).await.expect("rollback");
     let (_, _, rows) = run(&conn, &format!("SELECT id FROM {t}"), Some(100))
         .await
         .expect("after rollback");
-    assert_eq!(rows, vec![vec![Value::Int(2)]], "the transaction rolled back");
+    assert_eq!(
+        rows,
+        vec![vec![Value::Int(2)]],
+        "the transaction rolled back"
+    );
 
     schema.drop().await;
 }
