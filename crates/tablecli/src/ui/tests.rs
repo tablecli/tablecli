@@ -1034,6 +1034,10 @@ fn zoom_and_jump_to_column() {
     h.key(KeyCode::Esc);
     assert!(!h.app.zoomed, "Esc leaves the zoom");
     h.keys("z");
+    h.click("zoomed (Esc)");
+    assert!(!h.app.zoomed, "so does a click on the label");
+    assert!(h.app.overlay.is_none(), "not the connections list");
+    h.keys("z");
     h.keys("2");
     assert!(h.app.areas.results.is_empty(), "the editor is zoomed now");
     assert!(h.app.areas.editor.height >= 26);

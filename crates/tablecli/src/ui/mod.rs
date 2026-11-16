@@ -420,7 +420,7 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .filter(|s| s.conn.is_some())
         .and_then(|s| crate::protect::Env::of(&s.values));
     let conn = if app.zoomed {
-        format!("zoomed (Esc) · {conn}")
+        format!("{ZOOMED} · {conn}")
     } else {
         conn
     };
@@ -459,6 +459,21 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             Rect::new(start, area.y, w, 1),
             crate::actions::Action::Connections,
         ));
+        // The zoom label leaves the zoom (listed first, so it wins over the
+        // connection's hit area around it).
+        if let Some(at) = text.find(ZOOMED) {
+            let dx = unicode_width::UnicodeWidthStr::width(&text[..at]) as u16;
+            let zw = unicode_width::UnicodeWidthStr::width(ZOOMED) as u16;
+            if dx + zw <= w {
+                app.areas.clickable.insert(
+                    0,
+                    (
+                        Rect::new(start + dx, area.y, zw, 1),
+                        crate::actions::Action::ToggleZoom,
+                    ),
+                );
+            }
+        }
     }
     if let (Some(env), Some(text)) = (env, badge) {
         let bw = text.len() as u16;
@@ -1562,6 +1577,9 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         &theme,
     );
 }
+
+/// The top bar's zoom label; a click on it leaves the zoom.
+const ZOOMED: &str = "zoomed (Esc)";
 
 /// Tab bar above the editor: clickable tabs and a "+" button.
 fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {

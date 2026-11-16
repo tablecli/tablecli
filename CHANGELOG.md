@@ -38,6 +38,12 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — A click on the zoom label leaves the zoom (16.2)
+
+The top bar's `zoomed (Esc)` label is now its own button: a click on it
+unzooms. Before, the whole right side of the bar opened the connections
+list, so clicking the label to get out did something unexpected.
+
 ### 2026-11-16 — Milestone 16 planned: tab list, zoom click, diagram tables
 
 Four small things from using the diagram and many tabs, planned together:
