@@ -67,6 +67,8 @@ async fn sqlserver() {
     encryption(&db.url).await;
     catalog_and_ddl(&conn, &name).await;
     structure(&conn, &name).await;
+    cancel(&conn).await;
+    read_only(&db.url).await;
 
     ok(&conn, "USE master").await;
     ok(&conn, &format!("DROP DATABASE [{name}]")).await;
@@ -443,4 +445,81 @@ async fn structure(conn: &Arc<dyn Connection>, db: &str) {
     assert_eq!(incoming[0].table, "orders");
     assert_eq!(incoming[0].columns, ["customer_id"]);
     assert_eq!(incoming[0].ref_columns, ["id"]);
+}
+
+async fn cancel(conn: &Arc<dyn Connection>) {
+    use std::time::Duration;
+    let canceller = conn.canceller().expect("cancel");
+    // Cancelling with nothing running does nothing.
+    canceller.cancel().await.expect("idle cancel");
+    ok(conn, "SELECT 1").await;
+
+    // A statement still working on the server stops; the session is
+    // reopened (see ADR 0012), and says so.
+    let task = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, "WAITFOR DELAY '00:00:30'", None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("stops")
+        .expect("task");
+    match &result {
+        Err(Error::Cancelled) => {}
+        Err(Error::Query(m)) if m.contains("cancelled") && m.contains("reopened") => {}
+        other => panic!("{other:?}"),
+    }
+    ok(conn, "SELECT 1").await;
+
+    // Cancelled while rows stream (nobody reads them): the same.
+    let (sink, rx) = RowSink::channel(None);
+    let task = {
+        let conn = conn.clone();
+        tokio::spawn(async move {
+            conn.execute(
+                "SELECT a.object_id FROM sys.all_columns a CROSS JOIN sys.all_columns b",
+                sink,
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("stops")
+        .expect("task");
+    drop(rx);
+    assert!(result.is_err(), "{result:?}");
+    let (_, _, rows) = ok(conn, "SELECT 5").await;
+    assert_eq!(rows, vec![vec![Value::Int(5)]]);
+}
+
+async fn read_only(url: &str) {
+    let conn = connect_to(url, &[(tablecli_core::READ_ONLY_OPTION, "true")])
+        .await
+        .expect("read-only connection");
+    ok(&conn, "SELECT 1").await;
+    // The guard the app runs first; the server has no read-only session.
+    for sql in [
+        "INSERT INTO t VALUES (1)",
+        "EXEC sp_who",
+        "SELECT * INTO #copy FROM sys.objects",
+        "DECLARE @x int",
+        "WAITFOR DELAY '00:00:01'",
+        "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE",
+    ] {
+        assert!(
+            tablecli_core::read_only_violation(sql, tablecli_core::Dialect::SqlServer).is_some(),
+            "{sql} allowed"
+        );
+    }
+    for sql in ["SELECT [delete], [into] FROM t", "BEGIN TRAN", "USE master"] {
+        assert!(
+            tablecli_core::read_only_violation(sql, tablecli_core::Dialect::SqlServer).is_none(),
+            "{sql} refused"
+        );
+    }
 }

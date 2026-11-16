@@ -20,13 +20,13 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use tablecli_core::{
-    Adapter, AdapterInfo, Capabilities, CatalogEntry, Column, ConnectConfig, Connection, Dialect,
-    Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result,
-    RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
+    Adapter, AdapterInfo, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig, Connection,
+    Dialect, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget,
+    Result, RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
 };
 use tiberius::{AuthMethod, Client, ColumnType, EncryptionLevel, QueryItem};
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 /// The SQL Server adapter.
@@ -38,7 +38,7 @@ static INFO: AdapterInfo = AdapterInfo {
     name: "SQL Server",
     dialect: Dialect::SqlServer,
     capabilities: Capabilities {
-        cancel: false,
+        cancel: true,
         ddl: true,
         transactions: true,
     },
@@ -185,11 +185,17 @@ impl Adapter for SqlServerAdapter {
         // Long statements are the user's to stop (cancel, or the app's
         // timeout), not the driver's 30-second default.
         tds.command_timeout(None);
+        // SQL Server has no read-only session. ApplicationIntent=ReadOnly
+        // sends availability-group connections to a readable secondary
+        // (where writes fail) and is ignored elsewhere; the app's read-only
+        // guard checks every statement either way.
+        tds.readonly(config.flag(tablecli_core::READ_ONLY_OPTION));
         let exec = open(&tds).await?;
         Ok(Arc::new(MsConnection {
             config: tds,
             exec: Mutex::new(Some(exec)),
             meta: Mutex::new(None),
+            running: Arc::new(std::sync::Mutex::new(None)),
         }))
     }
 }
@@ -285,7 +291,13 @@ struct MsConnection {
     exec: Mutex<Option<Tds>>,
     /// Side session for the catalog and DDL, opened on first use.
     meta: Mutex<Option<Tds>>,
+    /// Wakes the running statement to cancel it.
+    running: Arc<std::sync::Mutex<Option<Arc<Notify>>>>,
 }
+
+/// The error when cancelling left the session out of step.
+const CANCEL_RESET: &str = "query cancelled; the SQL Server session was reopened, so its \
+     temporary tables, settings and any open transaction (rolled back) are gone";
 
 /// How long a catalog query waits for a lock (held by someone's open
 /// transaction) before failing, in milliseconds.
@@ -328,10 +340,8 @@ impl MsConnection {
 ///
 /// Rows past the sink's limit are read and dropped, as are later result
 /// sets: the reply must be read to its end before the session takes the
-/// next statement. (The alternative, an attention signal, can't be used
-/// here: tiberius 0.13 loses track of the server's acknowledgement when it
-/// arrives after a reply that was still streaming, desynchronising the
-/// session; see ADR 0012.)
+/// next statement. (Stopping it with an attention signal would cost the
+/// session: see `execute` and ADR 0012.)
 async fn stream(
     client: &mut Tds,
     sql: &str,
@@ -408,10 +418,38 @@ impl Connection for MsConnection {
         let Some(client) = guard.as_mut() else {
             return Err(Error::Closed);
         };
-        let result = match stream(client, &sql, &mut sink).await {
-            Ok(true) => Ok(None),
-            Ok(false) => rows_affected(client).await,
-            Err(e) => Err(e),
+        let stop = Arc::new(Notify::new());
+        if let Ok(mut running) = self.running.lock() {
+            *running = Some(stop.clone());
+        }
+        let work = async {
+            match stream(client, &sql, &mut sink).await {
+                Ok(true) => Ok(None),
+                Ok(false) => rows_affected(client).await,
+                Err(e) => Err(e),
+            }
+        };
+        let outcome = tokio::select! {
+            result = work => Some(result),
+            () = stop.notified() => None,
+        };
+        if let Ok(mut running) = self.running.lock() {
+            *running = None;
+        }
+        let Some(result) = outcome else {
+            // Cancelled: an attention signal stops the batch on the server.
+            // The server answers a running batch with two replies (the
+            // batch's, then the acknowledgement); tiberius 0.13 reads only
+            // the first, which leaves the session one reply behind for
+            // good. So unless the acknowledgement was read, the session
+            // is dropped and the next statement opens a new one.
+            return match client.cancel_query().await {
+                Ok(()) => Err(Error::Cancelled),
+                Err(_) => {
+                    *guard = None;
+                    Err(Error::Query(CANCEL_RESET.into()))
+                }
+            };
         };
         match result {
             Ok(affected) => Ok(sink.finish(affected).await),
@@ -434,6 +472,15 @@ impl Connection for MsConnection {
         let path = path.clone();
         self.with_meta(async move |c| catalog::ddl(c, &path).await)
             .await
+    }
+
+    fn canceller(&self) -> Option<Canceller> {
+        let running = self.running.clone();
+        Some(Canceller::from_fn(move || {
+            if let Some(stop) = running.lock().ok().and_then(|r| r.clone()) {
+                stop.notify_one();
+            }
+        }))
     }
 
     async fn close(&self) -> Result<()> {
