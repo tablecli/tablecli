@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Databases in Docker containers (12.12)
+
+Local databases usually run in Docker, and connecting meant reading the
+compose file for the port and password. The connections list now has a
+**Docker containers** section: opening the list runs `docker ps` and
+`docker inspect` in the background (3-second limit, silent without
+Docker), recognises Postgres-family, MySQL, MariaDB and ClickHouse images,
+and builds a URL from the published port and the image's environment
+(`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DB`, `MYSQL_*`, `MARIADB_*`,
+`CLICKHOUSE_*`); `Enter` connects. It shells out to the `docker` CLI rather
+than linking a Docker API client (no dependency, works with Docker Desktop,
+Colima or OrbStack the same way), and keeps adapters unaware of Docker: a
+table in `docker.rs` maps images to a URL template that the adapter parses
+like any other URL. Containers without a published port are left out: on
+macOS their network isn't reachable from the host.
+
 ### 2026-11-16 — History: each statement once, pins, preview (12.14)
 
 Running the same query ten times filled the history with ten copies; the

@@ -19,7 +19,7 @@ value; each item is independent.
 | 12.9 | Project files: `./.tablecli/` with connections and saved queries as `.sql` files, shareable in git | Planned |
 | 12.10 | `${env:VAR}` in connection fields; `--password-stdin` for scripts | Done |
 | 12.11 | Pre-connect commands (`kubectl port-forward`, SSM…) with wait-for-port, beyond `ssh -L` | Planned |
-| 12.12 | Docker discovery: databases in running containers, connect in one key | Planned |
+| 12.12 | Docker discovery: databases in running containers, connect in one key | Done |
 | 12.13 | Richer structure: column comments, CHECK constraints, triggers (unique ones are listed with indexes) | Done |
 | 12.14 | History: no duplicates, pin entries, append instead of replace, preview | Done |
 | 12.15 | Connections: folders, duplicate; a demo database to try tablecli without one | Planned |
@@ -31,8 +31,8 @@ Notes:
   strict for daily work on production; the badge colour comes from the
   connection (or a `prod` tag), and settings resolve database → connection →
   global.
-- 12.9 and 12.12 keep the rule that adding an adapter touches only its own
-  crate: adapters declare their Docker images, credential variables and
-  default port; project files reuse the profile format.
+- 12.9 reuses the profile format. 12.12 keeps adapters free of Docker
+  code: a table in `docker.rs` maps image families to a URL template the
+  adapter parses itself.
 - 12.8 keeps `v` for `$EDITOR` only if visual mode moves elsewhere; the key
   list is decided before starting (it changes muscle memory).

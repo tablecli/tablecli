@@ -7,6 +7,7 @@ mod catalog_menu;
 mod columns;
 mod connections;
 mod crash;
+mod docker;
 mod edit;
 mod explain;
 mod export;

@@ -1336,18 +1336,17 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     }
     let mut section = None;
     for (i, row) in rows.iter().enumerate() {
-        let saved = matches!(row.item, crate::connections::ConnItem::Saved(_));
-        if section != Some(saved) {
+        let (key, title) = match row.item {
+            crate::connections::ConnItem::Saved(_) => (0, "Saved"),
+            crate::connections::ConnItem::Recent(_) => (1, "Recent files & URLs"),
+            crate::connections::ConnItem::Docker(_) => (2, "Docker containers"),
+        };
+        if section != Some(key) {
             if y + 1 >= inner.bottom() {
                 break;
             }
-            let title = if saved {
-                "Saved"
-            } else {
-                "Recent files & URLs"
-            };
             buf.set_stringn(inner.x + 1, y, title, w, theme.header);
-            section = Some(saved);
+            section = Some(key);
             y += 1;
         }
         if y + 2 >= inner.bottom() {

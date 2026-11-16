@@ -875,6 +875,8 @@ pub(crate) enum ConnItem {
     Saved(SessionId),
     /// A recently opened file/URL that is not saved.
     Recent(tablecli_store::RecentConnection),
+    /// A database in a running Docker container.
+    Docker(Box<crate::docker::Found>),
 }
 
 /// What a row shows.
@@ -895,6 +897,50 @@ impl App {
             filter: None,
             selected: 0,
         });
+        // Look for databases in Docker containers meanwhile (not in tests:
+        // they must not depend on what runs on the machine).
+        if !cfg!(test) {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::DockerFound(crate::docker::discover()));
+            });
+        }
+    }
+
+    /// The session for a container's database (opened before, or new).
+    fn session_for_docker(&mut self, found: &crate::docker::Found) -> Option<SessionId> {
+        let adapter = registry::by_id(found.adapter)?;
+        let parsed = adapter.parse_target(&found.url)?;
+        if let Some(id) = self.sessions.iter().position(|s| {
+            !s.removed
+                && s.profile_id.is_none()
+                && s.adapter.info().id == found.adapter
+                && s.values == parsed.values
+        }) {
+            return Some(id);
+        }
+        let mut secrets = parsed.secrets;
+        if let (Some(pw), Some(key)) = (&found.password, secret_keys(adapter).first()) {
+            secrets.insert((*key).to_owned(), SecretString::from(pw.clone()));
+        }
+        Some(self.add_session(
+            Session {
+                adapter,
+                label: found.name.clone(),
+                profile_id: None,
+                values: parsed.values,
+                adhoc_secrets: secrets,
+                conn: None,
+                connecting: false,
+                removed: false,
+                tabs_restored: false,
+                prefetched: 0,
+                prefetched_all: false,
+                password_command: None,
+                secrets_of: None,
+            },
+            false,
+        ))
     }
 
     /// Rows of the connections modal: saved connections (most recently
@@ -947,10 +993,29 @@ impl App {
                     item: ConnItem::Recent(r),
                 })
             });
+        let docker = self.docker.iter().filter_map(|f| {
+            let adapter = registry::by_id(f.adapter)?;
+            let values = adapter.parse_target(&f.url)?.values;
+            let connected = self.sessions.iter().any(|s| {
+                !s.removed
+                    && s.conn.is_some()
+                    && s.adapter.info().id == f.adapter
+                    && s.values == values
+            });
+            Some(ConnRow {
+                label: f.name.clone(),
+                adapter: adapter.info().id,
+                detail: format!("{} · {}", f.image, adapter.describe(&values)),
+                opened_at: None,
+                connected,
+                item: ConnItem::Docker(Box::new(f.clone())),
+            })
+        });
         let needle = filter.unwrap_or("").to_lowercase();
         saved
             .into_iter()
             .chain(adhoc)
+            .chain(docker)
             .filter(|r| {
                 needle.is_empty()
                     || r.label.to_lowercase().contains(&needle)
@@ -1028,6 +1093,8 @@ impl App {
                     self.show_form(form);
                 }
             }
+            // Containers come and go with Docker; nothing to edit or delete.
+            Some(ConnItem::Docker(_)) => {}
             None => {}
         }
     }
@@ -1057,6 +1124,8 @@ impl App {
                     action: ConfirmAction::ForgetRecent(Box::new(r)),
                 });
             }
+            // Containers come and go with Docker; nothing to edit or delete.
+            Some(ConnItem::Docker(_)) => {}
             None => {}
         }
     }
@@ -1066,7 +1135,7 @@ impl App {
         let id = match self.selected_conn_row().map(|r| r.item) {
             Some(ConnItem::Saved(id)) => Some(id),
             Some(ConnItem::Recent(r)) => self.find_recent_session(&r),
-            None => None,
+            Some(ConnItem::Docker(_)) | None => None,
         };
         if let Some(id) = id {
             self.disconnect(id);
@@ -1171,6 +1240,10 @@ impl App {
                 }
                 self.session_for_recent(r)
             }
+            ConnItem::Docker(found) => match self.session_for_docker(&found) {
+                Some(id) => id,
+                None => return,
+            },
         };
         self.catalog.select_session(id);
         if let Some(request) = self.catalog.expand() {

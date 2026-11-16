@@ -135,6 +135,8 @@ pub(crate) enum Msg {
         path: std::path::PathBuf,
         result: Result<(u64, bool), String>,
     },
+    /// Databases found in Docker containers.
+    DockerFound(Vec<crate::docker::Found>),
     /// Foreign keys referencing a table, for `O` on one of its rows.
     Referencing {
         tab: u64,
@@ -431,6 +433,8 @@ pub(crate) struct App {
     pub(crate) show_catalog: bool,
     /// The focused pane fills the window (`z`).
     pub(crate) zoomed: bool,
+    /// Databases found in running Docker containers (`docker.rs`).
+    pub(crate) docker: Vec<crate::docker::Found>,
     /// Vim keys in progress in the editor's NORMAL mode (`vim.rs`).
     pub(crate) vim: crate::vim::Vim,
     /// Closed tabs, newest last, for `U`.
@@ -519,6 +523,7 @@ impl App {
             zoomed: false,
             closed_tabs: Vec::new(),
             vim: crate::vim::Vim::default(),
+            docker: Vec::new(),
             tab_width: 4,
             startup: None,
             layout: Layout::default(),
@@ -662,6 +667,7 @@ impl App {
                 exact,
                 result,
             } => self.on_counted(tab, filter, exact, result),
+            Msg::DockerFound(found) => self.docker = found,
             Msg::Referencing {
                 tab,
                 session,

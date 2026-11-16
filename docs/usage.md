@@ -75,6 +75,16 @@ Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
 recognised from the SQL; for full guarantees, also connect as a database
 user that can only read.
 
+### Docker
+
+The connections list (`c`) also shows databases running in local Docker
+containers: Postgres (and images built on it: PostGIS, pgvector,
+TimescaleDB), MySQL, MariaDB and ClickHouse. `Enter` connects with the user,
+password and database the container was started with
+(`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, …) on its published port. A
+container that doesn't publish its database port isn't listed, since it
+can't be reached from the host. Without Docker, the section stays empty.
+
 ### Production connections
 
 Every connection has an **Environment** (none, development, staging,
