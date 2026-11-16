@@ -4,8 +4,8 @@
 
 ## Context
 Saved connections must survive restarts, and passwords must not sit in plain text
-in a dotfile. other tools uses the Python `keyring` library with account
-`<connection name>:db`, which forces keychain migrations on rename.
+in a dotfile. Keying keychain entries by connection name (a common choice)
+forces keychain migrations on rename.
 
 ## Decision
 - Options declared as `OptionKind::Secret` are never written to `connections.toml`.

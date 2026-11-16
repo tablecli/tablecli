@@ -1,5 +1,5 @@
 //! Terminal lifecycle: raw mode, alternate screen, keyboard enhancement, panic
-//! hook. Draws to **stderr** so stdout stays free for piping (simple browsers idea).
+//! hook. Draws to **stderr** so stdout stays free for piping.
 
 use std::io::{self, Stderr, Write};
 use std::sync::atomic::{AtomicBool, Ordering};

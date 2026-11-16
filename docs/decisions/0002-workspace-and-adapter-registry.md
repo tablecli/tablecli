@@ -5,7 +5,7 @@
 ## Context
 Writing a new adapter must be easy, and supporting many databases must not make
 every build pull in every driver. Python tools discover adapters at runtime via
-Python entry points; other tools imports provider packages and installs drivers on demand.
+Python entry points, importing provider packages and installing drivers on demand.
 
 ## Decision
 - `tablecli-core` holds the traits and domain types and has no driver or UI deps.

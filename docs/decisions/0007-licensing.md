@@ -10,6 +10,6 @@ Dual-license under MIT or Apache-2.0 at the user's option, the Rust ecosystem
 convention. Contributions are accepted under the same terms.
 
 ## Consequences
-- Compatible with the licenses of our dependencies (MIT/Apache/BSD/Zlib). simple browsers
-  is GPLv3, so no code is copied from it — only ideas.
+- Compatible with the licenses of our dependencies (MIT/Apache/BSD/Zlib). No code
+  is copied from GPL-licensed projects.
 - Bundled engines: SQLite is public domain, DuckDB is MIT.

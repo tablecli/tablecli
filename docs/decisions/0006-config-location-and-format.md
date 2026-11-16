@@ -5,7 +5,7 @@
 ## Context
 Profiles must be easy to read, edit by hand and keep in dotfiles. Rust's
 `directories` crate maps macOS config to `~/Library/Application Support`, which
-terminal users rarely look at; most CLI tools (gh, other tools) use
+terminal users rarely look at; most CLI tools (gh, for one) use
 `~/.config`.
 
 ## Decision
@@ -19,7 +19,7 @@ terminal users rarely look at; most CLI tools (gh, other tools) use
   keymaps and themes.
 
 ## Alternatives
-- **JSON (other tools):** fine for machines, worse for hand-editing (no comments).
+- **JSON:** fine for machines, worse for hand-editing (no comments).
 - **SQLite for everything:** good for history (planned), overkill for profiles.
 
 ## Consequences

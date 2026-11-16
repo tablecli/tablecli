@@ -3,7 +3,7 @@
 - **Status:** Accepted (2026-11-09)
 
 ## Context
-simple browsers converts every cell to `String`, so NULL and the text `"null"` look the
+Converting every cell to `String` (as simple browsers do) makes NULL and the text `"null"` look the
 same and nothing knows a column is numeric. Fully typed values (chrono,
 rust_decimal, serde_json) add dependencies and conversion work for a tool that
 mostly *displays* data.

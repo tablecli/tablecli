@@ -5,7 +5,7 @@ this repository. `AGENTS.md` is a symlink to this file — edit this one.
 
 ## What this is
 
-**tablecli** (working name, may be renamed) is a terminal UI database browser
+**tablecli** is a terminal UI database browser
 written in Rust with [ratatui](https://ratatui.rs): data catalog on the left,
 query editor top-centre, results bottom-centre. One portable binary for SQLite,
 Postgres, DuckDB, MySQL and, over time, many more databases (see the backlog in
@@ -37,7 +37,7 @@ The code and history are intended to be published. Therefore:
 | `docs/adapters.md` | How to add an adapter |
 | `docs/decisions/` | Decision records (ADRs) |
 | `docs/plans/` | Milestone plans and backlog |
-| `docs/research/` | Notes on reference projects and feature checklists |
+| `docs/research/` | Feature checklists and key maps |
 
 ## Commands
 

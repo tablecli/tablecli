@@ -16,7 +16,7 @@
 
 ![tablecli: catalog, editor with autocomplete, results and the cell viewer](docs/demo/demo.gif)
 
-> **Status:** early development. The name is provisional.
+> **Status:** early development.
 
 - **Many databases, one tool:** SQLite, PostgreSQL, MySQL/MariaDB,
   ClickHouse and DynamoDB built in; DuckDB as a plugin that ships alongside (it queries
@@ -79,9 +79,6 @@ and build options (including the ODBC plugin).
   [`examples/plugins`](examples/plugins)
 - [Plans and roadmap](docs/plans/README.md) · [Decision records](docs/decisions/README.md) ·
   [Changelog](CHANGELOG.md) (every change and the reason for it)
-
-Inspired by other tools and
-simple browsers.
 
 ## License
 

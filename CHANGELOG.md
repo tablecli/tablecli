@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — No other projects named in the repository; the name is stable
+
+Docs and decision records described designs by pointing at other tools;
+they now say what we do and why in our own words (the research notes on
+other projects are removed). A comparison with alternatives belongs in the
+README once the project is public, not in design notes. The name tablecli
+is no longer provisional.
+
 ### 2026-11-16 — Browse big tables on the server (11.9)
 
 A table opened from the catalog showed its first 1000 rows, and filtering
@@ -1451,7 +1459,7 @@ The VHS recording (milestone 5.5) surfaced these:
   (`TABLECLI_STATE_DIR` → `XDG_STATE_HOME/tablecli` →
   `~/.local/state/tablecli`; `%LOCALAPPDATA%` on Windows) with time,
   connection, SQL, success and duration. *Why TOML appends instead of SQLite
-  or one file per query (other tools):* appending a `[[query]]` block
+  or one file per query:* appending a `[[query]]` block
   keeps the file valid without rewriting it, needs no extra dependency (the
   SQLite adapter is optional), and stays human-readable. Compacted to the
   newest 1000 entries once it exceeds 2000. A broken history file is ignored,
@@ -1810,8 +1818,7 @@ The VHS recording (milestone 5.5) surfaced these:
 
 - **`OptionSpec` as `const` data** with a builder (`.required()`, `.default()`,
   `.help()`). *Why:* adapters declare options in a `static` slice with no
-  allocation; one declaration feeds forms, validation and secret routing
-  (as in other tools).
+  allocation; one declaration feeds forms, validation and secret routing.
 - **Secrets travel separately** from plain option values in `ConnectConfig` and
   are wrapped in `secrecy::SecretString`. Passing a secret inside the plain map
   is an error. *Why:* makes it structurally hard to write a password to the
@@ -1853,10 +1860,8 @@ The VHS recording (milestone 5.5) surfaced these:
 
 ### 2026-11-09 — Project start
 
-- **Studied existing terminal database tools** (other tools, simple browsers, others)
-  before writing code; findings and
-  what we copy/avoid are in `docs/research/reference-projects.md`.
-  *Why:* the goal is to combine their best ideas, so their designs are the input.
+- **Studied existing terminal database tools** before writing code.
+  *Why:* the goal is to combine the best ideas in the field.
 - **Rust + ratatui + crossterm.** *Why:* one fast, portable, self-contained
   binary with strong typing. → [ADR 0001](docs/decisions/0001-rust-ratatui-crossterm.md)
 - **Cargo workspace with one crate per adapter and a compile-time registry

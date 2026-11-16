@@ -3,8 +3,8 @@
 - **Status:** Accepted (2026-11-09)
 
 ## Context
-Comparable Python tools such as other tools don't stream results: they materialise up to 100k rows
-before showing anything. simple browsers runs queries on the UI thread. Some drivers are
+Comparable tools often don't stream results: they materialise up to 100k rows
+before showing anything, or run queries on the UI thread. Some drivers are
 async (tokio-postgres, mysql_async), others blocking and `!Sync` (rusqlite, duckdb).
 
 ## Decision
