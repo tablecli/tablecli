@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Milestone 14 planned
+
+Loose ends first (SQL Server's `GO` and EXPLAIN and binary size, plugins
+that start slowly the first time, Postgres `timestamptz` in the session
+time zone), a release candidate when the maintainer says so, then the
+features asked for most: comparing result sets, Parquet export, column
+order, a Mermaid diagram of foreign keys, and an on-disk catalog cache.
+See `docs/plans/milestone-14.md`.
+
 ### 2026-11-16 — The debug log records which keys the terminal sends
 
 Shortcuts depend on what the terminal (and any multiplexer in between)

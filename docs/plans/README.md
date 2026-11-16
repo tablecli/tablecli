@@ -90,6 +90,13 @@ Measured, and bigger servers (done): macOS shortcuts and dialog clicks,
 benchmarks, SQL Server, Postgres server-side cursors, a JSON tree: see
 [milestone-13.md](milestone-13.md).
 
+## Milestone 14
+
+Loose ends (SQL Server `GO` and EXPLAIN, plugin start-up, `timestamptz`),
+a release candidate, then comparing results, Parquet, column order, a
+Mermaid diagram of foreign keys and a catalog cache: see
+[milestone-14.md](milestone-14.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
