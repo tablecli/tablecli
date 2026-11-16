@@ -217,8 +217,13 @@ with the key not bound by the terminal), the ⌘ shortcuts work. To run
 while typing, use Option+Enter: turn on Option as Meta (Terminal.app:
 Settings › Profiles › Keyboard › "Use Option as Meta key"; iTerm2: Profiles
 › Keys › Left Option key: Esc+; Ghostty: `macos-option-as-alt = true`).
-`Ctrl+Enter` works in terminals with the kitty keyboard protocol; the hint
-bar shows whichever applies.
+`Ctrl+Enter` works in terminals with the kitty keyboard protocol (kitty,
+WezTerm, Ghostty, iTerm2 with CSI u, and multiplexers that pass it on,
+such as Herdr); the hint bar shows whichever applies. Some terminals keep
+Option+Enter for themselves (WezTerm toggles full screen): use
+`Ctrl+Enter` or `F5` there. To see what your terminal sends, run with
+`--log debug` and look for `key` lines in the log (`tablecli --paths`
+says where it is).
 
 Clicking outside a dialog closes it, as `Esc` would (a confirmation is
 declined, a filter undone), and the click then reaches what's underneath.
