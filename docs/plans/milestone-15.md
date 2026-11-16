@@ -8,7 +8,7 @@ tab's editor, to save or copy.
 | # | Task | Status |
 |---|---|---|
 | 15.1 | Layout engine: `ascii-dag` (layered layout, sized nodes), MSRV 1.92; ADR 0014 | Done |
-| 15.2 | Core: the diagram is data (tables and keys); Mermaid is built from it | Planned |
+| 15.2 | Core: the diagram is data (tables and keys); Mermaid is built from it | Done |
 | 15.3 | Drawing: tables as boxes with their columns (PK/FK marked), one line per foreign key, arrows to the referencing table | Planned |
 | 15.4 | Results pane shows the drawing for a diagram tab: scroll both ways (keys, wheel, scrollbars), theme colours, `y` copies the Mermaid | Planned |
 | 15.5 | Find a table in the diagram: `/` jumps to it by name | Planned |

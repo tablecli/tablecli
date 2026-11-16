@@ -52,16 +52,18 @@ impl App {
         &mut self,
         session: SessionId,
         title: String,
-        result: Result<(String, usize), String>,
+        result: Result<tablecli_core::erd::Diagram, String>,
     ) {
-        let (text, skipped) = match result {
-            Ok(r) => r,
+        let diagram = match result {
+            Ok(d) => d,
             Err(e) => {
                 self.status = Some(Outcome::Error(format!("Diagram: {e}")));
                 return;
             }
         };
-        if text.lines().count() <= 1 {
+        let skipped = diagram.skipped;
+        let text = diagram.mermaid();
+        if diagram.tables.is_empty() {
             self.status = Some(Outcome::Info(format!("No tables in {title}")));
             return;
         }

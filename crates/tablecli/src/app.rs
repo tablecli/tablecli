@@ -128,7 +128,7 @@ pub(crate) enum Msg {
     Diagram {
         session: SessionId,
         title: String,
-        result: Result<(String, usize), String>,
+        result: Result<tablecli_core::erd::Diagram, String>,
     },
     /// A table's structure loaded.
     Structure {

@@ -40,13 +40,12 @@ pub async fn tables_under(conn: &dyn Connection, parent: &ObjectPath) -> Result<
     Ok(out)
 }
 
-/// The diagram of the tables under `parent`, and how many tables were
-/// left out past [`MAX_TABLES`].
+/// The tables under `parent` with their structure, up to [`MAX_TABLES`].
 pub async fn diagram(
     conn: &dyn Connection,
     dialect: Dialect,
     parent: &ObjectPath,
-) -> Result<(String, usize)> {
+) -> Result<Diagram> {
     let paths = tables_under(conn, parent).await?;
     let skipped = paths.len().saturating_sub(MAX_TABLES);
     let mut tables = Vec::new();
@@ -57,7 +56,123 @@ pub async fn diagram(
             tables.push(DiagramTable { schema, name, info });
         }
     }
-    Ok((mermaid(&tables), skipped))
+    Ok(Diagram { tables, skipped })
+}
+
+/// Tables and their foreign keys, to draw or to write as Mermaid.
+#[derive(Debug, Clone, Default)]
+pub struct Diagram {
+    pub tables: Vec<DiagramTable>,
+    /// Tables left out past [`MAX_TABLES`].
+    pub skipped: usize,
+}
+
+/// A foreign key between two drawn tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    /// Index of the referenced table in [`Diagram::tables`].
+    pub from: usize,
+    /// Index of the referencing table (the one holding the key).
+    pub to: usize,
+    pub columns: Vec<String>,
+    /// Any of the key's columns may be NULL.
+    pub optional: bool,
+}
+
+/// How a column is part of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyMark {
+    None,
+    Primary,
+    Foreign,
+    Both,
+}
+
+impl KeyMark {
+    /// `PK`, `FK`, `PK, FK` or nothing.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Primary => "PK",
+            Self::Foreign => "FK",
+            Self::Both => "PK, FK",
+        }
+    }
+}
+
+impl Diagram {
+    /// Tables are named `schema.table` when they span several schemas.
+    fn qualified(&self) -> bool {
+        let schemas: std::collections::BTreeSet<Option<&str>> =
+            self.tables.iter().map(|t| t.schema.as_deref()).collect();
+        schemas.len() > 1
+    }
+
+    /// Table `i`'s name as shown: `schema.table` when the diagram spans
+    /// several schemas, else its name.
+    pub fn label(&self, i: usize) -> String {
+        let t = &self.tables[i];
+        match (self.qualified(), &t.schema) {
+            (true, Some(s)) => format!("{s}.{}", t.name),
+            _ => t.name.clone(),
+        }
+    }
+
+    /// Table `i`'s columns with how each is part of a key.
+    pub fn columns(&self, i: usize) -> Vec<(&crate::structure::ColumnInfo, KeyMark)> {
+        let info = &self.tables[i].info;
+        let pk = info.primary_key();
+        info.columns
+            .iter()
+            .map(|c| {
+                let is_pk = pk.contains(&c.name.as_str()) || c.primary_key;
+                let is_fk = info.foreign_key_of(&c.name).is_some();
+                let mark = match (is_pk, is_fk) {
+                    (true, true) => KeyMark::Both,
+                    (true, false) => KeyMark::Primary,
+                    (false, true) => KeyMark::Foreign,
+                    (false, false) => KeyMark::None,
+                };
+                (c, mark)
+            })
+            .collect()
+    }
+
+    /// The foreign keys between drawn tables; keys to tables that aren't
+    /// drawn are left out.
+    pub fn links(&self) -> Vec<Link> {
+        let mut out = Vec::new();
+        for (to, t) in self.tables.iter().enumerate() {
+            for fk in &t.info.foreign_keys {
+                let ref_schema = fk.ref_schema.as_deref().or(t.schema.as_deref());
+                let Some(from) = self
+                    .tables
+                    .iter()
+                    .position(|o| o.name == fk.ref_table && o.schema.as_deref() == ref_schema)
+                else {
+                    continue;
+                };
+                let optional = fk.columns.iter().any(|c| {
+                    t.info
+                        .columns
+                        .iter()
+                        .any(|col| &col.name == c && col.nullable)
+                });
+                out.push(Link {
+                    from,
+                    to,
+                    columns: fk.columns.clone(),
+                    optional,
+                });
+            }
+        }
+        out
+    }
+
+    /// The Mermaid `erDiagram` text.
+    pub fn mermaid(&self) -> String {
+        mermaid(&self.tables)
+    }
 }
 
 /// A table to draw.
@@ -72,25 +187,18 @@ pub struct DiagramTable {
 /// they span several schemas, else by name; relationships to tables that
 /// aren't drawn are left out.
 pub fn mermaid(tables: &[DiagramTable]) -> String {
-    let schemas: std::collections::BTreeSet<Option<&str>> =
-        tables.iter().map(|t| t.schema.as_deref()).collect();
-    let qualify = schemas.len() > 1;
-    let label = |schema: Option<&str>, name: &str| match (qualify, schema) {
-        (true, Some(s)) => entity(&format!("{s}.{name}")),
-        _ => entity(name),
+    let diagram = Diagram {
+        tables: tables.to_vec(),
+        skipped: 0,
     };
+    let label = |i: usize| entity(&diagram.label(i));
     let mut out = String::from("erDiagram\n");
-    for t in tables {
-        let pk = t.info.primary_key();
-        out.push_str(&format!("    {} {{\n", label(t.schema.as_deref(), &t.name)));
-        for c in &t.info.columns {
-            let is_pk = pk.contains(&c.name.as_str()) || c.primary_key;
-            let is_fk = t.info.foreign_key_of(&c.name).is_some();
-            let keys = match (is_pk, is_fk) {
-                (true, true) => " PK, FK",
-                (true, false) => " PK",
-                (false, true) => " FK",
-                (false, false) => "",
+    for i in 0..diagram.tables.len() {
+        out.push_str(&format!("    {} {{\n", label(i)));
+        for (c, mark) in diagram.columns(i) {
+            let keys = match mark {
+                KeyMark::None => String::new(),
+                m => format!(" {}", m.label()),
             };
             out.push_str(&format!(
                 "        {} {}{keys}\n",
@@ -100,30 +208,15 @@ pub fn mermaid(tables: &[DiagramTable]) -> String {
         }
         out.push_str("    }\n");
     }
-    for t in tables {
-        for fk in &t.info.foreign_keys {
-            let ref_schema = fk.ref_schema.as_deref().or(t.schema.as_deref());
-            let Some(target) = tables
-                .iter()
-                .find(|o| o.name == fk.ref_table && o.schema.as_deref() == ref_schema)
-            else {
-                continue;
-            };
-            // Optional when any of the key's columns may be NULL.
-            let optional = fk.columns.iter().any(|c| {
-                t.info
-                    .columns
-                    .iter()
-                    .any(|col| &col.name == c && col.nullable)
-            });
-            let one = if optional { "|o" } else { "||" };
-            out.push_str(&format!(
-                "    {} {one}--o{{ {} : \"{}\"\n",
-                label(target.schema.as_deref(), &target.name),
-                label(t.schema.as_deref(), &t.name),
-                fk.columns.join(", ").replace('"', "'")
-            ));
-        }
+    for link in diagram.links() {
+        // Optional when any of the key's columns may be NULL.
+        let one = if link.optional { "|o" } else { "||" };
+        out.push_str(&format!(
+            "    {} {one}--o{{ {} : \"{}\"\n",
+            label(link.from),
+            label(link.to),
+            link.columns.join(", ").replace('"', "'")
+        ));
     }
     out
 }
@@ -253,6 +346,45 @@ mod tests {
     customers |o--o{ orders : \"referrer\"
 "
         );
+    }
+
+    #[test]
+    fn links_and_key_marks() {
+        let diagram = Diagram {
+            tables: vec![
+                table(
+                    None,
+                    "customers",
+                    vec![col("id", "int", false, true)],
+                    vec![],
+                ),
+                table(
+                    None,
+                    "orders",
+                    vec![
+                        col("id", "int", false, true),
+                        col("customer", "int", true, false),
+                    ],
+                    vec![
+                        fk(&["customer"], None, "customers"),
+                        fk(&["x"], None, "gone"),
+                    ],
+                ),
+            ],
+            skipped: 0,
+        };
+        assert_eq!(
+            diagram.links(),
+            vec![Link {
+                from: 0,
+                to: 1,
+                columns: vec!["customer".into()],
+                optional: true,
+            }]
+        );
+        let marks: Vec<KeyMark> = diagram.columns(1).into_iter().map(|(_, m)| m).collect();
+        assert_eq!(marks, vec![KeyMark::Primary, KeyMark::Foreign]);
+        assert_eq!(diagram.label(1), "orders");
     }
 
     #[test]

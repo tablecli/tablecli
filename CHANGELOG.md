@@ -38,6 +38,13 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — The diagram is data in core (15.2)
+
+`erd::diagram` returns the tables (`Diagram`) instead of Mermaid text, with
+the links between drawn tables and each column's key mark worked out in
+one place. Mermaid is built from it, unchanged, and the drawing (15.3)
+uses the same names and links, so the two never disagree.
+
 ### 2026-11-16 — ER diagram layout by ascii-dag; Rust 1.92 or newer (15.1)
 
 Drawing the diagram needs a graph layout (levels, crossing reduction,
