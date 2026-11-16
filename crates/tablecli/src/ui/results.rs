@@ -63,6 +63,10 @@ pub(crate) struct Results {
     /// Per column, a mark shown instead of the type (keys).
     marks: Vec<Option<String>>,
     pending: Pending,
+    /// Sort and filter already applied by the database (a browsed table):
+    /// shown in the header and title, not applied again.
+    server_sort: Option<(usize, bool)>,
+    pub(crate) server_filter: String,
 }
 
 /// Changes made in the grid, not yet sent to the database (see `edit.rs`).
@@ -495,7 +499,7 @@ impl Results {
             if selected {
                 name_style = name_style.add_modifier(Modifier::UNDERLINED);
             }
-            let name = match self.sort {
+            let name = match self.sort.or(self.server_sort) {
                 Some((c, desc)) if c == i => {
                     format!("{} {}", col.name, if desc { "▼" } else { "▲" })
                 }
@@ -584,6 +588,23 @@ impl Results {
     /// The cursor's column.
     pub(crate) fn cursor_col(&self) -> usize {
         self.col
+    }
+
+    /// The cursor's row (in the shown rows).
+    pub(crate) fn cursor_row(&self) -> usize {
+        self.row
+    }
+
+    /// Moves the cursor to shown row `row`, column `col` (clamped).
+    pub(crate) fn jump_to(&mut self, row: usize, col: usize) {
+        self.row = row.min(self.shown().saturating_sub(1));
+        self.col = col.min(self.columns.len().saturating_sub(1));
+    }
+
+    /// Marks the sort and filter the database applied (see `browse.rs`).
+    pub(crate) fn set_server_view(&mut self, sort: Option<(usize, bool)>, filter: &str) {
+        self.server_sort = sort;
+        self.server_filter = filter.to_owned();
     }
 
     pub(crate) fn jump_col(&mut self, col: usize) {

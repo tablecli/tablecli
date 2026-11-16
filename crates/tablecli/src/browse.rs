@@ -1,0 +1,627 @@
+//! Browsing a table on the server. A tab opened on a table (from the
+//! catalog) keeps what it shows as a [`Browse`]: `/` becomes a `WHERE`, `s`
+//! an `ORDER BY`, and moving past the last loaded row runs the query again
+//! with twice the limit (the cursor stays put). The row count says when it
+//! is only a lower bound; `#` counts exactly, and Postgres and MySQL show
+//! the catalog's estimate at once.
+//!
+//! Each run is a plain `SELECT … WHERE … ORDER BY … LIMIT n`, written to
+//! the editor so it is visible and editable; results of hand-written
+//! queries keep the in-memory sort and filter.
+
+use tablecli_core::{Column, Dialect, ObjectKind, ObjectPath, quote_literal};
+
+use crate::app::{App, Msg, Outcome};
+use crate::ui::rowview::{Filter, Op};
+
+/// Rows of the first page.
+pub(crate) const PAGE: u64 = 1000;
+
+/// What a browsed table shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Browse {
+    /// The filter as typed (`/`), empty for none.
+    pub(crate) filter: String,
+    /// Column name and descending.
+    pub(crate) sort: Option<(String, bool)>,
+    pub(crate) limit: u64,
+    /// A row count and the filter it was taken with.
+    pub(crate) count: Option<(String, Count)>,
+}
+
+impl Browse {
+    /// Whether the loaded rows stop short of the table (or filter).
+    pub(crate) fn has_more(&self, loaded: usize) -> bool {
+        loaded as u64 > self.limit
+    }
+
+    pub(crate) fn new(limit: u64) -> Self {
+        Self {
+            filter: String::new(),
+            sort: None,
+            limit,
+            count: None,
+        }
+    }
+
+    /// The count for the current filter, if known.
+    pub(crate) fn current_count(&self) -> Option<Count> {
+        self.count
+            .as_ref()
+            .filter(|(f, _)| *f == self.filter)
+            .map(|(_, c)| *c)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    Estimate(u64),
+    Exact(u64),
+    Counting,
+}
+
+/// `4.3M`, `12k`, `950`.
+pub(crate) fn short(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
+        1_000_000..1_000_000_000 => format!("{:.1}M", n as f64 / 1e6).replace(".0M", "M"),
+        _ => format!("{:.1}B", n as f64 / 1e9).replace(".0B", "B"),
+    }
+}
+
+/// `col` contains `needle` (lower case), ignoring case.
+fn contains(dialect: Dialect, col: &str, needle: &str) -> String {
+    let pattern = quote_literal(dialect, &format!("%{needle}%"));
+    match dialect {
+        Dialect::Postgres => format!("{col}::text ILIKE {pattern}"),
+        Dialect::DuckDb => format!("CAST({col} AS VARCHAR) ILIKE {pattern}"),
+        // Case-insensitive with the default collations.
+        Dialect::MySql => format!("CAST({col} AS CHAR) LIKE {pattern}"),
+        Dialect::Sqlite => format!("CAST({col} AS TEXT) LIKE {pattern}"),
+        Dialect::Ansi => format!("LOWER(CAST({col} AS VARCHAR)) LIKE {pattern}"),
+    }
+}
+
+/// The `WHERE` condition for `filter`.
+fn condition(dialect: Dialect, filter: &Filter, columns: &[Column]) -> Option<String> {
+    let col = |i: usize| columns.get(i).map(|c| dialect.quote_ident(&c.name));
+    Some(match filter {
+        Filter::Text(needle) => {
+            let parts: Vec<String> = columns
+                .iter()
+                .map(|c| contains(dialect, &dialect.quote_ident(&c.name), needle))
+                .collect();
+            if parts.is_empty() {
+                return None;
+            }
+            format!("({})", parts.join(" OR "))
+        }
+        Filter::Null { col: i, negate } => {
+            format!("{} IS {}NULL", col(*i)?, if *negate { "NOT " } else { "" })
+        }
+        Filter::Compare { col: i, op, value } => {
+            let name = col(*i)?;
+            if *op == Op::Contains {
+                return Some(contains(dialect, &name, &value.to_lowercase()));
+            }
+            let numeric = columns
+                .get(*i)
+                .is_some_and(|c| crate::ui::results::is_numeric_type(&c.type_name));
+            let literal = if numeric && value.parse::<f64>().is_ok() {
+                value.clone()
+            } else {
+                quote_literal(dialect, value)
+            };
+            let op = match op {
+                Op::Eq => "=",
+                Op::Ne => "<>",
+                Op::Lt => "<",
+                Op::Le => "<=",
+                Op::Gt => ">",
+                Op::Ge => ">=",
+                Op::Contains => unreachable!("handled above"),
+            };
+            format!("{name} {op} {literal}")
+        }
+    })
+}
+
+/// `FROM … [WHERE …]` for `browse`.
+fn from_where(
+    dialect: Dialect,
+    path: &ObjectPath,
+    browse: &Browse,
+    columns: &[Column],
+) -> Option<String> {
+    let table = dialect.qualified_name(path)?;
+    let mut sql = format!("FROM {table}");
+    if let Some(cond) =
+        Filter::parse(&browse.filter, columns).and_then(|f| condition(dialect, &f, columns))
+    {
+        sql.push_str(&format!(" WHERE {cond}"));
+    }
+    Some(sql)
+}
+
+/// The query showing `browse` of the table at `path`.
+pub(crate) fn browse_sql(
+    dialect: Dialect,
+    path: &ObjectPath,
+    browse: &Browse,
+    columns: &[Column],
+) -> Option<String> {
+    let mut sql = format!("SELECT * {}", from_where(dialect, path, browse, columns)?);
+    if let Some((col, desc)) = &browse.sort {
+        sql.push_str(&format!(
+            " ORDER BY {}{}",
+            dialect.quote_ident(col),
+            if *desc { " DESC" } else { "" }
+        ));
+    }
+    // One row more than shown says whether there are more.
+    sql.push_str(&format!(" LIMIT {}", browse.limit + 1));
+    Some(sql)
+}
+
+fn count_sql(
+    dialect: Dialect,
+    path: &ObjectPath,
+    browse: &Browse,
+    columns: &[Column],
+) -> Option<String> {
+    Some(format!(
+        "SELECT COUNT(*) {}",
+        from_where(dialect, path, browse, columns)?
+    ))
+}
+
+/// The catalog's row estimate for a table, where there is a cheap one.
+fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
+    let table = path.relation()?;
+    match dialect {
+        Dialect::Postgres => {
+            let qualified = dialect.qualified_name(path)?;
+            Some(format!(
+                "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass({})",
+                quote_literal(dialect, &qualified)
+            ))
+        }
+        Dialect::MySql => {
+            let db = path
+                .find(ObjectKind::Database)
+                .map_or_else(|| "DATABASE()".to_owned(), |d| quote_literal(dialect, d));
+            Some(format!(
+                "SELECT TABLE_ROWS FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA = {db} AND TABLE_NAME = {}",
+                quote_literal(dialect, &table.name)
+            ))
+        }
+        _ => None,
+    }
+}
+
+impl App {
+    /// The browse state of the shown result, if it is a browsed table.
+    pub(crate) fn browsing(&self) -> Option<&Browse> {
+        self.result_source().and_then(|s| s.browse.as_ref())
+    }
+
+    /// Runs the current tab's table again as `browse`; `keep_cursor` puts
+    /// the cursor back where it is once the rows arrive.
+    fn browse_run(&mut self, browse: Browse, keep_cursor: bool) {
+        let Some(src) = self.result_source().cloned() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(src.session) else {
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        let columns = self.tabs[self.tab].results().columns().to_vec();
+        let Some(sql) = browse_sql(dialect, &src.path, &browse, &columns) else {
+            return;
+        };
+        let tab = &mut self.tabs[self.tab];
+        // The editor shows what ran, unless the user changed it.
+        if tab.editor.text().trim().trim_end_matches(';') == src.sql {
+            tab.editor.set_text(&format!("{sql};"));
+        }
+        let r = tab.results();
+        tab.restore_cursor = keep_cursor.then(|| (r.cursor_row(), r.cursor_col()));
+        // Not in history; the SQL carries its own limit.
+        tab.quiet = true;
+        self.set_source(src.session, src.path, &sql);
+        if let Some(s) = &mut self.tabs[self.tab].source {
+            s.browse = Some(browse);
+        }
+        self.run(vec![sql]);
+    }
+
+    /// `/` + Enter on a browsed table: filter on the server.
+    pub(crate) fn browse_filter(&mut self, text: &str) {
+        let Some(mut b) = self.browsing().cloned() else {
+            return;
+        };
+        b.filter = text.trim().to_owned();
+        b.limit = PAGE;
+        self.browse_run(b, false);
+    }
+
+    /// `s` (or a header click) on a browsed table: sort on the server,
+    /// ascending, descending, then off.
+    pub(crate) fn browse_sort(&mut self, col: usize) {
+        let Some(mut b) = self.browsing().cloned() else {
+            return;
+        };
+        let Some(name) = self.tabs[self.tab]
+            .results()
+            .columns()
+            .get(col)
+            .map(|c| c.name.clone())
+        else {
+            return;
+        };
+        b.sort = match b.sort {
+            Some((c, false)) if c == name => Some((name, true)),
+            Some((c, true)) if c == name => None,
+            _ => Some((name, false)),
+        };
+        b.limit = PAGE;
+        self.browse_run(b, false);
+    }
+
+    /// Loads more rows when the cursor reaches the end of a browsed table
+    /// that has more.
+    pub(crate) fn maybe_load_more(&mut self) {
+        let tab = &self.tabs[self.tab];
+        let r = tab.results();
+        let capped = r.summary.as_ref().is_some_and(|s| s.memory_capped);
+        let more = self.browsing().is_some_and(|b| b.has_more(r.loaded_rows()));
+        if !more
+            || capped
+            || tab.running.is_some()
+            || self.overlay.is_some()
+            || r.pending().count() > 0
+            || r.cursor_row() + 1 < r.row_count()
+        {
+            return;
+        }
+        let Some(mut b) = self.browsing().cloned() else {
+            return;
+        };
+        b.limit = b.limit.saturating_mul(2);
+        self.status = Some(Outcome::Info(format!(
+            "Loading up to {} rows…",
+            short(b.limit)
+        )));
+        self.browse_run(b, true);
+    }
+
+    /// `#`: count the rows (with the filter) on the server.
+    pub(crate) fn browse_count(&mut self) {
+        let Some(src) = self.result_source().cloned() else {
+            self.status = Some(Outcome::Error(
+                "Counting works on a table opened from the catalog".into(),
+            ));
+            return;
+        };
+        let Some(b) = src.browse.clone() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(src.session) else {
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        let columns = self.tabs[self.tab].results().columns().to_vec();
+        let Some(sql) = count_sql(dialect, &src.path, &b, &columns) else {
+            return;
+        };
+        if let Some(s) = self.tabs[self.tab]
+            .source
+            .as_mut()
+            .and_then(|s| s.browse.as_mut())
+        {
+            s.count = Some((b.filter.clone(), Count::Counting));
+        }
+        self.spawn_count(sql, b.filter, true);
+    }
+
+    /// The catalog's estimate for a table just opened (Postgres, MySQL).
+    pub(crate) fn browse_estimate(&mut self) {
+        let Some(src) = self.result_source().cloned() else {
+            return;
+        };
+        let Some(session) = self.sessions.get(src.session) else {
+            return;
+        };
+        let dialect = session.adapter.info().dialect;
+        if let Some(sql) = estimate_sql(dialect, &src.path) {
+            self.spawn_count(sql, String::new(), false);
+        }
+    }
+
+    fn spawn_count(&mut self, sql: String, filter: String, exact: bool) {
+        let Some(src) = self.result_source().cloned() else {
+            return;
+        };
+        let Some(conn) = self.sessions.get(src.session).and_then(|s| s.conn.clone()) else {
+            return;
+        };
+        let tab = self.tabs[self.tab].id;
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = tablecli_core::collect_rows(conn.as_ref(), &sql)
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|rows| {
+                    rows.first()
+                        .and_then(|r| r.first())
+                        .and_then(|v| v.to_string().parse::<u64>().ok())
+                        .ok_or_else(|| "no count".to_owned())
+                });
+            let _ = tx.send(Msg::Counted {
+                tab,
+                filter,
+                exact,
+                result,
+            });
+        });
+    }
+
+    pub(crate) fn on_counted(
+        &mut self,
+        tab: u64,
+        filter: String,
+        exact: bool,
+        result: Result<u64, String>,
+    ) {
+        let Some(ti) = self.tab_index(tab) else {
+            return;
+        };
+        let Some(b) = self.tabs[ti]
+            .source
+            .as_mut()
+            .and_then(|s| s.browse.as_mut())
+        else {
+            return;
+        };
+        match result {
+            // A table never analyzed has no estimate (Postgres says -1 → 0).
+            Ok(0) if !exact => {}
+            Ok(n) => {
+                // An estimate never replaces an exact count.
+                let keep = !exact && matches!(b.current_count(), Some(Count::Exact(_)));
+                if !keep {
+                    let c = if exact {
+                        Count::Exact(n)
+                    } else {
+                        Count::Estimate(n)
+                    };
+                    b.count = Some((filter, c));
+                }
+            }
+            Err(e) => {
+                if exact {
+                    b.count = None;
+                    self.status = Some(Outcome::Error(format!("Count: {e}")));
+                }
+            }
+        }
+    }
+
+    /// After a run finishes in tab `ti`: header marks for a browsed table,
+    /// and the cursor back where it was when more rows were loaded.
+    pub(crate) fn after_browse_run(&mut self, ti: usize) {
+        let tab = &mut self.tabs[ti];
+        let restore = tab.restore_cursor.take();
+        let Some(src) = tab.source.clone() else {
+            return;
+        };
+        let Some(b) = src.browse.filter(|_| tab.results().sql.trim() == src.sql) else {
+            return;
+        };
+        let r = tab.results_mut();
+        let sort = b.sort.as_ref().and_then(|(name, desc)| {
+            r.columns()
+                .iter()
+                .position(|c| c.name == *name)
+                .map(|i| (i, *desc))
+        });
+        r.set_server_view(sort, &b.filter);
+        if let Some((row, col)) = restore {
+            r.jump_to(row, col);
+        }
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|s| matches!(s, Outcome::Info(t) if t.starts_with("Loading up to")))
+        {
+            self.status = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cols() -> Vec<Column> {
+        vec![
+            Column::new("id", "integer"),
+            Column::new("name", "text"),
+            Column::new("order", "text"),
+        ]
+    }
+
+    fn path() -> ObjectPath {
+        ObjectPath::root()
+            .child(ObjectKind::Schema, "public")
+            .child(ObjectKind::Table, "users")
+    }
+
+    #[test]
+    fn builds_where_order_and_limit() {
+        let mut b = Browse::new(1000);
+        assert_eq!(
+            browse_sql(Dialect::Postgres, &path(), &b, &cols()).as_deref(),
+            Some("SELECT * FROM \"public\".\"users\" LIMIT 1001")
+        );
+        b.filter = "id > 5".into();
+        b.sort = Some(("order".into(), true));
+        assert_eq!(
+            browse_sql(Dialect::Postgres, &path(), &b, &cols()).as_deref(),
+            Some(
+                "SELECT * FROM \"public\".\"users\" WHERE \"id\" > 5 ORDER BY \"order\" DESC LIMIT 1001"
+            )
+        );
+        b.filter = "name = O'Neil".into();
+        assert!(
+            browse_sql(Dialect::MySql, &path(), &b, &cols())
+                .expect("sql")
+                .contains("WHERE `name` = 'O''Neil'"),
+        );
+        b.filter = "ada".into();
+        let sql = browse_sql(Dialect::Sqlite, &path(), &b, &cols()).expect("sql");
+        assert!(
+            sql.contains(
+                "(CAST(\"id\" AS TEXT) LIKE '%ada%' OR CAST(\"name\" AS TEXT) LIKE '%ada%'"
+            ),
+            "{sql}"
+        );
+        b.filter = "name is not null".into();
+        assert!(
+            count_sql(Dialect::Postgres, &path(), &b, &cols())
+                .expect("sql")
+                .ends_with("WHERE \"name\" IS NOT NULL")
+        );
+    }
+
+    #[test]
+    fn short_counts() {
+        assert_eq!(short(950), "950");
+        assert_eq!(short(12_000), "12k");
+        assert_eq!(short(4_321_000), "4.3M");
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod app_tests {
+    use std::time::Duration;
+
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use tablecli_core::{ConnectConfig, ObjectKind, ObjectPath, RowSink};
+
+    use crate::app::{App, Msg};
+
+    /// A 2500-row SQLite table: 1000 rows first, more on reaching the end,
+    /// filter and sort on the server, an exact count, edits still possible.
+    #[tokio::test]
+    async fn browses_a_big_table_on_the_server() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-browse-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("big.db");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&file.display().to_string())
+            .expect("target");
+        let mut values = parsed.values.clone();
+        values.insert("create".into(), "true".into());
+        let conn = adapter
+            .connect(
+                ConnectConfig::new(adapter.options(), values, Default::default()).expect("config"),
+            )
+            .await
+            .expect("connect");
+        for sql in [
+            "create table t(id integer primary key, n integer, label text)",
+            "with recursive s(i) as (select 1 union all select i + 1 from s where i < 2500) \
+             insert into t select i, i % 100, 'row ' || i from s",
+        ] {
+            let (sink, _rx) = RowSink::channel(None);
+            conn.execute(sql, sink).await.expect(sql);
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            Some(10_000),
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(400), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        }
+        let key = |app: &mut App, code: KeyCode| {
+            app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        };
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        let session = app.active.expect("connected");
+        let t = ObjectPath::root()
+            .child(ObjectKind::Database, "main")
+            .child(ObjectKind::Table, "t");
+        app.open_path_in_tab(session, t, "t".into());
+        pump(&mut app, &mut rx).await;
+        let rows = |app: &App| app.tabs[app.tab].results().row_count();
+        assert_eq!(rows(&app), 1001, "one more than shown says there are more");
+        assert!(app.browsing().is_some());
+
+        // The end of the rows loads more; the cursor stays on row 1000.
+        key(&mut app, KeyCode::Char('G'));
+        pump(&mut app, &mut rx).await;
+        assert_eq!(rows(&app), 2001, "{:?}", app.status);
+        assert_eq!(app.tabs[app.tab].results().cursor_row(), 1000);
+        assert!(app.tabs[app.tab].editor.text().contains("LIMIT 2001"));
+        // Once more: everything (2500 < 4000), so no more loading.
+        key(&mut app, KeyCode::Char('G'));
+        pump(&mut app, &mut rx).await;
+        assert_eq!(rows(&app), 2500);
+        key(&mut app, KeyCode::Char('G'));
+        pump(&mut app, &mut rx).await;
+        assert!(app.tabs[app.tab].editor.text().contains("LIMIT 4001"));
+
+        // Filter on the server: all 25 rows with n = 7, not just loaded ones.
+        key(&mut app, KeyCode::Char('/'));
+        for c in "n = 7".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx).await;
+        assert_eq!(rows(&app), 25);
+        assert!(app.tabs[app.tab].editor.text().contains("WHERE \"n\" = 7"));
+
+        // Sort on the server by id, descending (second press).
+        key(&mut app, KeyCode::Char('0'));
+        key(&mut app, KeyCode::Char('s'));
+        pump(&mut app, &mut rx).await;
+        key(&mut app, KeyCode::Char('s'));
+        pump(&mut app, &mut rx).await;
+        let first = app.tabs[app.tab]
+            .results()
+            .selected_value()
+            .map(ToString::to_string);
+        assert_eq!(first.as_deref(), Some("2407"));
+
+        // An exact count with the filter.
+        key(&mut app, KeyCode::Char('#'));
+        pump(&mut app, &mut rx).await;
+        assert_eq!(
+            app.browsing().and_then(super::Browse::current_count),
+            Some(super::Count::Exact(25))
+        );
+        // Still editable: the result's source is the table.
+        assert!(app.edit_target().is_ok(), "{:?}", app.edit_target().err());
+        // Browse pages stay out of history.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

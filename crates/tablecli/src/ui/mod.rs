@@ -8,7 +8,7 @@ pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod json;
 pub(crate) mod results;
-mod rowview;
+pub(crate) mod rowview;
 #[cfg(test)]
 mod tests;
 pub(crate) mod theme;
@@ -213,8 +213,21 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         let summary = app.tabs[app.tab].results().summary.as_ref();
         let truncated = summary.is_some_and(|s| s.truncated);
         let memory = summary.is_some_and(|s| s.memory_capped);
+        let browse = app.browsing();
+        let total = browse.and_then(crate::browse::Browse::current_count);
+        let truncated = truncated || browse.is_some_and(|b| b.has_more(n));
         let rows = if memory {
             format!("{n}+ rows (memory cap) ")
+        } else if truncated && browse.is_some() {
+            use crate::browse::{Count, short};
+            match total {
+                Some(Count::Exact(t)) => format!("{n} of {t} rows (scroll for more) "),
+                Some(Count::Estimate(t)) => {
+                    format!("{n} of ~{} rows (scroll for more, # counts) ", short(t))
+                }
+                Some(Count::Counting) => format!("{n}+ rows (counting…) "),
+                None => format!("{n}+ rows (scroll for more, # counts) "),
+            }
         } else if truncated {
             format!("{n}+ rows (limit) ")
         } else {
@@ -236,6 +249,11 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         if !r.filter_text().is_empty() {
             title.push(Span::styled(
                 format!("· / {} ", r.filter_text()),
+                theme.accent,
+            ));
+        } else if !r.server_filter.is_empty() {
+            title.push(Span::styled(
+                format!("· WHERE / {} ", r.server_filter),
                 theme.accent,
             ));
         }

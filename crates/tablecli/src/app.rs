@@ -126,6 +126,13 @@ pub(crate) enum Msg {
         path: std::path::PathBuf,
         result: Result<(u64, bool), String>,
     },
+    /// A row count of a browsed table (`#`, or the catalog's estimate).
+    Counted {
+        tab: u64,
+        filter: String,
+        exact: bool,
+        result: Result<u64, String>,
+    },
     /// A query plan is ready (or failed).
     Explained {
         analyze: bool,
@@ -300,6 +307,8 @@ pub(crate) enum ConfirmAction {
 /// A running batch of statements.
 #[derive(Debug)]
 pub(crate) struct Running {
+    /// Recorded in history (not for browse pages).
+    history: bool,
     pub(crate) started: Instant,
     pub(crate) canceller: Option<Canceller>,
     pub(crate) total: usize,
@@ -615,6 +624,12 @@ impl App {
             Msg::Exported { path, result } => self.on_exported(&path, result),
             Msg::ImportPlanned(result) => self.on_import_planned(*result),
             Msg::Explained { analyze, result } => self.on_explained(analyze, result),
+            Msg::Counted {
+                tab,
+                filter,
+                exact,
+                result,
+            } => self.on_counted(tab, filter, exact, result),
             Msg::Imported {
                 session,
                 table,
@@ -705,6 +720,9 @@ impl App {
         else {
             return;
         };
+        if !running.history {
+            return;
+        }
         let Some(sql) = running.statements.get(index) else {
             return;
         };
@@ -817,6 +835,7 @@ impl App {
                         self.spawn_load(request);
                     }
                 }
+                self.after_browse_run(ti);
             }
         }
     }
@@ -824,6 +843,14 @@ impl App {
     // ----- terminal events ----------------------------------------------------
 
     pub(crate) fn on_event(&mut self, event: Event) {
+        self.handle_event(event);
+        // Reaching the end of a browsed table loads more of it.
+        if self.focus == Focus::Results && self.form.is_none() {
+            self.maybe_load_more();
+        }
+    }
+
+    fn handle_event(&mut self, event: Event) {
         match event {
             // Windows reports both press and release; act on press only.
             Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
@@ -1706,6 +1733,11 @@ impl App {
     /// Sorts by `col` (or the cursor's column); a cut-off result says the
     /// sort only sees the loaded rows.
     pub(crate) fn sort_results(&mut self, col: Option<usize>) {
+        if self.browsing().is_some() {
+            let col = col.unwrap_or_else(|| self.tabs[self.tab].results().cursor_col());
+            self.browse_sort(col);
+            return;
+        }
         let r = self.tabs[self.tab].results_mut();
         match col {
             Some(c) => r.sort_column(c),
@@ -1727,7 +1759,10 @@ impl App {
         if !r.has_result_set() {
             return;
         }
-        let before = r.filter_text().to_owned();
+        let before = match self.browsing() {
+            Some(b) => b.filter.clone(),
+            None => r.filter_text().to_owned(),
+        };
         self.push_overlay(Overlay::Filter {
             text: before.clone(),
             before,
@@ -1978,14 +2013,25 @@ impl App {
             }
             return;
         }
+        let server = self.browsing().is_some();
         if let Some(Overlay::Filter { text, before }) = &mut self.overlay {
             match key.code {
+                // A browsed table filters on the server, on Enter.
+                KeyCode::Esc if server => self.close_overlay(),
+                KeyCode::Enter if server => {
+                    let text = std::mem::take(text);
+                    self.close_overlay();
+                    self.browse_filter(&text);
+                }
                 KeyCode::Esc => {
                     let before = std::mem::take(before);
                     self.close_overlay();
                     self.tabs[self.tab].results_mut().set_filter(&before);
                 }
                 KeyCode::Enter => self.close_overlay(),
+                _ if server => {
+                    crate::keys::edit_line(text, &key);
+                }
                 _ => {
                     if crate::keys::edit_line(text, &key) {
                         let text = text.clone();
@@ -2181,6 +2227,7 @@ impl App {
             KeyCode::Char('w') => self.review_edits(),
             KeyCode::Char('/') => self.open_filter(),
             KeyCode::Char('f') => self.open_jump_column(),
+            KeyCode::Char('#') => self.browse_count(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {
@@ -2325,11 +2372,24 @@ impl App {
         let Some(sql) = s.adapter.preview_sql(&path, limit) else {
             return;
         };
+        // Plain SQL tables browse on the server (`browse.rs`); adapters with
+        // their own preview (DynamoDB) don't.
+        let dialect = s.adapter.info().dialect;
+        let browse = (dialect.preview_sql(&path, limit).as_deref() == Some(sql.as_str()))
+            .then(|| crate::browse::Browse::new(limit));
+        let sql = browse
+            .as_ref()
+            .and_then(|b| crate::browse::browse_sql(dialect, &path, b, &[]))
+            .unwrap_or(sql);
         self.active = Some(session);
         self.new_tab(Some(name));
         self.tabs[self.tab].editor.set_text(&format!("{sql};"));
         self.set_source(session, path, &sql);
+        if let Some(src) = &mut self.tabs[self.tab].source {
+            src.browse = browse;
+        }
         self.run(vec![sql]);
+        self.browse_estimate();
         self.set_focus(Focus::Results);
     }
 
@@ -2530,7 +2590,10 @@ impl App {
         self.tabs[self.tab].clear_results();
         self.tabs[self.tab].outcome = None;
         self.status = None;
+        // A browse page: not in history, and its SQL has its own LIMIT.
+        let history = !std::mem::take(&mut self.tabs[self.tab].quiet);
         self.tabs[self.tab].running = Some(Running {
+            history,
             started: Instant::now(),
             canceller: conn.canceller(),
             total: statements.len(),
@@ -2545,7 +2608,7 @@ impl App {
         let spec = RunSpec {
             begin: self.needs_begin(session_id, &statements),
             statements,
-            limit: self.limit,
+            limit: if history { self.limit } else { None },
             max_bytes: self.max_result_bytes,
             timeout: self.query_timeout,
         };
@@ -2855,6 +2918,7 @@ mod tests {
         let tab = a.tabs[0].id;
         a.tabs[0].run_id = 3;
         a.tabs[0].running = Some(Running {
+            history: true,
             started: Instant::now(),
             canceller: None,
             total: 4,

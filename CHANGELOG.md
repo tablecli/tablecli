@@ -38,6 +38,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Browse big tables on the server (11.9)
+
+A table opened from the catalog showed its first 1000 rows, and filtering
+or sorting only saw those: the most common complaint about terminal
+database browsers. Such a tab now keeps what it shows (filter, sort, limit)
+and runs `SELECT * … WHERE … ORDER BY … LIMIT n+1` for every change: `/`
+filters with the same syntax as before, translated to SQL per dialect
+(`ILIKE` on Postgres and DuckDB, `LIKE` with the default case-insensitive
+collations on MySQL and SQLite, `LOWER(CAST(…))` elsewhere); `s` sorts;
+reaching the last row doubles the limit.
+
+Why re-run with a bigger limit rather than fetch `OFFSET` pages: the result
+stays one consistent snapshot in one order (pages read at different times
+can skip or repeat rows when the table changes), editing and keys keep
+working on a plain result, and doubling keeps the total work within twice
+the rows finally shown. Why `n+1`: it says whether more rows exist without
+a count. Counting is explicit (`#`) because `COUNT(*)` can take minutes on
+a big table; Postgres and MySQL show the catalog's estimate meanwhile.
+These steps don't go to history, and the global row limit doesn't apply to
+them (the memory cap still does).
+
 ### 2026-11-16 — Three fixes found by comparison (11.10)
 
 - The tab bar stopped at the first tab that didn't fit, so the active tab

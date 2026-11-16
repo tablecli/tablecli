@@ -2,6 +2,7 @@
 
 mod actions;
 mod app;
+mod browse;
 mod catalog_menu;
 mod connections;
 mod crash;

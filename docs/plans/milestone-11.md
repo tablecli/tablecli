@@ -16,7 +16,7 @@ first; tested locally (servers in containers).
 | 11.6 | Custom themes in settings.toml | Done |
 | 11.7 | Configurable tab width and completion accept keys | Done |
 | 11.8 | Reopen a closed tab | Done |
-| 11.9 | Browse big tables: pages, filter and sort on the server, honest row counts | Planned |
+| 11.9 | Browse big tables: pages, filter and sort on the server, honest row counts | Done |
 | 11.10 | Fixes: active tab hidden when tabs overflow; paste ignored outside the editor; control characters in headless table output | Done |
 
 ## 11.1 Reconnect
@@ -82,16 +82,17 @@ up to 20; `U` (or `:reopen`) reopens the last one closed.
 
 ## 11.9 Browse big tables
 
-Opening a table loads its first 1000 rows, and `/` and `s` only see those.
-A tab opened on a table (preview, open, follow a key) now browses it on the
-server: `/` becomes a `WHERE` (same syntax as today: text anywhere,
+Opening a table loaded its first 1000 rows, and `/` and `s` only saw
+those. A tab opened on a table (preview, open) now browses it on the
+server: `/` becomes a `WHERE` on Enter (same syntax: text anywhere,
 `col = 5`, `col > 5`, `col ~ text`, `col is null`), `s` an `ORDER BY`, and
-moving past the last loaded row fetches the next page (`LIMIT … OFFSET …`),
-appended to the grid up to the memory cap. The
-row count says exact, estimated (`~4.3M` from the catalog statistics) or
-`1000+`, and `#` runs an exact `COUNT(*)` (cancellable). Editing keeps
-working on filtered and sorted pages. Results of hand-written queries keep
-today's in-memory sort and filter.
+moving past the last loaded row runs the query again with twice the limit,
+keeping the cursor. Each query asks for one row more than it shows, which
+says whether there are more. The title says `1000+`, `of ~4.3M` (the
+catalog's estimate on Postgres and MySQL) or an exact count after `#`.
+Editing keeps working; the steps stay out of history; the editor shows each
+query. Results of hand-written queries keep today's in-memory sort and
+filter. Adapters with their own preview (DynamoDB) aren't browsed.
 
 ## 11.10 Fixes found by comparison
 

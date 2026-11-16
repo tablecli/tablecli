@@ -49,6 +49,10 @@ pub(crate) struct Tab {
     pub(crate) file: Option<std::path::PathBuf>,
     /// The table its results come from, for keys (see `structure.rs`).
     pub(crate) source: Option<crate::structure::Source>,
+    /// Where to put the cursor once the running query's rows are in.
+    pub(crate) restore_cursor: Option<(usize, usize)>,
+    /// The next run isn't recorded in history (a browse page).
+    pub(crate) quiet: bool,
 }
 
 impl Tab {
@@ -70,6 +74,8 @@ impl Tab {
             run_id: 0,
             file: None,
             source: None,
+            restore_cursor: None,
+            quiet: false,
         }
     }
 

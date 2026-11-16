@@ -27,6 +27,8 @@ pub(crate) struct Source {
     pub(crate) session: SessionId,
     pub(crate) path: ObjectPath,
     pub(crate) sql: String,
+    /// Set when the tab browses the table on the server (`browse.rs`).
+    pub(crate) browse: Option<crate::browse::Browse>,
 }
 
 impl App {
@@ -45,6 +47,7 @@ impl App {
             session,
             path,
             sql: sql.trim().to_owned(),
+            browse: None,
         });
     }
 
