@@ -21,48 +21,42 @@
 
 ## Why
 
-- **One binary, no runtime.** About 15 MB, starts in 5 ms, nothing to
-  install alongside it.
-- **Light on memory.** Results stream into a virtualised grid: a million
-  rows print in about 11 MiB, and the TUI holds 10,000 rows in under 15
-  MiB. A row limit and a memory cap keep a big query from eating your RAM;
-  on Postgres the server stops at the limit too.
-  [Numbers and the script to rerun them](docs/benchmarks.md).
-- **Keyboard first, mouse friendly.** `:` opens a command palette with
-  every command and action, `?` lists every key, and everything can be
-  clicked, scrolled and resized.
+- **One binary, no runtime.** About 15 MB, starts in 5 ms.
+- **Light on memory.** Written in Rust; results stream into a virtualised
+  grid, so a big query won't eat your RAM. [Benchmarks](docs/benchmarks.md).
+- **Keyboard first, mouse friendly.** `:` for every command, `?` for every
+  key; click, scroll and resize anything.
 
 ## Databases
 
-| Built in | As a plugin |
+| Supported | Planned |
 |---|---|
-| SQLite, PostgreSQL, MySQL / MariaDB, SQL Server, ClickHouse, DynamoDB | DuckDB (ships alongside; also opens CSV, Parquet and JSON files), any ODBC source |
+| ✅ SQLite | ⏳ Redis |
+| ✅ PostgreSQL | ⏳ MongoDB |
+| ✅ MySQL / MariaDB | ⏳ libSQL / Turso |
+| ✅ SQL Server | ⏳ Cloudflare D1 |
+| ✅ DuckDB (and CSV, Parquet, JSON files) | ⏳ BigQuery |
+| ✅ ClickHouse | ⏳ Snowflake |
+| ✅ DynamoDB | ⏳ Trino |
+| ✅ Any ODBC source | |
 
-A new database is [one small Rust crate](docs/adapters.md), or a
-[plugin in any language](docs/plugins.md) speaking a small JSON protocol.
+Adding one is [a small Rust crate](docs/adapters.md) or a
+[plugin in any language](docs/plugins.md).
 
-## What it does
+## Features
 
-- **Browse:** a lazy catalog of databases, schemas, tables, views and
-  columns, cached so big schemas open at once; find anything by name;
-  table structure with keys, indexes, checks and triggers; definitions
-  shown formatted.
-- **Query:** a SQL editor with highlighting, autocomplete that knows your
-  tables, aliases and CTEs, formatting, vim-style editing, `EXPLAIN` as a
-  tree, history and saved queries; tabs that keep running in the
-  background.
-- **Work with results:** sort, filter, hide and reorder columns, follow
-  foreign keys both ways, edit cells and rows (applied after review), view
-  JSON as a foldable tree, compare two result sets, copy as TSV, CSV,
-  Markdown, JSON or `INSERT`s, export to CSV, JSON or Parquet.
-- **Connect:** saved connections with folders, passwords in the OS
-  keychain (never in files), SSH tunnels or any port-forward command,
-  databases found in your Docker containers, and project connections and
-  queries shared through git in `.tablecli/`.
-- **Stay safe:** read-only mode, write protection per connection
-  (confirm writes, warn on `UPDATE` without `WHERE`), a `prod` badge.
-- **Script it:** `tablecli db -e "select …"` prints CSV, TSV, JSON or a
-  table without the TUI.
+- **Catalog:** browse and search tables and columns; structure, keys and
+  definitions.
+- **Editor:** highlighting, schema-aware autocomplete, formatting, vim
+  keys, history and saved queries.
+- **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
+  tree, compare two results.
+- **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
+- **Connections:** passwords in the OS keychain, SSH tunnels, Docker
+  discovery, project connections shared in git.
+- **Safe by default:** read-only mode, confirm writes, warn on `UPDATE`
+  without `WHERE`.
+- **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
 
 ## Install
 

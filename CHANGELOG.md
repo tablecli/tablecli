@@ -38,13 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — README shorter; databases listed as supported and planned
+
+The Why and feature lists went into more detail than someone browsing
+the repo needs. Why is now three one-line reasons (the benchmark numbers
+stay in docs/benchmarks.md); "What it does" is "Features", with short
+names (Catalog, Editor, Results, Export, Connections, Safe by default,
+Scriptable) and one line each. Databases are a two-column table,
+supported (✅) and planned (⏳, from the backlog), so the state is clear
+at a glance; built in versus plugin is left out, since only DuckDB and
+ODBC are plugins and that matters only when building from source.
+
 ### 2026-11-16 — Demo recorded on a larger screen
 
 At 1200×720 and an 18 px font the demo showed about 105×30 cells: panes
-were cramped, result columns cut off and the palette barely fit. It is
-now 1600×960 at 16 px (about 160×48 cells), closer to a real terminal
-window, so the layout breathes and more of each result shows. The GIF
-grew from about 2.0 to 2.3 MB.
+were cramped, result columns cut off and the palette barely fit. 1600×960
+was roomy but, scaled down to the README's width, hard to read; it is
+now 1440×864 at 16 px (about 145×43 cells).
 
 ### 2026-11-16 — README rewritten; demo re-recorded
 
