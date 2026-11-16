@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — A plugin's slow first start gets a second chance (14.2)
+
+The first start of a new or rebuilt plugin executable can take more than
+the 5-second probe limit on macOS, while the system scans the binary; the
+plugin (DuckDB, ODBC) then went missing until the next launch. A probe
+that gets no answer in time is now tried once more with 20 seconds; the
+second start is fast. A plugin that can't start at all still fails at
+once, and the normal case is unchanged.
+
 ### 2026-11-16 — Milestone 14 planned
 
 Loose ends first (SQL Server's `GO` and EXPLAIN and binary size, plugins

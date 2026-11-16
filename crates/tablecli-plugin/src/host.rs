@@ -27,6 +27,14 @@ use crate::wire::{self, PLUGIN_ARG, PROTOCOL};
 /// How long a plugin may take to answer `hello` or `parse_target`.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The second chance after [`PROBE_TIMEOUT`]: the first start of a new or
+/// rebuilt executable can take several seconds on macOS (the system scans
+/// it), and the second one is fast.
+pub const SLOW_START_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Error text of a session that got no answer in time.
+const NO_ANSWER: &str = "no answer in time";
+
 /// How long the UI waits for a connection label (`describe`) before falling
 /// back to a generic one. Asked once per set of values, then cached.
 pub const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -51,7 +59,7 @@ impl PluginAdapter {
     /// Starts `exe`, asks for its description and returns the adapter (leaked:
     /// adapters live for the whole process, like the built-in ones).
     pub fn probe(exe: &Path) -> std::result::Result<&'static Self, String> {
-        let replies = blocking_session(exe, &[], PROBE_TIMEOUT)?;
+        let replies = probe_session(exe, &[])?;
         let hello = replies.into_iter().next().ok_or("no reply to hello")?;
         let adapter = hello.get("adapter").ok_or("hello reply without adapter")?;
         let (info, options) = wire::adapter_from_json(adapter)?;
@@ -157,7 +165,7 @@ impl Adapter for PluginAdapter {
             return None;
         }
         let request = json!({ "method": "parse_target", "params": { "target": target } });
-        let replies = blocking_session(&self.exe, &[request], PROBE_TIMEOUT).ok()?;
+        let replies = probe_session(&self.exe, &[request]).ok()?;
         let parsed = replies.get(1)?;
         if parsed.is_null() {
             return None;
@@ -227,6 +235,24 @@ fn render_label<'a>(template: &str, value: &dyn Fn(&str) -> Option<&'a str>) -> 
     out
 }
 
+/// [`blocking_session`] with [`PROBE_TIMEOUT`], tried once more with
+/// [`SLOW_START_TIMEOUT`] if the plugin didn't answer in time.
+fn probe_session(exe: &Path, requests: &[Json]) -> std::result::Result<Vec<Json>, String> {
+    probe_session_with(exe, requests, PROBE_TIMEOUT, SLOW_START_TIMEOUT)
+}
+
+fn probe_session_with(
+    exe: &Path,
+    requests: &[Json],
+    first: Duration,
+    second: Duration,
+) -> std::result::Result<Vec<Json>, String> {
+    match blocking_session(exe, requests, first) {
+        Err(e) if e == NO_ANSWER => blocking_session(exe, requests, second),
+        other => other,
+    }
+}
+
 /// Runs `hello` plus `requests` (ids assigned here) in a fresh plugin
 /// process, then closes it. Returns the results in order, `hello` first.
 fn blocking_session(
@@ -284,7 +310,7 @@ fn blocking_session(
     let outcome = rx.recv_timeout(timeout);
     let _ = child.kill();
     let _ = child.wait();
-    let results = outcome.map_err(|_| "no answer in time".to_owned())?;
+    let results = outcome.map_err(|_| NO_ANSWER.to_owned())?;
     results
         .into_iter()
         .map(|r| r.unwrap_or_else(|| Err("no reply".into())))
@@ -526,5 +552,35 @@ mod tests {
         assert_eq!(render_label("{path:file}", &v), "sales.csv");
         assert_eq!(render_label("{missing}/{empty}", &v), "?/?");
         assert_eq!(render_label("open {brace", &v), "open {brace");
+    }
+
+    /// A plugin slow only on its first start (as on macOS after a rebuild)
+    /// answers the second try; one that never answers still fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_first_start_gets_a_second_chance() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("tablecli-slow-plugin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let marker = dir.join("started");
+        let exe = dir.join("plugin.sh");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\nif [ ! -e '{m}' ]; then touch '{m}'; sleep 2; fi\nread line\necho '{{\"id\":0,\"result\":{{}}}}'\n",
+                m = marker.display()
+            ),
+        )
+        .expect("script");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let fast = Duration::from_millis(500);
+        let replies = super::probe_session_with(&exe, &[], fast, Duration::from_secs(10))
+            .expect("second try answers");
+        assert_eq!(replies.len(), 1);
+        std::fs::write(&exe, "#!/bin/sh\nsleep 5\n").expect("script");
+        let err = super::probe_session_with(&exe, &[], fast, fast).expect_err("never answers");
+        assert_eq!(err, super::NO_ANSWER);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
