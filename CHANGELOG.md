@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Milestone 11 planned: what users keep asking for
+
+A review of what users of terminal SQL tools report and request, checked
+against tablecli, found four bugs here (a Postgres connection never recovers
+after a server restart; reserved-word names are inserted unquoted; copying
+does nothing in Terminal.app; data files can't be opened directly) and a
+set of often-requested features we lack: ClickHouse, custom themes, tab
+width and completion keys, reopening closed tabs, and sorting cut-off
+results on the server. See [milestone-11.md](docs/plans/milestone-11.md).
+
 ### 2026-11-11 — Zoom a pane; jump to a column (10.7)
 
 `z` makes the focused pane fill the window (`Alt+Z` in the modeless preset;

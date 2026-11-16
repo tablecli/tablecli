@@ -67,6 +67,14 @@ edits protected), headless mode, catalog search, autocomplete that knows
 CTEs and aliases, zoom and jump to column: see
 [milestone-10.md](milestone-10.md).
 
+## Milestone 11
+
+What users keep asking for: reconnect after a dropped Postgres connection,
+reserved-word quoting, copy in Terminal.app, opening data files directly,
+ClickHouse, custom themes, tab width and completion keys, reopening closed
+tabs, server-side sort of cut-off results: see
+[milestone-11.md](milestone-11.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -114,7 +122,7 @@ and headless mode are in milestone 10).
 
 ## Backlog (not scheduled)
 
-- **More adapters:** SQL Server, ClickHouse, Redis, MongoDB,
+- **More adapters:** SQL Server, Redis, MongoDB,
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
 - **Editor:** external `$EDITOR`, formatting.
 - **Results:** cell viewer with JSON tree, export to Parquet.
