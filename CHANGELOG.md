@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Postgres reconnects after a dropped connection (11.1)
+
+After a server restart or a network drop, every statement failed with
+"connection closed" until the user disconnected and reconnected. The
+adapter now keeps its connection settings and, when the socket has closed,
+opens a new session before the next statement, catalog load or DDL (the
+cancel token follows). The statement that meets the closed socket still
+fails: re-running it automatically could repeat a write. A transaction open
+before the drop is gone, as it is on the server.
+
 ### 2026-11-16 — Milestone 11 planned: what users keep asking for
 
 A review of what users of terminal SQL tools report and request, checked

@@ -3,6 +3,10 @@
 //! Statements are prepared first (to learn result column types), then rows are
 //! streamed with the extended protocol and decoded from the binary format by
 //! [`decode`].
+//!
+//! A connection whose socket closed (server restart, network drop) is opened
+//! again on the next statement; the statement that hit the closed socket
+//! fails rather than being retried, since it may have written.
 
 mod catalog;
 mod decode;
@@ -155,40 +159,81 @@ impl Adapter for PostgresAdapter {
         let mode: SslMode = config.require(SSLMODE)?.parse()?;
         pg.ssl_mode(mode.to_driver());
 
-        let (client, tls) = if mode == SslMode::Disable {
-            let (client, connection) = pg.connect(NoTls).await.map_err(connect_error)?;
-            tokio::spawn(connection);
-            (client, None)
+        let tls = if mode == SslMode::Disable {
+            None
         } else {
-            let tls = connector(mode)?;
-            let (client, connection) = pg.connect(tls.clone()).await.map_err(connect_error)?;
-            tokio::spawn(connection);
-            (client, Some(tls))
+            Some(connector(mode)?)
         };
-        let cancel = client.cancel_token();
+        let client = open(&pg, tls.as_ref()).await?;
+        let cancel = Arc::new(PgCancel {
+            token: std::sync::Mutex::new(client.cancel_token()),
+            tls: tls.clone(),
+        });
         Ok(Arc::new(PgConnection {
-            client,
-            cancel: Arc::new(PgCancel { token: cancel, tls }),
+            config: pg,
+            tls,
+            client: tokio::sync::Mutex::new(Arc::new(client)),
+            cancel,
         }))
     }
 }
 
+/// Opens a session and spawns its connection task.
+async fn open(pg: &tokio_postgres::Config, tls: Option<&TlsConnector>) -> Result<Client> {
+    Ok(match tls {
+        None => {
+            let (client, connection) = pg.connect(NoTls).await.map_err(connect_error)?;
+            tokio::spawn(connection);
+            client
+        }
+        Some(tls) => {
+            let (client, connection) = pg.connect(tls.clone()).await.map_err(connect_error)?;
+            tokio::spawn(connection);
+            client
+        }
+    })
+}
+
 struct PgConnection {
-    client: Client,
+    config: tokio_postgres::Config,
+    tls: Option<TlsConnector>,
+    /// Replaced when the old one's socket has closed.
+    client: tokio::sync::Mutex<Arc<Client>>,
     cancel: Arc<PgCancel>,
 }
 
+impl PgConnection {
+    /// The live client, reconnecting first if the socket closed.
+    async fn client(&self) -> Result<Arc<Client>> {
+        let mut guard = self.client.lock().await;
+        if guard.is_closed() {
+            let client = open(&self.config, self.tls.as_ref()).await?;
+            if let Ok(mut token) = self.cancel.token.lock() {
+                *token = client.cancel_token();
+            }
+            *guard = Arc::new(client);
+        }
+        Ok(guard.clone())
+    }
+}
+
 struct PgCancel {
-    token: CancelToken,
+    /// Follows reconnects.
+    token: std::sync::Mutex<CancelToken>,
     tls: Option<TlsConnector>,
 }
 
 #[async_trait]
 impl Cancel for PgCancel {
     async fn cancel(&self) -> Result<()> {
+        let token = self
+            .token
+            .lock()
+            .map_err(|_| Error::query("cancel token unavailable"))?
+            .clone();
         let res = match &self.tls {
-            Some(tls) => self.token.cancel_query(tls.clone()).await,
-            None => self.token.cancel_query(NoTls).await,
+            Some(tls) => token.cancel_query(tls.clone()).await,
+            None => token.cancel_query(NoTls).await,
         };
         res.map_err(Error::query)
     }
@@ -209,10 +254,10 @@ const NO_PARAMS: [&(dyn ToSql + Sync); 0] = [];
 #[async_trait]
 impl Connection for PgConnection {
     async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
-        let stmt = self.client.prepare(sql).await.map_err(query_error)?;
+        let client = self.client().await?;
+        let stmt = client.prepare(sql).await.map_err(query_error)?;
         if stmt.columns().is_empty() {
-            let n = self
-                .client
+            let n = client
                 .execute_raw(&stmt, NO_PARAMS)
                 .await
                 .map_err(query_error)?;
@@ -225,8 +270,7 @@ impl Connection for PgConnection {
                 .collect(),
         );
         let width = stmt.columns().len();
-        let rows = self
-            .client
+        let rows = client
             .query_raw(&stmt, NO_PARAMS)
             .await
             .map_err(query_error)?;
@@ -247,11 +291,11 @@ impl Connection for PgConnection {
     }
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
-        catalog::children(&self.client, parent).await
+        catalog::children(&*self.client().await?, parent).await
     }
 
     async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
-        catalog::ddl(&self.client, path).await
+        catalog::ddl(&*self.client().await?, path).await
     }
 
     fn canceller(&self) -> Option<Canceller> {

@@ -314,3 +314,36 @@ async fn read_only_option_makes_the_session_read_only() {
         .expect_err("read-only");
     assert!(err.to_string().contains("read-only"), "{err}");
 }
+
+/// A connection killed on the server (as by a restart) is opened again on
+/// the next statement.
+#[tokio::test]
+async fn reconnects_after_the_server_drops_the_connection() {
+    let Some((db, conn)) = connect().await else {
+        return;
+    };
+    let pid = |rows: Vec<Vec<Value>>| rows[0][0].to_string();
+    let (_, _, rows) = run(&conn, "SELECT pg_backend_pid()", None)
+        .await
+        .expect("pid");
+    let before = pid(rows);
+    let other = connect_url(&db.url, false).await;
+    run(
+        &other,
+        &format!("SELECT pg_terminate_backend({before})"),
+        None,
+    )
+    .await
+    .expect("terminate");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The statement that meets the closed socket may fail; the next works.
+    let mut after = None;
+    for _ in 0..2 {
+        if let Ok((_, _, rows)) = run(&conn, "SELECT pg_backend_pid()", None).await {
+            after = Some(pid(rows));
+            break;
+        }
+    }
+    let after = after.expect("reconnected");
+    assert_ne!(after, before, "a new session");
+}

@@ -8,7 +8,7 @@ first; tested locally (servers in containers).
 
 | # | Task | Status |
 |---|---|---|
-| 11.1 | Postgres reconnects after the connection drops (server restart, network) | Planned |
+| 11.1 | Postgres reconnects after the connection drops (server restart, network) | Done |
 | 11.2 | Completion and "insert name" quote reserved words (`order`, `user`) | Planned |
 | 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Planned |
 | 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Planned |
@@ -23,7 +23,7 @@ first; tested locally (servers in containers).
 A Postgres connection whose socket closed stays broken: every statement
 fails with "connection closed" until the user disconnects and reconnects.
 The adapter reconnects on the next statement when the connection is closed
-(MySQL already does), and the status says so. A statement that failed
+(MySQL already does). A statement that failed
 because the connection dropped is not re-run automatically (it may have
 written); the user runs it again. Open transactions are lost, and the
 transaction indicator resets.
