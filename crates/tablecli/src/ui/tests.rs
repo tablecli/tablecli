@@ -1277,3 +1277,29 @@ fn keys_menu_and_command_palette() {
     assert!(h.app.overlay.is_none());
     assert_eq!(h.app.tabs[0].editor.text(), ":");
 }
+
+/// Many connections scroll, with a scrollbar; the wheel moves through any
+/// popup list.
+#[test]
+fn long_connection_list_scrolls_with_the_wheel() {
+    let names: Vec<String> = (0..40).map(|i| format!("conn{i:02}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut h = Harness::new(110, 30).with_connections(&refs);
+    h.key(KeyCode::Esc);
+    h.keys("c");
+    assert!(h.contains("conn00"));
+    assert!(!h.contains("conn39"));
+    assert!(h.contains("▐"), "a scrollbar: {}", h.screen());
+    let modal = h.app.areas.overlay.expect("modal");
+    for _ in 0..20 {
+        h.app.on_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: modal.x + 5,
+            row: modal.y + 5,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+    h.draw();
+    assert!(h.contains("conn39"), "scrolled to the end: {}", h.screen());
+    assert!(!h.contains("conn00"));
+}

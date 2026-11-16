@@ -6,7 +6,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget};
+use ratatui::widgets::{ScrollbarState, StatefulWidget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::ui::theme::Theme;
@@ -112,13 +112,10 @@ pub(crate) fn draw(
         }
     }
     if scrollable {
-        let mut state = ScrollbarState::new(lines.len().saturating_sub(height)).position(offset);
-        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-            .begin_symbol(None)
-            .end_symbol(None)
-            .thumb_style(theme.border_focused)
-            .track_style(theme.dim)
-            .render(area, buf, &mut state);
+        let mut state = ScrollbarState::new(lines.len().saturating_sub(height))
+            .viewport_content_length(height)
+            .position(offset);
+        crate::ui::scrollbar_widget(true, theme).render(area, buf, &mut state);
     }
     hits
 }

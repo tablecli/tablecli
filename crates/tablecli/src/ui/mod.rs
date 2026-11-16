@@ -1313,7 +1313,7 @@ fn draw_history(
     matches: &[tablecli_store::HistoryEntry],
 ) {
     let theme = &app.theme;
-    let area = centered(frame.area(), 110, 26);
+    let area = tall(frame.area(), 110);
     let selected = selected.min(matches.len().saturating_sub(1));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1390,6 +1390,13 @@ fn draw_history(
         ),
         area,
     );
+    // On the border beside the list.
+    list_scrollbar(
+        frame.buffer_mut(),
+        Rect::new(area.right() - 1, area.y + 3, 1, body_rows as u16),
+        (matches.len(), offset, body_rows),
+        theme,
+    );
 }
 
 /// `12s`, `5m`, `3h`, `2d` ago.
@@ -1407,7 +1414,16 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     let theme = app.theme.clone();
     let rows = app.connection_rows(filter);
     let selected = selected.min(rows.len().saturating_sub(1));
-    let area = centered(frame.area(), 104, (rows.len() as u16 + 10).max(14));
+    // Room for the rows and their headings, at least 22 lines, at most
+    // the screen; a scrollbar when it isn't enough.
+    let screen = frame.area();
+    let area = centered(
+        screen,
+        104,
+        (rows.len() as u16 + 14)
+            .max(22)
+            .min(screen.height.saturating_sub(4)),
+    );
     popup(frame, area);
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
@@ -1454,6 +1470,12 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         buf.set_stringn(inner.x + 1, y, msg, w, theme.dim);
         y += 2;
     }
+    // Lines: a heading before each group, then its rows.
+    enum ConnLine {
+        Heading(String),
+        Row(usize),
+    }
+    let mut lines = Vec::with_capacity(rows.len() + 4);
     let mut section = None;
     for (i, row) in rows.iter().enumerate() {
         let (key, title) = match &row.item {
@@ -1469,17 +1491,31 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
             }
         };
         if section.as_ref() != Some(&key) {
-            if y + 1 >= inner.bottom() {
-                break;
-            }
-            buf.set_stringn(inner.x + 1, y, &title, w, theme.header);
+            lines.push(ConnLine::Heading(title));
             section = Some(key);
-            y += 1;
         }
-        if y + 2 >= inner.bottom() {
-            break;
-        }
-        let rect = Rect::new(inner.x, y, inner.width, 1);
+        lines.push(ConnLine::Row(i));
+    }
+    // The list between the hint and the buttons (a blank line above them).
+    let list_top = y;
+    let height = usize::from(inner.bottom().saturating_sub(2).saturating_sub(list_top));
+    let selected_line = lines
+        .iter()
+        .position(|l| matches!(l, ConnLine::Row(i) if *i == selected))
+        .unwrap_or(0);
+    // Keep the selection in view.
+    let offset = (selected_line + 1).saturating_sub(height);
+    for (n, line) in lines.iter().enumerate().skip(offset).take(height) {
+        let y = list_top + (n - offset) as u16;
+        let i = match line {
+            ConnLine::Heading(title) => {
+                buf.set_stringn(inner.x + 1, y, title, w, theme.header);
+                continue;
+            }
+            ConnLine::Row(i) => *i,
+        };
+        let row = &rows[i];
+        let rect = Rect::new(inner.x, y, inner.width.saturating_sub(1), 1);
         let dot = if row.connected { "● " } else { "  " };
         buf.set_stringn(inner.x + 1, y, dot, 2, theme.success);
         buf.set_stringn(
@@ -1495,10 +1531,10 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
             .map(|t| ago(now.saturating_sub(t)))
             .unwrap_or_default();
         let when_w = 10usize;
-        let detail_w = w.saturating_sub(28 + 10 + when_w + 2);
+        let detail_w = w.saturating_sub(28 + 10 + when_w + 3);
         buf.set_stringn(inner.x + 38, y, &row.detail, detail_w, theme.dim);
         buf.set_stringn(
-            inner.right().saturating_sub(when_w as u16 + 1),
+            inner.right().saturating_sub(when_w as u16 + 2),
             y,
             format!("{when:>when_w$}"),
             when_w,
@@ -1510,8 +1546,13 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
             buf.set_stringn(inner.x, y, "▸", 1, theme.list_selected);
         }
         app.areas.menu_rows.push((rect, i));
-        y += 1;
     }
+    list_scrollbar(
+        buf,
+        Rect::new(area.right() - 1, list_top, 1, height as u16),
+        (lines.len(), offset, height),
+        &theme,
+    );
 
     // Buttons for the selected row on the last line. Editing a recent entry
     // saves it as a connection; it is removed from the list, not deleted
@@ -1822,6 +1863,50 @@ fn draw_password(
     );
 }
 
+/// The one scrollbar style, for panes and popups alike: a half-block thumb
+/// (between a line and a full block) on a thin track.
+pub(crate) fn scrollbar_widget(
+    vertical: bool,
+    theme: &theme::Theme,
+) -> ratatui::widgets::Scrollbar<'static> {
+    use ratatui::widgets::{Scrollbar, ScrollbarOrientation};
+    let orientation = if vertical {
+        ScrollbarOrientation::VerticalRight
+    } else {
+        ScrollbarOrientation::HorizontalBottom
+    };
+    Scrollbar::new(orientation)
+        .begin_symbol(None)
+        .end_symbol(None)
+        .track_symbol(Some(if vertical { "│" } else { "─" }))
+        .thumb_symbol(if vertical { "▐" } else { "▄" })
+        .track_style(theme.border)
+        .thumb_style(theme.border_focused)
+}
+
+/// A vertical scrollbar in the one column `track` when a popup's list of
+/// `total` rows shows `visible` from `offset`.
+pub(crate) fn list_scrollbar(
+    buf: &mut ratatui::buffer::Buffer,
+    track: Rect,
+    (total, offset, visible): (usize, usize, usize),
+    theme: &theme::Theme,
+) {
+    use ratatui::widgets::{ScrollbarState, StatefulWidget};
+    if total <= visible || visible == 0 || track.height == 0 {
+        return;
+    }
+    let mut state = ScrollbarState::new(total.saturating_sub(visible))
+        .viewport_content_length(visible)
+        .position(offset.min(total.saturating_sub(visible)));
+    scrollbar_widget(true, theme).render(track, buf, &mut state);
+}
+
+/// A tall popup: most of the screen's height, `width` columns at most.
+pub(crate) fn tall(screen: Rect, width: u16) -> Rect {
+    centered(screen, width, screen.height.saturating_sub(4))
+}
+
 /// Draws a scrollbar on a pane border when `total > visible`, and records
 /// its track for clicks.
 fn scrollbar(
@@ -1831,24 +1916,12 @@ fn scrollbar(
     target: ScrollTarget,
     (total, position, visible): (usize, usize, usize),
 ) {
-    use ratatui::widgets::{Scrollbar, ScrollbarOrientation, ScrollbarState};
+    use ratatui::widgets::ScrollbarState;
     if total <= visible || visible == 0 || pane.width < 3 || pane.height < 3 {
         return;
     }
     let horizontal = target == ScrollTarget::ResultsCols;
-    let orientation = if horizontal {
-        ScrollbarOrientation::HorizontalBottom
-    } else {
-        ScrollbarOrientation::VerticalRight
-    };
-    // Thin track on the border; begin/end arrows would eat space.
-    let bar = Scrollbar::new(orientation)
-        .begin_symbol(None)
-        .end_symbol(None)
-        .track_symbol(Some(if horizontal { "─" } else { "│" }))
-        .thumb_symbol(if horizontal { "━" } else { "┃" })
-        .track_style(app.theme.border)
-        .thumb_style(app.theme.border_focused);
+    let bar = scrollbar_widget(!horizontal, &app.theme);
     // Positions range over [0, total - visible] so the thumb reaches the end.
     let mut state = ScrollbarState::new(total.saturating_sub(visible))
         .viewport_content_length(visible)

@@ -416,6 +416,9 @@ pub(crate) enum ScrollTarget {
     Editor,
 }
 
+/// Lines (or rows) one wheel notch moves, everywhere.
+const WHEEL_STEP: usize = 3;
+
 /// Screen areas from the last render, for mouse hit-testing.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Areas {
@@ -1004,6 +1007,21 @@ impl App {
             }
             return;
         }
+        // The wheel in a popup moves through it, as the arrows would (lists
+        // move their selection, the cell viewer scrolls).
+        if self.overlay.is_some()
+            && let MouseEventKind::ScrollDown | MouseEventKind::ScrollUp = mouse.kind
+        {
+            let code = if mouse.kind == MouseEventKind::ScrollDown {
+                KeyCode::Down
+            } else {
+                KeyCode::Up
+            };
+            for _ in 0..WHEEL_STEP {
+                self.on_overlay_key(KeyEvent::new(code, KeyModifiers::NONE));
+            }
+            return;
+        }
         // Resizing: drag the editor's left border (catalog width) or the
         // editor/results border (split), like Herdr's split handles.
         match mouse.kind {
@@ -1243,19 +1261,36 @@ impl App {
             MouseEventKind::ScrollLeft if hit == Some(Focus::Results) => {
                 self.tabs[self.tab].results_mut().move_by(0, -1);
             }
-            MouseEventKind::ScrollDown if hit == Some(Focus::Catalog) => self.catalog.move_by(3),
-            MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => self.catalog.move_by(-3),
-            MouseEventKind::ScrollDown if hit == Some(Focus::Results) => {
-                self.tabs[self.tab].results_mut().move_by(3, 0)
+            MouseEventKind::ScrollDown if hit == Some(Focus::Catalog) => {
+                self.catalog.move_by(WHEEL_STEP as isize);
             }
-            MouseEventKind::ScrollUp if hit == Some(Focus::Results) => {
-                self.tabs[self.tab].results_mut().move_by(-3, 0)
+            MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => {
+                self.catalog.move_by(-(WHEEL_STEP as isize));
+            }
+            MouseEventKind::ScrollDown if hit == Some(Focus::Results) => self.tabs[self.tab]
+                .results_mut()
+                .move_by(WHEEL_STEP as isize, 0),
+            MouseEventKind::ScrollUp if hit == Some(Focus::Results) => self.tabs[self.tab]
+                .results_mut()
+                .move_by(-(WHEEL_STEP as isize), 0),
+            // The editor's view scrolls (the cursor follows when it must).
+            MouseEventKind::ScrollDown if hit == Some(Focus::Editor) => {
+                self.tabs[self.tab]
+                    .editor
+                    .textarea
+                    .scroll((WHEEL_STEP as i16, 0));
+            }
+            MouseEventKind::ScrollUp if hit == Some(Focus::Editor) => {
+                self.tabs[self.tab]
+                    .editor
+                    .textarea
+                    .scroll((-(WHEEL_STEP as i16), 0));
             }
             _ => {}
         }
     }
 
-    fn on_key(&mut self, key: KeyEvent) {
+    pub(crate) fn on_key(&mut self, key: KeyEvent) {
         let ctrl = crate::keys::cmd(&key);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 

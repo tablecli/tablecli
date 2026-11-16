@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — One scrollbar, the wheel everywhere, lists that scroll
+
+Scrollbars differed: a thin line on the panes, a full block in the keys
+menu and palette. There is now one style, defined once and used by every
+scrollbar: a half-block thumb (`▐`, `▄` across) on a thin track. The mouse
+wheel now works in every popup (it moves through the list as the arrows
+do, or scrolls the cell viewer) and in the editor, three lines per notch
+like the panes. The connections list grew taller and scrolls with the
+selection (rows past the bottom used to be cut off), with a scrollbar;
+History takes the screen's height, with a scrollbar beside its list.
+
 ### 2026-11-16 — Export to Parquet through the DuckDB plugin (14.6)
 
 A `.parquet` file name in the export prompt (`E`) now writes Parquet. A
