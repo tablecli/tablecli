@@ -88,6 +88,14 @@ const KINDS: &[Kind] = &[
         },
         password: |env| get(env, &["CLICKHOUSE_PASSWORD"]).map(str::to_owned),
     },
+    Kind {
+        images: &["mssql/server", "azure-sql-edge"],
+        adapter: "sqlserver",
+        port: 1433,
+        // The image's certificate is self-signed: encrypt, trusting it.
+        url: |_, host, port| format!("sqlserver://sa@{host}:{port}?trustServerCertificate=true"),
+        password: |env| get(env, &["MSSQL_SA_PASSWORD", "SA_PASSWORD"]).map(str::to_owned),
+    },
 ];
 
 /// Runs `cmd` with a time limit; its stdout, or `None`.
@@ -232,6 +240,28 @@ mod tests {
             "postgres://shop@127.0.0.1:55432/shop?sslmode=disable"
         );
         assert_eq!(found[1].password.as_deref(), Some("pw"));
+    }
+
+    #[test]
+    fn recognises_sql_server() {
+        let json = r#"[
+          {"Name": "/mssql", "Config": {"Image": "mcr.microsoft.com/mssql/server:2022-latest",
+            "Env": ["ACCEPT_EULA=Y", "MSSQL_SA_PASSWORD=Example-pw1"]},
+           "NetworkSettings": {"Ports": {"1433/tcp": [{"HostIp": "0.0.0.0", "HostPort": "14330"}]}}},
+          {"Name": "/edge", "Config": {"Image": "mcr.microsoft.com/azure-sql-edge",
+            "Env": ["SA_PASSWORD=Other-pw1"]},
+           "NetworkSettings": {"Ports": {"1433/tcp": [{"HostIp": "", "HostPort": "1433"}]}}}
+        ]"#;
+        let found = parse(json);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].name, "edge");
+        assert_eq!(found[0].adapter, "sqlserver");
+        assert_eq!(found[0].password.as_deref(), Some("Other-pw1"));
+        assert_eq!(
+            found[1].url,
+            "sqlserver://sa@127.0.0.1:14330?trustServerCertificate=true"
+        );
+        assert_eq!(found[1].password.as_deref(), Some("Example-pw1"));
     }
 
     /// Against the real Docker: `cargo test -p tablecli docker -- --ignored`.
