@@ -3,7 +3,7 @@
 Goal: fix what breaks in everyday use (a restarted server, reserved-word
 names, copying in Terminal.app) and add the features most requested of
 terminal SQL tools: ClickHouse, custom themes, opening data files directly,
-reopening closed tabs, and sorting cut-off results on the server. macOS
+reopening closed tabs, and browsing big tables page by page on the server. macOS
 first; tested locally (servers in containers).
 
 | # | Task | Status |
@@ -16,7 +16,8 @@ first; tested locally (servers in containers).
 | 11.6 | Custom themes in settings.toml | Planned |
 | 11.7 | Configurable tab width and completion accept keys | Planned |
 | 11.8 | Reopen a closed tab | Planned |
-| 11.9 | Sort a cut-off result on the server (re-run with ORDER BY) | Planned |
+| 11.9 | Browse big tables: pages, filter and sort on the server, honest row counts | Planned |
+| 11.10 | Fixes: active tab hidden when tabs overflow; paste ignored outside the editor; control characters in headless table output | Planned |
 
 ## 11.1 Reconnect
 
@@ -63,9 +64,10 @@ container.
 
 ## 11.6 Custom themes
 
-`[theme.colors]` in settings.toml overrides any colour of the dark or light
-theme by name (`keyword = "#c678dd"`, `selection = "238"`), or
-`theme = "path/to/theme.toml"`. Unknown names are reported, not fatal.
+A few bundled presets (e.g. nord, gruvbox, solarized light) chosen with
+`theme = "nord"`, a picker that previews them, and `[theme.colors]` in
+settings.toml to override any colour by name (`keyword = "#c678dd"`,
+`selection = "238"`). Unknown names are reported, not fatal.
 
 ## 11.7 Tab width and completion keys
 
@@ -78,8 +80,26 @@ insert a newline while the popup is open.
 Closed tabs (query text, name, connection, file) are kept for the session,
 up to 20; `U` (or `:reopen`) reopens the last one closed.
 
-## 11.9 Server-side sort
+## 11.9 Browse big tables
 
-When a result was cut off by the row limit, sorting by a column offers to
-run the statement again as `SELECT * FROM (…) AS t ORDER BY col` so the
-first rows are the right ones; reads only.
+Opening a table loads its first 1000 rows, and `/` and `s` only see those.
+A tab opened on a table (preview, open, follow a key) now browses it on the
+server: `/` becomes a `WHERE` (same syntax as today: text anywhere,
+`col = 5`, `col > 5`, `col ~ text`, `col is null`), `s` an `ORDER BY`, and
+moving past the last loaded row fetches the next page (`LIMIT … OFFSET …`),
+appended to the grid up to the memory cap. The
+row count says exact, estimated (`~4.3M` from the catalog statistics) or
+`1000+`, and `#` runs an exact `COUNT(*)` (cancellable). Editing keeps
+working on filtered and sorted pages. Results of hand-written queries keep
+today's in-memory sort and filter.
+
+## 11.10 Fixes found by comparison
+
+- The tab bar stops at the first tab that doesn't fit, so with many tabs
+  the active one can be off screen: it scrolls to keep the active tab
+  visible.
+- Pasting works in every text box (filter, `:` prompt, rename, search,
+  edit cell), and a bare `\r` line ending is normalised like `\r\n`.
+- Headless table output passes ESC and other control characters from cell
+  data straight to the terminal; they are shown escaped (`\x1b`). (The TUI
+  grid already drops them.)

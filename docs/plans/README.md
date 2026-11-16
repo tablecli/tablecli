@@ -72,8 +72,16 @@ CTEs and aliases, zoom and jump to column: see
 What users keep asking for: reconnect after a dropped Postgres connection,
 reserved-word quoting, copy in Terminal.app, opening data files directly,
 ClickHouse, custom themes, tab width and completion keys, reopening closed
-tabs, server-side sort of cut-off results: see
-[milestone-11.md](milestone-11.md).
+tabs, browsing big tables page by page on the server, and fixes found by
+comparison: see [milestone-11.md](milestone-11.md).
+
+## Milestone 12
+
+The server toolbox: write protection for production, every database of a
+server, completion for unloaded tables, reverse foreign keys, column
+picker, row view, copy as INSERT, vim editing, project files, env vars,
+pre-connect commands, Docker discovery, richer structure, history and
+connection organisation: see [milestone-12.md](milestone-12.md).
 
 ## Roadmap: feature parity and beyond
 
@@ -129,10 +137,7 @@ and headless mode are in milestone 10).
 - **ER diagram:** not planned as a screen (too much for a terminal); a
   Mermaid or DOT export of the foreign keys could come after 9.2.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
-- **Connections:** Docker discovery (find databases in running containers
-  and connect over their network), env-var interpolation.
 - **Catalog:** on-disk cache per connection (search is 10.5),
-  Postgres: browse other databases on the same server.
 - **Postgres:** server-side cursors/bounded portals so hitting the row limit
   stops the server from sending more rows; show `timestamptz` in the session
   time zone.

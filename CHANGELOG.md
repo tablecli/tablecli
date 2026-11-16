@@ -38,6 +38,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Plans revised from a review of what users ask for
+
+A wider review of open-source terminal database browsers (their features,
+open issues and pull requests, what users ask for most) reshaped the plan.
+In milestone 11, server-side sort (11.9) grows into browsing big tables:
+filter and sort run on the server, more rows load as you scroll, and the
+row count says whether it is exact or estimated, because filtering only the
+first 1000 rows was the most common complaint. A new 11.10 fixes three
+bugs found by comparison: the active tab could be hidden when tabs
+overflow, pasting was ignored outside the editor, and headless table
+output passed control characters from cell data to the terminal. Themes
+(11.6) gain bundled presets and a picker. Milestone 12 collects the rest:
+write protection for production, every database of a server, reverse
+foreign keys, a column picker, a row view, vim editing, project files,
+pre-connect commands, Docker discovery and more. See
+[milestone-11.md](docs/plans/milestone-11.md) and
+[milestone-12.md](docs/plans/milestone-12.md).
+
 ### 2026-11-16 — ClickHouse adapter (11.5)
 
 ClickHouse is the most requested database for terminal SQL tools. The
