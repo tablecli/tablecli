@@ -986,7 +986,10 @@ fn zoom_and_jump_to_column() {
         "{:?}",
         h.app.areas.results
     );
-    assert!(h.contains("zoomed (z)"), "{}", h.screen());
+    assert!(h.contains("zoomed (Esc)"), "{}", h.screen());
+    h.key(KeyCode::Esc);
+    assert!(!h.app.zoomed, "Esc leaves the zoom");
+    h.keys("z");
     h.keys("2");
     assert!(h.app.areas.results.is_empty(), "the editor is zoomed now");
     assert!(h.app.areas.editor.height >= 26);

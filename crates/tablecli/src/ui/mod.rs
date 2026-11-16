@@ -418,7 +418,7 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .filter(|s| s.conn.is_some())
         .and_then(|s| crate::protect::Env::of(&s.values));
     let conn = if app.zoomed {
-        format!("zoomed (z) · {conn}")
+        format!("zoomed (Esc) · {conn}")
     } else {
         conn
     };

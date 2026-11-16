@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Esc leaves the zoom
+
+`Esc` now unzooms when it has nothing else to do: it still closes a popup,
+leaves INSERT mode, clears a selection or a search, cancels a running query
+or drops a diagram's outline first. Esc is where people reach to get out of
+a mode, and `z` alone was easy to forget; the top bar now says
+`zoomed (Esc)`.
+
 ### 2026-11-16 — Diagram documented; the README demo shows it (15.6)
 
 The usage guide has a Diagram row (keys, limits, the Mermaid text in the

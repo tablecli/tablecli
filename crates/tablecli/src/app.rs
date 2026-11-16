@@ -1558,6 +1558,8 @@ impl App {
             KeyCode::Char('c') => self.open_connections(),
             KeyCode::Char('n') => self.open_new_form(),
             KeyCode::Esc if self.tabs[self.tab].running.is_some() => self.cancel(),
+            // Nothing else to dismiss: Esc leaves the zoom.
+            KeyCode::Esc if self.zoomed => self.zoomed = false,
             _ => {}
         }
     }
