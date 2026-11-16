@@ -1198,7 +1198,9 @@ fn draw_history(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let body_rows = area.height.saturating_sub(4) as usize;
+    // The selected statement in full below the list.
+    const PREVIEW: usize = 6;
+    let body_rows = (area.height.saturating_sub(4) as usize).saturating_sub(PREVIEW + 1);
     let offset = selected.saturating_sub(body_rows.saturating_sub(1));
     let mut lines = vec![
         Line::from(vec![
@@ -1212,7 +1214,9 @@ fn draw_history(
         lines.push(Line::styled(" No queries yet.", theme.dim));
     }
     for (i, e) in matches.iter().enumerate().skip(offset).take(body_rows) {
-        let mark = if e.ok {
+        let mark = if e.pinned {
+            Span::styled(" ★ ", theme.accent)
+        } else if e.ok {
             Span::styled(" ✓ ", theme.success)
         } else {
             Span::styled(" ✗ ", theme.error)
@@ -1236,6 +1240,25 @@ fn draw_history(
         }
         lines.push(line);
     }
+    if let Some(e) = matches.get(selected) {
+        while lines.len() < body_rows + 2 {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::styled(
+            format!(" {}", "─".repeat(area.width.saturating_sub(4) as usize)),
+            theme.dim,
+        ));
+        let preview: Vec<&str> = e.sql.lines().collect();
+        for l in preview.iter().take(PREVIEW) {
+            lines.push(Line::raw(format!(" {l}")));
+        }
+        if preview.len() > PREVIEW {
+            lines.push(Line::styled(
+                format!(" … {} more lines", preview.len() - PREVIEW),
+                theme.dim,
+            ));
+        }
+    }
     frame.render_widget(Clear, area);
     frame.render_widget(
         Paragraph::new(lines).block(
@@ -1243,7 +1266,7 @@ fn draw_history(
                 .border_type(BorderType::Rounded)
                 .border_style(theme.border_focused)
                 .title(" History ")
-                .title_bottom(" Select (↑↓) · Insert (⏎) · Close (Esc) "),
+                .title_bottom(" Select (↑↓) · Insert (⏎) · Pin (^P) · Close (Esc) "),
         ),
         area,
     );

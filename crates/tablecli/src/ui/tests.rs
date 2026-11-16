@@ -1063,3 +1063,47 @@ fn row_view_and_cell_in_external_editor() {
     };
     assert_eq!(text, "line one\nline two");
 }
+
+/// History lists each statement once, pins with Ctrl+P, previews the
+/// selected one in full.
+#[test]
+fn history_pins_and_previews() {
+    let mut h = Harness::new(120, 32);
+    h.app.dismiss_overlays();
+    let db = tablecli_store::StateDb::in_memory().expect("db");
+    for (i, sql) in ["select 1", "select a,\n  b\nfrom t", "select 1"]
+        .iter()
+        .enumerate()
+    {
+        db.record_query(&tablecli_store::HistoryEntry {
+            at: 1_700_000_000 + i as u64,
+            profile_id: None,
+            connection: "local".into(),
+            adapter: "sqlite".into(),
+            sql: (*sql).into(),
+            ok: true,
+            ms: 1,
+            pinned: false,
+        })
+        .expect("record");
+    }
+    h.app.state = Some(db);
+    h.key(KeyCode::Esc);
+    h.keys("H");
+    let Some(Overlay::History { items, .. }) = &h.app.overlay else {
+        panic!("history");
+    };
+    assert_eq!(items.len(), 2, "select 1 once");
+    h.key(KeyCode::Down);
+    h.key_mod(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    let Some(Overlay::History {
+        items, selected, ..
+    }) = &h.app.overlay
+    else {
+        panic!("history");
+    };
+    assert!(items[0].pinned && items[0].sql.starts_with("select a"));
+    assert_eq!(*selected, 0, "the cursor follows the pinned statement");
+    assert!(h.contains("★"), "{}", h.screen());
+    assert!(h.contains("from t"), "preview shows the whole statement");
+}

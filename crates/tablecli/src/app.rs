@@ -776,6 +776,7 @@ impl App {
             sql: sql.clone(),
             ok,
             ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            pinned: false,
         };
         if let Err(e) = state.record_query(&entry) {
             self.status = Some(Outcome::Error(format!("Could not record history: {e}")));
@@ -1906,9 +1907,8 @@ impl App {
             || matches!(
                 key.code,
                 KeyCode::Char(
-                    '1'..='9'
+                    '4'..='9'
                         | 'd'
-                        | 'c'
                         | 'y'
                         | 'x'
                         | 'D'
@@ -2013,6 +2013,31 @@ impl App {
             }
             KeyCode::Down => *selected = (*selected + 1).min(items.len().saturating_sub(1)),
             KeyCode::Up => *selected = selected.saturating_sub(1),
+            // Ctrl+P: pin the statement to the top (or unpin it).
+            KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                let Some(sql) = items.get(*selected).map(|e| e.sql.clone()) else {
+                    return;
+                };
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                if let Some(state) = &self.state {
+                    match state.toggle_pin(&sql, now) {
+                        Ok(pinned) => {
+                            self.status = Some(Outcome::Info(
+                                if pinned {
+                                    "Pinned to the top"
+                                } else {
+                                    "Unpinned"
+                                }
+                                .into(),
+                            ));
+                        }
+                        Err(e) => self.status = Some(Outcome::Error(format!("Pin: {e}"))),
+                    }
+                }
+                refilter = true;
+            }
             KeyCode::Enter => {
                 let sql = items.get(*selected).map(|e| e.sql.clone());
                 self.dismiss_overlays();
@@ -2031,14 +2056,27 @@ impl App {
             _ => refilter = crate::keys::edit_line(filter, &key),
         }
         if refilter {
+            let Some(Overlay::History {
+                filter,
+                items,
+                selected,
+                ..
+            }) = &self.overlay
+            else {
+                return;
+            };
             let f = filter.clone();
+            // Keep the cursor on the same statement (pinning moves it).
+            let keep = items.get(*selected).map(|e| e.sql.clone());
             let new_items = self.history_matches(&f);
             if let Some(Overlay::History {
                 items, selected, ..
             }) = &mut self.overlay
             {
+                *selected = keep
+                    .and_then(|k| new_items.iter().position(|e| e.sql == k))
+                    .unwrap_or(0);
                 *items = new_items;
-                *selected = 0;
             }
         }
     }

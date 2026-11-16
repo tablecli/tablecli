@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — History: each statement once, pins, preview (12.14)
+
+Running the same query ten times filled the history with ten copies; the
+list now shows each statement once, at its latest run (every run is still
+recorded, with its time and duration). `Ctrl+P` pins a statement to the
+top; pins are kept per statement text in `state.db` (migration 7), so they
+survive pruning of old runs. The selected statement is shown in full under
+the list, since a one-line summary of a long query rarely says which one it
+is. `Enter` already inserted at the cursor rather than replacing the editor.
+
 ### 2026-11-16 — Structure page: comments, checks, triggers (12.13)
 
 The structure page (`I`) now also shows column comments (Postgres, MySQL),

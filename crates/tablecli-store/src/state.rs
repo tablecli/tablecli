@@ -86,6 +86,12 @@ const MIGRATIONS: &[&str] = &[
         columns TEXT NOT NULL                -- column names, one per line
     );
 ",
+    "
+    CREATE TABLE history_pins (
+        sql       TEXT PRIMARY KEY,          -- a statement kept at the top
+        pinned_at INTEGER NOT NULL
+    );
+",
 ];
 
 /// A query saved by name.
@@ -118,6 +124,9 @@ pub struct HistoryEntry {
     pub ok: bool,
     /// Duration in milliseconds.
     pub ms: u64,
+    /// Kept at the top of the list (not stored with the entry: pins are
+    /// per statement text).
+    pub pinned: bool,
 }
 
 /// A connection opened recently.
@@ -362,10 +371,14 @@ impl StateDb {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT at, profile_id, connection, adapter, sql, ok, ms FROM history \
-                 WHERE ?1 = '' OR instr(lower(sql), lower(?1)) > 0 \
-                    OR instr(lower(connection), lower(?1)) > 0 \
-                 ORDER BY id DESC LIMIT ?2",
+                // The latest run of each statement; pinned ones first.
+                "SELECT h.at, h.profile_id, h.connection, h.adapter, h.sql, h.ok, h.ms, \
+                        p.sql IS NOT NULL \
+                 FROM history h LEFT JOIN history_pins p ON p.sql = h.sql \
+                 WHERE h.id IN (SELECT max(id) FROM history GROUP BY sql) \
+                   AND (?1 = '' OR instr(lower(h.sql), lower(?1)) > 0 \
+                    OR instr(lower(h.connection), lower(?1)) > 0) \
+                 ORDER BY p.sql IS NOT NULL DESC, h.id DESC LIMIT ?2",
             )
             .map_err(db_error)?;
         let rows = stmt
@@ -380,11 +393,31 @@ impl StateDb {
                         sql: r.get(4)?,
                         ok: r.get(5)?,
                         ms: u64::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
+                        pinned: r.get(7)?,
                     })
                 },
             )
             .map_err(db_error)?;
         rows.collect::<rusqlite::Result<_>>().map_err(db_error)
+    }
+
+    /// Pins `sql` to the top of the history, or unpins it; returns whether
+    /// it is pinned now.
+    pub fn toggle_pin(&self, sql: &str, now: u64) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM history_pins WHERE sql = ?1", params![sql])
+            .map_err(db_error)?;
+        if removed > 0 {
+            return Ok(false);
+        }
+        self.conn
+            .execute(
+                "INSERT INTO history_pins (sql, pinned_at) VALUES (?1, ?2)",
+                params![sql, i64::try_from(now).unwrap_or(i64::MAX)],
+            )
+            .map_err(db_error)?;
+        Ok(true)
     }
 
     /// Records that a connection was opened now (upsert by key).
@@ -588,7 +621,29 @@ mod tests {
             sql: sql.into(),
             ok: i != 2,
             ms: i,
+            pinned: false,
         }
+    }
+
+    #[test]
+    fn history_lists_each_statement_once_pinned_first() {
+        let db = StateDb::in_memory().expect("open");
+        db.record_query(&entry(0, "select 1")).expect("insert");
+        db.record_query(&entry(1, "select 2")).expect("insert");
+        db.record_query(&entry(3, "select 1")).expect("insert");
+        let sqls = |db: &StateDb| -> Vec<String> {
+            db.history("", 10)
+                .expect("read")
+                .into_iter()
+                .map(|e| e.sql)
+                .collect()
+        };
+        assert_eq!(sqls(&db), ["select 1", "select 2"], "latest run of each");
+        assert!(db.toggle_pin("select 2", 5).expect("pin"));
+        assert_eq!(sqls(&db), ["select 2", "select 1"]);
+        assert!(db.history("", 10).expect("read")[0].pinned);
+        assert!(!db.toggle_pin("select 2", 6).expect("unpin"));
+        assert_eq!(sqls(&db), ["select 1", "select 2"]);
     }
 
     #[test]
