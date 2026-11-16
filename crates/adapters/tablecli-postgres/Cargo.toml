@@ -12,6 +12,7 @@ authors.workspace = true
 tablecli-core.workspace = true
 fallible-iterator.workspace = true
 futures-util.workspace = true
+jiff.workspace = true
 postgres-protocol.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true

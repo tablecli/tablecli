@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Postgres `timestamptz` in the session time zone (14.3)
+
+`timestamptz` values were always shown in UTC (`+00`), while `psql` shows
+them in the session's `TimeZone`. tablecli now reads the session time
+zone on connect (and again after `SET TIME ZONE`, `SET timezone`, `RESET`,
+a reconnect, or the end of a transaction) and shows each value in it,
+with the offset in force at that instant (`+01` in winter, `+02` in
+summer, `+05:30`), also inside arrays. A zone the system doesn't know, or
+UTC, keeps the `+00` form. Converting needs the time zone database, so
+the Postgres adapter now uses `jiff` (MIT/Unlicense), reading the system's
+zone files rather than bundling them: about 260 KB more binary.
+
 ### 2026-11-16 — A plugin's slow first start gets a second chance (14.2)
 
 The first start of a new or rebuilt plugin executable can take more than

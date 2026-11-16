@@ -473,3 +473,35 @@ async fn row_limit_reads_through_a_server_side_cursor() {
 
     schema.drop().await;
 }
+
+/// `timestamptz` shows in the session time zone, with the offset in force
+/// at each instant, and follows `SET TIME ZONE` / `RESET`.
+#[tokio::test]
+async fn timestamptz_follows_the_session_time_zone() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let sql = "SELECT '2026-01-15 12:00:00+00'::timestamptz, '2026-07-01 12:00:00+00'::timestamptz, \
+               ARRAY['2026-01-15 12:00:00+00'::timestamptz]";
+    let show = |rows: &Vec<Vec<Value>>| rows[0].iter().map(ToString::to_string).collect::<Vec<_>>();
+    run(&conn, "SET TIME ZONE 'Europe/Paris'", None)
+        .await
+        .expect("set");
+    let (_, _, rows) = run(&conn, sql, Some(10)).await.expect("paris");
+    assert_eq!(
+        show(&rows),
+        [
+            "2026-01-15 13:00:00+01",
+            "2026-07-01 14:00:00+02",
+            "[2026-01-15 13:00:00+01]"
+        ]
+    );
+    run(&conn, "SET timezone = 'Asia/Kolkata'", None)
+        .await
+        .expect("set");
+    let (_, _, rows) = run(&conn, sql, None).await.expect("kolkata");
+    assert_eq!(show(&rows)[0], "2026-01-15 17:30:00+05:30");
+    run(&conn, "RESET timezone", None).await.expect("reset");
+    let (_, _, rows) = run(&conn, sql, None).await.expect("utc");
+    assert_eq!(show(&rows)[0], "2026-01-15 12:00:00+00");
+}

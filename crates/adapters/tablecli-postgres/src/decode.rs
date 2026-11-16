@@ -16,6 +16,22 @@ use tokio_postgres::types::{FromSql, Kind, Type};
 
 type DecodeResult<T> = Result<T, Box<dyn StdError + Sync + Send>>;
 
+thread_local! {
+    /// The session time zone `timestamptz` values are shown in (`None`:
+    /// UTC). Set by [`with_zone`] around the decoding of a row: decoding is
+    /// synchronous, so the row can't move to another thread meanwhile.
+    static ZONE: std::cell::RefCell<Option<jiff::tz::TimeZone>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` (which decodes cells) with `timestamptz` shown in `zone`.
+pub(crate) fn with_zone<T>(zone: Option<&jiff::tz::TimeZone>, f: impl FnOnce() -> T) -> T {
+    let previous = ZONE.with(|z| z.replace(zone.cloned()));
+    let out = f();
+    ZONE.with(|z| *z.borrow_mut() = previous);
+    out
+}
+
 /// A cell decoded from any Postgres type.
 #[derive(Debug)]
 pub(crate) struct Cell(pub(crate) Value);
@@ -220,14 +236,50 @@ fn offset(east: i32) -> String {
     }
 }
 
-/// Timestamps are microseconds since 2000-01-01. `timestamptz` values are in
-/// UTC and rendered with a `+00` suffix.
+/// Timestamps are microseconds since 2000-01-01. `timestamptz` values are
+/// UTC instants, shown in the session time zone with its offset at that
+/// instant (`+01`, `+05:30`), as `psql` does; `+00` in UTC.
 fn timestamp(micros: i64, tz: bool) -> String {
-    match micros {
-        i64::MAX => "infinity".into(),
-        i64::MIN => "-infinity".into(),
-        m => temporal::format_timestamp(m.saturating_add(DAYS_1970_TO_2000 * USEC_PER_DAY), tz),
+    let unix = match micros {
+        i64::MAX => return "infinity".into(),
+        i64::MIN => return "-infinity".into(),
+        m => m.saturating_add(DAYS_1970_TO_2000 * USEC_PER_DAY),
+    };
+    if !tz {
+        return temporal::format_timestamp(unix, false);
     }
+    let east = ZONE.with(|z| {
+        let zone = z.borrow();
+        let zone = zone.as_ref()?;
+        let at = jiff::Timestamp::from_microsecond(unix).ok()?;
+        Some(zone.to_offset(at).seconds())
+    });
+    match east {
+        None | Some(0) => temporal::format_timestamp(unix, true),
+        Some(east) => {
+            let local = temporal::format_timestamp(unix + i64::from(east) * 1_000_000, false);
+            let suffix = offset(east);
+            match local.strip_suffix(" BC") {
+                Some(d) => format!("{d}{suffix} BC"),
+                None => format!("{local}{suffix}"),
+            }
+        }
+    }
+}
+
+/// The time zone named by Postgres' `TimeZone` setting: an IANA name
+/// (`Europe/Paris`) or a POSIX rule (`<+02>-02`). `None` for UTC or a name
+/// the system's time zone database doesn't know (values then show in UTC).
+pub(crate) fn zone_named(name: &str) -> Option<jiff::tz::TimeZone> {
+    let zone = jiff::tz::TimeZone::get(name)
+        .or_else(|_| jiff::tz::TimeZone::posix(name))
+        .ok()?;
+    let utc = zone.to_offset(jiff::Timestamp::now()).seconds() == 0
+        && zone
+            .to_offset(jiff::Timestamp::from_second(1_752_000_000).ok()?)
+            .seconds()
+            == 0;
+    (!utc).then_some(zone)
 }
 
 /// Binary interval: microseconds (i64), days (i32), months (i32).
@@ -260,6 +312,25 @@ mod tests {
         numeric(&numeric_bytes(weight, sign, dscale, digits))
             .expect("numeric")
             .to_string()
+    }
+
+    #[test]
+    fn zones_by_name() {
+        assert!(zone_named("UTC").is_none());
+        assert!(zone_named("Etc/UTC").is_none());
+        assert!(zone_named("Africa/Abidjan").is_none(), "always UTC");
+        assert!(zone_named("Europe/London").is_some(), "UTC only in winter");
+        assert!(zone_named("Europe/Paris").is_some());
+        assert!(zone_named("<+02>-02").is_some(), "a POSIX rule");
+        assert!(zone_named("Not/AZone").is_none());
+        let paris = zone_named("Europe/Paris");
+        let shown = with_zone(paris.as_ref(), || timestamp(0, true));
+        assert_eq!(shown, "2000-01-01 01:00:00+01");
+        assert_eq!(
+            timestamp(0, true),
+            "2000-01-01 00:00:00+00",
+            "UTC outside with_zone"
+        );
     }
 
     #[test]

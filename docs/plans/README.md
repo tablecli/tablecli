@@ -156,5 +156,4 @@ and headless mode are in milestone 10).
   Mermaid or DOT export of the foreign keys could come after 9.2.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Catalog:** on-disk cache per connection (search is 10.5).
-- **Postgres:** show `timestamptz` in the session time zone.
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.

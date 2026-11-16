@@ -174,6 +174,7 @@ impl Adapter for PostgresAdapter {
             Some(connector(mode)?)
         };
         let client = open(&pg, tls.as_ref()).await?;
+        let zone = session_zone(&client).await;
         let cancel = Arc::new(PgCancel {
             token: std::sync::Mutex::new(client.cancel_token()),
             tls: tls.clone(),
@@ -184,6 +185,7 @@ impl Adapter for PostgresAdapter {
             client: tokio::sync::Mutex::new(Arc::new(client)),
             cancel,
             in_transaction: AtomicBool::new(false),
+            zone: std::sync::Mutex::new(zone),
         }))
     }
 }
@@ -213,9 +215,38 @@ struct PgConnection {
     /// A transaction is open on the session, from the `BEGIN`/`COMMIT`
     /// statements run on it (decides how a cursor is wrapped).
     in_transaction: AtomicBool,
+    /// The session's `TimeZone`, for showing `timestamptz` (`None`: UTC).
+    zone: std::sync::Mutex<Option<jiff::tz::TimeZone>>,
+}
+
+/// The session's time zone (`SHOW TimeZone`); `None` for UTC or one the
+/// system doesn't know.
+async fn session_zone(client: &Client) -> Option<jiff::tz::TimeZone> {
+    let rows = client.simple_query("SHOW TimeZone").await.ok()?;
+    let name = rows.iter().find_map(|m| match m {
+        tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0).map(str::to_owned),
+        _ => None,
+    })?;
+    decode::zone_named(&name)
+}
+
+/// Whether `sql` may change the session's time zone (`SET TIME ZONE`,
+/// `SET timezone`, `RESET`, or the end of a transaction that did).
+fn may_change_zone(sql: &str) -> bool {
+    let lower = sql.trim_start().to_ascii_lowercase();
+    lower.starts_with("reset")
+        || (lower.starts_with("set") && (lower.contains("time zone") || lower.contains("timezone")))
+        || tablecli_core::transaction_effect(sql) == Some(false)
 }
 
 impl PgConnection {
+    fn zone(&self) -> Option<jiff::tz::TimeZone> {
+        self.zone
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// The live client, reconnecting first if the socket closed.
     async fn client(&self) -> Result<Arc<Client>> {
         let mut guard = self.client.lock().await;
@@ -224,9 +255,14 @@ impl PgConnection {
             if let Ok(mut token) = self.cancel.token.lock() {
                 *token = client.cancel_token();
             }
-            *guard = Arc::new(client);
-            // A new session has no transaction.
+            // A new session has no transaction, and the default zone.
             self.in_transaction.store(false, Ordering::SeqCst);
+            let zone = session_zone(&client).await;
+            *self
+                .zone
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = zone;
+            *guard = Arc::new(client);
         }
         Ok(guard.clone())
     }
@@ -270,15 +306,24 @@ const NO_PARAMS: [&(dyn ToSql + Sync); 0] = [];
 impl Connection for PgConnection {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
         let client = self.client().await?;
+        let zone = self.zone();
         let result = if sink.limit().is_some() && cursor_candidate(sql) {
-            self.execute_with_cursor(&client, sql, sink).await
+            self.execute_with_cursor(&client, sql, sink, zone.as_ref())
+                .await
         } else {
-            execute_plain(&client, sql, sink).await
+            execute_plain(&client, sql, sink, zone.as_ref()).await
         };
         if result.is_ok()
             && let Some(open) = tablecli_core::transaction_effect(sql)
         {
             self.in_transaction.store(open, Ordering::SeqCst);
+        }
+        if may_change_zone(sql) {
+            let zone = session_zone(&client).await;
+            *self
+                .zone
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = zone;
         }
         result
     }
@@ -328,6 +373,7 @@ impl PgConnection {
         client: &Client,
         sql: &str,
         sink: RowSink,
+        zone: Option<&jiff::tz::TimeZone>,
     ) -> Result<ExecSummary> {
         let in_tx = self.in_transaction.load(Ordering::SeqCst);
         let (open, undo, done) = if in_tx {
@@ -354,9 +400,9 @@ impl PgConnection {
             }
             // Not something a cursor can hold: run it as usual (which also
             // reports a genuine error in the statement).
-            return execute_plain(client, sql, sink).await;
+            return execute_plain(client, sql, sink, zone).await;
         }
-        match fetch_all(client, sink).await {
+        match fetch_all(client, sink, zone).await {
             Ok(summary) => {
                 client.batch_execute(&done).await.map_err(query_error)?;
                 Ok(summary)
@@ -375,7 +421,11 @@ impl PgConnection {
 
 /// Reads the open cursor `FETCH_ROWS` at a time until it's exhausted or the
 /// sink is full.
-async fn fetch_all(client: &Client, mut sink: RowSink) -> Result<ExecSummary> {
+async fn fetch_all(
+    client: &Client,
+    mut sink: RowSink,
+    zone: Option<&jiff::tz::TimeZone>,
+) -> Result<ExecSummary> {
     let fetch = client
         .prepare(&format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}"))
         .await
@@ -398,10 +448,12 @@ async fn fetch_all(client: &Client, mut sink: RowSink) -> Result<ExecSummary> {
         while let Some(row) = rows.next().await {
             let row = row.map_err(query_error)?;
             got += 1;
-            let values = (0..width)
-                .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
-                .collect::<std::result::Result<Vec<Value>, _>>()
-                .map_err(query_error)?;
+            let values = decode::with_zone(zone, || {
+                (0..width)
+                    .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
+                    .collect::<std::result::Result<Vec<Value>, _>>()
+            })
+            .map_err(query_error)?;
             if sink.push(values).await.is_break() {
                 // The rest of this batch (at most FETCH_ROWS) is drained by
                 // the driver; the server produces nothing more.
@@ -415,7 +467,12 @@ async fn fetch_all(client: &Client, mut sink: RowSink) -> Result<ExecSummary> {
 }
 
 /// Prepares `sql` (to learn its columns) and streams every row.
-async fn execute_plain(client: &Client, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+async fn execute_plain(
+    client: &Client,
+    sql: &str,
+    mut sink: RowSink,
+    zone: Option<&jiff::tz::TimeZone>,
+) -> Result<ExecSummary> {
     let stmt = client.prepare(sql).await.map_err(query_error)?;
     if stmt.columns().is_empty() {
         let n = client
@@ -438,10 +495,12 @@ async fn execute_plain(client: &Client, sql: &str, mut sink: RowSink) -> Result<
     pin_mut!(rows);
     while let Some(row) = rows.next().await {
         let row = row.map_err(query_error)?;
-        let values = (0..width)
-            .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
-            .collect::<std::result::Result<Vec<Value>, _>>()
-            .map_err(query_error)?;
+        let values = decode::with_zone(zone, || {
+            (0..width)
+                .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
+                .collect::<std::result::Result<Vec<Value>, _>>()
+        })
+        .map_err(query_error)?;
         if sink.push(values).await.is_break() {
             // Remaining rows are drained by the driver and discarded
             // (queries with a row limit use a cursor instead).

@@ -4375,6 +4375,7 @@ version = "0.1.0-rc.2"
 dependencies = [
  "fallible-iterator 0.2.0",
  "futures-util",
+ "jiff",
  "postgres-protocol",
  "rustls",
  "rustls-native-certs",
