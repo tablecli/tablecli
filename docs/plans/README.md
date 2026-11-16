@@ -103,6 +103,12 @@ The ER diagram drawn in the terminal: `:erd` shows tables as boxes and
 their foreign keys as lines in the results pane: see
 [milestone-15.md](milestone-15.md).
 
+## Milestone 16
+
+Getting around: a list of every tab, the zoom left with a click, a table
+opened from the diagram, and `:erd` limited to some tables: see
+[milestone-16.md](milestone-16.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -157,10 +163,7 @@ and headless mode are in milestone 10).
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
 - **Editor:** external `$EDITOR`, formatting.
-- **ER diagram:** a subset of tables (`:erd orders customers`, or a table
-  and its neighbours), labels or cardinality on the lines, a DOT export
-  (milestone 15 draws it).
-- **Tab list:** a popup listing every tab (fuzzy filter, Enter goes to
-  one), for many tabs with long names; also a `:tabs` command.
+- **ER diagram:** labels or cardinality on the lines, a DOT export
+  (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.

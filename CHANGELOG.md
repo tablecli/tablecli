@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Milestone 16 planned: tab list, zoom click, diagram tables
+
+Four small things from using the diagram and many tabs, planned together:
+a list of every tab to pick from, a click on the zoom label to leave it,
+opening a table from the diagram, and `:erd` limited to named tables (and
+their neighbours). The last two came from the backlog; the tab list was
+added to it a moment ago and is promoted because tabs pile up fast.
+
 ### 2026-11-16 — Hidden tabs are reachable with the mouse
 
 When tabs don't fit, the bar showed a bare `…` that did nothing, so the
