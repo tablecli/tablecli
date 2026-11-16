@@ -6,6 +6,7 @@ mod browse;
 mod catalog_cache;
 mod catalog_menu;
 mod columns;
+mod commands;
 mod compare;
 mod connections;
 mod crash;

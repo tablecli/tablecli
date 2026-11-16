@@ -28,7 +28,7 @@ impl Scope {
 
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Global => "Anywhere",
+            Self::Global => "Global",
             Self::Catalog => "Catalog",
             Self::Editor => "Editor",
             Self::Results => "Results",
@@ -122,6 +122,8 @@ pub(crate) enum Action {
     ShowResult(usize),
     /// The About dialog.
     About,
+    /// Opens GitHub Discussions (bottom right of the status bar).
+    AskQuestion,
     ToggleTransactionMode,
     Commit,
     Rollback,
@@ -235,13 +237,6 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::Find, S::Editor, "/", "Find (then n / N; ⌘F)", false),
     a(A::FindNext, S::Editor, "n", "Next match", false),
     a(A::FindPrev, S::Editor, "N", "Previous match", false),
-    a(
-        A::Command,
-        S::Editor,
-        ":",
-        "Command: a line number, :w, :e, :fmt…",
-        false,
-    ),
     a(A::SaveFile, S::Editor, "^S, :w", "Save to a file", false),
     a(A::OpenFile, S::Editor, "^O, :e", "Open a file", false),
     a(A::ExternalEditor, S::Editor, "v", "Edit in $EDITOR", false),
@@ -462,12 +457,26 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     ),
     a(A::NextTab, S::Global, "]", "Next tab", false),
     a(A::PrevTab, S::Global, "[", "Previous tab", false),
+    a(
+        A::Command,
+        S::Global,
+        ":",
+        "Command palette: every command and action",
+        true,
+    ),
     a(A::Keys, S::Global, "?", "Keys", true),
     a(
         A::About,
         S::Global,
         "click tablecli",
         "About: version, links, licence",
+        false,
+    ),
+    a(
+        A::AskQuestion,
+        S::Global,
+        "click Ask a question",
+        "Ask a question (GitHub Discussions)",
         false,
     ),
     a(A::Quit, S::Global, "q", "Quit", true),
@@ -521,18 +530,25 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::FilterRows => ("Filter", "/"),
         A::CatalogSearch => ("Find", "/"),
         A::Keys => ("Keys", "?"),
+        A::Command => ("Commands", ":"),
         A::Quit => ("Quit", "q"),
         _ => (info.label, info.keys),
     }
 }
 
-/// Actions for the `?` menu: focused pane first, then global ones.
+/// Actions for the `?` menu: the focused pane's, the global ones, then
+/// the other panes'.
 pub(crate) fn menu_entries(focus: Focus) -> Vec<&'static ActionInfo> {
     let scope = Scope::of(focus);
-    ACTIONS
-        .iter()
-        .filter(|i| i.scope == scope)
-        .chain(ACTIONS.iter().filter(|i| i.scope == Scope::Global))
+    let mut order = vec![scope, Scope::Global];
+    order.extend(
+        [Scope::Catalog, Scope::Editor, Scope::Results]
+            .into_iter()
+            .filter(|s| *s != scope),
+    );
+    order
+        .into_iter()
+        .flat_map(|s| ACTIONS.iter().filter(move |i| i.scope == s))
         .collect()
 }
 
@@ -621,12 +637,10 @@ impl App {
             A::FindPrev => self.find_next(false),
             A::SaveFile => match self.tabs[self.tab].file {
                 Some(_) => self.write_file(None, false),
-                None => self.push_overlay(Overlay::Command { text: "w ".into() }),
+                None => self.open_palette_with("w "),
             },
-            A::OpenFile => self.push_overlay(Overlay::Command { text: "e ".into() }),
-            A::Command => self.push_overlay(crate::app::Overlay::Command {
-                text: String::new(),
-            }),
+            A::OpenFile => self.open_palette_with("e "),
+            A::Command => self.open_palette(),
             A::ExternalEditor => self.request_external_edit(),
             A::ToggleComment => self.tabs[self.tab].editor.toggle_comment(),
             A::FormatSql => self.format_sql(),
@@ -660,6 +674,7 @@ impl App {
                 self.tabs[self.tab].switch_result(-1);
             }
             A::About => self.push_overlay(crate::app::Overlay::About),
+            A::AskQuestion => self.open_link(&crate::ui::about::discussions_url()),
             A::ToggleTransactionMode => self.toggle_transaction_mode(),
             A::Commit => self.end_transaction(true),
             A::Rollback => self.end_transaction(false),

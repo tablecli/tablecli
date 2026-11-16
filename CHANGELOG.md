@@ -38,6 +38,32 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — A command palette, and a keybindings menu that reads at a glance
+
+`:` only opened a one-line prompt in the editor, and commands such as
+`:erd` or `:compare` had to be known. `:` now opens a tall command
+palette from any pane (not while typing): every `:` command and every
+action, with their keys or syntax, filtered as you type (fuzzy, by name or
+description, a description's start ranking first). Enter runs the
+selection, a command that needs an argument is filled in to complete,
+Tab completes, and a full line (`save monthly`, `compare 2 by id`, `12`)
+runs as typed. The commands are listed in one table that a test checks
+against the parser.
+
+The keys menu (`?`) is redrawn the same way: tall, two columns (keys
+right-aligned in the key colour as `<ctrl+s>`, `<enter>`; the description
+beside them), a green `─── Section` heading per group (this pane first,
+then Global, then the other panes; no headings while filtering), and a
+scrollbar. Before, a long list ran off the bottom of the screen.
+
+### 2026-11-16 — Author and "Ask a question"
+
+The keys menu's footer shows the version and the author; About gains
+an Author line and an "Ask a question" link (key `a`) to the project's
+GitHub Discussions, also shown with the version at the bottom right of
+the status bar when the window is wide enough (110 columns). No donation
+link for now.
+
 ### 2026-11-16 — SQL Server: aws-lc-rs stays until tiberius changes
 
 The SQL Server adapter still compiles aws-lc-rs although ring does the

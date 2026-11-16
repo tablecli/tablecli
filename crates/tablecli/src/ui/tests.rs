@@ -725,7 +725,7 @@ fn find_go_to_line_comment_and_indent() {
 
     // `/` finds; `n` repeats; Esc ends the search, then `n` is "new connection" again.
     h.keys(":");
-    assert!(h.contains(" Command "), "{}", h.screen());
+    assert!(h.contains(" Commands "), "{}", h.screen());
     h.keys("1");
     h.key(KeyCode::Enter);
     h.keys("/");
@@ -1047,9 +1047,10 @@ fn many_tabs_and_paste_into_boxes() {
     h.key(KeyCode::Esc);
     h.app.overlay = Some(Overlay::Command {
         text: String::new(),
+        selected: 0,
     });
     h.app.on_event(Event::Paste("col\r\nname".into()));
-    let Some(Overlay::Command { text }) = &h.app.overlay else {
+    let Some(Overlay::Command { text, .. }) = &h.app.overlay else {
         panic!("prompt");
     };
     assert_eq!(text, "col name");
@@ -1234,4 +1235,42 @@ fn folders_and_duplicate_in_the_picker() {
     h.keys("y");
     let form = h.app.form.as_ref().expect("a form");
     assert_eq!(form.name(), "alpha copy");
+}
+
+/// `?`: two columns under green headings, this pane's first; `:` the
+/// palette with commands, from any pane.
+#[test]
+fn keys_menu_and_command_palette() {
+    let mut h = Harness::new(120, 40);
+    h.app.dismiss_overlays();
+    h.app.set_focus(Focus::Results);
+    h.draw();
+    h.keys("?");
+    let screen = h.screen();
+    println!("{screen}");
+    let results = screen.find("─── Results").expect("results heading");
+    let global = screen.find("─── Global").expect("global heading");
+    assert!(results < global, "this pane first");
+    assert!(h.contains("<ctrl+enter> <alt+enter> <f5>"), "keys as <ctrl+…>");
+    assert!(h.contains("by Thomas Gak-Deluen"));
+    let (x, y) = h.find("─── Results").expect("heading");
+    assert_eq!(
+        h.buf()[(x + 4, y)].fg,
+        h.app.theme.success.fg.expect("green"),
+        "green heading"
+    );
+    h.key(KeyCode::Esc);
+    h.keys(":");
+    println!("{}", h.screen());
+    assert!(h.contains("─── Commands"));
+    assert!(h.contains(":compare [tab] [by col, …]"));
+    h.keys("erd");
+    assert!(h.contains(":erd"));
+    h.key(KeyCode::Esc);
+    // Not while typing in the editor.
+    h.app.set_focus(Focus::Editor);
+    h.app.insert = true;
+    h.keys(":");
+    assert!(h.app.overlay.is_none());
+    assert_eq!(h.app.tabs[0].editor.text(), ":");
 }

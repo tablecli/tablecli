@@ -12,8 +12,21 @@ use crate::app::App;
 
 pub(crate) const SOURCE_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
+/// Who made it (shown in About and the keys menu).
+pub(crate) const AUTHOR: &str = "Thomas Gak-Deluen";
+
 pub(crate) fn issues_url() -> String {
     format!("{SOURCE_URL}/issues")
+}
+
+/// Where to ask a question.
+pub(crate) fn discussions_url() -> String {
+    format!("{SOURCE_URL}/discussions")
+}
+
+/// `tablecli 0.1.0`.
+pub(crate) fn version_line() -> String {
+    format!("tablecli {}", env!("CARGO_PKG_VERSION"))
 }
 
 /// The logo (assets/logo.svg) in 15×8 cells: the half-block edges make it
@@ -74,9 +87,12 @@ pub(crate) fn details() -> String {
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let theme = app.theme.clone();
     let issues = issues_url();
+    let discussions = discussions_url();
     let platform = platform();
-    let rows: [(&str, &str, Option<Action>); 4] = [
+    let rows: [(&str, &str, Option<Action>); 6] = [
+        ("Author", AUTHOR, None),
         ("Source", SOURCE_URL, Some(Action::OverlayKey('s'))),
+        ("Questions", &discussions, Some(Action::OverlayKey('a'))),
         ("Issues", &issues, Some(Action::OverlayKey('i'))),
         ("License", "MIT or Apache-2.0", None),
         ("Platform", &platform, None),
@@ -99,7 +115,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         (text_w + 4, rows.len() as u16 + 7)
     };
     // Room for the buttons too.
-    let w = w.max(54);
+    let w = w.max(76);
     let area = super::centered(full, w, h);
     super::popup(frame, area);
     let block = Block::bordered()
@@ -156,6 +172,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         inner.right(),
         &[
             ("Source", "s", Action::OverlayKey('s')),
+            ("Ask a question", "a", Action::OverlayKey('a')),
             ("Issues", "i", Action::OverlayKey('i')),
             ("Copy details", "c", Action::OverlayKey('c')),
             ("Close", "Esc", Action::OverlayKey('\u{1b}')),

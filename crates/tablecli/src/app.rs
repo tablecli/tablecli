@@ -253,7 +253,8 @@ pub(crate) enum Overlay {
     /// back to column `before`.
     JumpColumn { text: String, before: usize },
     /// The `:` prompt: a line number, `w [file]`, `w! file`, `e file`.
-    Command { text: String },
+    /// The command palette (`commands.rs`): typed text, selected suggestion.
+    Command { text: String, selected: usize },
     /// Asking for the password of a connection whose server wants one.
     Password {
         session: SessionId,
@@ -1120,6 +1121,9 @@ impl App {
                     if let Some(action) = pick {
                         self.run_catalog_action(action);
                     }
+                } else if let (Some(&(_, i)), Some(Overlay::Command { .. })) = (row, &self.overlay)
+                {
+                    self.click_palette(i);
                 } else if let (Some(&(_, i)), Some(Overlay::Connections { selected, .. })) =
                     (row, &mut self.overlay)
                 {
@@ -1321,6 +1325,10 @@ impl App {
                 return self.tabs[self.tab].editor.indent_lines(true);
             }
             KeyCode::BackTab => return self.cycle_focus(),
+            // The command palette, from any pane when not typing.
+            KeyCode::Char(':') if !self.is_inserting() && key.modifiers.is_empty() => {
+                return self.open_palette();
+            }
             KeyCode::Char('/' | '_' | '7')
                 if ctrl && self.focus == Focus::Editor && self.overlay.is_none() =>
             {
@@ -2068,9 +2076,7 @@ impl App {
                 self.last_search = None;
                 self.tabs[self.tab].editor.textarea.cancel_selection();
             }
-            KeyCode::Char(':') => self.push_overlay(Overlay::Command {
-                text: String::new(),
-            }),
+            KeyCode::Char(':') => self.open_palette(),
             KeyCode::Char('v') => self.request_external_edit(),
             KeyCode::Char('#') => self.tabs[self.tab].editor.toggle_comment(),
             KeyCode::Char('F') => self.format_sql(),
@@ -2344,8 +2350,11 @@ impl App {
             }
             return;
         }
+        if matches!(self.overlay, Some(Overlay::Command { .. })) {
+            return self.on_palette_key(key);
+        }
         let find = matches!(self.overlay, Some(Overlay::Find { .. }));
-        if let Some(Overlay::Find { text } | Overlay::Command { text }) = &mut self.overlay {
+        if let Some(Overlay::Find { text }) = &mut self.overlay {
             match key.code {
                 KeyCode::Esc => self.close_overlay(),
                 KeyCode::Enter => {
@@ -2368,6 +2377,7 @@ impl App {
             match key.code {
                 KeyCode::Char('s') => self.open_link(crate::ui::about::SOURCE_URL),
                 KeyCode::Char('i') => self.open_link(&crate::ui::about::issues_url()),
+                KeyCode::Char('a') => self.open_link(&crate::ui::about::discussions_url()),
                 KeyCode::Char('c') => self.copy(&crate::ui::about::details(), "version details"),
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.close_overlay(),
                 _ => {}

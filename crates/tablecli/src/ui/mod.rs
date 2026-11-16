@@ -8,6 +8,7 @@ pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod json;
 pub(crate) mod json_tree;
+pub(crate) mod menu_list;
 pub(crate) mod results;
 pub(crate) mod rowview;
 #[cfg(test)]
@@ -478,6 +479,28 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 /// for the focused pane.
 fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
+    // Bottom right, when there's room: where to ask, and the version.
+    let mut area = area;
+    let ask = "Ask a question";
+    let version = env!("CARGO_PKG_VERSION");
+    let info_w = (ask.len() + version.len() + 4) as u16;
+    if area.width >= 110 {
+        let x = area.right() - info_w;
+        let buf = frame.buffer_mut();
+        let (end, _) = buf.set_stringn(
+            x + 1,
+            area.y,
+            ask,
+            ask.len(),
+            theme.key.add_modifier(Modifier::UNDERLINED),
+        );
+        app.areas.clickable.push((
+            Rect::new(x + 1, area.y, end - (x + 1), 1),
+            crate::actions::Action::AskQuestion,
+        ));
+        buf.set_stringn(end + 2, area.y, version, version.len(), theme.dim);
+        area.width -= info_w;
+    }
     let inserting = app.is_inserting();
     // No mode badge in the modeless preset: there is only one mode.
     let mut left = if app.keymap.modeless() {
@@ -658,13 +681,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             text,
             " type part of a name (oi finds order_id) — Enter stays, Esc goes back",
         ),
-        Overlay::Command { text } => draw_prompt(
-            frame,
-            app,
-            " Command ",
-            text,
-            " 12 go to line · w [file] save · e file open · fmt format · import file.csv [table] · col name",
-        ),
+        Overlay::Command { text, selected } => draw_palette(frame, app, text, *selected),
         Overlay::Password {
             session,
             text,
@@ -1022,95 +1039,141 @@ pub(crate) fn centered(area: Rect, w: u16, h: u16) -> Rect {
 }
 
 /// The `?` menu: filterable list of actions; Enter or a click runs one.
-fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize) {
-    let theme = app.theme.clone();
-    let entries = app.keys_entries(filter);
-    let selected = selected.min(entries.len().saturating_sub(1));
-    // The user's own keys (settings.toml) first, then the built-in ones.
-    let key_texts: Vec<String> = entries
-        .iter()
-        .map(|e| {
-            let extra = app.keymap.keys_for(e.action);
-            if extra.is_empty() {
-                e.keys.to_owned()
-            } else {
-                format!("{}, {}", extra.join(", "), e.keys)
-            }
-        })
-        .collect();
-    // Key column as wide as the widest key text (e.g. "T, double-click tab").
-    let keys_w = key_texts
-        .iter()
-        .map(|k| unicode_width::UnicodeWidthStr::width(k.as_str()))
-        .max()
-        .unwrap_or(8)
-        .clamp(8, 24) as u16;
-    let area = centered(frame.area(), keys_w + 50, entries.len() as u16 + 8);
+/// A tall centred popup with a title, an input line and a footer; returns
+/// (list area, footer area).
+fn tall_popup(
+    frame: &mut Frame<'_>,
+    app: &App,
+    title: &str,
+    input: &str,
+    footer: &str,
+) -> (Rect, Rect) {
+    let screen = frame.area();
+    let area = centered(screen, 96, screen.height.saturating_sub(4));
     popup(frame, area);
+    let theme = &app.theme;
     let block = Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(theme.border_focused)
-        .title(" Keys · type to filter · Run (⏎) · Close (Esc) ");
+        .title(title.to_owned())
+        .title_bottom(Line::from(Span::styled(footer.to_owned(), theme.dim)).right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let [input_row, rule, list] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(1),
+    ])
+    .areas(inner);
     let buf = frame.buffer_mut();
+    buf.set_stringn(input_row.x + 1, input_row.y, "›", 1, theme.key);
     buf.set_stringn(
-        inner.x + 1,
-        inner.y,
-        format!("filter: {filter}▏"),
-        inner.width as usize,
-        theme.dim,
+        input_row.x + 3,
+        input_row.y,
+        format!("{input}▏"),
+        input_row.width.saturating_sub(4) as usize,
+        Style::default(),
     );
-    let mut y = inner.y + 2;
-    let mut last_scope = None;
-    for (i, e) in entries.iter().enumerate() {
-        if y >= inner.bottom() {
-            break;
-        }
-        if last_scope != Some(e.scope) {
-            if last_scope.is_some() {
-                y += 1;
-                if y >= inner.bottom() {
-                    break;
-                }
+    buf.set_stringn(
+        rule.x,
+        rule.y,
+        "─".repeat(rule.width as usize),
+        rule.width as usize,
+        theme.border,
+    );
+    (
+        list,
+        Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1),
+    )
+}
+
+/// The keys menu (`?`): the focused pane's keys, then the global ones,
+/// then the other panes', as two columns under green headings; type to
+/// filter, Enter (or a click) runs one.
+fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize) {
+    let entries = app.keys_entries(filter);
+    let selected = selected.min(entries.len().saturating_sub(1));
+    let rows: Vec<menu_list::Row> = entries
+        .iter()
+        .map(|e| {
+            // The user's own keys (settings.toml) first, then the built-in ones.
+            let extra = app.keymap.keys_for(e.action);
+            let keys = menu_list::key_label(e.keys);
+            menu_list::Row {
+                section: e.scope.title(),
+                key: if extra.is_empty() {
+                    keys
+                } else {
+                    format!("{}, {keys}", extra.join(", "))
+                },
+                label: e.label.to_owned(),
             }
-            buf.set_stringn(
-                inner.x + 1,
-                y,
-                e.scope.title(),
-                inner.width as usize,
-                theme.header,
-            );
-            last_scope = Some(e.scope);
-            y += 1;
-            if y >= inner.bottom() {
-                break;
-            }
-        }
-        let row = Rect::new(inner.x, y, inner.width, 1);
-        if i == selected {
-            buf.set_style(row, theme.list_selected);
-        }
-        buf.set_stringn(inner.x + 3, y, &key_texts[i], keys_w as usize, theme.key);
-        buf.set_stringn(
-            inner.x + 5 + keys_w,
-            y,
-            e.label,
-            inner.width.saturating_sub(6 + keys_w) as usize,
-            Style::default(),
-        );
-        app.areas.menu_rows.push((row, i));
-        y += 1;
-    }
-    if y + 1 < inner.bottom() {
-        buf.set_stringn(
-            inner.x + 1,
-            inner.bottom() - 1,
-            "Editor (NORMAL): hjkl w b 0 $ g G move · a o type · u undo",
-            inner.width as usize,
+        })
+        .collect();
+    let footer = format!(
+        " {} · by {} ",
+        crate::ui::about::version_line(),
+        crate::ui::about::AUTHOR
+    );
+    let (list, _) = tall_popup(
+        frame,
+        app,
+        " Keybindings · type to filter · run (⏎) · close (Esc) ",
+        filter,
+        &footer,
+    );
+    let theme = app.theme.clone();
+    let hits = menu_list::draw(
+        frame.buffer_mut(),
+        list,
+        &rows,
+        selected,
+        filter.is_empty(),
+        &theme,
+    );
+    app.areas.menu_rows.extend(hits);
+}
+
+/// The command palette (`:`): `:` commands and every action, filtered by
+/// what's typed; Enter runs, Tab completes.
+fn draw_palette(frame: &mut Frame<'_>, app: &mut App, text: &str, selected: usize) {
+    let items = crate::commands::suggestions(text);
+    let selected = selected.min(items.len().saturating_sub(1));
+    let rows: Vec<menu_list::Row> = items
+        .iter()
+        .map(|i| menu_list::Row {
+            section: i.section(),
+            key: i.key(),
+            label: i.label().to_owned(),
+        })
+        .collect();
+    let (list, _) = tall_popup(
+        frame,
+        app,
+        " Commands · run (⏎) · complete (Tab) · close (Esc) ",
+        text,
+        " a line number goes to it · :w file, :save name, :compare 2 by id run as typed ",
+    );
+    let theme = app.theme.clone();
+    if rows.is_empty() {
+        frame.buffer_mut().set_stringn(
+            list.x + 1,
+            list.y,
+            "⏎ runs it as typed",
+            list.width.saturating_sub(2) as usize,
             theme.dim,
         );
+        return;
     }
+    let hits = menu_list::draw(
+        frame.buffer_mut(),
+        list,
+        &rows,
+        selected,
+        text.trim().is_empty(),
+        &theme,
+    );
+    app.areas.menu_rows.extend(hits);
 }
 
 fn draw_cell(
