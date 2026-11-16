@@ -1323,3 +1323,20 @@ fn definitions_are_coloured_sql() {
         h.app.theme.syntax.keyword.fg.expect("colour")
     );
 }
+
+#[test]
+fn export_dialog_shows_formats() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(0, vec![Column::new("a", "int")]);
+    tab.streaming().append(vec![vec![Value::Int(1)].into()]);
+    h.app.set_focus(Focus::Results);
+    h.draw();
+    h.keys("E");
+    println!("{}", h.screen());
+    assert!(h.contains(" CSV   TSV   JSON   JSON Lines   Parquet "));
+    h.click("JSON Lines");
+    assert!(h.contains("query-1.jsonl"), "{}", h.screen());
+}

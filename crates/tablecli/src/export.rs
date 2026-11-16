@@ -23,6 +23,36 @@ pub(crate) enum Format {
 }
 
 impl Format {
+    /// The formats the export dialog offers, in order.
+    pub(crate) const ALL: [Format; 5] = [
+        Format::Csv,
+        Format::Tsv,
+        Format::Json,
+        Format::Jsonl,
+        Format::Parquet,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Format::Csv => "CSV",
+            Format::Tsv => "TSV",
+            Format::Json => "JSON",
+            Format::Jsonl => "JSON Lines",
+            Format::Parquet => "Parquet",
+        }
+    }
+
+    /// The file extension it's written with.
+    pub(crate) fn ext(self) -> &'static str {
+        match self {
+            Format::Csv => "csv",
+            Format::Tsv => "tsv",
+            Format::Json => "json",
+            Format::Jsonl => "jsonl",
+            Format::Parquet => "parquet",
+        }
+    }
+
     /// The format for `path`'s extension, if it is one we write.
     pub(crate) fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -347,28 +377,42 @@ impl App {
             ));
             return;
         }
-        let path = default_path(&tab.name, Path::new("."));
-        self.push_overlay(Overlay::Export { path });
+        let format = self.export_format;
+        let path = with_format_ext(&default_path(&tab.name, Path::new(".")), format);
+        self.push_overlay(Overlay::Export { path, format });
     }
 
     /// Writes the shown result set to `path`. A complete result is written
     /// from memory; a truncated one is re-run without limits and streamed to
     /// the file, if the statement only reads.
-    pub(crate) fn start_export(&mut self, path: &str) {
+    pub(crate) fn start_export(&mut self, path: &str, format: Format) {
         let path = expand_home(path);
-        let Some(format) = Format::from_path(&path) else {
-            self.status = Some(Outcome::Error(
-                "Export to a .csv, .tsv, .json, .jsonl or .parquet file".into(),
-            ));
+        if path.as_os_str().is_empty() {
+            self.status = Some(Outcome::Error("Name the file to export to".into()));
             return;
-        };
+        }
         // Parquet: JSON Lines first, then the DuckDB plugin converts it.
         let parquet = format == Format::Parquet;
-        if parquet && crate::registry::by_id("duckdb").is_none() {
-            self.status = Some(Outcome::Error(
-                "Parquet export needs the DuckDB plugin (tablecli-duckdb on your PATH; see docs/plugins.md)"
+        // Parquet learns the columns' types from the rows: an empty result
+        // can't be written.
+        let set = self.tabs[self.tab].results();
+        let truncated = set.summary.as_ref().is_some_and(|s| s.truncated);
+        if parquet && set.row_count() == 0 && !truncated {
+            self.push_overlay(Overlay::Alert {
+                title: "Can't export".into(),
+                message: "The result is empty: there is nothing to write to Parquet,\n\
+                          which needs at least one row to know the columns' types."
                     .into(),
-            ));
+            });
+            return;
+        }
+        if parquet && crate::registry::by_id("duckdb").is_none() {
+            self.push_overlay(Overlay::Alert {
+                title: "Parquet needs the DuckDB plugin".into(),
+                message: "Parquet files are written by the DuckDB plugin, which isn't installed.\n\
+                          Put tablecli-duckdb on your PATH (see docs/plugins.md), or pick another format."
+                    .into(),
+            });
             return;
         }
         let format = if parquet { Format::Jsonl } else { format };
@@ -469,6 +513,15 @@ impl App {
                  wasn't re-run for the rest)",
                 path.display()
             )),
+            Err(e) if e.starts_with("no rows to write") => {
+                self.push_overlay(Overlay::Alert {
+                    title: "Can't export".into(),
+                    message: "The query returned no rows: there is nothing to write to Parquet,\n\
+                              which needs at least one row to know the columns' types."
+                        .into(),
+                });
+                return;
+            }
             Err(e) => Outcome::Error(format!("Export failed: {e}")),
         });
     }
@@ -519,6 +572,24 @@ pub(crate) async fn to_parquet(jsonl: &Path, target: &Path) -> Result<(), String
     let result = conn.execute(&sql, sink).await.map_err(|e| e.to_string());
     let _ = conn.close().await;
     result.map(|_| ())
+}
+
+/// `path` with the extension of `format`: a known export extension is
+/// replaced (`file.csv` → `file.json`), otherwise it's added (`file` →
+/// `file.json`, `v1.2` → `v1.2.json`).
+pub(crate) fn with_format_ext(path: &str, format: Format) -> String {
+    let p = Path::new(path);
+    let file = p.file_name().and_then(|f| f.to_str()).unwrap_or("");
+    let known = Format::from_path(p).is_some();
+    let stem_len = if known {
+        path.len() - p.extension().map_or(0, |e| e.len() + 1)
+    } else {
+        path.len()
+    };
+    if file.is_empty() {
+        return path.to_owned();
+    }
+    format!("{}.{}", &path[..stem_len], format.ext())
 }
 
 /// `<tab name>.csv` in `dir`, made filename-safe, with `-2`, `-3`… if taken.
@@ -851,7 +922,7 @@ mod tests {
     async fn truncated_reads_are_rerun_and_exported_in_full() {
         let (mut app, mut rx, dir) = app_with_truncated_result("select n from t order by n").await;
         let out = dir.join("all.csv");
-        app.start_export(&out.display().to_string());
+        app.start_export(&out.display().to_string(), Format::Csv);
         finish(&mut app, &mut rx).await;
         let text = std::fs::read_to_string(&out).expect("file");
         let lines: Vec<&str> = text.lines().collect();
@@ -864,7 +935,7 @@ mod tests {
         assert!(matches!(&app.status, Some(Outcome::Info(m)) if m.contains("Exported 1000 rows")));
 
         // Never overwrites.
-        app.start_export(&out.display().to_string());
+        app.start_export(&out.display().to_string(), Format::Csv);
         assert!(matches!(&app.status, Some(Outcome::Error(m)) if m.contains("already exists")));
         assert!(app.export.is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -876,7 +947,7 @@ mod tests {
         let (mut app, mut rx, dir) =
             app_with_truncated_result("update t set n = n + 1000 returning n").await;
         let out = dir.join("loaded.jsonl");
-        app.start_export(&out.display().to_string());
+        app.start_export(&out.display().to_string(), Format::Jsonl);
         finish(&mut app, &mut rx).await;
         let text = std::fs::read_to_string(&out).expect("file");
         assert_eq!(text.lines().count(), 10, "only the loaded rows");
@@ -899,7 +970,22 @@ mod tests {
     }
 
     #[test]
-    fn unknown_extensions_are_refused() {
+    fn the_extension_follows_the_format() {
+        assert_eq!(with_format_ext("file.csv", Format::Json), "file.json");
+        assert_eq!(with_format_ext("file", Format::Csv), "file.csv");
+        assert_eq!(
+            with_format_ext("dir/report.jsonl", Format::Parquet),
+            "dir/report.parquet"
+        );
+        assert_eq!(with_format_ext("v1.2", Format::Tsv), "v1.2.tsv");
+        assert_eq!(with_format_ext("", Format::Csv), "");
+    }
+
+    /// The dialog: ←→ changes the format and the extension, a typed
+    /// extension picks the format, and an empty result can't go to Parquet.
+    #[test]
+    fn export_dialog_and_empty_parquet() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             tx,
@@ -907,7 +993,43 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        app.start_export("out.xlsx");
-        assert!(matches!(&app.status, Some(Outcome::Error(m)) if m.contains(".csv")));
+        app.dismiss_overlays();
+        app.tabs[0].begin_result_set(0, vec![Column::new("a", "int")]);
+        app.prompt_export();
+        let key = |app: &mut App, code| app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
+        let state = |app: &App| match &app.overlay {
+            Some(Overlay::Export { path, format }) => (path.clone(), *format),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(state(&app), ("query-1.csv".into(), Format::Csv));
+        key(&mut app, KeyCode::Right);
+        assert_eq!(state(&app), ("query-1.tsv".into(), Format::Tsv));
+        key(&mut app, KeyCode::Left);
+        key(&mut app, KeyCode::Left);
+        assert_eq!(
+            state(&app),
+            ("query-1.parquet".into(), Format::Parquet),
+            "wraps"
+        );
+        for _ in 0.."parquet".len() {
+            key(&mut app, KeyCode::Backspace);
+        }
+        for c in "json".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        assert_eq!(state(&app).1, Format::Json, "the typed extension picks it");
+        // Back to Parquet: the result is empty, so an alert says why not.
+        if let Some(Overlay::Export { format, .. }) = &mut app.overlay {
+            *format = Format::Parquet;
+        }
+        key(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(&app.overlay, Some(Overlay::Alert { message, .. }) if message.contains("empty")),
+            "{:?} {:?}",
+            app.overlay,
+            app.status
+        );
+        key(&mut app, KeyCode::Enter);
+        assert!(app.overlay.is_none());
     }
 }

@@ -645,7 +645,8 @@ pub(crate) fn popup(frame: &mut Frame<'_>, area: Rect) {
 fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
     match overlay {
         Overlay::RenameTab { text, .. } => draw_rename(frame, app, text),
-        Overlay::Export { path } => draw_export(frame, app, path),
+        Overlay::Export { path, format } => draw_export(frame, app, path, *format),
+        Overlay::Alert { title, message } => draw_alert(frame, app, title, message),
         Overlay::CopyAs => draw_copy_as(frame, app),
         Overlay::About => about::draw(frame, app),
         Overlay::CatalogMenu { selected } => draw_catalog_menu(frame, app, *selected),
@@ -1779,41 +1780,110 @@ fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
     );
 }
 
-fn draw_export(frame: &mut Frame<'_>, app: &App, path: &str) {
-    let area = centered(frame.area(), 70, 5);
+/// The export dialog: the format (a row of choices; ←→ or a click) and
+/// the file name, whose extension follows the format.
+fn draw_export(frame: &mut Frame<'_>, app: &mut App, path: &str, format: crate::export::Format) {
+    use crate::export::Format;
+    let theme = app.theme.clone();
+    let area = centered(frame.area(), 78, 11);
     popup(frame, area);
     let truncated = app.tabs[app.tab]
         .results()
         .summary
         .as_ref()
         .is_some_and(|s| s.truncated);
-    let note = if truncated {
-        " Only some rows are loaded: a plain read runs again to export them all."
-    } else {
-        " The extension picks the format: .csv, .tsv, .json, .jsonl."
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme.border_focused)
+        .title(" Export results ");
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let buf = frame.buffer_mut();
+    let (x0, label_w) = (inner.x + 2, 9u16);
+    // Format: every choice, the picked one highlighted.
+    let y = inner.y + 1;
+    buf.set_stringn(x0, y, "Format", label_w.into(), theme.dim);
+    let mut x = x0 + label_w;
+    for (i, f) in Format::ALL.iter().enumerate() {
+        let text = format!(" {} ", f.label());
+        let style = if *f == format {
+            theme.list_selected.add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        let (end, _) =
+            buf.set_stringn(x, y, &text, inner.right().saturating_sub(x) as usize, style);
+        app.areas.menu_rows.push((Rect::new(x, y, end - x, 1), i));
+        x = end + 1;
+    }
+    // File name.
+    let y = inner.y + 3;
+    buf.set_stringn(x0, y, "File", label_w.into(), theme.dim);
+    let room = inner.right().saturating_sub(x0 + label_w + 1) as usize;
+    let (end, _) = buf.set_stringn(x0 + label_w, y, path, room, Style::default());
+    buf.set_stringn(end, y, "▏", 1, theme.key);
+    // What will happen.
+    let note = match (format, truncated) {
+        (_, true) => "Only some rows are loaded: a plain read runs again to export them all.",
+        (Format::Parquet, false) => "Parquet is written by the DuckDB plugin.",
+        _ => "←→ or Tab changes the format (the extension follows); type to rename.",
     };
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![
-                Span::raw(format!(" {path}")),
-                Span::styled("▏", app.theme.key),
-            ]),
-            Line::raw(""),
-            Line::styled(note, app.theme.dim),
-        ])
-        .block(
-            Block::bordered()
-                .border_type(BorderType::Rounded)
-                .border_style(app.theme.border_focused)
-                .title(" Export results to ")
-                .title_bottom(Line::from(vec![
-                    Span::styled(" Export ", app.theme.dim),
-                    Span::styled("(⏎)", app.theme.key),
-                    Span::styled(" · Cancel ", app.theme.dim),
-                    Span::styled("(Esc) ", app.theme.key),
-                ])),
-        ),
-        area,
+    buf.set_stringn(
+        x0,
+        inner.y + 5,
+        note,
+        inner.width.saturating_sub(4) as usize,
+        theme.dim,
+    );
+    draw_buttons(
+        buf,
+        app,
+        x0,
+        inner.bottom().saturating_sub(1),
+        inner.right(),
+        &[
+            ("Export", "⏎", Action::OverlayKey('\r')),
+            ("Cancel", "Esc", Action::OverlayKey('\u{1b}')),
+        ],
+    );
+}
+
+/// A message to acknowledge.
+fn draw_alert(frame: &mut Frame<'_>, app: &mut App, title: &str, message: &str) {
+    let theme = app.theme.clone();
+    let lines: Vec<&str> = message.lines().collect();
+    let width = lines
+        .iter()
+        .map(|l| unicode_width::UnicodeWidthStr::width(*l))
+        .max()
+        .unwrap_or(20)
+        .max(30) as u16
+        + 6;
+    let area = centered(frame.area(), width, lines.len() as u16 + 6);
+    popup(frame, area);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(theme.border_focused)
+        .title(format!(" {title} "));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let buf = frame.buffer_mut();
+    for (i, l) in lines.iter().enumerate() {
+        buf.set_stringn(
+            inner.x + 2,
+            inner.y + 1 + i as u16,
+            l,
+            inner.width.saturating_sub(4) as usize,
+            Style::default(),
+        );
+    }
+    draw_buttons(
+        buf,
+        app,
+        inner.x + 2,
+        inner.bottom().saturating_sub(1),
+        inner.right(),
+        &[("OK", "⏎", Action::OverlayKey('\r'))],
     );
 }
 

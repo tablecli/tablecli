@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Export: pick the format, the extension follows; alerts
+
+The export prompt was a one-line box where only the file's extension
+chose the format. It is now a dialog with a Format row showing every
+choice (CSV, TSV, JSON, JSON Lines, Parquet; `←→`, Tab or a click) above
+the file name. Changing the format rewrites a known extension or adds one
+(`file.csv` → `file.json`, `file` → `file.json`), typing a known extension
+picks its format, and the name is otherwise free. The last format used is
+the next default. A row of choices rather than a dropdown: five options
+fit on one line and stay one key away.
+
+Things that can't be done are now said in an alert (a small dialog with
+`OK`, closed with Enter, Esc or a click outside) instead of the status
+line: an empty result can't go to Parquet (it needs a row to know the
+columns' types), and Parquet without the DuckDB plugin installed.
+
 ### 2026-11-16 — Definitions coloured and laid out; the formatter knows CREATE TABLE
 
 The definition viewer (`s`) showed the database's text as plain,

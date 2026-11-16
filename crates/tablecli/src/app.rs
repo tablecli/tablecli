@@ -212,7 +212,13 @@ pub(crate) enum Overlay {
     /// Renaming a tab.
     RenameTab { tab: u64, text: String },
     /// Asking where to export the shown result set.
-    Export { path: String },
+    /// Where and how to export the shown result (`E`).
+    Export {
+        path: String,
+        format: crate::export::Format,
+    },
+    /// A message to acknowledge (`OK` / Enter / Esc / a click outside).
+    Alert { title: String, message: String },
     /// Choosing a clipboard format for the selected cells.
     CopyAs,
     /// Version, links and licence (a click on "tablecli").
@@ -515,6 +521,8 @@ pub(crate) struct App {
     pub(crate) next_tab_id: u64,
     /// The export being written in the background, if any.
     pub(crate) export: Option<crate::export::Job>,
+    /// The format picked in the last export (the next one starts there).
+    pub(crate) export_format: crate::export::Format,
     /// A running `:import`.
     pub(crate) import: Option<crate::import::ImportJob>,
     /// Tabs as last written to `state.db`, per connection key.
@@ -586,6 +594,7 @@ impl App {
             tab: 0,
             next_tab_id: 0,
             export: None,
+            export_format: crate::export::Format::Csv,
             import: None,
             saved_tabs: std::collections::HashMap::new(),
             status: None,
@@ -1161,6 +1170,14 @@ impl App {
                 } else if let (Some(&(_, i)), Some(Overlay::Command { .. })) = (row, &self.overlay)
                 {
                     self.click_palette(i);
+                } else if let (Some(&(_, i)), Some(Overlay::Export { path, format })) =
+                    (row, &mut self.overlay)
+                {
+                    // A format: picked, and the extension follows.
+                    if let Some(f) = crate::export::Format::ALL.get(i) {
+                        *format = *f;
+                        *path = crate::export::with_format_ext(path, *f);
+                    }
                 } else if let (Some(&(_, i)), Some(Overlay::Connections { selected, .. })) =
                     (row, &mut self.overlay)
                 {
@@ -2459,16 +2476,47 @@ impl App {
             }
             return;
         }
-        if let Some(Overlay::Export { path }) = &mut self.overlay {
+        if let Some(Overlay::Alert { .. }) = &self.overlay {
+            if matches!(
+                key.code,
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q' | ' ')
+            ) {
+                self.close_overlay();
+            }
+            return;
+        }
+        if let Some(Overlay::Export { path, format }) = &mut self.overlay {
+            use crate::export::{Format, with_format_ext};
+            let step = |f: Format, d: isize| {
+                let i = Format::ALL.iter().position(|x| *x == f).unwrap_or(0) as isize;
+                let n = Format::ALL.len() as isize;
+                Format::ALL[(i + d).rem_euclid(n) as usize]
+            };
             match key.code {
                 KeyCode::Esc => self.close_overlay(),
                 KeyCode::Enter => {
-                    let path = path.trim().to_owned();
+                    let (path, format) = (path.trim().to_owned(), *format);
+                    self.export_format = format;
                     self.close_overlay();
-                    self.start_export(&path);
+                    self.start_export(&path, format);
+                }
+                // The format; the extension follows.
+                KeyCode::Left | KeyCode::BackTab | KeyCode::Right | KeyCode::Tab => {
+                    let d = if matches!(key.code, KeyCode::Left | KeyCode::BackTab) {
+                        -1
+                    } else {
+                        1
+                    };
+                    *format = step(*format, d);
+                    *path = with_format_ext(path, *format);
                 }
                 _ => {
-                    crate::keys::edit_line(path, &key);
+                    // A typed extension picks the format.
+                    if crate::keys::edit_line(path, &key)
+                        && let Some(f) = Format::from_path(std::path::Path::new(path.as_str()))
+                    {
+                        *format = f;
+                    }
                 }
             }
             return;
