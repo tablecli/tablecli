@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — SQL Server: aws-lc-rs stays until tiberius changes
+
+The SQL Server adapter still compiles aws-lc-rs although ring does the
+cryptography. tiberius 0.13 asks for `tokio-rustls` with its default
+features (which include aws-lc-rs) and names aws-lc-rs in its own code
+as the fallback provider, so no feature setting here removes it, and the
+project doesn't patch or fork dependencies. Measured with a throwaway,
+uncommitted copy of tiberius on ring: 1.8 MB of the 14.35 MB release
+binary. Recorded in [ADR 0012](docs/decisions/0012-sqlserver-driver.md);
+the fix belongs upstream.
+
 ### 2026-11-16 — SQL Server: EXPLAIN from showplan XML
 
 `X` / `:explain` on SQL Server shows the estimated plan, `:explain

@@ -80,6 +80,21 @@ attention: that would cost the session on every truncated query.
   The adapter as a whole takes the macOS arm64 release binary from 11.8 MB
   to 14.3 MB. Revisit when tiberius exposes the provider choice; until
   then `--no-default-features` builds without it.
+
+  *Checked again in milestone 14 (tiberius 0.13.0, still the latest):* it
+  can't be turned off from this repository. tiberius declares
+  `tokio-rustls` with its default features, which include `aws_lc_rs`
+  (and through it rustls' and webpki's), and Cargo features only add up,
+  so no feature choice on our side removes them. Nor would a feature
+  change upstream alone do: tiberius' own code names
+  `rustls::crypto::aws_lc_rs` as the fallback provider, so it doesn't
+  compile without aws-lc-rs. A `[patch]` or a fork is ruled out for the
+  project. Measured with a throwaway local copy of tiberius using ring
+  (both changes, not committed): the macOS arm64 release binary goes from
+  14.35 MB to 12.51 MB, so aws-lc-rs costs about 1.8 MB, and the build
+  stops compiling aws-lc's C code. The fix belongs upstream: turn off
+  `tokio-rustls`' default features and pick the fallback provider by
+  feature (`ring` or `aws-lc-rs`).
 - A hand-written query far past the row limit transfers its whole result
   before the next statement runs (browsing adds `TOP`, so it isn't
   affected).
