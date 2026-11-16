@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — ER diagrams get their own line in the README's features
+
+The diagram was a clause at the end of the Catalog line, easy to miss; it
+now has its own entry, as it's one of the things that sets tablecli apart.
+
+### 2026-11-16 — Date formatting stays hand-written, not `jiff`
+
+With `jiff` already in the Postgres adapter, replacing `temporal.rs` with
+it was weighed. It would save about a dozen lines (days to a calendar
+date) and nothing else: psql's formats (`BC` years, `mons` in intervals)
+stay custom, `jiff` dates end at 9999 while Postgres and DuckDB store
+dates far past it (a fallback would stay), and core, used by every build,
+would gain the dependency. Recorded under ADR 0004.
+
 ### 2026-11-16 — Milestone 16 done (16.6)
 
 The keys and commands are in `docs/usage.md` as each landed; the README's

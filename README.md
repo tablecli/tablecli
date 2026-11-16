@@ -46,8 +46,10 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
 ## Features
 
 - 🗂️ **Catalog:** browse and search tables and columns; structure, keys and
-  definitions; an ER diagram drawn right in the terminal (whole schema or a
-  few tables).
+  definitions.
+- 🧭 **ER diagrams:** `:erd` draws tables and their foreign keys right in
+  the terminal, for a whole schema or a few tables; find a table, open it,
+  copy the Mermaid.
 - ✍️ **Editor:** highlighting, schema-aware autocomplete, formatting, vim
   keys, history and saved queries.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a

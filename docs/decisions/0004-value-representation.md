@@ -25,3 +25,12 @@ canonical ISO-like form. Unknown types become `Other(String)`.
 - Sorting by temporal columns works lexicographically thanks to the ISO format.
 - If editing or typed export needs real types later, variants can gain parsed
   payloads without changing adapters' public contract much.
+
+## Revisited (2026-11-16)
+The Postgres adapter now depends on `jiff` for time zones. Moving core's
+date formatting (`temporal.rs`) to it was considered and declined: the
+only hand-written calculation is a dozen lines (days to year-month-day),
+the psql-style output (`BC`, `1 year 2 mons`) stays custom either way,
+`jiff`'s dates stop at year 9999 while Postgres and DuckDB go far beyond
+(so a fallback would remain), and core would pull `jiff` into every
+build, including SQLite-only ones.
