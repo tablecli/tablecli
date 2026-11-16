@@ -67,6 +67,7 @@ impl Harness {
                 removed: false,
                 tabs_restored: false,
                 prefetched: 0,
+                prefetched_all: false,
                 password_command: None,
                 secrets_of: None,
             });
@@ -437,6 +438,7 @@ async fn auth_failure_asks_for_a_password_and_retries() {
         removed: false,
         tabs_restored: false,
         prefetched: 0,
+        prefetched_all: false,
         password_command: None,
         secrets_of: None,
     });

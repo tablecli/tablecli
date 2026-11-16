@@ -743,6 +743,7 @@ mod tests {
             removed: false,
             tabs_restored: false,
             prefetched: 0,
+            prefetched_all: false,
             password_command: None,
             secrets_of: None,
         });

@@ -10,7 +10,7 @@ value; each item is independent.
 |---|---|---|
 | 12.1 | Write protection per connection: off / confirm deletes / confirm all writes; warn on `UPDATE`/`DELETE` without `WHERE`; a coloured "prod" badge | Done |
 | 12.2 | Browse every database of a Postgres or MySQL server from one connection | Done |
-| 12.3 | Completion for tables not loaded yet (names fetched per schema in the background, capped) | Planned |
+| 12.3 | Completion for tables not loaded yet (names fetched per schema in the background, capped) | Done |
 | 12.4 | Reverse foreign keys: from a row, open the rows that reference it | Planned |
 | 12.5 | Hide and reorder columns, remembered per table | Planned |
 | 12.6 | Row view: one row as field per line (and as JSON); edit a long cell in `$EDITOR` | Planned |

@@ -61,6 +61,8 @@ pub(crate) struct Session {
     pub(crate) tabs_restored: bool,
     /// Catalog nodes loaded in the background for autocomplete.
     pub(crate) prefetched: usize,
+    /// Completion asked for every remaining schema once.
+    pub(crate) prefetched_all: bool,
     /// Shell command printing the password (saved connections).
     pub(crate) password_command: Option<String>,
     /// Another database of a saved connection's server: the profile whose
@@ -71,6 +73,10 @@ pub(crate) struct Session {
 /// Background catalog loads per session for autocomplete (databases and
 /// schemas whose tables we fetch without expanding them).
 const PREFETCH_BUDGET: usize = 64;
+
+/// Schemas loaded at most when completion finds no table (see
+/// `update_completion`), so a server with thousands of schemas stays fast.
+const FULL_PREFETCH: usize = 256;
 
 impl Session {
     /// Read-only by its own setting (a saved connection's checkbox, an
@@ -1441,6 +1447,21 @@ impl App {
         };
         for request in requests {
             self.spawn_load(request);
+        }
+        // A table name is expected and none matches: maybe it's in a schema
+        // the background prefetch didn't reach (it stops at
+        // PREFETCH_BUDGET). Load the rest once, capped; the popup updates
+        // when they arrive.
+        if ctx.wants_relation
+            && !items.iter().any(|c| matches!(c.label, "t" | "v" | "cte"))
+            && let Some(s) = session
+            && let Some(sess) = self.sessions.get_mut(s)
+            && !sess.prefetched_all
+        {
+            sess.prefetched_all = true;
+            for request in self.catalog.prefetch(s, FULL_PREFETCH) {
+                self.spawn_load(request);
+            }
         }
         if !items.is_empty() {
             self.completion = Some(crate::ui::complete::Completion {
@@ -3089,6 +3110,7 @@ mod tests {
                 removed: false,
                 tabs_restored: false,
                 prefetched: 0,
+                prefetched_all: false,
                 password_command: None,
                 secrets_of: None,
             }
@@ -3224,6 +3246,7 @@ mod tests {
                 removed: false,
                 tabs_restored: false,
                 prefetched: 0,
+                prefetched_all: false,
                 password_command: None,
                 secrets_of: None,
             });
@@ -3319,6 +3342,7 @@ mod tests {
             removed: false,
             tabs_restored: false,
             prefetched: 0,
+            prefetched_all: false,
             password_command: None,
             secrets_of: None,
         });
@@ -3381,6 +3405,7 @@ mod read_only_tests {
             removed: false,
             tabs_restored: false,
             prefetched: 0,
+            prefetched_all: false,
             password_command: None,
             secrets_of: None,
         });

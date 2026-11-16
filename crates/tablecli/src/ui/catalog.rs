@@ -804,6 +804,23 @@ mod tests {
         assert_eq!(lines(&mut c).len(), 2);
     }
 
+    /// The background prefetch stops at its budget; a later call (from
+    /// completion) loads the rest, and nothing twice.
+    #[test]
+    fn prefetch_respects_the_budget_then_loads_the_rest() {
+        let mut c = Catalog::default();
+        c.add_session(0, "pg".into(), "postgres".into(), true);
+        let names: Vec<String> = (0..70).map(|i| format!("s{i}")).collect();
+        let list: Vec<(&str, ObjectKind, bool)> = names
+            .iter()
+            .map(|n| (n.as_str(), ObjectKind::Schema, true))
+            .collect();
+        c.loaded(0, &ObjectPath::root(), Ok(entries(&list)));
+        assert_eq!(c.prefetch(0, 64).len(), 64);
+        assert_eq!(c.prefetch(0, 256).len(), 6);
+        assert!(c.prefetch(0, 256).is_empty());
+    }
+
     #[test]
     fn refresh_reopens_expanded_paths() {
         let mut c = sample();

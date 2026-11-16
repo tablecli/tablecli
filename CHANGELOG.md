@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Completion finds tables in schemas not loaded yet (12.3)
+
+Completion already fetched the tables of up to 64 databases or schemas in
+the background, so a server with more had tables completion couldn't see.
+When a table name is expected (after `FROM`, `JOIN`, `INTO`, `UPDATE`) and
+none matches, the remaining schemas load once, at most 256 more, and the
+popup updates as they arrive. The cap keeps a server with thousands of
+schemas responsive; catalog search (`/`) still loads them all on request.
+
 ### 2026-11-16 — Every database of a Postgres server (12.2)
 
 A Postgres connection is bound to one database, so the catalog only showed
