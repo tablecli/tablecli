@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Milestone 13 planned
+
+Next: the macOS shortcut and dialog fixes, benchmarks to back the
+performance claims with numbers, SQL Server (the most requested database
+not supported yet), Postgres server-side cursors so a row limit also stops
+the server, and a JSON tree in the cell viewer. See
+`docs/plans/milestone-13.md`.
+
 ### 2026-11-16 — Shortcuts use Ctrl on macOS too; ⌘ is a bonus
 
 On a Mac none of the ⌘ shortcuts reached the app: macOS terminals keep ⌘

@@ -83,6 +83,13 @@ picker, row view, copy as INSERT, vim editing, project files, env vars,
 pre-connect commands, Docker discovery, richer structure, history and
 connection organisation: see [milestone-12.md](milestone-12.md).
 
+
+## Milestone 13
+
+Measured, and bigger servers: macOS shortcuts and dialog clicks,
+benchmarks, SQL Server, Postgres server-side cursors, a JSON tree: see
+[milestone-13.md](milestone-13.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
