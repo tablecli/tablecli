@@ -73,6 +73,12 @@ pub struct TableInfo {
     /// SQLite: rows have a `rowid` (the table isn't `WITHOUT ROWID`), so
     /// they can be identified without a primary key.
     pub rowid: bool,
+    /// Column comments: (column, comment).
+    pub comments: Vec<(String, String)>,
+    /// CHECK constraints: (name, definition).
+    pub checks: Vec<(String, String)>,
+    /// Triggers: (name, when it fires or its definition).
+    pub triggers: Vec<(String, String)>,
 }
 
 impl TableInfo {
@@ -254,6 +260,106 @@ pub async fn table_info(
     dialect: Dialect,
     path: &ObjectPath,
 ) -> Result<Option<TableInfo>> {
+    let Some(mut info) = base_info(conn, dialect, path).await? else {
+        return Ok(None);
+    };
+    // Comments, checks and triggers are extras: a database that refuses
+    // these queries still gets the rest.
+    if let Some(sqls) = extras_sql(dialect, path) {
+        let [comments, checks, triggers] = sqls;
+        let pairs = async |sql: Option<String>| -> Vec<(String, String)> {
+            let Some(sql) = sql else { return Vec::new() };
+            rows(conn, &sql)
+                .await
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|r| Some((text(r.first())?, text(r.get(1)).unwrap_or_default())))
+                .filter(|(_, v)| !v.is_empty())
+                .collect()
+        };
+        info.comments = pairs(comments).await;
+        info.checks = pairs(checks).await;
+        info.triggers = pairs(triggers).await;
+    }
+    Ok(Some(info))
+}
+
+/// Queries for comments, CHECK constraints and triggers (each `(name,
+/// text)` rows), where the dialect has them.
+fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]> {
+    let rel = path.relation()?;
+    let q = |s: &str| quote_literal(dialect, s);
+    let table = q(&rel.name);
+    Some(match dialect {
+        Dialect::Postgres => {
+            let schema = path.find(ObjectKind::Schema).unwrap_or("public");
+            let rel_lit = q(&format!(
+                "{}.{}",
+                dialect.quote_ident(schema),
+                dialect.quote_ident(&rel.name)
+            ));
+            let r = format!("to_regclass({rel_lit})");
+            [
+                Some(format!(
+                    "SELECT attname, col_description(attrelid, attnum) FROM pg_attribute \
+                     WHERE attrelid = {r} AND attnum > 0 AND NOT attisdropped ORDER BY attnum"
+                )),
+                Some(format!(
+                    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
+                     WHERE conrelid = {r} AND contype = 'c' ORDER BY conname"
+                )),
+                Some(format!(
+                    "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger \
+                     WHERE tgrelid = {r} AND NOT tgisinternal ORDER BY tgname"
+                )),
+            ]
+        }
+        Dialect::MySql => {
+            let schema = path
+                .find(ObjectKind::Database)
+                .map_or_else(|| "DATABASE()".to_owned(), q);
+            [
+                Some(format!(
+                    "SELECT COLUMN_NAME, COLUMN_COMMENT FROM information_schema.COLUMNS \
+                     WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {table} ORDER BY ORDINAL_POSITION"
+                )),
+                Some(format!(
+                    "SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE \
+                     FROM information_schema.CHECK_CONSTRAINTS cc \
+                     JOIN information_schema.TABLE_CONSTRAINTS tc \
+                       ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA \
+                      AND tc.CONSTRAINT_NAME = cc.CONSTRAINT_NAME \
+                     WHERE tc.TABLE_SCHEMA = {schema} AND tc.TABLE_NAME = {table} \
+                       AND tc.CONSTRAINT_TYPE = 'CHECK' ORDER BY cc.CONSTRAINT_NAME"
+                )),
+                Some(format!(
+                    "SELECT TRIGGER_NAME, CONCAT(ACTION_TIMING, ' ', EVENT_MANIPULATION) \
+                     FROM information_schema.TRIGGERS \
+                     WHERE EVENT_OBJECT_SCHEMA = {schema} AND EVENT_OBJECT_TABLE = {table} \
+                     ORDER BY TRIGGER_NAME"
+                )),
+            ]
+        }
+        Dialect::Sqlite => {
+            let db = dialect.quote_ident(path.find(ObjectKind::Database).unwrap_or("main"));
+            [
+                None,
+                None,
+                Some(format!(
+                    "SELECT name, sql FROM {db}.sqlite_master \
+                     WHERE type = 'trigger' AND tbl_name = {table} ORDER BY name"
+                )),
+            ]
+        }
+        Dialect::DuckDb | Dialect::Ansi => return None,
+    })
+}
+
+async fn base_info(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    path: &ObjectPath,
+) -> Result<Option<TableInfo>> {
     let Some(rel) = path.relation() else {
         return Ok(None);
     };
@@ -297,6 +403,9 @@ pub async fn table_info(
             )
             .await?;
             let mut info = TableInfo {
+                comments: Vec::new(),
+                checks: Vec::new(),
+                triggers: Vec::new(),
                 columns: columns
                     .iter()
                     .map(|r| ColumnInfo {
@@ -401,6 +510,9 @@ pub async fn table_info(
             )
             .await?;
             Ok(Some(TableInfo {
+                comments: Vec::new(),
+                checks: Vec::new(),
+                triggers: Vec::new(),
                 columns: columns
                     .iter()
                     .map(|r| ColumnInfo {
@@ -452,6 +564,9 @@ pub async fn table_info(
             )
             .await?;
             Ok(Some(TableInfo {
+                comments: Vec::new(),
+                checks: Vec::new(),
+                triggers: Vec::new(),
                 columns: columns
                     .iter()
                     .map(|r| ColumnInfo {
@@ -683,6 +798,9 @@ async fn information_schema(
         .map(|i| i.columns.clone())
         .unwrap_or_default();
     Ok(TableInfo {
+        comments: Vec::new(),
+        checks: Vec::new(),
+        triggers: Vec::new(),
         columns: columns
             .iter()
             .map(|r| {
@@ -750,6 +868,9 @@ mod tests {
         assert_eq!(fks[0].ref_schema, None, "same schema");
         assert_eq!(fks[1].ref_schema.as_deref(), Some("other"));
         let info = TableInfo {
+            comments: Vec::new(),
+            checks: Vec::new(),
+            triggers: Vec::new(),
             foreign_keys: fks,
             indexes: idx,
             ..TableInfo::default()

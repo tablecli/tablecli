@@ -305,6 +305,9 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
                 .map_or(String::new(), |s| format!("{s}."));
             notes.push(format!("→ {schema}{}{target}", fk.ref_table));
         }
+        if let Some((_, comment)) = info.comments.iter().find(|(n, _)| *n == c.name) {
+            notes.push(format!("— {comment}"));
+        }
         let _ = writeln!(
             out,
             "  {}  {}  {}",
@@ -344,6 +347,19 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
                 fk.ref_table,
                 fk.ref_columns.join(", ")
             );
+        }
+    }
+    if !info.checks.is_empty() {
+        let _ = writeln!(out, "\nChecks ({})", info.checks.len());
+        for (name, def) in &info.checks {
+            let _ = writeln!(out, "  {name}  {def}");
+        }
+    }
+    if !info.triggers.is_empty() {
+        let _ = writeln!(out, "\nTriggers ({})", info.triggers.len());
+        for (name, def) in &info.triggers {
+            let def: String = def.split_whitespace().collect::<Vec<_>>().join(" ");
+            let _ = writeln!(out, "  {name}  {def}");
         }
     }
     out.trim_end().to_owned()
@@ -540,8 +556,9 @@ mod tests {
             "drop schema if exists {schema} cascade; create schema {schema}; \
              create table {schema}.orgs(id int primary key, code text unique); \
              create table {schema}.users(id serial primary key, org int references {schema}.orgs(id), \
-             name text not null default 'anon'); \
-             create index on {schema}.users(lower(name))"
+             name text not null default 'anon' check (length(name) > 0)); \
+             create index on {schema}.users(lower(name)); \
+             comment on column {schema}.users.name is 'Display name'"
         );
         for sql in setup.split("; ") {
             let (sink, _rx) = RowSink::channel(None);
@@ -571,6 +588,18 @@ mod tests {
             "{:?}",
             info.indexes
         );
+        assert!(
+            info.comments
+                .contains(&("name".to_owned(), "Display name".to_owned())),
+            "{:?}",
+            info.comments
+        );
+        assert!(
+            info.checks.iter().any(|(_, d)| d.contains("length(name)")),
+            "{:?}",
+            info.checks
+        );
+        assert!(structure_text(&info).contains("— Display name"));
         // Who points at orgs: users.org.
         let orgs = ObjectPath::root()
             .child(tablecli_core::ObjectKind::Schema, &schema)
@@ -608,7 +637,7 @@ mod tests {
             format!("create table {db}.orgs(id int primary key, code varchar(20) unique)"),
             format!(
                 "create table {db}.users(id int auto_increment primary key, org int, \
-                 name varchar(50) not null default 'anon', \
+                 name varchar(50) not null default 'anon' comment 'Display name', \
                  foreign key (org) references {db}.orgs(id), index by_name (name, org))"
             ),
         ] {
@@ -642,6 +671,12 @@ mod tests {
                 .any(|i| i.name == "by_name" && i.columns == ["name", "org"] && !i.unique),
             "{:?}",
             info.indexes
+        );
+        assert!(
+            info.comments
+                .contains(&("name".to_owned(), "Display name".to_owned())),
+            "{:?}",
+            info.comments
         );
         let orgs = ObjectPath::root()
             .child(tablecli_core::ObjectKind::Database, &db)

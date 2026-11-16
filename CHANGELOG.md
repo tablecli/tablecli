@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Structure page: comments, checks, triggers (12.13)
+
+The structure page (`I`) now also shows column comments (Postgres, MySQL),
+CHECK constraints (Postgres, MySQL 8.0.16+ and MariaDB) and triggers
+(Postgres, MySQL, SQLite). Unique constraints were already there, as unique
+indexes. These come from separate queries after the main ones, and a
+database that refuses one (an older server, a missing catalog view) still
+gets the rest of the page.
+
 ### 2026-11-16 — Environment variables in settings; --password-stdin (12.10)
 
 Connection settings and secrets can hold `${env:NAME}` (or `${NAME}`),
