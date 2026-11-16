@@ -137,7 +137,7 @@ and headless mode are in milestone 10).
 - **ER diagram:** not planned as a screen (too much for a terminal); a
   Mermaid or DOT export of the foreign keys could come after 9.2.
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
-- **Catalog:** on-disk cache per connection (search is 10.5),
+- **Catalog:** on-disk cache per connection (search is 10.5).
 - **Postgres:** server-side cursors/bounded portals so hitting the row limit
   stops the server from sending more rows; show `timestamptz` in the session
   time zone.
