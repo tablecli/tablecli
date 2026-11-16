@@ -121,11 +121,12 @@ impl Item {
     }
 }
 
-/// Actions the palette offers (not its own key, nor opening it again).
+/// Actions the palette offers: not opening it again, nor the ones whose
+/// only key is a `:` command (`:commit`), listed as commands already.
 fn palette_actions() -> impl Iterator<Item = &'static ActionInfo> {
-    ACTIONS
-        .iter()
-        .filter(|a| !matches!(a.action, Action::Command | Action::Keys))
+    ACTIONS.iter().filter(|a| {
+        !matches!(a.action, Action::Command | Action::Keys) && !a.keys.starts_with(':')
+    })
 }
 
 /// The suggestions for `text`: commands, then actions, matching the first
@@ -305,6 +306,11 @@ mod tests {
             "the command being completed"
         );
         assert!(suggestions("").len() > COMMANDS.len());
+        let commits = suggestions("commit")
+            .iter()
+            .filter(|i| i.label().to_lowercase().contains("commit the"))
+            .count();
+        assert_eq!(commits, 1, ":commit once, not also as an action");
     }
 
     #[test]

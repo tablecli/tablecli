@@ -38,6 +38,12 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — The palette lists each thing once
+
+Actions whose only key is a `:` command (Commit `:commit`, Rollback
+`:rollback`) appeared twice in the command palette, as the command and
+as the action. They're now listed as commands only.
+
 ### 2026-11-16 — One popup component; actions as hints in the border
 
 Popups had grown three ways of showing their actions: filled buttons on
