@@ -16,6 +16,7 @@ mod import;
 mod keymap;
 mod keys;
 mod logging;
+mod protect;
 mod registry;
 mod saved;
 mod search;
@@ -104,6 +105,12 @@ struct Cli {
     /// `solarized-light`). Default: `theme` in settings.toml, else auto.
     #[arg(long, value_name = "THEME")]
     theme: Option<tablecli_store::ThemeChoice>,
+
+    /// Mark a URL or file given here as `dev`, `staging` or `prod`: a badge
+    /// in the top bar, and production asks before writes (saved connections
+    /// have an Environment field).
+    #[arg(long, value_name = "ENV", value_parser = ["dev", "staging", "prod"])]
+    env: Option<String>,
 
     /// Reach the target's host through an SSH tunnel (`user@bastion`, or a
     /// Host from ~/.ssh/config). Runs the system `ssh`.
@@ -235,6 +242,22 @@ fn main() -> ExitCode {
                 }
             },
         },
+    };
+
+    let target = match (target, cli.env.take()) {
+        (Some(StartTarget::Adhoc(adapter, mut parsed)), Some(env)) => {
+            parsed
+                .values
+                .insert(protect::ENVIRONMENT_OPTION.into(), env);
+            Some(StartTarget::Adhoc(adapter, parsed))
+        }
+        (_, Some(_)) => {
+            eprintln!(
+                "tablecli: --env applies to a URL or file; saved connections have an Environment field"
+            );
+            return ExitCode::FAILURE;
+        }
+        (target, None) => target,
     };
 
     // `--ssh` applies to a URL given on the command line; a saved

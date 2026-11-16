@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Production connections: environment badge and write confirmation (12.1)
+
+Between "anything goes" and `--read-only` there was nothing, and
+`--read-only` is too strict for daily work on production. Each connection
+now has an Environment (shown as a coloured badge: production red, staging
+yellow, development green) and a Confirm writes level: auto (production
+confirms every write, staging destructive ones), destructive (`DROP`,
+`TRUNCATE`, `ALTER … DROP`, any `DELETE`, `UPDATE` without `WHERE`), all, or
+never. The confirmation lists each statement with the reason. Destructive
+detection is a token scan in core (`destructive`), so a `WHERE` inside a
+subquery doesn't count and `ON DELETE CASCADE` or `FOR UPDATE` don't
+trigger it. Both settings are plain connection options, so they're saved
+with the profile and need nothing from adapters; `--env` marks a URL or
+file. Statements already confirmed elsewhere (a drop from the actions menu,
+reviewed grid edits, imports) don't ask twice, and headless runs don't ask.
+
 ### 2026-11-16 — No other projects named in the repository; the name is stable
 
 Docs and decision records described designs by pointing at other tools;

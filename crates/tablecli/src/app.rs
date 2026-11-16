@@ -293,6 +293,11 @@ pub(crate) enum ConfirmAction {
         session: SessionId,
         statements: Vec<String>,
     },
+    /// Run statements the connection asks to confirm (`protect.rs`).
+    RunProtected {
+        tab: u64,
+        statements: Vec<String>,
+    },
     /// Run in a tab whose grid has unapplied edits, dropping them.
     DiscardEditsAndRun {
         tab: u64,
@@ -2153,8 +2158,14 @@ impl App {
                         statements,
                     } => self.apply_edits(session, statements),
                     ConfirmAction::RunSql { session, sql, .. } => {
+                        // Already confirmed in its own dialog.
                         self.active = Some(session);
-                        self.run(vec![sql]);
+                        self.run_confirmed(vec![sql]);
+                    }
+                    ConfirmAction::RunProtected { tab, statements } => {
+                        if self.tabs[self.tab].id == tab {
+                            self.run_confirmed(statements);
+                        }
                     }
                     ConfirmAction::DiscardEditsAndRun { tab, statements } => {
                         if self.tabs[self.tab].id == tab {
@@ -2511,9 +2522,32 @@ impl App {
 
     /// Runs `statements` in order on the active session, stopping at the first
     /// error. The results pane shows the last result set.
-    /// Runs `statements` in the current tab, first asking when that drops
-    /// grid edits not yet applied.
+    /// Runs `statements` in the current tab, first asking when the
+    /// connection wants writes confirmed (`protect.rs`) or the run would
+    /// drop grid edits not yet applied.
     pub(crate) fn run(&mut self, statements: Vec<String>) {
+        if self.tabs[self.tab].running.is_none()
+            && let Some(s) = self.session()
+            && let Some(why) =
+                crate::protect::needs_confirmation(&s.values, s.adapter.info().dialect, &statements)
+        {
+            let env = crate::protect::Env::of(&s.values)
+                .map_or_else(String::new, |e| format!("{} ", e.badge().trim()));
+            self.push_overlay(Overlay::Confirm {
+                message: format!("Run on {env}{}?\n\n{why}", s.label),
+                action: ConfirmAction::RunProtected {
+                    tab: self.tabs[self.tab].id,
+                    statements,
+                },
+            });
+            return;
+        }
+        self.run_confirmed(statements);
+    }
+
+    /// [`App::run`] after the write confirmation: still asks before
+    /// dropping unapplied grid edits.
+    pub(crate) fn run_confirmed(&mut self, statements: Vec<String>) {
         let unapplied = self.tabs[self.tab].unapplied();
         if unapplied > 0 && self.tabs[self.tab].running.is_none() && !statements.is_empty() {
             self.push_overlay(Overlay::Confirm {

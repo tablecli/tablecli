@@ -65,6 +65,25 @@ Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
 recognised from the SQL; for full guarantees, also connect as a database
 user that can only read.
 
+### Production connections
+
+Every connection has an **Environment** (none, development, staging,
+production) and a **Confirm writes** setting in its form; for a URL or file
+on the command line, `--env prod`. While connected, the top bar shows a
+`PROD` (red), `STAGING` (yellow) or `DEV` (green) badge.
+
+**Confirm writes** decides what asks before running, listing the
+statements and why:
+
+- **Auto** (default): every write on production, destructive statements on
+  staging, nothing elsewhere.
+- **Destructive**: `DROP`, `TRUNCATE`, `ALTER … DROP`, any `DELETE`, and an
+  `UPDATE` without `WHERE`.
+- **Every statement that writes**, or **Never**.
+
+This is a guard rail for daily work; `--read-only` (above) is the hard
+stop. Scripts run with `-e`/`-f` don't ask.
+
 ### SSH tunnels
 
 To reach a database that is only visible from a bastion host, give the SSH

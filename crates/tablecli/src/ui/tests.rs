@@ -970,3 +970,52 @@ fn many_tabs_and_paste_into_boxes() {
     };
     assert_eq!(text, "col name");
 }
+
+/// A production connection shows a PROD badge and asks before a write.
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn production_badge_and_confirmation() {
+    let mut h = Harness::new(110, 24);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    h.app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+    let mut parsed = adapter.parse_target("sqlite::memory:").expect("target");
+    parsed
+        .values
+        .insert(crate::protect::ENVIRONMENT_OPTION.into(), "prod".into());
+    h.app
+        .init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+    while let Ok(Some(msg)) =
+        tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
+    {
+        h.app.on_msg(msg);
+    }
+    h.app.dismiss_overlays();
+    h.draw();
+    assert!(h.contains(" PROD "), "{}", h.screen());
+    h.app.run(vec!["select 1".into()]);
+    assert!(h.app.overlay.is_none(), "reads run at once");
+    while let Ok(Some(msg)) =
+        tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await
+    {
+        h.app.on_msg(msg);
+    }
+    h.app.run(vec!["create table t(a)".into()]);
+    let Some(Overlay::Confirm { message, action }) = &h.app.overlay else {
+        panic!("asks: {:?}", h.app.overlay);
+    };
+    assert!(
+        message.contains("PROD") && message.contains("writes: create table t(a)"),
+        "{message}"
+    );
+    assert!(matches!(action, ConfirmAction::RunProtected { .. }));
+    h.key(KeyCode::Char('y'));
+    assert!(h.app.tabs[h.app.tab].running.is_some(), "runs after y");
+}

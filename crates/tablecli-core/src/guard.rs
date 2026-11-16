@@ -140,6 +140,55 @@ pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
     None
 }
 
+/// Why `sql` destroys data, or `None`: `DROP`, `TRUNCATE`, `ALTER … DROP`,
+/// any `DELETE`, and an `UPDATE` without a `WHERE` (at the statement's own
+/// level, not in a subquery). Used to ask before running on connections
+/// that want confirmation.
+pub fn destructive(sql: &str, dialect: Dialect) -> Option<String> {
+    let mut depth = 0usize;
+    // (word, parenthesis depth)
+    let mut words: Vec<(String, usize)> = Vec::new();
+    for t in tokenize(sql, dialect) {
+        let text = &sql[t.range.clone()];
+        match t.kind {
+            TokenKind::Punctuation if text == "(" => depth += 1,
+            TokenKind::Punctuation if text == ")" => depth = depth.saturating_sub(1),
+            TokenKind::Keyword | TokenKind::Identifier => {
+                words.push((text.to_ascii_lowercase(), depth));
+            }
+            _ => {}
+        }
+    }
+    let first = words.first().map(|(w, _)| w.as_str())?;
+    let has = |w: &str| words.iter().any(|(x, _)| x == w);
+    match first {
+        "drop" | "truncate" => return Some(first.to_ascii_uppercase()),
+        "alter" if has("drop") => return Some("ALTER … DROP".into()),
+        _ => {}
+    }
+    // The UPDATE or DELETE itself (also after a WITH), and whether a WHERE
+    // follows it at the same depth.
+    for (i, (w, d)) in words.iter().enumerate() {
+        if w != "update" && w != "delete" {
+            continue;
+        }
+        // `… FOR UPDATE`, `ON DELETE CASCADE` aren't statements.
+        if i > 0 && matches!(words[i - 1].0.as_str(), "for" | "on") {
+            continue;
+        }
+        let filtered = words[i + 1..]
+            .iter()
+            .take_while(|(_, d2)| d2 >= d)
+            .any(|(x, d2)| x == "where" && d2 == d);
+        return Some(match (w.as_str(), filtered) {
+            ("delete", true) => "DELETE".into(),
+            (_, false) => format!("{} without WHERE", w.to_ascii_uppercase()),
+            _ => continue,
+        });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +251,39 @@ mod tests {
             read_only_violation("delete from t", Dialect::Postgres).as_deref(),
             Some("read-only connection: DELETE isn't allowed")
         );
+    }
+
+    #[test]
+    fn destructive_statements() {
+        let d = |sql| destructive(sql, Dialect::Postgres);
+        assert_eq!(d("drop table t").as_deref(), Some("DROP"));
+        assert_eq!(d("truncate t").as_deref(), Some("TRUNCATE"));
+        assert_eq!(
+            d("alter table t drop column c").as_deref(),
+            Some("ALTER … DROP")
+        );
+        assert_eq!(d("delete from t where id = 1").as_deref(), Some("DELETE"));
+        assert_eq!(d("delete from t").as_deref(), Some("DELETE without WHERE"));
+        assert_eq!(
+            d("update t set a = 1").as_deref(),
+            Some("UPDATE without WHERE")
+        );
+        assert_eq!(
+            d("update t set a = (select max(x) from u where u.id = 2)").as_deref(),
+            Some("UPDATE without WHERE"),
+            "a WHERE in a subquery doesn't count"
+        );
+        assert_eq!(d("update t set a = 1 where id = 2"), None);
+        assert_eq!(
+            d("with x as (delete from t returning *) select * from x").as_deref(),
+            Some("DELETE without WHERE")
+        );
+        assert_eq!(d("select * from t for update"), None);
+        assert_eq!(
+            d("create table t (id int references u on delete cascade)"),
+            None
+        );
+        assert_eq!(d("insert into t values (1)"), None);
+        assert_eq!(d("-- drop table t\nselect 1"), None);
     }
 }

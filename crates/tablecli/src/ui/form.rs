@@ -215,6 +215,24 @@ impl ConnectionForm {
                 has_saved_secret: false,
             });
         }
+        // Every connection can be marked (dev, staging, production) and ask
+        // before writes; see `protect.rs`.
+        for spec in [
+            crate::protect::ENVIRONMENT_SPEC,
+            crate::protect::CONFIRM_SPEC,
+        ] {
+            let value = values
+                .get(spec.key)
+                .or_else(|| previous.get(spec.key))
+                .cloned()
+                .or_else(|| spec.default.map(str::to_owned))
+                .unwrap_or_default();
+            self.fields.push(Field {
+                spec,
+                value,
+                has_saved_secret: false,
+            });
+        }
         // Server adapters can go through an SSH tunnel.
         if crate::tunnel::supports(self.adapter()) {
             let value = values

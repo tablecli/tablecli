@@ -398,6 +398,11 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         (Some(s), None) => format!("○ {} ", s.label),
         (None, None) => "○ not connected ".to_owned(),
     };
+    // The environment badge, before everything else on the right.
+    let env = app
+        .session()
+        .filter(|s| s.conn.is_some())
+        .and_then(|s| crate::protect::Env::of(&s.values));
     let conn = if app.zoomed {
         format!("zoomed (z) · {conn}")
     } else {
@@ -415,7 +420,9 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     } else {
         theme.top_bar
     };
-    let room = area.right().saturating_sub(x + 1);
+    let badge = env.map(crate::protect::Env::badge);
+    let badge_w = badge.map_or(0, |b| b.len() as u16 + 1);
+    let room = area.right().saturating_sub(x + 1 + badge_w);
     let mut text = conn;
     if unicode_width::UnicodeWidthStr::width(text.as_str()) as u16 > room
         && let Some((_, rest)) = text.split_once(" · ")
@@ -424,8 +431,10 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
     let full = unicode_width::UnicodeWidthStr::width(text.as_str()) as u16;
     let w = full.min(room);
+    let mut right = area.right();
     if w >= 8 {
         let start = area.right() - w;
+        right = start;
         buf.set_stringn(start, area.y, &text, w as usize, style);
         if w < full {
             buf.set_stringn(area.right() - 2, area.y, "… ", 2, style);
@@ -434,6 +443,26 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             Rect::new(start, area.y, w, 1),
             crate::actions::Action::Connections,
         ));
+    }
+    if let (Some(env), Some(text)) = (env, badge) {
+        let bw = text.len() as u16;
+        if right > x + bw {
+            let style = match env {
+                crate::protect::Env::Prod => Style::new()
+                    .bg(ratatui::style::Color::Red)
+                    .fg(ratatui::style::Color::White)
+                    .add_modifier(Modifier::BOLD),
+                crate::protect::Env::Staging => Style::new()
+                    .bg(ratatui::style::Color::Yellow)
+                    .fg(ratatui::style::Color::Black)
+                    .add_modifier(Modifier::BOLD),
+                crate::protect::Env::Dev => Style::new()
+                    .bg(ratatui::style::Color::Green)
+                    .fg(ratatui::style::Color::Black)
+                    .add_modifier(Modifier::BOLD),
+            };
+            buf.set_stringn(right - bw - 1, area.y, text, bw as usize, style);
+        }
     }
 }
 
@@ -1042,6 +1071,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::Import(_) => ("Import", "y"),
         ConfirmAction::DeleteSavedQuery(_) => ("Delete", "y"),
         ConfirmAction::DiscardEditsAndRun { .. } => ("Run", "y"),
+        ConfirmAction::RunProtected { .. } => ("Run", "y"),
     };
     let mut lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
     lines.push(Line::raw(""));
