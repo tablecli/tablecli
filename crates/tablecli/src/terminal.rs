@@ -43,6 +43,12 @@ pub(crate) fn init() -> io::Result<Tui> {
     // reply arrive after raw mode is off, printing garbage in the shell.
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
     KEYBOARD_ENHANCED.store(enhanced, Ordering::SeqCst);
+    tracing::info!(
+        keyboard_enhanced = enhanced,
+        term_program = std::env::var("TERM_PROGRAM").unwrap_or_default(),
+        term = std::env::var("TERM").unwrap_or_default(),
+        "terminal"
+    );
     if enhanced {
         execute!(
             err,

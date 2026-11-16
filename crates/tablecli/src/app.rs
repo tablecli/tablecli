@@ -913,7 +913,17 @@ impl App {
     fn handle_event(&mut self, event: Event) {
         match event {
             // Windows reports both press and release; act on press only.
-            Event::Key(key) if key.kind != KeyEventKind::Release => self.on_key(key),
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                // Which keys the terminal really sends (`--log debug`), to
+                // debug shortcuts. Plain characters aren't logged: they may
+                // be passwords or data.
+                let plain = matches!(key.code, KeyCode::Char(_))
+                    && (key.modifiers - KeyModifiers::SHIFT).is_empty();
+                if !plain {
+                    tracing::debug!(code = ?key.code, modifiers = ?key.modifiers, inserting = self.is_inserting(), "key");
+                }
+                self.on_key(key);
+            }
             Event::Paste(text) if self.form.is_some() => {
                 if let Some(form) = &mut self.form {
                     form.paste(&text);

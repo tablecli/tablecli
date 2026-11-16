@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — The debug log records which keys the terminal sends
+
+Shortcuts depend on what the terminal (and any multiplexer in between)
+actually sends, which differs widely on macOS. With `--log debug`, the log
+now has a line per special key or key with a modifier (code, modifiers,
+whether the editor was typing) and, at start, whether the kitty keyboard
+protocol is on and which terminal reported itself. Plain characters are
+never logged: they may be passwords or data.
+
 ### 2026-11-16 — SQL Server adapter (milestone 13.3)
 
 - **`tablecli-sqlserver`, on by default:** `tablecli
