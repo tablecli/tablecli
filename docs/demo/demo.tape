@@ -13,9 +13,9 @@ Require sqlite3
 
 Set Shell "bash"
 Set Theme "Catppuccin Mocha"
-Set FontSize 18
-Set Width 1200
-Set Height 720
+Set FontSize 16
+Set Width 1600
+Set Height 960
 Set Padding 20
 Set TypingSpeed 60ms
 Set CursorBlink false

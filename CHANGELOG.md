@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Demo recorded on a larger screen
+
+At 1200×720 and an 18 px font the demo showed about 105×30 cells: panes
+were cramped, result columns cut off and the palette barely fit. It is
+now 1600×960 at 16 px (about 160×48 cells), closer to a real terminal
+window, so the layout breathes and more of each result shows. The GIF
+grew from about 2.0 to 2.3 MB.
+
 ### 2026-11-16 — README rewritten; demo re-recorded
 
 The README had fallen behind: a "10 MB binary", "clickable buttons",
