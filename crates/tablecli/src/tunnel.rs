@@ -23,6 +23,11 @@ use tablecli_core::{
 /// from `~/.ssh/config`).
 pub(crate) const SSH_OPTION: &str = "ssh";
 
+/// A command run before connecting (`kubectl port-forward …`), kept
+/// running while connected; `{port}` in it is a free local port the
+/// connection then uses.
+pub(crate) const BEFORE_OPTION: &str = "before_connect";
+
 /// How long `ssh` gets to log in and open the forward.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -37,9 +42,111 @@ pub(crate) fn supports(adapter: &dyn Adapter) -> bool {
 }
 
 /// A running `ssh -N -L` process.
+#[derive(Debug)]
 pub(crate) struct Tunnel {
     child: Child,
     pub(crate) local_port: u16,
+}
+
+/// Runs `cmd` through the shell and waits until `host:port` accepts
+/// connections. `{port}` in `cmd` is replaced by a free local port, which
+/// then replaces the address. Returns the process to keep (unless it
+/// finished by itself, like `docker compose up -d`) and where to connect.
+pub(crate) fn run_before(
+    cmd: &str,
+    host: &str,
+    port: u16,
+) -> Result<(Option<Tunnel>, String, u16), String> {
+    let (cmd, host, port) = if cmd.contains("{port}") {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|l| l.local_addr())
+            .map_err(|e| format!("no free local port: {e}"))?
+            .port();
+        (
+            cmd.replace("{port}", &free.to_string()),
+            "127.0.0.1".to_owned(),
+            free,
+        )
+    } else {
+        (cmd.to_owned(), host.to_owned(), port)
+    };
+    let mut child = if cfg!(windows) {
+        Command::new("cmd").args(["/C", &cmd]).spawn_quiet()
+    } else {
+        Command::new("sh").args(["-c", &cmd]).spawn_quiet()
+    }
+    .map_err(|e| format!("could not run “{cmd}”: {e}"))?;
+    let stderr = Arc::new(Mutex::new(String::new()));
+    if let Some(mut pipe) = child.stderr.take() {
+        let stderr = stderr.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut s) = stderr.lock()
+                    && s.len() < 4096
+                {
+                    s.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+            }
+        });
+    }
+    let reachable = || {
+        std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
+            .ok()
+            .and_then(|mut a| a.next())
+            .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(200)).is_ok())
+    };
+    let started = Instant::now();
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            if status.success() && reachable() {
+                return Ok((None, host, port));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            let said = stderr.lock().map(|s| s.clone()).unwrap_or_default();
+            let reason = said
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
+            return Err(format!("“{cmd}”: {reason}"));
+        }
+        if reachable() {
+            tracing::info!(port, "before-connect command ready");
+            return Ok((
+                Some(Tunnel {
+                    child,
+                    local_port: port,
+                }),
+                host,
+                port,
+            ));
+        }
+        if started.elapsed() > OPEN_TIMEOUT {
+            let _ = child.kill();
+            return Err(format!(
+                "“{cmd}”: {host}:{port} didn't open within {}s",
+                OPEN_TIMEOUT.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+trait SpawnQuiet {
+    fn spawn_quiet(&mut self) -> std::io::Result<Child>;
+}
+
+impl SpawnQuiet for Command {
+    fn spawn_quiet(&mut self) -> std::io::Result<Child> {
+        self.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+    }
 }
 
 impl Drop for Tunnel {
@@ -166,6 +273,34 @@ pub(crate) async fn connect(
 ) -> Result<Arc<dyn Connection>, String> {
     // `${env:NAME}` in any setting (also for the form's Test button).
     crate::connections::interpolate_all(&mut values, &mut secrets)?;
+    // A command to run first (port-forward, VPN, `docker compose up -d`).
+    let mut keep = Vec::new();
+    if let Some(cmd) = values
+        .remove(BEFORE_OPTION)
+        .map(|c| c.trim().to_owned())
+        .filter(|c| !c.is_empty())
+    {
+        if !supports(adapter) {
+            return Err(format!(
+                "{} connections can't run a command before connecting",
+                adapter.info().name
+            ));
+        }
+        let config = ConnectConfig::new(adapter.options(), values.clone(), BTreeMap::new())
+            .map_err(|e| e.to_string())?;
+        let host = config.get("host").unwrap_or("localhost").to_owned();
+        let port: u16 = config
+            .parse("port")
+            .map_err(|e| e.to_string())?
+            .ok_or("running a command before connecting needs the database's port")?;
+        let (process, host, port) =
+            tokio::task::spawn_blocking(move || run_before(&cmd, &host, port))
+                .await
+                .map_err(|e| e.to_string())??;
+        values.insert("host".into(), host);
+        values.insert("port".into(), port.to_string());
+        keep.extend(process);
+    }
     let dest = values
         .remove(SSH_OPTION)
         .map(|d| d.trim().to_owned())
@@ -173,7 +308,11 @@ pub(crate) async fn connect(
     let Some(dest) = dest else {
         let config =
             ConnectConfig::new(adapter.options(), values, secrets).map_err(|e| e.to_string())?;
-        return adapter.connect(config).await.map_err(|e| e.to_string());
+        let inner = adapter.connect(config).await.map_err(|e| e.to_string())?;
+        if keep.is_empty() {
+            return Ok(inner);
+        }
+        return Ok(Arc::new(Tunneled { inner, _keep: keep }));
     };
     if !supports(adapter) {
         return Err(format!(
@@ -201,16 +340,15 @@ pub(crate) async fn connect(
     let config =
         ConnectConfig::new(adapter.options(), values, secrets).map_err(|e| e.to_string())?;
     let inner = adapter.connect(config).await.map_err(|e| e.to_string())?;
-    Ok(Arc::new(Tunneled {
-        inner,
-        _tunnel: tunnel,
-    }))
+    keep.push(tunnel);
+    Ok(Arc::new(Tunneled { inner, _keep: keep }))
 }
 
-/// A connection that keeps its tunnel open.
+/// A connection and the processes it needs (ssh, a port-forward), which
+/// stop when it is dropped.
 struct Tunneled {
     inner: Arc<dyn Connection>,
-    _tunnel: Tunnel,
+    _keep: Vec<Tunnel>,
 }
 
 impl std::fmt::Debug for Tunneled {
@@ -333,5 +471,26 @@ mod tests {
             .await
             .expect_err("refused");
         assert!(err.contains("invalid SSH destination"), "{err}");
+    }
+
+    /// A command that opens a port (here a tiny listener) is waited for,
+    /// kept running while connected, and stopped after.
+    #[cfg(unix)]
+    #[test]
+    fn runs_a_command_before_connecting() {
+        // `nc -l` listens on {port} until killed.
+        let (keep, host, port) = match run_before("exec nc -l 127.0.0.1 {port}", "db", 5432) {
+            Ok(r) => r,
+            // Some systems lack `nc`: nothing to test there.
+            Err(e) if e.contains("not found") || e.contains("didn't open") => return,
+            Err(e) => panic!("{e}"),
+        };
+        assert_eq!(host, "127.0.0.1");
+        assert_ne!(port, 5432, "the free port replaces the address");
+        let tunnel = keep.expect("still running");
+        drop(tunnel);
+        // A failing command reports why.
+        let err = run_before("echo nope >&2; exit 3", "127.0.0.1", 1).expect_err("fails");
+        assert!(err.contains("nope"), "{err}");
     }
 }

@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Run a command before connecting (12.11)
+
+SSH tunnels covered one way of reaching a private database; production
+databases are as often behind `kubectl port-forward`, an SSM session or a
+VPN. A server connection's **Run before connecting** field takes any shell
+command: tablecli starts it, waits for the database port to accept TCP
+connections (or for the command to finish with the port open), connects,
+and kills the command when the connection closes, with the same
+keep-alive wrapper the SSH tunnel uses. `{port}` is replaced by a free
+local port that becomes the connection's address, so the command needs no
+fixed port (the placeholder has no `$`, unlike `${env:…}`, which is
+expanded first). The command runs through the user's shell on purpose: it
+is the user's own setting, like a password command.
+
 ### 2026-11-16 — Folders, duplicate, demo database (12.15)
 
 - A connection's **Folder** field groups it in the connections list

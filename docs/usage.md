@@ -76,6 +76,24 @@ Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
 recognised from the SQL; for full guarantees, also connect as a database
 user that can only read.
 
+### Running a command before connecting
+
+A server connection's **Run before connecting** field takes a shell
+command that makes the database reachable: a Kubernetes port-forward, an
+AWS SSM session, a VPN, or `docker compose up -d db`. tablecli runs it,
+waits until the database's port answers (20 s at most), connects, and stops
+the command when the connection closes. `{port}` in the command is a free
+local port, which the connection then uses instead of its host and port:
+
+```
+kubectl port-forward -n prod svc/postgres {port}:5432
+aws ssm start-session --target i-0abc --document-name AWS-StartPortForwardingSession --parameters localPortNumber={port},portNumber=5432
+```
+
+A command that finishes by itself (like `docker compose up -d`) is fine as
+long as the port is open afterwards. It runs before an SSH tunnel, if both
+are set.
+
 ### Docker
 
 The connections list (`c`) also shows databases running in local Docker

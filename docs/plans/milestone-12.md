@@ -18,7 +18,7 @@ value; each item is independent.
 | 12.8 | Vim editing in the editor: operators with motions, counts, line-wise visual mode, `dd`/`yy`/`p` | Done |
 | 12.9 | Project files: `./.tablecli/` with connections and saved queries as `.sql` files, shareable in git | Planned |
 | 12.10 | `${env:VAR}` in connection fields; `--password-stdin` for scripts | Done |
-| 12.11 | Pre-connect commands (`kubectl port-forward`, SSM…) with wait-for-port, beyond `ssh -L` | Planned |
+| 12.11 | Pre-connect commands (`kubectl port-forward`, SSM…) with wait-for-port, beyond `ssh -L` | Done |
 | 12.12 | Docker discovery: databases in running containers, connect in one key | Done |
 | 12.13 | Richer structure: column comments, CHECK constraints, triggers (unique ones are listed with indexes) | Done |
 | 12.14 | History: no duplicates, pin entries, append instead of replace, preview | Done |

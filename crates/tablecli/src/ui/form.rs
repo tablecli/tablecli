@@ -40,6 +40,15 @@ static READ_ONLY_SPEC: OptionSpec = OptionSpec::new(
 .default("false")
 .help("Refuse statements that change data or schema");
 
+/// A command run before connecting, for adapters with a host and a port.
+static BEFORE_SPEC: OptionSpec = OptionSpec::new(
+    crate::tunnel::BEFORE_OPTION,
+    "Run before connecting",
+    OptionKind::Text,
+)
+.placeholder("kubectl port-forward svc/db {port}:5432")
+.help("Optional: kept running while connected; {port} is a free local port to connect to");
+
 /// SSH tunnel for adapters with a host and a port.
 static SSH_SPEC: OptionSpec =
     OptionSpec::new(crate::tunnel::SSH_OPTION, "SSH tunnel", OptionKind::Text)
@@ -253,7 +262,20 @@ impl ConnectionForm {
                 has_saved_secret: false,
             });
         }
-        // Server adapters can go through an SSH tunnel.
+        // Server adapters can run a command first and go through an SSH
+        // tunnel.
+        if crate::tunnel::supports(self.adapter()) {
+            let value = values
+                .get(crate::tunnel::BEFORE_OPTION)
+                .or_else(|| previous.get(crate::tunnel::BEFORE_OPTION))
+                .cloned()
+                .unwrap_or_default();
+            self.fields.push(Field {
+                spec: BEFORE_SPEC,
+                value,
+                has_saved_secret: false,
+            });
+        }
         if crate::tunnel::supports(self.adapter()) {
             let value = values
                 .get(crate::tunnel::SSH_OPTION)
