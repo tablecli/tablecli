@@ -1,10 +1,10 @@
 //! Key helpers shared by the app and its widgets.
 //!
-//! On macOS users expect ⌘ where other platforms use Ctrl. Terminals that
-//! speak the kitty keyboard protocol (kitty, WezTerm, Ghostty, iTerm2 with
-//! CSI u) report ⌘ as the Super modifier, so every "Ctrl" shortcut accepts
-//! either. Some terminals keep certain ⌘ shortcuts for themselves (⌘Q, ⌘C,
-//! ⌘V, sometimes ⌘↵); the Ctrl versions always work.
+//! Shortcuts use Ctrl everywhere, macOS included: macOS terminals keep ⌘
+//! for their own menus, Terminal.app never sends it, and multiplexers drop
+//! it. Terminals that speak the kitty keyboard protocol (kitty, WezTerm,
+//! Ghostty) report ⌘ as the Super modifier when they don't use the key
+//! themselves, so every Ctrl shortcut accepts ⌘ too.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui_textarea::{CursorMove, TextArea};

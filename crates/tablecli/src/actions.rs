@@ -232,7 +232,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::StartTyping, S::Editor, "i", "Type (INSERT mode)", true),
     a(A::Run, S::Editor, "r", "Run statement / selection", true),
     a(A::RunAll, S::Editor, "R", "Run all statements", true),
-    a(A::Find, S::Editor, "/", "Find (then n / N; ⌘F)", false),
+    a(
+        A::Find,
+        S::Editor,
+        "/",
+        "Find (then n / N; Ctrl+F in any mode)",
+        false,
+    ),
     a(A::FindNext, S::Editor, "n", "Next match", false),
     a(A::FindPrev, S::Editor, "N", "Previous match", false),
     a(
@@ -242,8 +248,8 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Command: a line number, :w, :e, :fmt…",
         false,
     ),
-    a(A::SaveFile, S::Editor, "⌘S, :w", "Save to a file", false),
-    a(A::OpenFile, S::Editor, "⌘O, :e", "Open a file", false),
+    a(A::SaveFile, S::Editor, "^S, :w", "Save to a file", false),
+    a(A::OpenFile, S::Editor, "^O, :e", "Open a file", false),
     a(A::ExternalEditor, S::Editor, "v", "Edit in $EDITOR", false),
     a(
         A::ToggleComment,
@@ -392,7 +398,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Saved queries",
         false,
     ),
-    a(A::Run, S::Global, "⌘⏎ ^⏎ ⌥⏎", "Run (any mode)", false),
+    a(A::Run, S::Global, "^J ^⏎ ⌥⏎ F5", "Run (any mode)", false),
     a(
         A::Cancel,
         S::Global,
@@ -406,7 +412,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(
         A::ToggleCatalog,
         S::Global,
-        "B ⌘B",
+        "B ^B",
         "Show / hide catalog",
         false,
     ),
@@ -417,7 +423,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Zoom the focused pane / back",
         false,
     ),
-    a(A::NewTab, S::Global, "t ⌘T", "New tab", false),
+    a(A::NewTab, S::Global, "t ^T", "New tab", false),
     a(A::CloseTab, S::Global, "W ⌘W, ×", "Close tab", false),
     a(
         A::ReopenTab,
@@ -467,18 +473,31 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::Quit, S::Global, "q", "Quit", true),
 ];
 
-/// How the run shortcut is shown: ⌘ on macOS, Ctrl elsewhere.
-pub(crate) const RUN_KEY: &str = if cfg!(target_os = "macos") {
-    "⌘⏎"
-} else {
-    "^⏎"
-};
+/// How the run shortcut is shown: Ctrl+Enter where the terminal tells it
+/// apart from Enter, else Ctrl+J (which works in every terminal).
+pub(crate) fn run_key() -> &'static str {
+    if crate::terminal::keyboard_enhanced() {
+        "^⏎"
+    } else {
+        "^J"
+    }
+}
+
+/// [`run_key`] spelled out.
+pub(crate) fn run_key_long() -> &'static str {
+    if crate::terminal::keyboard_enhanced() {
+        "Ctrl+Enter"
+    } else {
+        "Ctrl+J"
+    }
+}
 
 /// Buttons in the top bar: action, label, key (shown as `Label (key)`).
 pub(crate) static TOP_BAR: &[(Action, &str, &str)] = &[
     (A::Connections, "Connections", "c"),
     (A::History, "History", "H"),
-    (A::Run, "▶ Run", RUN_KEY),
+    // The key is filled in when drawn ([`run_key`]).
+    (A::Run, "▶ Run", "^J"),
     (A::Keys, "Keys", "?"),
 ];
 

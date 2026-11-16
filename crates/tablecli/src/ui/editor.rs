@@ -17,11 +17,10 @@ pub(crate) struct Editor {
 impl Editor {
     pub(crate) fn new(theme: &Theme) -> Self {
         let mut textarea = TextArea::default();
-        textarea.set_placeholder_text(if cfg!(target_os = "macos") {
-            "Write SQL here — ⌘⏎ runs the statement under the cursor · Esc for commands"
-        } else {
-            "Write SQL here — Ctrl+Enter runs the statement under the cursor · Esc for commands"
-        });
+        textarea.set_placeholder_text(format!(
+            "Write SQL here — {} runs the statement under the cursor · Esc for commands",
+            crate::actions::run_key_long()
+        ));
         textarea.set_cursor_line_style(Style::default());
         textarea.set_tab_length(4);
         textarea.set_hard_tab_indent(false);

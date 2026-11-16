@@ -21,6 +21,12 @@ pub(crate) type Tui = Terminal<CrosstermBackend<Stderr>>;
 /// Whether keyboard enhancement flags were pushed (and must be popped).
 static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// The terminal reports keys with the kitty protocol, so Ctrl+Enter is
+/// told apart from Enter (and ⌘ arrives, unless the terminal keeps it).
+pub(crate) fn keyboard_enhanced() -> bool {
+    KEYBOARD_ENHANCED.load(Ordering::SeqCst)
+}
+
 /// Puts the terminal into TUI mode. Pair with [`restore`].
 pub(crate) fn init() -> io::Result<Tui> {
     install_panic_hook();

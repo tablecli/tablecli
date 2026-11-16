@@ -74,19 +74,11 @@ struct Field {
 }
 
 /// The form's buttons: label, key (shown as `Label (key)`), action.
-const FORM_BUTTONS: &[(&str, &str, FormAction)] = if cfg!(target_os = "macos") {
-    &[
-        ("Test", "⌘T", FormAction::Test),
-        ("Save", "⌘S", FormAction::Save),
-        ("Cancel", "Esc", FormAction::Cancel),
-    ]
-} else {
-    &[
-        ("Test", "Alt+T", FormAction::Test),
-        ("Save", "Ctrl+S", FormAction::Save),
-        ("Cancel", "Esc", FormAction::Cancel),
-    ]
-};
+const FORM_BUTTONS: &[(&str, &str, FormAction)] = &[
+    ("Test", "Ctrl+T", FormAction::Test),
+    ("Save", "Ctrl+S", FormAction::Save),
+    ("Cancel", "Esc", FormAction::Cancel),
+];
 
 /// State of the open form.
 #[derive(Debug)]
@@ -343,8 +335,8 @@ impl ConnectionForm {
     }
 
     pub(crate) fn on_key(&mut self, key: KeyEvent) -> FormAction {
-        // Ctrl+S is safe (raw mode disables flow control); test is ⌘T only,
-        // since Ctrl+T is readline's transpose.
+        // Ctrl (or ⌘ where the terminal passes it through). Ctrl+S is safe:
+        // raw mode turns flow control off.
         let ctrl = crate::keys::cmd(&key);
         if let Some(d) = &mut self.dropdown {
             match key.code {
@@ -364,10 +356,7 @@ impl ConnectionForm {
         match key.code {
             KeyCode::Esc => return FormAction::Cancel,
             KeyCode::Char('s') if ctrl => return FormAction::Save,
-            // ⌘T, or Alt+T where the terminal doesn't pass ⌘ through.
-            KeyCode::Char('t')
-                if crate::keys::super_key(&key) || key.modifiers.contains(KeyModifiers::ALT) =>
-            {
+            KeyCode::Char('t') if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
                 return FormAction::Test;
             }
             KeyCode::Down | KeyCode::Tab => self.focus = (self.focus + 1) % self.rows(),

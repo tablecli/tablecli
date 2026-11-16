@@ -23,8 +23,6 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use crate::actions::Action;
 use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, ScrollTarget, fmt_duration};
 
-use crate::actions::RUN_KEY;
-
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let [top, main, status] = Layout::vertical([
         Constraint::Length(1),
@@ -381,6 +379,11 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     ));
     x = nx + 1;
     for &(action, label, key) in crate::actions::TOP_BAR {
+        let key = if action == crate::actions::Action::Run {
+            crate::actions::run_key()
+        } else {
+            key
+        };
         let width = button_width(label, key);
         if x + width > area.right() {
             break;
@@ -520,7 +523,11 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             vec![("Esc", "Close", None)]
         } else if inserting && app.keymap.modeless() {
             vec![
-                (RUN_KEY, "Run", Some(crate::actions::Action::Run)),
+                (
+                    crate::actions::run_key(),
+                    "Run",
+                    Some(crate::actions::Action::Run),
+                ),
                 ("F4", "Format", Some(crate::actions::Action::FormatSql)),
                 ("⇧Tab", "Next pane", None),
                 ("F1", "Keys", Some(crate::actions::Action::Keys)),
@@ -528,7 +535,11 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         } else if inserting {
             vec![
                 ("Esc", "Normal mode", None),
-                (RUN_KEY, "Run", Some(crate::actions::Action::Run)),
+                (
+                    crate::actions::run_key(),
+                    "Run",
+                    Some(crate::actions::Action::Run),
+                ),
                 ("⇧Tab", "Next pane", None),
             ]
         } else {

@@ -38,6 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Shortcuts use Ctrl on macOS too; ⌘ is a bonus
+
+On a Mac none of the ⌘ shortcuts reached the app: macOS terminals keep ⌘
+for their own menus (⌘T, ⌘W, ⌘F, ⌘S…), Terminal.app never sends it to the
+program, and multiplexers drop the kitty keyboard protocol that carries
+it. Every ⌘ shortcut now has a Ctrl key that works in every terminal and
+mode, and that is what the app shows: `Ctrl+S` save, `Ctrl+O` open,
+`Ctrl+F` find, `Ctrl+T` new tab, `Ctrl+B` toggle catalog, `Ctrl+T` test in
+the connection form. ⌘ still works where it arrives. Running is `Ctrl+J`
+(a distinct byte in raw mode, unlike `Ctrl+Enter`, which only kitty-protocol
+terminals tell apart from Enter); the top bar, hints and editor placeholder
+show `Ctrl+Enter` when the terminal supports it and `Ctrl+J` otherwise.
+Trade-off: in INSERT mode `Ctrl+B`, `Ctrl+F` and `Ctrl+T` no longer move
+the cursor or transpose as in readline (the arrows do); `Ctrl+W`, `Ctrl+U`,
+`Ctrl+A`, `Ctrl+E` and `Ctrl+K` keep their editing meaning, so closing a
+tab stays `W` in NORMAL mode (or ⌘W, or a click on its ×).
+
 ### 2026-11-16 — A click outside a dialog closes it
 
 Dialogs used to swallow clicks outside them, so with the connections list
