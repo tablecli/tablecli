@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Row view and editing a cell in $EDITOR (12.6)
+
+`r` shows the cursor's row with one field per line, names aligned, so a
+wide row reads top to bottom (`c` copies it; `C` already copies rows as
+JSON). While editing a cell, `Ctrl+E` opens its value in `$VISUAL` /
+`$EDITOR` through the same hand-over as the query editor's `v`, and the
+edited text comes back into the cell box for Enter to keep: long text and
+JSON values are easier to change there than on one line.
+
 ### 2026-11-16 — Hide columns, remembered per table (12.5)
 
 Wide tables made the grid hard to read. `x` hides the cursor's column and

@@ -1023,3 +1023,43 @@ async fn production_badge_and_confirmation() {
     h.key(KeyCode::Char('y'));
     assert!(h.app.tabs[h.app.tab].running.is_some(), "runs after y");
 }
+
+/// `r` shows the row one field per line; `Ctrl+E` while editing a cell
+/// hands its value to $EDITOR and takes the result back.
+#[test]
+fn row_view_and_cell_in_external_editor() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(100, 24);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(
+        0,
+        vec![Column::new("id", "int"), Column::new("description", "text")],
+    );
+    tab.streaming()
+        .append(vec![vec![Value::Int(7), Value::text("long text")].into()]);
+    h.app.focus = Focus::Results;
+    h.keys("r");
+    let Some(Overlay::Cell { title, text, .. }) = &h.app.overlay else {
+        panic!("row view");
+    };
+    assert_eq!(title, "Row 1");
+    assert_eq!(text, "id           7\ndescription  long text");
+    h.key(KeyCode::Esc);
+
+    h.app.overlay = Some(Overlay::EditCell {
+        column: "description".into(),
+        null: false,
+        text: "long text".into(),
+    });
+    h.key_mod(KeyCode::Char('e'), KeyModifiers::CONTROL);
+    assert!(h.app.external_edit, "asks the main loop for $EDITOR");
+    assert_eq!(h.app.external_text(), "long text");
+    h.app.external_edit = false;
+    h.app
+        .finish_external_edit(Ok("line one\nline two\n".into()));
+    let Some(Overlay::EditCell { text, .. }) = &h.app.overlay else {
+        panic!("still editing");
+    };
+    assert_eq!(text, "line one\nline two");
+}

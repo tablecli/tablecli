@@ -1744,6 +1744,40 @@ impl App {
         }
     }
 
+    /// `r`: the cursor's row, one field per line (long values wrap in the
+    /// viewer; `c` copies it).
+    pub(crate) fn view_row(&mut self) {
+        let r = self.tabs[self.tab].results();
+        let Some(row) = r.selected_rows().into_iter().next() else {
+            return;
+        };
+        let width = r
+            .columns()
+            .iter()
+            .map(|c| unicode_width::UnicodeWidthStr::width(c.name.as_str()))
+            .max()
+            .unwrap_or(0)
+            .min(40);
+        let text = r
+            .columns()
+            .iter()
+            .zip(row.iter())
+            .map(|(c, v)| {
+                let pad =
+                    width.saturating_sub(unicode_width::UnicodeWidthStr::width(c.name.as_str()));
+                format!("{}{}  {v}", c.name, " ".repeat(pad))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let title = format!("Row {}", r.cursor_row() + 1);
+        self.overlay = Some(Overlay::Cell {
+            title,
+            text,
+            scroll: 0,
+            json: false,
+        });
+    }
+
     /// Opens the editor search, prefilled with the last one.
     pub(crate) fn open_find(&mut self) {
         let text = self.last_search.clone().unwrap_or_default();
@@ -2299,6 +2333,7 @@ impl App {
             KeyCode::Char('#') => self.browse_count(),
             KeyCode::Char('O') => self.open_referencing(),
             KeyCode::Char('x') => self.hide_column(),
+            KeyCode::Char('r') => self.view_row(),
             KeyCode::Char('X') => self.open_columns(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}

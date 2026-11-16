@@ -119,6 +119,8 @@ impl App {
                 text.clear();
                 *null = true;
             }
+            // Ctrl+E: edit a long value in $EDITOR.
+            KeyCode::Char('e') if ctrl => self.request_external_edit(),
             KeyCode::Enter => {
                 let value = if *null && text.is_empty() {
                     Value::Null

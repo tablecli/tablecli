@@ -566,7 +566,7 @@ async fn run(
             // editor loses keystrokes), leave TUI mode, then come back.
             drop(events);
             terminal::restore();
-            let text = app.tabs[app.tab].editor.text();
+            let text = app.external_text();
             let result = files::run_external_editor(&files::editor_command(), &text);
             terminal::resume()?;
             tui.clear()?;

@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::app::{App, Focus, Outcome};
+use crate::app::{App, Focus, Outcome, Overlay};
 
 /// Files larger than this are not opened in the editor.
 const MAX_OPEN_BYTES: u64 = 10 * 1024 * 1024;
@@ -279,7 +279,30 @@ impl App {
 
     /// Puts the external editor's result into the buffer (one undoable
     /// edit), or reports why it failed.
+    /// What `$EDITOR` edits: the cell being edited (`e`, then `Ctrl+E`), or
+    /// the query editor.
+    pub(crate) fn external_text(&self) -> String {
+        match &self.overlay {
+            Some(Overlay::EditCell { text, .. }) => text.clone(),
+            _ => self.tabs[self.tab].editor.text(),
+        }
+    }
+
     pub(crate) fn finish_external_edit(&mut self, result: Result<String, String>) {
+        if let Some(Overlay::EditCell { text, null, .. }) = &mut self.overlay {
+            match result {
+                // Enter then keeps it, as for a typed value.
+                Ok(new) => {
+                    *text = new.strip_suffix('\n').unwrap_or(&new).to_owned();
+                    *null = false;
+                    self.status = Some(Outcome::Info(
+                        "Edited in the external editor: Enter keeps it".into(),
+                    ));
+                }
+                Err(e) => self.status = Some(Outcome::Error(e)),
+            }
+            return;
+        }
         match result {
             Ok(text) => {
                 let text = text.strip_suffix('\n').unwrap_or(&text);
