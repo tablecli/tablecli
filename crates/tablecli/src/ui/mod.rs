@@ -622,7 +622,38 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             hits,
             selected,
         } => draw_catalog_search(frame, app, query, *selected, hits),
+        Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
     }
+}
+
+/// The theme picker; the app behind already shows the highlighted theme.
+fn draw_themes(frame: &mut Frame<'_>, app: &App, selected: usize) {
+    let theme = &app.theme;
+    let names = crate::themes::names();
+    let area = centered(frame.area(), 40, names.len() as u16 + 4);
+    let lines: Vec<Line<'_>> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let line = Line::raw(format!(" {n}"));
+            if i == selected {
+                line.style(theme.list_selected)
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" Theme ")
+                .title_bottom(" Preview (↑↓) · Keep (⏎) · Back (Esc) "),
+        ),
+        area,
+    );
 }
 
 /// Catalog search: name, kind, where it is.

@@ -185,6 +185,8 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// The theme picker (`:theme`); Esc puts `before` back.
+    Themes { selected: usize, before: Box<Theme> },
     /// Catalog search (`/` in the catalog).
     CatalogSearch {
         query: String,
@@ -1894,6 +1896,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::CatalogSearch { .. })) {
             self.on_catalog_search_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::Themes { .. })) {
+            self.on_themes_key(key);
             return;
         }
         if matches!(self.overlay, Some(Overlay::EditCell { .. })) {

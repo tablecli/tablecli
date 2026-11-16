@@ -13,7 +13,7 @@ first; tested locally (servers in containers).
 | 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Done |
 | 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Done |
 | 11.5 | ClickHouse adapter | Done |
-| 11.6 | Custom themes in settings.toml | Planned |
+| 11.6 | Custom themes in settings.toml | Done |
 | 11.7 | Configurable tab width and completion accept keys | Planned |
 | 11.8 | Reopen a closed tab | Planned |
 | 11.9 | Browse big tables: pages, filter and sort on the server, honest row counts | Planned |
@@ -64,8 +64,8 @@ container.
 
 ## 11.6 Custom themes
 
-A few bundled presets (e.g. nord, gruvbox, solarized light) chosen with
-`theme = "nord"`, a picker that previews them, and `[theme.colors]` in
+Bundled presets (nord, gruvbox, dracula, solarized-light) chosen with
+`theme = "nord"`, a `:theme` picker that previews them, and `[colors]` in
 settings.toml to override any colour by name (`keyword = "#c678dd"`,
 `selection = "238"`). Unknown names are reported, not fatal.
 

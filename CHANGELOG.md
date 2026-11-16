@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Themes: presets, a picker, colour overrides (11.6)
+
+`theme` accepts four presets (nord, gruvbox, dracula, solarized-light) as
+well as auto, dark and light; `:theme` previews them live; `[colors]` in
+settings.toml changes any colour by name (`keyword = "#c678dd"`,
+`tab_active = "16 on 117"`). Presets are just colour lists applied on top
+of the dark or light theme with the same mechanism as `[colors]`, so there
+is one code path and adding a preset is a table entry. Hex colours become
+the nearest 256-colour entry unless `COLORTERM` says the terminal takes
+24-bit colour, because Terminal.app (the macOS default) garbles 24-bit
+sequences. The picker applies for the session only: settings.toml is
+hand-edited, so tablecli doesn't rewrite it. Unknown names and bad colours
+are reported, never fatal.
+
 ### 2026-11-16 — Plans revised from a review of what users ask for
 
 A wider review of open-source terminal database browsers (their features,

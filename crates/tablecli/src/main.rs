@@ -23,6 +23,7 @@ mod tabs;
 mod terminal;
 #[cfg(all(test, any(feature = "postgres", feature = "mysql")))]
 mod testdb;
+mod themes;
 mod transactions;
 mod tunnel;
 mod ui;
@@ -97,8 +98,9 @@ struct Cli {
     #[arg(long, value_name = "FILTER")]
     log: Option<String>,
 
-    /// Colour theme: `auto` (follow the terminal's background), `dark` or
-    /// `light`. Default: `theme` in settings.toml, else auto.
+    /// Colour theme: `auto` (follow the terminal's background), `dark`,
+    /// `light`, or a preset (`nord`, `gruvbox`, `dracula`,
+    /// `solarized-light`). Default: `theme` in settings.toml, else auto.
     #[arg(long, value_name = "THEME")]
     theme: Option<tablecli_store::ThemeChoice>,
 
@@ -286,7 +288,10 @@ fn main() -> ExitCode {
             None => (tablecli_store::Settings::default(), None),
         };
     // Asks the terminal for its background, so before TUI mode.
-    let (theme, how) = ui::theme::Theme::detect(cli.theme.unwrap_or(settings.theme));
+    let (theme, how, theme_errors) = ui::theme::Theme::from_settings(
+        cli.theme.clone().unwrap_or_else(|| settings.theme.clone()),
+        &settings.colors,
+    );
     tracing::info!(light = theme.light, how, "theme");
     let preset = cli.keys.unwrap_or(settings.key_preset);
     let (keymap, key_errors) = keymap::Keymap::from_settings(&settings.keys, preset);
@@ -298,6 +303,7 @@ fn main() -> ExitCode {
     .into_iter()
     .flatten()
     .chain(key_errors)
+    .chain(theme_errors)
     .collect();
 
     let crash = cli.crash;

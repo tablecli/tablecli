@@ -6,7 +6,11 @@
 //!
 //! ```toml
 //! # ~/.config/tablecli/settings.toml
-//! theme = "auto"   # "auto" (follow the terminal), "dark" or "light"
+//! theme = "auto"   # "auto" (follow the terminal), "dark", "light" or a preset
+//!
+//! [colors]          # override any colour of the theme by name
+//! keyword = "#c678dd"
+//! selection = "238"
 //! ```
 
 use std::fs;
@@ -19,8 +23,8 @@ use crate::{Result, StoreError};
 const FILE_NAME: &str = "settings.toml";
 
 /// Colour theme choice.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub enum ThemeChoice {
     /// Detect from the terminal's background colour.
     #[default]
@@ -29,18 +33,30 @@ pub enum ThemeChoice {
     Dark,
     /// Light backgrounds.
     Light,
+    /// A bundled preset by name (`nord`); the app checks the name.
+    Preset(String),
 }
 
 impl std::str::FromStr for ThemeChoice {
     type Err = String;
 
     fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s.to_ascii_lowercase().as_str() {
-            "auto" => Ok(Self::Auto),
-            "dark" => Ok(Self::Dark),
-            "light" => Ok(Self::Light),
-            other => Err(format!("unknown theme {other:?} (auto, dark or light)")),
-        }
+        let name = s.trim().to_ascii_lowercase();
+        Ok(match name.as_str() {
+            "auto" => Self::Auto,
+            "dark" => Self::Dark,
+            "light" => Self::Light,
+            "" => return Err("empty theme name".into()),
+            _ => Self::Preset(name),
+        })
+    }
+}
+
+impl TryFrom<String> for ThemeChoice {
+    type Error = String;
+
+    fn try_from(s: String) -> std::result::Result<Self, Self::Error> {
+        s.parse()
     }
 }
 
@@ -87,6 +103,10 @@ pub struct Settings {
     /// Extra key bindings: action name → key or keys (`format_sql = "="`).
     #[serde(default)]
     pub keys: std::collections::BTreeMap<String, KeyList>,
+    /// Colour overrides on top of the theme: name → colour (`#rrggbb`, a
+    /// 256-colour number, a colour name, or `fg on bg`).
+    #[serde(default)]
+    pub colors: std::collections::BTreeMap<String, String>,
 }
 
 /// One key or several, as written in `[keys]`.
@@ -138,7 +158,10 @@ mod tests {
             Settings::default()
         );
         assert!(toml::from_str::<Settings>(r#"theem = "light""#).is_err());
-        assert!(toml::from_str::<Settings>(r#"theme = "blue""#).is_err());
+        let s: Settings =
+            toml::from_str("theme = \"Nord\"\n[colors]\nkeyword = \"#c678dd\"").expect("valid");
+        assert_eq!(s.theme, ThemeChoice::Preset("nord".into()));
+        assert_eq!(s.colors["keyword"], "#c678dd");
         assert_eq!("Dark".parse::<ThemeChoice>(), Ok(ThemeChoice::Dark));
     }
 

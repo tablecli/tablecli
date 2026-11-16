@@ -33,6 +33,8 @@ pub(crate) enum Command {
     Explain {
         analyze: bool,
     },
+    /// `:theme [name]`: pick or set the colour theme.
+    Theme(Option<String>),
     /// `:col name`: jump to a result column.
     Column(String),
     /// `:import file [table]`.
@@ -103,6 +105,7 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
             };
             Ok(Command::Import { file, table })
         }
+        "theme" => Ok(Command::Theme(arg)),
         "col" | "column" => arg
             .map(Command::Column)
             .ok_or_else(|| "Which column? e.g. :col created_at".to_owned()),
@@ -148,6 +151,7 @@ impl App {
             Ok(Command::Import { file, table }) => self.start_import(&file, table),
             Ok(Command::Explain { analyze }) => self.explain(analyze),
             Ok(Command::Save(name)) => self.save_query(&name),
+            Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Column(name)) => {
                 if self.jump_to_column(&name) {
                     self.set_focus(crate::app::Focus::Results);

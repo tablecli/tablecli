@@ -241,17 +241,44 @@ cancels a running export and removes the partial file.
 **Settings** live in `settings.toml` next to `connections.toml`:
 
 ```toml
-theme = "auto"       # "auto" (default), "dark" or "light"; --theme overrides
+theme = "auto"       # "auto" (default), "dark", "light", or a preset (below); --theme overrides
 query_timeout = 30   # seconds; 0 or absent = no limit; --timeout overrides
 key_preset = "default"  # or "modeless" (see "Modeless keys"); --keys overrides
 
 [keys]               # your own keys, see "Your own keys" above
 format_sql = "="
+
+[colors]             # change any colour of the theme, see "Themes" below
+keyword = "#c678dd"
+tab_active = "16 on 117"
 ```
 
 `auto` asks the terminal for its background colour, so light terminals get
 the light theme. A statement running past `query_timeout` is cancelled like
 `Esc` does (on the server where the adapter can) and the run stops there.
+
+### Themes
+
+`theme` can be `dark`, `light` or a preset: `nord`, `gruvbox`, `dracula`,
+`solarized-light`. `:theme` lists them and previews the highlighted one
+(Enter keeps it for the session, Esc goes back); `:theme nord` switches
+directly.
+
+`[colors]` changes colours by name on top of the theme. A value is a hex
+colour (`#88c0d0`), a 256-colour number (`110`), a colour name (`cyan`,
+`darkgray`, `reset`), or `fg on bg`. Text colours: `keyword` `type`
+`function` `string` `syntax_number` `comment` `parameter`
+`quoted_identifier` `operator` `border` `border_focused` `title` `header`
+`dim` `null` `number` `boolean` `error` `success` `accent` `key`
+`top_bar_title` `top_bar_connected`. Backgrounds (a single value sets the
+background): `cursor_line` `list_selected` `cursor_cell` `selection`
+`top_bar` `button` `popup` `tab` `tab_active` `badge_normal`
+`badge_insert`. Unknown names and unreadable colours are reported in the
+status bar.
+
+Hex colours are sent as 24-bit colour when `COLORTERM` is `truecolor` or
+`24bit`; otherwise the nearest of the terminal's 256 colours is used
+(Terminal.app, for instance, doesn't take 24-bit colour).
 
 `tablecli --paths` prints these locations; `tablecli --version` adds the
 version and compiled adapters.
