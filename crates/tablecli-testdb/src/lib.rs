@@ -160,6 +160,36 @@ pub async fn clickhouse() -> Option<TestDb> {
     })
 }
 
+/// SQL Server 2022 (`TABLECLI_TEST_SQLSERVER_URL` to use your own). The
+/// image is amd64 only: on Apple Silicon Docker emulates it, which works but
+/// takes a minute or more to start, hence the long timeout. The `sa`
+/// password is generated per container.
+pub async fn sqlserver() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_SQLSERVER_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    // Meets the server's policy: 8+ characters from 3 of 4 classes.
+    let password = format!("Test-{:x}-{nanos:x}-pw", std::process::id());
+    let image = GenericImage::new("mcr.microsoft.com/mssql/server", "2022-latest")
+        .with_exposed_port(1433.tcp())
+        .with_wait_for(WaitFor::message_on_stdout(
+            "SQL Server is now ready for client connections",
+        ))
+        .with_platform("linux/amd64")
+        .with_startup_timeout(Duration::from_secs(600))
+        .with_env_var("ACCEPT_EULA", "Y")
+        .with_env_var("MSSQL_SA_PASSWORD", password.as_str());
+    let (c, host, port) = start("SQL Server", VAR, image, 1433).await?;
+    Some(TestDb {
+        url: format!("sqlserver://sa:{password}@{host}:{port}/master?trustServerCertificate=true"),
+        _container: Some(c),
+    })
+}
+
 /// Retries `attempt` for up to 30 seconds: a container can log that it is
 /// ready a moment before it accepts connections.
 pub async fn eventually<T, E: std::fmt::Display, F, Fut>(mut attempt: F) -> T

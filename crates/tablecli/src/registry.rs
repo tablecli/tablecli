@@ -25,6 +25,8 @@ static BUILTIN: &[&dyn Adapter] = &[
     &tablecli_clickhouse::ClickHouseAdapter,
     #[cfg(feature = "dynamodb")]
     &tablecli_dynamodb::DynamoDbAdapter,
+    #[cfg(feature = "sqlserver")]
+    &tablecli_sqlserver::SqlServerAdapter,
 ];
 
 /// Built-ins, then plugins whose id no built-in uses.

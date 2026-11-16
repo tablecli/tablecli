@@ -1,0 +1,207 @@
+//! Integration tests against a real SQL Server: a container when Docker is
+//! running (amd64 image, emulated on Apple Silicon: slow to start), or
+//! `TABLECLI_TEST_SQLSERVER_URL` (e.g.
+//! `sqlserver://sa:pw@127.0.0.1:1433/master?trustServerCertificate=true`);
+//! skipped otherwise. See `tablecli-testdb`.
+//!
+//! One test function runs every check in turn, so a run starts one server.
+
+use std::sync::Arc;
+
+use tablecli_core::{
+    Adapter, Column, ConnectConfig, Connection, Error, ExecSummary, ResultEvent, RowSink, Value,
+};
+use tablecli_sqlserver::SqlServerAdapter;
+
+async fn connect_to(url: &str, extra: &[(&str, &str)]) -> Result<Arc<dyn Connection>, Error> {
+    let mut parsed = SqlServerAdapter.parse_target(url).expect("valid test URL");
+    for (k, v) in extra {
+        parsed.values.insert((*k).to_owned(), (*v).to_owned());
+    }
+    let config = ConnectConfig::new(SqlServerAdapter.options(), parsed.values, parsed.secrets)?;
+    SqlServerAdapter.connect(config).await
+}
+
+async fn run(
+    conn: &Arc<dyn Connection>,
+    sql: &str,
+    limit: Option<u64>,
+) -> Result<(ExecSummary, Vec<Column>, Vec<Vec<Value>>), Error> {
+    let (sink, mut rx) = RowSink::channel(limit);
+    let collector = tokio::spawn(async move {
+        let (mut cols, mut rows) = (Vec::new(), Vec::new());
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                ResultEvent::Columns(c) => cols = c,
+                ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
+            }
+        }
+        (cols, rows)
+    });
+    let summary = conn.execute(sql, sink).await?;
+    let (cols, rows) = collector.await.expect("collector");
+    Ok((summary, cols, rows))
+}
+
+async fn ok(conn: &Arc<dyn Connection>, sql: &str) -> (ExecSummary, Vec<Column>, Vec<Vec<Value>>) {
+    run(conn, sql, None)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"))
+}
+
+#[tokio::test]
+async fn sqlserver() {
+    let Some(db) = tablecli_testdb::sqlserver().await else {
+        return;
+    };
+    let conn = tablecli_testdb::eventually(|| connect_to(&db.url, &[])).await;
+    let name = format!("tablecli_test_{}", std::process::id());
+    ok(&conn, &format!("DROP DATABASE IF EXISTS [{name}]")).await;
+    ok(&conn, &format!("CREATE DATABASE [{name}]")).await;
+    ok(&conn, &format!("USE [{name}]")).await;
+
+    types_and_dml(&conn).await;
+    limits_and_result_sets(&conn).await;
+    errors_and_transactions(&conn).await;
+    encryption(&db.url).await;
+
+    ok(&conn, "USE master").await;
+    ok(&conn, &format!("DROP DATABASE [{name}]")).await;
+}
+
+async fn types_and_dml(conn: &Arc<dyn Connection>) {
+    ok(
+        conn,
+        "CREATE TABLE dbo.t (id int IDENTITY PRIMARY KEY, name nvarchar(20) NOT NULL, \
+         price decimal(10,2), cash money, small smallmoney, ratio real, f float, \
+         flag bit, tiny tinyint, big bigint, d date, t time(3), dt datetime, \
+         dt2 datetime2, dto datetimeoffset(0), sdt smalldatetime, g uniqueidentifier, \
+         raw varbinary(4), doc xml, legacy varchar(10))",
+    )
+    .await;
+    let (s, cols, _) = ok(
+        conn,
+        "INSERT INTO dbo.t (name, price, cash, small, ratio, f, flag, tiny, big, d, t, dt, \
+         dt2, dto, sdt, g, raw, doc, legacy) VALUES \
+         (N'Zoë', 12.50, 922337203.5807, -1.25, 1.1, 2.5, 1, 255, 9007199254740993, \
+          '2026-11-16', '10:17:01.234', '2026-11-16 10:00:00.500', \
+          '2026-11-16 10:00:00.1234567', '2026-11-16 23:30:00 +01:00', \
+          '2026-11-16 10:01', '6F9619FF-8B86-D011-B42D-00C04FC964FF', 0xDEADBEEF, \
+          N'<a>1</a>', 'plain'), \
+         (N'nulls', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, \
+          NULL, NULL, NULL, NULL, NULL, NULL, NULL)",
+    )
+    .await;
+    assert_eq!(s.rows_affected, Some(2));
+    assert!(!s.has_result_set);
+    assert!(cols.is_empty());
+
+    let (s, cols, rows) = ok(conn, "SELECT * FROM dbo.t ORDER BY id").await;
+    assert!(s.has_result_set);
+    let names: Vec<&str> = cols.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(&names[..3], ["id", "name", "price"]);
+    assert_eq!(cols[1].type_name, "nvarchar");
+    let r = &rows[0];
+    assert_eq!(r[0], Value::Int(1));
+    assert_eq!(r[1], Value::text("Zoë"));
+    assert_eq!(r[2], Value::Decimal("12.50".into()));
+    assert_eq!(r[3], Value::Decimal("922337203.5807".into()));
+    assert_eq!(r[4], Value::Decimal("-1.2500".into()));
+    assert_eq!(r[5], Value::Float(1.1));
+    assert_eq!(r[6], Value::Float(2.5));
+    assert_eq!(r[7], Value::Bool(true));
+    assert_eq!(r[8], Value::Int(255));
+    assert_eq!(r[9], Value::Int(9_007_199_254_740_993));
+    assert_eq!(r[10], Value::Date("2026-11-16".into()));
+    assert_eq!(r[11], Value::Time("10:17:01.234".into()));
+    assert_eq!(r[12], Value::Timestamp("2026-11-16 10:00:00.500".into()));
+    assert_eq!(
+        r[13],
+        Value::Timestamp("2026-11-16 10:00:00.1234567".into())
+    );
+    assert_eq!(
+        r[14],
+        Value::TimestampTz("2026-11-16 23:30:00 +01:00".into())
+    );
+    assert_eq!(r[15], Value::Timestamp("2026-11-16 10:01:00".into()));
+    assert_eq!(
+        r[16].to_string().to_ascii_uppercase(),
+        "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+    );
+    assert_eq!(r[17], Value::Bytes(vec![0xde, 0xad, 0xbe, 0xef].into()));
+    assert_eq!(r[18], Value::text("<a>1</a>"));
+    assert_eq!(r[19], Value::text("plain"));
+    assert!(rows[1][2..].iter().all(Value::is_null), "{:?}", rows[1]);
+
+    let (s, _, _) = ok(conn, "UPDATE dbo.t SET name = N'x' WHERE id = 2").await;
+    assert_eq!(s.rows_affected, Some(1));
+    let (_, cols, rows) = ok(conn, "SELECT 1 + 1, N'é' AS e").await;
+    assert_eq!(cols[0].name, "(no column name)");
+    assert_eq!(rows, vec![vec![Value::Int(2), Value::text("é")]]);
+}
+
+async fn limits_and_result_sets(conn: &Arc<dyn Connection>) {
+    // Past the limit the rest is read and dropped, and the session takes
+    // the next statement.
+    let big = "SELECT TOP 200000 a.object_id FROM sys.all_columns a CROSS JOIN sys.all_columns b";
+    let (s, _, rows) = run(conn, big, Some(10)).await.expect("limited");
+    assert_eq!(rows.len(), 10);
+    assert!(s.truncated);
+    let (_, _, rows) = ok(conn, "SELECT 42").await;
+    assert_eq!(rows, vec![vec![Value::Int(42)]]);
+
+    // A procedure with two result sets shows the first.
+    ok(
+        conn,
+        "CREATE PROCEDURE dbo.two AS BEGIN SET NOCOUNT ON; SELECT 1 AS a; SELECT 2 AS b; END",
+    )
+    .await;
+    let (_, cols, rows) = ok(conn, "EXEC dbo.two").await;
+    assert_eq!(cols[0].name, "a");
+    assert_eq!(rows, vec![vec![Value::Int(1)]]);
+    // An empty result still has columns.
+    let (s, cols, rows) = ok(conn, "SELECT name FROM dbo.t WHERE 1 = 0").await;
+    assert!(s.has_result_set && rows.is_empty());
+    assert_eq!(cols.len(), 1);
+}
+
+async fn errors_and_transactions(conn: &Arc<dyn Connection>) {
+    let err = run(conn, "SELECT * FROM nope", None)
+        .await
+        .expect_err("missing table");
+    assert!(
+        err.to_string().contains("Msg 208") && err.to_string().contains("nope"),
+        "{err}"
+    );
+    // The session survives errors.
+    ok(conn, "SELECT 1").await;
+
+    // `BEGIN` (as the app sends it) opens a transaction.
+    ok(conn, "BEGIN").await;
+    ok(conn, "INSERT INTO dbo.t (name) VALUES (N'rolled back')").await;
+    ok(conn, "ROLLBACK").await;
+    let (_, _, rows) = ok(
+        conn,
+        "SELECT COUNT(*) FROM dbo.t WHERE name = N'rolled back'",
+    )
+    .await;
+    assert_eq!(rows, vec![vec![Value::Int(0)]]);
+}
+
+async fn encryption(url: &str) {
+    // A container's certificate is self-signed: verifying it fails (and
+    // the test URL trusts it). No encryption at all works locally.
+    if url.contains("trustServerCertificate=true") {
+        let verify = connect_to(url, &[("trust_cert", "false")]).await;
+        assert!(verify.is_err(), "a self-signed certificate was accepted");
+    }
+    let plain = connect_to(url, &[("encrypt", "disable")])
+        .await
+        .expect("unencrypted");
+    let (_, _, rows) = ok(
+        &plain,
+        "SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID",
+    )
+    .await;
+    assert_eq!(rows, vec![vec![Value::text("FALSE")]]);
+}
