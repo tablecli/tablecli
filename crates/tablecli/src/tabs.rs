@@ -188,7 +188,7 @@ impl Tab {
 
 impl App {
     /// `state.db` key of a session.
-    fn session_key(&self, id: SessionId) -> Option<String> {
+    pub(crate) fn session_key(&self, id: SessionId) -> Option<String> {
         let s = self.sessions.get(id)?;
         Some(connection_key(
             s.profile_id.as_deref(),

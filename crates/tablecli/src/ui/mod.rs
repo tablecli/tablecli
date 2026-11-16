@@ -671,7 +671,49 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         } => draw_catalog_search(frame, app, query, *selected, hits),
         Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
         Overlay::References { items, selected } => draw_references(frame, app, items, *selected),
+        Overlay::Columns { selected } => draw_columns(frame, app, *selected),
     }
+}
+
+/// The column picker: a checkbox per column.
+fn draw_columns(frame: &mut Frame<'_>, app: &App, selected: usize) {
+    let theme = &app.theme;
+    let cols = app.tabs[app.tab].results().column_visibility();
+    let width = cols
+        .iter()
+        .map(|(n, _)| unicode_width::UnicodeWidthStr::width(n.as_str()))
+        .max()
+        .unwrap_or(10)
+        .max(30) as u16
+        + 8;
+    let area = centered(frame.area(), width, (cols.len() as u16 + 4).min(30));
+    let rows = area.height.saturating_sub(2) as usize;
+    let offset = selected.saturating_sub(rows.saturating_sub(1));
+    let lines: Vec<Line<'_>> = cols
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(rows)
+        .map(|(i, (name, hidden))| {
+            let line = Line::raw(format!(" [{}] {name}", if *hidden { " " } else { "x" }));
+            if i == selected {
+                line.style(theme.list_selected)
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .border_type(BorderType::Rounded)
+                .border_style(theme.border_focused)
+                .title(" Columns ")
+                .title_bottom(" Show/hide (Space) · All (a) · Done (⏎) "),
+        ),
+        area,
+    );
 }
 
 /// Tables whose rows reference the selected row.

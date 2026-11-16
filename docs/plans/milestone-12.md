@@ -12,7 +12,7 @@ value; each item is independent.
 | 12.2 | Browse every database of a Postgres or MySQL server from one connection | Done |
 | 12.3 | Completion for tables not loaded yet (names fetched per schema in the background, capped) | Done |
 | 12.4 | Reverse foreign keys: from a row, open the rows that reference it | Done |
-| 12.5 | Hide and reorder columns, remembered per table | Planned |
+| 12.5 | Hide columns, remembered per table (reordering later) | Done |
 | 12.6 | Row view: one row as field per line (and as JSON); edit a long cell in `$EDITOR` | Planned |
 | 12.7 | Copy rows as `INSERT` statements; duplicate a row; DEFAULT and empty string when editing | Planned |
 | 12.8 | Vim editing in the editor: operators with motions, counts, visual mode, `dd`/`yy`/`p` | Planned |

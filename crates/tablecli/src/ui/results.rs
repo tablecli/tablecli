@@ -67,6 +67,8 @@ pub(crate) struct Results {
     /// shown in the header and title, not applied again.
     server_sort: Option<(usize, bool)>,
     pub(crate) server_filter: String,
+    /// Columns hidden from the grid (`x`, `X`); same length as `columns`.
+    hidden: Vec<bool>,
 }
 
 /// Changes made in the grid, not yet sent to the database (see `edit.rs`).
@@ -147,7 +149,58 @@ impl Results {
             })
             .collect();
         self.numeric = vec![false; columns.len()];
+        self.hidden = vec![false; columns.len()];
         self.columns = columns;
+    }
+
+    fn is_hidden(&self, col: usize) -> bool {
+        self.hidden.get(col).copied().unwrap_or(false)
+    }
+
+    /// Names of the hidden columns.
+    pub(crate) fn hidden_names(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.is_hidden(*i))
+            .map(|(_, c)| c.name.clone())
+            .collect()
+    }
+
+    /// Hides (or shows) column `col`; the last visible one can't be hidden.
+    pub(crate) fn set_hidden(&mut self, col: usize, hide: bool) {
+        if col >= self.columns.len() {
+            return;
+        }
+        let visible = self.hidden.iter().filter(|h| !**h).count();
+        if hide && visible <= 1 && !self.is_hidden(col) {
+            return;
+        }
+        self.hidden[col] = hide;
+        if self.is_hidden(self.col) {
+            self.move_by(0, 1);
+            if self.is_hidden(self.col) {
+                self.move_by(0, -1);
+            }
+        }
+    }
+
+    /// Hides the columns named in `names` (unknown names are ignored).
+    pub(crate) fn hide_named(&mut self, names: &[String]) {
+        for (i, c) in self.columns.clone().iter().enumerate() {
+            if names.contains(&c.name) {
+                self.set_hidden(i, true);
+            }
+        }
+    }
+
+    /// Columns as (name, hidden), for the picker.
+    pub(crate) fn column_visibility(&self) -> Vec<(String, bool)> {
+        self.columns
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.name.clone(), self.is_hidden(i)))
+            .collect()
     }
 
     pub(crate) fn append(&mut self, rows: Vec<Row>) {
@@ -441,7 +494,23 @@ impl Results {
             return;
         }
         self.row = offset(self.row, rows, self.shown());
-        self.col = offset(self.col, cols, self.columns.len());
+        // Step over hidden columns, one visible column per unit of `cols`.
+        let mut col = self.col;
+        for _ in 0..cols.unsigned_abs() {
+            let mut next = col;
+            loop {
+                let candidate = offset(next, cols.signum(), self.columns.len());
+                if candidate == next {
+                    break;
+                }
+                next = candidate;
+                if !self.is_hidden(next) {
+                    col = next;
+                    break;
+                }
+            }
+        }
+        self.col = col;
     }
 
     pub(crate) fn page_down(&mut self) {
@@ -461,11 +530,16 @@ impl Results {
     }
 
     pub(crate) fn first_col(&mut self) {
-        self.col = 0;
+        self.col = (0..self.columns.len())
+            .find(|&i| !self.is_hidden(i))
+            .unwrap_or(0);
     }
 
     pub(crate) fn last_col(&mut self) {
-        self.col = self.columns.len().saturating_sub(1);
+        self.col = (0..self.columns.len())
+            .rev()
+            .find(|&i| !self.is_hidden(i))
+            .unwrap_or(0);
     }
 
     /// Renders the grid into `area`.
@@ -482,6 +556,9 @@ impl Results {
         let mut visible = Vec::new();
         let mut x = area.x;
         for (i, &w) in self.widths.iter().enumerate().skip(self.col_offset) {
+            if self.is_hidden(i) {
+                continue;
+            }
             if x >= area.right() {
                 break;
             }
@@ -722,8 +799,21 @@ impl Results {
         if self.shown() == 0 || self.columns.is_empty() {
             return (Vec::new(), Vec::new());
         }
-        let columns = self.columns[c0..=c1.min(self.columns.len() - 1)].to_vec();
-        (columns, self.edited_rows(r0, r1, c0, c1))
+        let c1 = c1.min(self.columns.len() - 1);
+        // Hidden columns stay out of a copied block.
+        let keep: Vec<usize> = (c0..=c1).filter(|&i| !self.is_hidden(i)).collect();
+        let columns = keep.iter().map(|&i| self.columns[i].clone()).collect();
+        let rows = self
+            .edited_rows(r0, r1, c0, c1)
+            .into_iter()
+            .map(|row| {
+                keep.iter()
+                    .map(|&i| row.get(i - c0).cloned().unwrap_or(Value::Null))
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice()
+            })
+            .collect();
+        (columns, rows)
     }
 
     /// Rows beyond the initial sample may be wider; widen (never shrink)
@@ -759,9 +849,9 @@ impl Results {
         }
         // Move the column window right until the selected column fits.
         while self.col_offset < self.col {
-            let used: u16 = self.widths[self.col_offset..=self.col]
-                .iter()
-                .map(|w| w + COL_GAP)
+            let used: u16 = (self.col_offset..=self.col)
+                .filter(|&i| !self.is_hidden(i))
+                .map(|i| self.widths[i] + COL_GAP)
                 .sum();
             if used <= width + COL_GAP {
                 break;

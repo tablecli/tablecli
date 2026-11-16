@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Hide columns, remembered per table (12.5)
+
+Wide tables made the grid hard to read. `x` hides the cursor's column and
+`X` lists every column with a checkbox (Space toggles, `a` shows all).
+Hidden columns are skipped by cursor movement and left out of copied
+blocks; export still writes every column (it is a data export, not a
+screenshot). For a table's rows the choice is stored in `state.db` per
+connection and table (migration 6) and applied whenever the table is shown
+again; for other queries it lasts until the next run. Reordering columns is
+left for later: hiding covers most of the need at a fraction of the
+complexity.
+
 ### 2026-11-16 — Rows that reference a row (12.4)
 
 `o` followed a foreign key to the row it points to; `O` now goes the other

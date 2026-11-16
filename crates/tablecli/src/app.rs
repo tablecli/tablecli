@@ -209,6 +209,8 @@ pub(crate) enum Overlay {
     CatalogMenu { selected: usize },
     /// Searching the editor (`/`).
     Find { text: String },
+    /// Show or hide result columns (`X`).
+    Columns { selected: usize },
     /// Tables whose rows reference the selected row (`O`).
     References {
         items: Vec<crate::references::Reference>,
@@ -822,6 +824,7 @@ impl App {
                         });
                 self.tabs[ti].begin_result_set(statement, cols);
                 self.tabs[ti].streaming().sql = sql;
+                self.apply_hidden(ti);
             }
             QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
             QueryMsg::StatementDone {
@@ -2047,6 +2050,10 @@ impl App {
             self.on_references_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::Columns { .. })) {
+            self.on_columns_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::EditCell { .. })) {
             self.on_edit_cell_key(key);
             return;
@@ -2291,6 +2298,8 @@ impl App {
             KeyCode::Char('f') => self.open_jump_column(),
             KeyCode::Char('#') => self.browse_count(),
             KeyCode::Char('O') => self.open_referencing(),
+            KeyCode::Char('x') => self.hide_column(),
+            KeyCode::Char('X') => self.open_columns(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {

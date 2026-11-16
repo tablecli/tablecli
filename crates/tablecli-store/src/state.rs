@@ -80,6 +80,12 @@ const MIGRATIONS: &[&str] = &[
         saved_at   INTEGER NOT NULL
     );
 ",
+    "
+    CREATE TABLE hidden_columns (
+        source  TEXT PRIMARY KEY,            -- connection key + table path
+        columns TEXT NOT NULL                -- column names, one per line
+    );
+",
 ];
 
 /// A query saved by name.
@@ -239,6 +245,43 @@ impl StateDb {
     }
 
     /// Saves (or replaces) a query by name.
+    /// Columns hidden in the grid for `source` (a connection and table).
+    pub fn hidden_columns(&self, source: &str) -> Result<Vec<String>> {
+        let text: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT columns FROM hidden_columns WHERE source = ?1",
+                params![source],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        Ok(text
+            .map(|t| t.lines().map(str::to_owned).collect())
+            .unwrap_or_default())
+    }
+
+    /// Remembers the hidden columns of `source`; an empty list forgets it.
+    pub fn set_hidden_columns(&self, source: &str, columns: &[String]) -> Result<()> {
+        if columns.is_empty() {
+            self.conn
+                .execute(
+                    "DELETE FROM hidden_columns WHERE source = ?1",
+                    params![source],
+                )
+                .map_err(db_error)?;
+        } else {
+            self.conn
+                .execute(
+                    "INSERT INTO hidden_columns (source, columns) VALUES (?1, ?2) \
+                     ON CONFLICT (source) DO UPDATE SET columns = excluded.columns",
+                    params![source, columns.join("\n")],
+                )
+                .map_err(db_error)?;
+        }
+        Ok(())
+    }
+
     pub fn save_query(&self, q: &SavedQuery) -> Result<()> {
         self.conn
             .execute(
@@ -518,6 +561,17 @@ impl StateDb {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hidden_columns_round_trip() {
+        let db = StateDb::in_memory().expect("db");
+        assert!(db.hidden_columns("k/t").expect("read").is_empty());
+        db.set_hidden_columns("k/t", &["a".into(), "b c".into()])
+            .expect("save");
+        assert_eq!(db.hidden_columns("k/t").expect("read"), ["a", "b c"]);
+        db.set_hidden_columns("k/t", &[]).expect("forget");
+        assert!(db.hidden_columns("k/t").expect("read").is_empty());
+    }
+
     use super::*;
 
     fn entry(i: u64, sql: &str) -> HistoryEntry {
