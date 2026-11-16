@@ -38,6 +38,11 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — Milestone 16 done (16.6)
+
+The keys and commands are in `docs/usage.md` as each landed; the README's
+catalog line now says the diagram can be limited to a few tables.
+
 ### 2026-11-16 — `:erd name …` draws only some tables (16.5)
 
 `:erd orders customers` draws just those tables (matched by name or
