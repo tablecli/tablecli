@@ -43,7 +43,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets
-      - name: test (Postgres, MySQL 8.4 and DynamoDB Local in containers)
+      - name: test (Postgres, MySQL 8.4, ClickHouse and DynamoDB Local in containers)
         run: cargo test --workspace
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
@@ -58,4 +58,4 @@ jobs:
         env:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
       - name: slim build (no DuckDB)
-        run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,dynamodb
+        run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb

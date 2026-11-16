@@ -20,3 +20,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0008](0008-state-in-sqlite.md) | Application state in SQLite (`state.db`), configuration in TOML | Accepted |
 | [0009](0009-plugins-as-processes.md) | External adapters are processes speaking JSON lines; DuckDB ships as a plugin | Accepted |
 | [0010](0010-integration-tests-in-containers.md) | Integration tests get real servers from testcontainers; CI is one Linux job | Accepted |
+| [0011](0011-clickhouse-over-http.md) | ClickHouse over the HTTP interface, no session | Accepted |

@@ -141,6 +141,25 @@ pub async fn dynamodb() -> Option<TestDb> {
     })
 }
 
+/// ClickHouse over HTTP (`TABLECLI_TEST_CLICKHOUSE_URL` to use your own).
+pub async fn clickhouse() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_CLICKHOUSE_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    // Readiness is checked by connecting (see `eventually`).
+    let image = GenericImage::new("clickhouse/clickhouse-server", "25.8-alpine")
+        .with_exposed_port(8123.tcp())
+        .with_env_var("CLICKHOUSE_USER", "tablecli")
+        .with_env_var("CLICKHOUSE_PASSWORD", "tablecli")
+        .with_env_var("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1");
+    let (c, host, port) = start("ClickHouse", VAR, image, 8123).await?;
+    Some(TestDb {
+        url: format!("clickhouse://tablecli:tablecli@{host}:{port}/default"),
+        _container: Some(c),
+    })
+}
+
 /// Retries `attempt` for up to 30 seconds: a container can log that it is
 /// ready a moment before it accepts connections.
 pub async fn eventually<T, E: std::fmt::Display, F, Fut>(mut attempt: F) -> T

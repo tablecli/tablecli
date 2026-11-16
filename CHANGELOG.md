@@ -38,6 +38,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-16 — ClickHouse adapter (11.5)
+
+ClickHouse is the most requested database for terminal SQL tools. The
+adapter talks to the HTTP interface rather than the native protocol: it is
+documented, stable across versions, works through proxies and load
+balancers (and ClickHouse Cloud), and needs only a small HTTP client
+(`ureq`, rustls with ring like the other adapters) instead of a native
+driver. Results use `JSONCompactEachRowWithNamesAndTypes` and stream line
+by line, so the row limit stops reading and dropping the response cancels
+the query on the server; `KILL QUERY` by `query_id` cancels on request.
+64-bit integers come unquoted and decimals quoted with trailing zeros, so
+values keep their exact form; arrays, maps and tuples show as JSON. Errors
+that arrive after rows started are recognised in the stream. No session is
+used, so the catalog can load while a query runs; the price is that `USE`
+and `SET` don't persist, and there is no manual-commit mode (ClickHouse has
+no general transactions anyway). Built in by default (`clickhouse`
+feature). Tests run against a ClickHouse container. See
+[ADR 11](docs/decisions/0011-clickhouse-over-http.md).
+
 ### 2026-11-16 — Open CSV, Parquet and JSON files directly (11.4)
 
 `tablecli sales.csv` (also `.tsv`, `.parquet`, `.json`, `.jsonl`, `.ndjson`,

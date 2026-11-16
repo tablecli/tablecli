@@ -51,7 +51,7 @@ cargo build --release                         # size-optimised binary
 cargo build --no-default-features --features sqlite   # slim build
 ```
 
-Postgres, MySQL and DynamoDB integration tests start containers through
+Postgres, MySQL, ClickHouse and DynamoDB integration tests start containers through
 testcontainers (`crates/tablecli-testdb`) when Docker is running, or use
 `TABLECLI_TEST_POSTGRES_URL` / `TABLECLI_TEST_MYSQL_URL` /
 `TABLECLI_TEST_DYNAMODB_ENDPOINT` when set; otherwise they are skipped.

@@ -21,6 +21,8 @@ static BUILTIN: &[&dyn Adapter] = &[
     &tablecli_duckdb::DuckDbAdapter,
     #[cfg(feature = "mysql")]
     &tablecli_mysql::MySqlAdapter,
+    #[cfg(feature = "clickhouse")]
+    &tablecli_clickhouse::ClickHouseAdapter,
     #[cfg(feature = "dynamodb")]
     &tablecli_dynamodb::DynamoDbAdapter,
 ];
@@ -180,6 +182,7 @@ static KNOWN: &[(&str, &[&str], &[&str])] = &[
     ("postgres", &["postgres", "postgresql"], &[]),
     ("duckdb", &["duckdb"], &["duckdb", "ddb"]),
     ("mysql", &["mysql", "mariadb"], &[]),
+    ("clickhouse", &["clickhouse", "ch"], &[]),
     ("dynamodb", &["dynamodb"], &[]),
     ("odbc", &["odbc"], &[]),
 ];

@@ -18,8 +18,8 @@
 
 > **Status:** early development. The name is provisional.
 
-- **Many databases, one tool:** SQLite, PostgreSQL, MySQL/MariaDB and
-  DynamoDB built in; DuckDB as a plugin that ships alongside (it queries
+- **Many databases, one tool:** SQLite, PostgreSQL, MySQL/MariaDB,
+  ClickHouse and DynamoDB built in; DuckDB as a plugin that ships alongside (it queries
   Parquet, CSV and JSON files directly); any ODBC data source with the
   optional ODBC plugin.
 - **Fast and light:** a 10 MB binary that starts instantly. Results stream

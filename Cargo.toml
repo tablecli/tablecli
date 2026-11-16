@@ -16,6 +16,7 @@ tablecli-core = { path = "crates/tablecli-core" }
 tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb" }
 tablecli-dynamodb = { path = "crates/adapters/tablecli-dynamodb" }
 tablecli-mysql = { path = "crates/adapters/tablecli-mysql" }
+tablecli-clickhouse = { path = "crates/adapters/tablecli-clickhouse" }
 tablecli-odbc = { path = "crates/adapters/tablecli-odbc" }
 tablecli-postgres = { path = "crates/adapters/tablecli-postgres" }
 tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }

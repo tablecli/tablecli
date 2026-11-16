@@ -1,0 +1,23 @@
+[package]
+name = "tablecli-clickhouse"
+description = "ClickHouse adapter for tablecli, over the HTTP interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+tablecli-core.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+# Blocking HTTP/1.1 client with rustls + ring (no OpenSSL, no aws-lc).
+ureq = { version = "3.1", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tablecli-testdb.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time"] }
+
+[lints]
+workspace = true

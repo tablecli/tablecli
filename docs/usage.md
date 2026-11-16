@@ -11,6 +11,7 @@ tablecli sales.csv                         # a CSV, TSV, Parquet or JSON(L) file
 tablecli 'logs/*.parquet'                  # a glob: every file as one view
 tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported); asks for the password
 tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
+tablecli clickhouse://me@ch.local:8123/logs  # ClickHouse over HTTP (8443 or ?secure=true for TLS)
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
 tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC plugin, see below)
 tablecli "local pg"                        # a saved connection, by name
@@ -53,7 +54,7 @@ checkbox does it for one saved connection. The top bar then says
 
 - **The database**, where it has a mode for it: SQLite and DuckDB open the
   file read-only; Postgres sets `default_transaction_read_only`; MySQL runs
-  `SET SESSION TRANSACTION READ ONLY`.
+  `SET SESSION TRANSACTION READ ONLY`; ClickHouse sends `readonly=2`.
 - **tablecli**, before sending anything: only reads run (`SELECT`, `WITH`,
   `SHOW`, `EXPLAIN`, `VALUES`, …). A script with one write runs nothing.
   This also blocks `BEGIN READ WRITE` and `SET TRANSACTION READ WRITE`,
@@ -125,7 +126,7 @@ and later ones join it, until `:commit` or `:rollback`. The status bar shows
 `MANUAL COMMIT`, then `TRANSACTION OPEN`. A `BEGIN` typed by hand is
 tracked the same way in auto-commit mode. Quitting with a transaction open
 asks first; closing the connection rolls it back. Available for SQLite,
-Postgres, MySQL and DuckDB (not DynamoDB or ODBC).
+Postgres, MySQL and DuckDB (not ClickHouse, DynamoDB or ODBC).
 
 In Postgres a failed statement leaves the transaction unusable until
 `:rollback`, and catalog queries share the connection, so they fail too
@@ -275,7 +276,7 @@ them in the same directory. Adapters are Cargo features:
 
 ```sh
 # without DuckDB (no plugin binary)
-cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,dynamodb
+cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb
 # DuckDB inside one self-contained binary instead of a plugin
 cargo build --release --locked --features duckdb
 ```

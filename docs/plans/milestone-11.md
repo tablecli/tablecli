@@ -12,7 +12,7 @@ first; tested locally (servers in containers).
 | 11.2 | Completion and "insert name" quote reserved words (`order`, `user`) | Done |
 | 11.3 | Copy works in Terminal.app (pbcopy locally, OSC 52 over SSH) | Done |
 | 11.4 | `tablecli data.csv` / `.parquet` / `.json` opens the file through DuckDB | Done |
-| 11.5 | ClickHouse adapter | Planned |
+| 11.5 | ClickHouse adapter | Done |
 | 11.6 | Custom themes in settings.toml | Planned |
 | 11.7 | Configurable tab width and completion accept keys | Planned |
 | 11.8 | Reopen a closed tab | Planned |
@@ -49,11 +49,17 @@ the view exists before the user's SQL. Needs the DuckDB plugin or feature.
 
 ## 11.5 ClickHouse
 
-Over the HTTP interface (port 8123/8443) with `FORMAT JSONCompactEachRowWithNamesAndTypes`,
-streamed: no native driver, rustls for TLS. URL
-`clickhouse://user@host:8123/db`. Catalog: databases, tables and views,
-columns; DDL from `SHOW CREATE`; cancellation with `KILL QUERY` by query
-id; read-only with `readonly=1`. Tested against a container.
+Over the HTTP interface (port 8123, 8443 for TLS) with
+`default_format=JSONCompactEachRowWithNamesAndTypes`, streamed line by line:
+no native driver, `ureq` with rustls and ring. URL
+`clickhouse://user@host:8123/db` (`ch://` too; 8443 or `?secure=true` for
+HTTPS). Catalog: databases (system ones last), tables, views and
+materialized views with their engine, columns with primary-key marks; DDL
+from `SHOW CREATE TABLE`; cancellation with `KILL QUERY` by query id;
+read-only with `readonly=2` (reads only, settings allowed). Statements run
+without a session, so catalog loads aren't blocked by a running query (and
+`USE`/`SET` don't carry over; no manual-commit mode). Tested against a
+container.
 
 ## 11.6 Custom themes
 

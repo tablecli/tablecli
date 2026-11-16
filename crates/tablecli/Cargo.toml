@@ -29,7 +29,7 @@ path = "src/bin/tablecli-odbc.rs"
 required-features = ["odbc-plugin"]
 
 [features]
-default = ["sqlite", "postgres", "mysql", "dynamodb", "duckdb-plugin"]
+default = ["sqlite", "postgres", "mysql", "clickhouse", "dynamodb", "duckdb-plugin"]
 sqlite = ["dep:tablecli-sqlite"]
 postgres = ["dep:tablecli-postgres"]
 # DuckDB inside the tablecli binary (one self-contained file, +45 MB).
@@ -37,6 +37,7 @@ duckdb = ["dep:tablecli-duckdb"]
 # The `tablecli-duckdb` plugin binary (the default way to get DuckDB).
 duckdb-plugin = ["dep:tablecli-duckdb"]
 mysql = ["dep:tablecli-mysql"]
+clickhouse = ["dep:tablecli-clickhouse"]
 # The `tablecli-odbc` plugin binary. Not default: it links unixODBC.
 odbc-plugin = ["dep:tablecli-odbc"]
 dynamodb = ["dep:tablecli-dynamodb"]
@@ -49,6 +50,7 @@ tablecli-sqlite = { workspace = true, optional = true }
 tablecli-postgres = { workspace = true, optional = true }
 tablecli-duckdb = { workspace = true, optional = true }
 tablecli-mysql = { workspace = true, optional = true }
+tablecli-clickhouse = { workspace = true, optional = true }
 tablecli-odbc = { workspace = true, optional = true }
 tablecli-dynamodb = { workspace = true, optional = true }
 
