@@ -38,6 +38,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — S3 buckets as sources (18.3)
+
+`tablecli s3://bucket/prefix`, or the Files form with an S3 URL, lists the
+bucket like a folder. The plugin lists one level per request with the AWS
+SDK, through rustls and `ring` like the other adapters, so there is no
+second TLS stack. Its credential chain covers environment, profiles, SSO
+and roles, plus Region, AWS profile and Endpoint URL options, and an access
+key whose secret stays in the keychain. The credentials it resolves become
+a DuckDB secret scoped to the bucket, renewed five minutes before temporary
+credentials expire, so listing and reading always use one identity. The
+connection checks the bucket can be listed before it opens, and says why
+when it can't: no such bucket, access denied, refused credentials, another
+region, or the store can't be reached. DuckDB's errors on S3 data get a
+hint too: the extension can't be downloaded, 403, 404. DuckDB's `httpfs`
+extension is installed on connect, so later use works offline. A listing
+stops after 1,000 entries and says there are more without counting them,
+since counting would mean listing everything. Tests run against SeaweedFS's
+S3 gateway in a container.
+
 ### 2026-11-17 — Folders as sources: the Files adapter (18.2)
 
 `tablecli ~/data`, or a Files connection in the form, lists the folder in

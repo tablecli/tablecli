@@ -52,10 +52,10 @@ cargo build --no-default-features --features sqlite   # slim build
 scripts/bench.sh [--postgres]                 # benchmarks (docs/benchmarks.md)
 ```
 
-Postgres, MySQL, ClickHouse, SQL Server and DynamoDB integration tests start containers through
+Postgres, MySQL, ClickHouse, SQL Server, DynamoDB and S3 integration tests start containers through
 testcontainers (`crates/tablecli-testdb`) when Docker is running, or use
 `TABLECLI_TEST_POSTGRES_URL` / `TABLECLI_TEST_MYSQL_URL` /
-`TABLECLI_TEST_SQLSERVER_URL` / `TABLECLI_TEST_DYNAMODB_ENDPOINT` when set;
+`TABLECLI_TEST_SQLSERVER_URL` / `TABLECLI_TEST_DYNAMODB_ENDPOINT` / `TABLECLI_TEST_S3_ENDPOINT` when set;
 otherwise they are skipped (the SQL Server image is amd64 only: emulated,
 and slower to start, on Apple silicon).
 `TABLECLI_TEST_CONTAINERS=0` turns containers off, `=1` requires them. Keychain tests are `#[ignore]`d; run them

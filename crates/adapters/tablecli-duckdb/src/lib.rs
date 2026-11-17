@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod files;
+mod s3;
 pub use files::FilesAdapter;
 
 use duckdb::core::LogicalTypeId;
@@ -124,6 +125,11 @@ impl DuckConnection {
         }
         .map_err(Error::connect)?;
         Ok(Self { conn })
+    }
+
+    /// Runs statements without results (settings, extensions, secrets).
+    pub(crate) fn batch(&self, sql: &str) -> Result<()> {
+        self.conn.execute_batch(sql).map_err(query_error)
     }
 
     fn strings(&self, sql: &str, args: &[&str]) -> Result<Vec<Vec<String>>> {

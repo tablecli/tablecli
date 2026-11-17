@@ -141,6 +141,25 @@ pub async fn dynamodb() -> Option<TestDb> {
     })
 }
 
+/// An S3-compatible store: SeaweedFS's S3 gateway, which accepts any
+/// credentials (`TABLECLI_TEST_S3_ENDPOINT` to use your own). The URL is
+/// the HTTP endpoint; tests create their buckets.
+pub async fn s3() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_S3_ENDPOINT";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    let image = GenericImage::new("chrislusf/seaweedfs", "latest")
+        .with_exposed_port(8333.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("Start Seaweed S3 API Server"))
+        .with_cmd(["server", "-s3"]);
+    let (c, host, port) = start("SeaweedFS (S3)", VAR, image, 8333).await?;
+    Some(TestDb {
+        url: format!("http://{host}:{port}"),
+        _container: Some(c),
+    })
+}
+
 /// ClickHouse over HTTP (`TABLECLI_TEST_CLICKHOUSE_URL` to use your own).
 pub async fn clickhouse() -> Option<TestDb> {
     const VAR: &str = "TABLECLI_TEST_CLICKHOUSE_URL";

@@ -13,9 +13,15 @@ tablecli-core.workspace = true
 # `bundled` compiles DuckDB into the binary; parquet + json are the extensions
 # people use to query data files directly.
 duckdb = { workspace = true, features = ["bundled", "parquet", "json"] }
+# S3 sources (ADR 0016): listing and the AWS credential chain.
+aws-config.workspace = true
+aws-sdk-s3.workspace = true
+aws-smithy-http-client.workspace = true
+tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tablecli-testdb.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time"] }
 
 [lints]
 workspace = true
