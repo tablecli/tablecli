@@ -606,6 +606,10 @@ impl App {
     pub(crate) fn scope(&self) -> Scope {
         if self.focus == Focus::Results && self.tabs[self.tab].diagram.is_some() {
             Scope::Diagram
+        } else if self.focus == Focus::Results
+            && let Some(scope) = self.tabs[self.tab].view.scope()
+        {
+            scope
         } else {
             Scope::of(self.focus)
         }

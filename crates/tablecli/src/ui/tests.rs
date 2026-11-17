@@ -802,7 +802,7 @@ fn a_long_error_scrolls() {
     let mut h = Harness::new(100, 30);
     h.app.dismiss_overlays();
     let text: Vec<String> = (1..=60).map(|i| format!("error line {i}")).collect();
-    h.app.tabs[0].outcome = Some(crate::app::Outcome::Error(text.join("\n")));
+    h.app.tabs[0].show_message(crate::view::Tone::Error, text.join("\n"));
     h.app.focus = Focus::Results;
     h.draw();
     assert!(h.contains("error line 1 "), "{}", h.screen());
@@ -812,7 +812,7 @@ fn a_long_error_scrolls() {
             .areas
             .scrollbars
             .iter()
-            .any(|(_, t, _)| *t == ScrollTarget::Message),
+            .any(|(_, t, _)| *t == ScrollTarget::View(crate::view::Axis::Rows)),
         "a scrollbar"
     );
     h.keys("G");
@@ -830,6 +830,19 @@ fn a_long_error_scrolls() {
     }));
     h.draw();
     assert!(h.contains("error line 1 "), "the wheel scrolls back up");
+    // A click at the bottom of the scrollbar shows the end.
+    let (track, _, _) = *h
+        .app
+        .areas
+        .scrollbars
+        .iter()
+        .find(|(_, t, _)| *t == ScrollTarget::View(crate::view::Axis::Rows))
+        .expect("a scrollbar");
+    h.click_at(track.x, track.bottom() - 1, MouseButton::Left);
+    assert!(h.contains("error line 60"), "{}", h.screen());
+    // `?` still opens the keys menu over a message.
+    h.keys("?");
+    assert!(h.app.overlay.is_some());
 }
 
 #[test]

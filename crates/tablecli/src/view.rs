@@ -8,12 +8,12 @@
 //! offset and a viewport, kept inside the content, with the same keys,
 //! wheel and scrollbars everywhere.
 
-#![expect(dead_code, reason = "the views move in from 17.4 on")]
-
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::Span;
+use ratatui::widgets::{Paragraph, Wrap};
 
 use crate::actions::{Action, Scope};
 use crate::ui::theme::Theme;
@@ -26,6 +26,7 @@ pub(crate) enum Handled {
     /// Done.
     Yes,
     /// The app should perform this action.
+    #[expect(dead_code, reason = "views with actions of their own come in 17.5")]
     Do(Action),
 }
 
@@ -38,6 +39,137 @@ pub(crate) enum Axis {
 
 /// One scrollbar's state: (positions in total, first shown, shown).
 pub(crate) type Bar = (usize, usize, usize);
+
+/// What a tab's results pane shows. Exactly one at a time.
+#[derive(Debug, Default)]
+pub(crate) enum View {
+    /// The tab's result sets (or, before any, a hint); the grid's code
+    /// lives in `ui/results.rs` and `tabs.rs`.
+    #[default]
+    Grid,
+    /// A message: a statement's outcome, an error. Scrolls when long.
+    Text(TextView),
+}
+
+impl View {
+    /// The view behind [`PaneView`]; `None` for the grid, which has its
+    /// own code paths until it moves in (17.10).
+    pub(crate) fn pane(&mut self) -> Option<&mut dyn PaneView> {
+        match self {
+            Self::Grid => None,
+            Self::Text(t) => Some(t),
+        }
+    }
+
+    /// The view's scope for the `?` menu; `None` for the grid.
+    pub(crate) fn scope(&self) -> Option<Scope> {
+        match self {
+            Self::Grid => None,
+            Self::Text(t) => Some(t.scope()),
+        }
+    }
+
+    /// The message shown, if this is one.
+    #[cfg(test)]
+    pub(crate) fn message(&self) -> Option<&TextView> {
+        match self {
+            Self::Text(t) => Some(t),
+            Self::Grid => None,
+        }
+    }
+}
+
+/// How a message reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Error,
+    Success,
+}
+
+/// A message in the results pane, wrapped to the pane's width; scrolls
+/// when longer than the pane.
+#[derive(Debug, Clone)]
+pub(crate) struct TextView {
+    pub(crate) text: String,
+    pub(crate) tone: Tone,
+    pub(crate) scroll: Scroll,
+    /// Wrapped lines at the width last drawn: (width, lines).
+    wrapped: (u16, usize),
+}
+
+impl TextView {
+    pub(crate) fn new(tone: Tone, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone,
+            scroll: Scroll::default(),
+            wrapped: (0, 0),
+        }
+    }
+
+    fn style(&self, theme: &Theme) -> Style {
+        match self.tone {
+            Tone::Error => theme.error,
+            Tone::Success => theme.success,
+        }
+    }
+
+    fn paragraph(&self, theme: &Theme) -> Paragraph<'_> {
+        Paragraph::new(self.text.as_str())
+            .style(self.style(theme))
+            .wrap(Wrap { trim: false })
+    }
+
+    /// Content size: the pane's width, the wrapped lines.
+    fn content(&self) -> (usize, usize) {
+        (self.scroll.viewport.0, self.wrapped.1)
+    }
+}
+
+impl PaneView for TextView {
+    fn title(&self, _theme: &Theme) -> Vec<Span<'static>> {
+        vec![Span::raw(" [3] Results ")]
+    }
+
+    fn scope(&self) -> Scope {
+        Scope::Results
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        use ratatui::widgets::Widget;
+        if self.wrapped.0 != area.width {
+            // Wrapping is the costly part: only when the width changes.
+            self.wrapped = (area.width, self.paragraph(theme).line_count(area.width));
+        }
+        self.scroll.viewport = (usize::from(area.width), usize::from(area.height));
+        self.scroll.clamp(self.content());
+        let top = u16::try_from(self.scroll.offset.1).unwrap_or(u16::MAX);
+        self.paragraph(theme).scroll((top, 0)).render(area, buf);
+    }
+
+    fn bars(&self) -> [Option<Bar>; 2] {
+        self.scroll.bars(self.content())
+    }
+
+    fn scroll_by(&mut self, _dx: isize, dy: isize) {
+        let content = self.content();
+        self.scroll.by(0, dy, content);
+    }
+
+    fn jump(&mut self, axis: Axis, index: usize) {
+        let content = self.content();
+        self.scroll.jump(axis, index, content);
+    }
+
+    fn on_key(&mut self, key: &KeyEvent) -> Handled {
+        let content = self.content();
+        if self.scroll.key(key, content) {
+            Handled::Yes
+        } else {
+            Handled::No
+        }
+    }
+}
 
 /// What every view offers the results pane.
 pub(crate) trait PaneView {
@@ -279,6 +411,80 @@ mod tests {
         }
     }
 
+    fn draw(t: &mut TextView, w: u16, h: u16) -> Vec<String> {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        t.render(area, &mut buf, &Theme::default());
+        (0..h)
+            .map(|y| {
+                (0..w)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    fn lines(n: usize) -> String {
+        (1..=n)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn text_wraps_scrolls_and_shows_a_bar_only_when_long() {
+        let mut t = TextView::new(Tone::Error, lines(30));
+        let shown = draw(&mut t, 20, 10);
+        assert_eq!(shown[0], "line 1");
+        assert_eq!(t.bars(), [Some((30, 0, 10)), None]);
+        assert_eq!(t.on_key(&key(KeyCode::Char('G'))), Handled::Yes);
+        assert_eq!(draw(&mut t, 20, 10)[9], "line 30");
+        t.scroll_by(0, -5);
+        assert_eq!(draw(&mut t, 20, 10)[0], "line 16");
+        t.jump(Axis::Rows, 0);
+        assert_eq!(draw(&mut t, 20, 10)[0], "line 1");
+        // Short: no bar, nothing moves.
+        let mut short = TextView::new(Tone::Success, "OK · 3 ms");
+        draw(&mut short, 20, 10);
+        assert_eq!(short.bars(), [None, None]);
+        short.on_key(&key(KeyCode::Char('j')));
+        assert_eq!(short.scroll.offset, (0, 0));
+        // Keys that aren't for scrolling go back to the app.
+        assert_eq!(t.on_key(&key(KeyCode::Char('?'))), Handled::No);
+    }
+
+    #[test]
+    fn long_lines_wrap_and_count_as_several() {
+        let mut t = TextView::new(Tone::Error, "word ".repeat(40));
+        draw(&mut t, 20, 3);
+        let [rows, cols] = t.bars();
+        assert_eq!(rows.map(|b| b.0), Some(10), "200 columns of words in 20");
+        assert_eq!(cols, None, "wrapped, never wider than the pane");
+        // A narrower pane wraps to more lines; a resize keeps the scroll inside.
+        t.on_key(&key(KeyCode::Char('G')));
+        draw(&mut t, 40, 3);
+        assert_eq!(t.bars()[0].map(|b| b.0), Some(5));
+        assert!(t.scroll.offset.1 <= 2);
+    }
+
+    #[test]
+    fn a_huge_message_draws_fast() {
+        let mut t = TextView::new(Tone::Error, lines(100_000));
+        let started = std::time::Instant::now();
+        for _ in 0..50 {
+            draw(&mut t, 120, 40);
+        }
+        // Wrapped once (same width), then each frame shows 40 lines.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(t.bars()[0].map(|b| b.0), Some(100_000));
+    }
+
     #[test]
     fn a_tiny_viewport_still_pages_by_one() {
         let mut s = Scroll {
@@ -289,5 +495,100 @@ mod tests {
         assert_eq!(s.offset.1, 1);
         s.key(&key(KeyCode::Char('L')), CONTENT);
         assert_eq!(s.offset.0, 1);
+    }
+}
+
+/// What the pane shows through a run's transitions, on a real database.
+#[cfg(all(test, feature = "sqlite"))]
+mod run_tests {
+    use std::time::Duration;
+
+    use super::{Tone, View};
+    use crate::app::{App, Msg, Outcome};
+
+    async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+        while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+        {
+            app.on_msg(msg);
+        }
+    }
+
+    async fn app() -> (App, tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter.parse_target("sqlite::memory:").expect("target");
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        (app, rx)
+    }
+
+    fn message(app: &App) -> Option<(Tone, String)> {
+        app.tabs[app.tab]
+            .view
+            .message()
+            .map(|m| (m.tone, m.text.clone()))
+    }
+
+    #[tokio::test]
+    async fn each_transition_shows_the_right_view() {
+        let (mut app, mut rx) = app().await;
+        assert!(matches!(app.tabs[app.tab].view, View::Grid), "a new tab");
+
+        // A statement without rows: its outcome, as a success.
+        app.run(vec!["create table t(n integer)".into()]);
+        assert!(
+            matches!(app.tabs[app.tab].view, View::Grid),
+            "a run starts clean"
+        );
+        pump(&mut app, &mut rx).await;
+        let (tone, text) = message(&app).expect("an outcome");
+        assert_eq!(tone, Tone::Success);
+        assert!(text.starts_with("OK ·"), "{text}");
+
+        // Several without rows: the last one's, numbered.
+        app.run(vec![
+            "insert into t values (1)".into(),
+            "insert into t values (2), (3)".into(),
+        ]);
+        pump(&mut app, &mut rx).await;
+        let (_, text) = message(&app).expect("an outcome");
+        assert!(text.starts_with("Statement 2/2: 2 rows affected"), "{text}");
+
+        // Rows: the grid.
+        app.run(vec!["select n from t".into()]);
+        pump(&mut app, &mut rx).await;
+        assert!(matches!(app.tabs[app.tab].view, View::Grid));
+        assert_eq!(app.tabs[app.tab].results().row_count(), 3);
+
+        // An error: shown in the pane, not hidden.
+        app.run(vec!["select nope from t".into()]);
+        pump(&mut app, &mut rx).await;
+        let (tone, text) = message(&app).expect("the error");
+        assert_eq!(tone, Tone::Error);
+        assert!(text.contains("nope"), "{text}");
+
+        // An error after rows: the rows stay, the error goes to the status.
+        app.run(vec!["select n from t".into(), "select nope from t".into()]);
+        pump(&mut app, &mut rx).await;
+        assert!(matches!(app.tabs[app.tab].view, View::Grid));
+        assert!(
+            matches!(&app.status, Some(Outcome::Error(e)) if e.contains("Statement 2/2 failed")),
+            "{:?}",
+            app.status
+        );
+
+        // The next run starts clean again.
+        app.run(vec!["select 1".into()]);
+        pump(&mut app, &mut rx).await;
+        assert!(matches!(app.tabs[app.tab].view, View::Grid));
     }
 }

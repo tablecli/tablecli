@@ -428,8 +428,8 @@ pub(crate) enum ScrollTarget {
     ResultsCols,
     DiagramRows,
     DiagramCols,
-    /// The results pane's message (an error) when it's longer than the pane.
-    Message,
+    /// A results view (`view.rs`) along one axis.
+    View(crate::view::Axis),
     Catalog,
     Editor,
 }
@@ -828,10 +828,10 @@ impl App {
                     } else {
                         String::new()
                     };
-                    self.tabs[ti].outcome = Some(Outcome::Info(format!(
-                        "{prefix}{what} · {}",
-                        fmt_duration(elapsed)
-                    )));
+                    self.tabs[ti].show_message(
+                        crate::view::Tone::Success,
+                        format!("{prefix}{what} · {}", fmt_duration(elapsed)),
+                    );
                 }
             }
             Err(e) => {
@@ -846,9 +846,10 @@ impl App {
                 if self.tabs[ti].any_result_set() {
                     // Earlier statements' results stay visible; the error
                     // goes to the status bar so it isn't hidden by them.
-                    self.status = Some(Outcome::Error(message.clone()));
+                    self.status = Some(Outcome::Error(message));
+                } else {
+                    self.tabs[ti].show_message(crate::view::Tone::Error, message);
                 }
-                self.tabs[ti].outcome = Some(Outcome::Error(message));
             }
         }
     }
@@ -922,7 +923,7 @@ impl App {
                 }
             }
             QueryMsg::Event(ResultEvent::Columns(cols)) => {
-                self.tabs[ti].outcome = None;
+                self.tabs[ti].view = crate::view::View::Grid;
                 let (statement, sql) =
                     self.tabs[ti]
                         .running
@@ -1304,6 +1305,20 @@ impl App {
                 if let Some(f) = hit {
                     self.set_focus(f);
                 }
+                // A results view (a message…) takes its clicks.
+                if hit == Some(Focus::Results) && self.tabs[self.tab].view.pane().is_some() {
+                    let double = self.is_double_click(mouse.column, mouse.row);
+                    let area = self.areas.results;
+                    let handled = self.tabs[self.tab]
+                        .view
+                        .pane()
+                        .map(|v| v.on_click(area, mouse.column, mouse.row, double));
+                    match handled {
+                        Some(crate::view::Handled::Do(action)) => return self.perform(action),
+                        Some(crate::view::Handled::Yes) => return,
+                        _ => {}
+                    }
+                }
                 // A click on a diagram's table outlines it.
                 if hit == Some(Focus::Results)
                     && let Some(view) = self.tabs[self.tab].diagram.as_mut()
@@ -1426,15 +1441,17 @@ impl App {
             MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => {
                 self.catalog.move_by(-(WHEEL_STEP as isize));
             }
-            MouseEventKind::ScrollDown
-                if hit == Some(Focus::Results) && self.tabs[self.tab].shows_message() =>
+            // A view (a message…) scrolls itself.
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+                if hit == Some(Focus::Results)
+                    && let Some(view) = self.tabs[self.tab].view.pane() =>
             {
-                self.tabs[self.tab].scroll_message(WHEEL_STEP as isize);
-            }
-            MouseEventKind::ScrollUp
-                if hit == Some(Focus::Results) && self.tabs[self.tab].shows_message() =>
-            {
-                self.tabs[self.tab].scroll_message(-(WHEEL_STEP as isize));
+                let step = WHEEL_STEP as isize;
+                if mouse.kind == MouseEventKind::ScrollDown {
+                    view.scroll_by(0, step);
+                } else {
+                    view.scroll_by(0, -step);
+                }
             }
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => self.tabs[self.tab]
                 .results_mut()
@@ -1493,6 +1510,18 @@ impl App {
             && self.on_diagram_key(key)
         {
             return;
+        }
+
+        // A results view (a message…) takes its keys first.
+        if self.focus == Focus::Results
+            && !self.is_inserting()
+            && let Some(view) = self.tabs[self.tab].view.pane()
+        {
+            match view.on_key(&key) {
+                crate::view::Handled::Yes => return,
+                crate::view::Handled::Do(action) => return self.perform(action),
+                crate::view::Handled::No => {}
+            }
         }
 
         // The user's own bindings come first, then the preset's.
@@ -1664,7 +1693,9 @@ impl App {
     /// Jumps to the position of a click on a scrollbar track.
     fn scroll_to(&mut self, rect: Rect, target: ScrollTarget, total: usize, x: u16, y: u16) {
         let fraction = match target {
-            ScrollTarget::ResultsCols | ScrollTarget::DiagramCols => {
+            ScrollTarget::ResultsCols
+            | ScrollTarget::DiagramCols
+            | ScrollTarget::View(crate::view::Axis::Cols) => {
                 f64::from(x - rect.x) / f64::from(rect.width.saturating_sub(1).max(1))
             }
             _ => f64::from(y - rect.y) / f64::from(rect.height.saturating_sub(1).max(1)),
@@ -1674,10 +1705,10 @@ impl App {
             ScrollTarget::ResultsRows => self.tabs[self.tab].results_mut().jump_row(index),
             ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_position(index),
             ScrollTarget::Catalog => self.catalog.jump(index),
-            ScrollTarget::Message => {
-                let tab = &mut self.tabs[self.tab];
-                tab.message_scroll = index;
-                tab.scroll_message(0);
+            ScrollTarget::View(axis) => {
+                if let Some(view) = self.tabs[self.tab].view.pane() {
+                    view.jump(axis, index);
+                }
             }
             ScrollTarget::DiagramRows | ScrollTarget::DiagramCols => {
                 if let Some(view) = self.tabs[self.tab].diagram.as_mut() {
@@ -2806,23 +2837,6 @@ impl App {
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = crate::keys::cmd(&key);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
-        // A message (an error) instead of a grid: the keys scroll it.
-        if self.tabs[self.tab].shows_message() {
-            let tab = &mut self.tabs[self.tab];
-            let page = tab.message_size.1.max(2) as isize - 1;
-            match key.code {
-                KeyCode::Down | KeyCode::Char('j') => tab.scroll_message(1),
-                KeyCode::Up | KeyCode::Char('k') => tab.scroll_message(-1),
-                KeyCode::PageDown | KeyCode::Char(' ') => tab.scroll_message(page),
-                KeyCode::Char('d') if ctrl => tab.scroll_message(page),
-                KeyCode::PageUp => tab.scroll_message(-page),
-                KeyCode::Char('u') if ctrl => tab.scroll_message(-page),
-                KeyCode::Home | KeyCode::Char('g') => tab.message_scroll = 0,
-                KeyCode::End | KeyCode::Char('G') => tab.scroll_message(isize::MAX),
-                _ => return false,
-            }
-            return true;
-        }
         let r = self.tabs[self.tab].results_mut();
         match key.code {
             KeyCode::Down if shift => r.extend_by(1, 0),
@@ -3260,7 +3274,6 @@ impl App {
         self.tabs[self.tab].run_id = run_id;
         self.tabs[self.tab].session = Some(session_id);
         self.tabs[self.tab].clear_results();
-        self.tabs[self.tab].outcome = None;
         self.status = None;
         // A browse page: not in history, and its SQL has its own LIMIT.
         let history = !std::mem::take(&mut self.tabs[self.tab].quiet);

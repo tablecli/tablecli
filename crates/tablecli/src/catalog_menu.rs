@@ -583,11 +583,11 @@ mod tests {
         pump(&mut app, &mut rx).await;
         assert!(
             app.tabs[app.tab]
-                .outcome
-                .as_ref()
-                .is_some_and(|o| !matches!(o, crate::app::Outcome::Error(_))),
+                .view
+                .message()
+                .is_some_and(|m| m.tone != crate::view::Tone::Error),
             "{:?}",
-            app.tabs[app.tab].outcome
+            app.tabs[app.tab].view
         );
 
         app.run_command(&format!(

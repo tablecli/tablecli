@@ -218,6 +218,9 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     if app.tabs[app.tab].diagram.is_some() {
         return diagram::draw(frame, app, area);
     }
+    if app.tabs[app.tab].view.pane().is_some() {
+        return draw_view(frame, app, area);
+    }
     let theme = app.theme.clone();
     let mut title = vec![Span::raw(" [3] Results ")];
     if app.tabs[app.tab].results().has_result_set() {
@@ -303,25 +306,42 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         scrollbar(frame, app, area, ScrollTarget::ResultsCols, cols);
         return;
     }
-    let message = match (&app.tabs[app.tab].outcome, &app.tabs[app.tab].running) {
-        (Some(Outcome::Error(e)), _) => Paragraph::new(e.clone()).style(theme.error),
-        (Some(Outcome::Info(m)), _) => Paragraph::new(m.clone()).style(theme.success),
-        (None, Some(_)) => Paragraph::new("Running…").style(theme.dim),
-        (None, None) => Paragraph::new("Run a query to see results here.").style(theme.dim),
+    // No result set yet: a hint.
+    let hint = if app.tabs[app.tab].running.is_some() {
+        "Running…"
+    } else {
+        "Run a query to see results here."
     };
-    // Longer than the pane: it scrolls (keys, wheel, scrollbar).
-    let message = message.wrap(Wrap { trim: false });
-    let lines = message.line_count(inner.width);
-    let view = usize::from(inner.height);
-    let tab = &mut app.tabs[app.tab];
-    tab.message_size = (lines, view);
-    tab.scroll_message(0);
-    let top = tab.message_scroll;
     frame.render_widget(
-        message.scroll((u16::try_from(top).unwrap_or(u16::MAX), 0)),
+        Paragraph::new(hint)
+            .style(theme.dim)
+            .wrap(Wrap { trim: false }),
         inner,
     );
-    scrollbar(frame, app, area, ScrollTarget::Message, (lines, top, view));
+}
+
+/// A results view (`view.rs`): its title, its content, its scrollbars.
+fn draw_view(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    use crate::view::Axis;
+    let theme = app.theme.clone();
+    let Some(view) = app.tabs[app.tab].view.pane() else {
+        return;
+    };
+    let title = Line::from(view.title(&theme));
+    let block = pane(app, title, Focus::Results);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let Some(view) = app.tabs[app.tab].view.pane() else {
+        return;
+    };
+    view.render(inner, frame.buffer_mut(), &theme);
+    let [rows, cols] = view.bars();
+    if let Some(bar) = rows {
+        scrollbar(frame, app, area, ScrollTarget::View(Axis::Rows), bar);
+    }
+    if let Some(bar) = cols {
+        scrollbar(frame, app, area, ScrollTarget::View(Axis::Cols), bar);
+    }
 }
 
 /// When a run produced several result sets, draws their labels on the first
@@ -1983,7 +2003,9 @@ fn scrollbar(
     }
     let horizontal = matches!(
         target,
-        ScrollTarget::ResultsCols | ScrollTarget::DiagramCols
+        ScrollTarget::ResultsCols
+            | ScrollTarget::DiagramCols
+            | ScrollTarget::View(crate::view::Axis::Cols)
     );
     let bar = scrollbar_widget(!horizontal, &app.theme);
     // Positions range over [0, total - visible] so the thumb reaches the end.

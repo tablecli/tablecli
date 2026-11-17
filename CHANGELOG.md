@@ -38,6 +38,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Messages in the results pane are a view (17.4)
+
+A statement's outcome (`OK`, `3 rows affected`) and an error are now a
+`View::Text` in the tab, set at the moments they happen, instead of a
+separate `outcome` field the pane worked out what to show from. The view
+wraps and scrolls through the shared code (keys, wheel, scrollbar, also
+a click on the track), and wraps only when the pane's width changes, so
+a 100,000-line error stays cheap to draw. The stopgap that made long
+errors scroll is gone. The hints before any result ("Running…", "Run a
+query…") stay worked out from the tab's state, so they can't go stale.
+Key, wheel, click and scrollbar handling ask the tab's view first, which
+is where the diagram and later views plug in. Tests follow each run
+transition on a real database (outcome, numbered outcomes, rows, error,
+error after rows, a new run).
+
 ### 2026-11-17 — `view.rs`: the interface every results view implements (17.3)
 
 `PaneView` (title, scope, render, scrollbars, scroll, jump, key, click),
