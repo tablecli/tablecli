@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Contributor and security files (19.3)
+
+CONTRIBUTING (build, tests, the house rules in short, pull requests),
+SECURITY (report privately through GitHub's vulnerability reporting, and
+what tablecli does with secrets), a short code of conduct adopting the
+Contributor Covenant 2.1, issue forms for bugs and features, and a pull
+request checklist. Blank issues are off and the issue page points
+questions to Discussions, now enabled, and vulnerabilities to private
+reports. Every contact goes through GitHub rather than an e-mail address,
+consistent with the commits' no-reply address. The bug form asks for the
+version, platform, database and the debug log or crash report, which hold
+no passwords or cell values.
+
 ### 2026-11-17 — The README names the tool that inspired tablecli (19.2)
 
 A "Why tablecli?" section now names Harlequin, credits it, and gives the

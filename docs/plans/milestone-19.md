@@ -10,11 +10,15 @@ not part of any commit.
 |---|---|---|
 | 19.1 | Audit the whole history (every commit, message and author): secrets, tokens, hostnames, IP addresses, personal paths and e-mail addresses, private notes; findings reported, any rewrite of history decided by the owner | Done |
 | 19.2 | README for strangers: what it is in one screen, a fresh demo GIF, install without private-repo caveats, the comparison table the owner approves | Done |
-| 19.3 | Project files: CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and pull request templates; Discussions | Planned |
+| 19.3 | Project files: CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and pull request templates; Discussions | Done |
 | 19.4 | CI back on: free for public repositories, so every push and pull request runs it again; the `[skip ci]` and no-tags habits end; the Nix flake builds again (never passed CI since the SQLite link fix) and `nix run` goes back in the README | Planned |
 | 19.5 | Version 0.1.0: crates.io name and publishing order checked, the Homebrew formula published by dist, release notes | Planned |
 
 Notes:
+
+- When the repository goes public (the owner's switch): turn on private
+  vulnerability reporting (Settings → Code security), which SECURITY.md
+  points to; GitHub offers it only for public repositories.
 
 - The owner checks S3 with a real bucket before 0.1.0; otherwise the
   README marks S3 support as new.

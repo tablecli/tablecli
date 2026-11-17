@@ -1,0 +1,47 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smaller the better. A SQL script that sets up the data helps a lot.
+      placeholder: |
+        1. tablecli app.db
+        2. …
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The first line of `tablecli --version`.
+      placeholder: tablecli 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and terminal
+      placeholder: macOS 15, Ghostty
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database
+      description: The kind and version, if it matters (never paste a connection string with a password).
+      placeholder: PostgreSQL 17
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or crash report
+      description: |
+        After a crash, tablecli says which `crash-*.txt` file it wrote. For other problems, run with `--log debug` and attach `tablecli.log` (`tablecli --paths` shows where). Neither contains passwords or cell values, but have a look before posting.
+      render: text

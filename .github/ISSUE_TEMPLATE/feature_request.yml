@@ -1,0 +1,21 @@
+name: Feature request
+description: "Something tablecli could do (bigger ideas: start a discussion first)."
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The task or the annoyance, more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help
+      description: How you imagine it working, keys or commands included.
+  - type: input
+    id: database
+    attributes:
+      label: Database
+      description: If it's about one in particular.
