@@ -58,6 +58,10 @@ pub(crate) struct Tab {
     /// A diagram was already redrawn (or tried) from the text's
     /// `%% tablecli :erd` line this run, so it isn't asked again.
     pub(crate) diagram_tried: bool,
+    /// The results pane's message (an error, a notice) when it has no
+    /// grid: first line shown, and (lines, visible lines) at the last frame.
+    pub(crate) message_scroll: usize,
+    pub(crate) message_size: (usize, usize),
 }
 
 impl Tab {
@@ -83,6 +87,8 @@ impl Tab {
             quiet: false,
             diagram: None,
             diagram_tried: false,
+            message_scroll: 0,
+            message_size: (0, 0),
         }
     }
 
@@ -109,6 +115,7 @@ impl Tab {
     /// Forgets every result set (a new run starts).
     pub(crate) fn clear_results(&mut self) {
         self.diagram = None;
+        self.message_scroll = 0;
         let page = self.sets[self.active].page_size();
         self.sets = vec![Results::default()];
         self.sets[0].reset_keeping_page(page);
@@ -452,6 +459,20 @@ pub(crate) fn changes(n: usize) -> String {
         "1 change".into()
     } else {
         format!("{n} changes")
+    }
+}
+
+impl Tab {
+    /// The results pane shows a message (no grid, no diagram).
+    pub(crate) fn shows_message(&self) -> bool {
+        self.diagram.is_none() && !self.results().has_result_set()
+    }
+
+    /// Scrolls the message by `dy` lines (kept inside it).
+    pub(crate) fn scroll_message(&mut self, dy: isize) {
+        let (lines, view) = self.message_size;
+        let max = lines.saturating_sub(view);
+        self.message_scroll = self.message_scroll.saturating_add_signed(dy).min(max);
     }
 }
 

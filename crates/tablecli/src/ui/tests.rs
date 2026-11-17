@@ -14,7 +14,7 @@ use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use tablecli_core::OptionValues;
 
-use crate::app::{App, ConfirmAction, Focus, Overlay, Session};
+use crate::app::{App, ConfirmAction, Focus, Overlay, ScrollTarget, Session};
 
 struct Harness {
     term: Terminal<TestBackend>,
@@ -794,6 +794,42 @@ fn clicking_in_the_editor_moves_the_cursor() {
     // A plain click clears it.
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), fx, y);
     assert!(!h.app.tabs[0].editor.has_selection());
+}
+
+/// An error longer than the results pane scrolls: keys, wheel, scrollbar.
+#[test]
+fn a_long_error_scrolls() {
+    let mut h = Harness::new(100, 30);
+    h.app.dismiss_overlays();
+    let text: Vec<String> = (1..=60).map(|i| format!("error line {i}")).collect();
+    h.app.tabs[0].outcome = Some(crate::app::Outcome::Error(text.join("\n")));
+    h.app.focus = Focus::Results;
+    h.draw();
+    assert!(h.contains("error line 1 "), "{}", h.screen());
+    assert!(!h.contains("error line 60"));
+    assert!(
+        h.app
+            .areas
+            .scrollbars
+            .iter()
+            .any(|(_, t, _)| *t == ScrollTarget::Message),
+        "a scrollbar"
+    );
+    h.keys("G");
+    assert!(h.contains("error line 60"), "{}", h.screen());
+    assert!(!h.contains("error line 1 "));
+    h.keys("g");
+    assert!(h.contains("error line 1 "));
+    h.keys("j");
+    assert!(!h.contains("error line 1 "), "one line down");
+    h.app.on_event(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollUp,
+        column: h.app.areas.results.x + 3,
+        row: h.app.areas.results.y + 3,
+        modifiers: KeyModifiers::NONE,
+    }));
+    h.draw();
+    assert!(h.contains("error line 1 "), "the wheel scrolls back up");
 }
 
 #[test]

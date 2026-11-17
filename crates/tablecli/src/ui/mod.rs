@@ -303,12 +303,24 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         return;
     }
     let message = match (&app.tabs[app.tab].outcome, &app.tabs[app.tab].running) {
-        (Some(Outcome::Error(e)), _) => Paragraph::new(e.as_str()).style(theme.error),
-        (Some(Outcome::Info(m)), _) => Paragraph::new(m.as_str()).style(theme.success),
+        (Some(Outcome::Error(e)), _) => Paragraph::new(e.clone()).style(theme.error),
+        (Some(Outcome::Info(m)), _) => Paragraph::new(m.clone()).style(theme.success),
         (None, Some(_)) => Paragraph::new("Running…").style(theme.dim),
         (None, None) => Paragraph::new("Run a query to see results here.").style(theme.dim),
     };
-    frame.render_widget(message.wrap(Wrap { trim: false }), inner);
+    // Longer than the pane: it scrolls (keys, wheel, scrollbar).
+    let message = message.wrap(Wrap { trim: false });
+    let lines = message.line_count(inner.width);
+    let view = usize::from(inner.height);
+    let tab = &mut app.tabs[app.tab];
+    tab.message_size = (lines, view);
+    tab.scroll_message(0);
+    let top = tab.message_scroll;
+    frame.render_widget(
+        message.scroll((u16::try_from(top).unwrap_or(u16::MAX), 0)),
+        inner,
+    );
+    scrollbar(frame, app, area, ScrollTarget::Message, (lines, top, view));
 }
 
 /// When a run produced several result sets, draws their labels on the first

@@ -428,6 +428,8 @@ pub(crate) enum ScrollTarget {
     ResultsCols,
     DiagramRows,
     DiagramCols,
+    /// The results pane's message (an error) when it's longer than the pane.
+    Message,
     Catalog,
     Editor,
 }
@@ -1424,6 +1426,16 @@ impl App {
             MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => {
                 self.catalog.move_by(-(WHEEL_STEP as isize));
             }
+            MouseEventKind::ScrollDown
+                if hit == Some(Focus::Results) && self.tabs[self.tab].shows_message() =>
+            {
+                self.tabs[self.tab].scroll_message(WHEEL_STEP as isize);
+            }
+            MouseEventKind::ScrollUp
+                if hit == Some(Focus::Results) && self.tabs[self.tab].shows_message() =>
+            {
+                self.tabs[self.tab].scroll_message(-(WHEEL_STEP as isize));
+            }
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => self.tabs[self.tab]
                 .results_mut()
                 .move_by(WHEEL_STEP as isize, 0),
@@ -1662,6 +1674,11 @@ impl App {
             ScrollTarget::ResultsRows => self.tabs[self.tab].results_mut().jump_row(index),
             ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_position(index),
             ScrollTarget::Catalog => self.catalog.jump(index),
+            ScrollTarget::Message => {
+                let tab = &mut self.tabs[self.tab];
+                tab.message_scroll = index;
+                tab.scroll_message(0);
+            }
             ScrollTarget::DiagramRows | ScrollTarget::DiagramCols => {
                 if let Some(view) = self.tabs[self.tab].diagram.as_mut() {
                     // `total` counts the scroll positions (content - view).
@@ -2789,6 +2806,23 @@ impl App {
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
         let ctrl = crate::keys::cmd(&key);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
+        // A message (an error) instead of a grid: the keys scroll it.
+        if self.tabs[self.tab].shows_message() {
+            let tab = &mut self.tabs[self.tab];
+            let page = tab.message_size.1.max(2) as isize - 1;
+            match key.code {
+                KeyCode::Down | KeyCode::Char('j') => tab.scroll_message(1),
+                KeyCode::Up | KeyCode::Char('k') => tab.scroll_message(-1),
+                KeyCode::PageDown | KeyCode::Char(' ') => tab.scroll_message(page),
+                KeyCode::Char('d') if ctrl => tab.scroll_message(page),
+                KeyCode::PageUp => tab.scroll_message(-page),
+                KeyCode::Char('u') if ctrl => tab.scroll_message(-page),
+                KeyCode::Home | KeyCode::Char('g') => tab.message_scroll = 0,
+                KeyCode::End | KeyCode::Char('G') => tab.scroll_message(isize::MAX),
+                _ => return false,
+            }
+            return true;
+        }
         let r = self.tabs[self.tab].results_mut();
         match key.code {
             KeyCode::Down if shift => r.extend_by(1, 0),

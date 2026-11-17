@@ -38,6 +38,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — A long error in the results pane scrolls
+
+An error (or notice) longer than the results pane was cut off with no way
+to see the rest. It now scrolls like the grid and the diagram: `j`/`k`,
+page keys, `g`/`G`, the wheel, and a scrollbar to click or drag; a new run
+starts back at the top. This is a stopgap inside the current code: how the
+results pane picks and drives what it shows (grid, message, diagram,
+future views) is being redesigned as one container.
+
 ### 2026-11-17 — A click in the editor moves the cursor; a drag selects
 
 Clicking in the editor only focused it; the cursor stayed put and moved
