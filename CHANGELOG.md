@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — History audit before going public (19.1)
+
+Every commit becomes public, so all 257 were checked. gitleaks found no
+secrets. Searches over every change and commit message found no personal
+paths, private hostnames or addresses (only documentation examples such as
+`10.0.3.7` and `127.0.0.1`), and no e-mail address in the files. Two things
+were still in the tree and are fixed here: a test's sample error message
+used a real connection name from another project, and a decision note
+mentioned private plans. What remains in history (the author address on
+every commit, session links in commit messages, an older wording naming
+another tool, that test string) is left to the owner: changing history
+means rewriting every commit.
+
 ### 2026-11-17 — Milestone 19 planned: going public
 
 The code was ready before the project was: everything since rc.2 is in
@@ -2203,7 +2216,7 @@ The VHS recording (milestone 5.5) surfaced these:
     `Targets` filter reads the same syntax.
 
   *Why:* ratatui's tracing recipe. A full-screen app can't print diagnostics,
-  and the upcoming VPS testing needs a way to see inside.
+  and testing on a remote server needs a way to see inside.
 - **`tablecli --version`** shows the version, adapters and the config, state
   and log paths. `--paths` prints only the paths. *Why:* ratatui's
   config-directories recipe suggests showing them. The directories
