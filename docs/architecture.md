@@ -8,8 +8,8 @@ code is organised and why. Decisions with real trade-offs have their own record 
 
 ```
 ┌ Catalog ──────────┐┌ Editor ───────────────────────────────┐
-│ ▾ local (sqlite)  ││ select * from users                   │
-│   ▾ main          ││ where created_at > '2026-01-01';      │
+│ ▼ local (sqlite)  ││ select * from users                   │
+│   ▼ main          ││ where created_at > '2026-01-01';      │
 │     ▸ users    t  │└───────────────────────────────────────┘
 │     ▸ orders   t  │┌ Results · 2 of 2 rows · 3 ms ─────────┐
 │ ▸ prod (postgres) ││ id int │ email text  │ created_at ts  │

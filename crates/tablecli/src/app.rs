@@ -1375,12 +1375,25 @@ impl App {
                         crate::ui::results::Hit::Cell(..) => {}
                     }
                 }
-                if hit == Some(Focus::Catalog) && self.catalog.click(mouse.column, mouse.row) {
+                let clicked = if hit == Some(Focus::Catalog) {
+                    self.catalog.click(mouse.column, mouse.row)
+                } else {
+                    None
+                };
+                if let Some(clicked) = clicked {
                     if let Some(sel) = self.catalog.selection() {
                         self.active = Some(sel.session);
                     }
                     if let MouseEventKind::Down(crossterm::event::MouseButton::Right) = mouse.kind {
                         self.open_catalog_menu();
+                        return;
+                    }
+                    // A click on the arrow toggles any node, tables (their
+                    // columns) included.
+                    if clicked == crate::ui::catalog::CatalogClick::Arrow {
+                        if let Some(request) = self.catalog.toggle() {
+                            self.spawn_load(request);
+                        }
                         return;
                     }
                     // Double-click: open relations in a tab, toggle others.

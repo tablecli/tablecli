@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Catalog arrows: bigger, brighter, and a click toggles
+
+The tree's arrows were `▸`/`▾` in the dim colour: small in most fonts and
+hard to tell apart from the indent. They are now `▶`/`▼` in the text
+colour, in the catalog and in the cell viewer's JSON tree. A single click
+on a row's arrow expands or collapses it, for every kind of row. Tables
+needed this most: since a double-click on a table opens its rows, nothing
+on the mouse showed its columns any more, while a double-click still
+expanded a schema. A click elsewhere on a row still only selects it, so
+picking a table to act on never changes the tree.
+
 ### 2026-11-17 — Milestone 17 done: docs and timing checks (17.12)
 
 The architecture notes describe the results views, the pages, the shared

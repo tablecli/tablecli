@@ -479,10 +479,10 @@ impl JsonTree {
             let folded = self.collapsed.contains(&row.path);
             let marker = match (has_children, folded) {
                 (false, _) => "  ",
-                (true, true) => "▸ ",
-                (true, false) => "▾ ",
+                (true, true) => "▶ ",
+                (true, false) => "▼ ",
             };
-            put(&mut x, marker, theme.dim);
+            put(&mut x, marker, Style::default());
             if let Some(k) = &row.key {
                 if k.starts_with('"') {
                     put(&mut x, &unquote(k), theme.syntax.quoted_identifier);

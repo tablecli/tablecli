@@ -53,6 +53,15 @@ impl Node {
     }
 }
 
+/// Where a click on a catalog row landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatalogClick {
+    /// The row's `▶`/`▼`: toggles it.
+    Arrow,
+    /// Anywhere else on the row: selects it.
+    Row,
+}
+
 /// An object found by catalog search.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Found {
@@ -600,20 +609,25 @@ impl Catalog {
         self.selected = index.min(self.visible.len().saturating_sub(1));
     }
 
-    /// Selects the row under screen position `(x, y)`; returns whether a row
-    /// was hit.
-    pub(crate) fn click(&mut self, x: u16, y: u16) -> bool {
+    /// Selects the row under screen position `(x, y)`; says whether it was
+    /// on the row's arrow (`▶`/`▼`, which a click toggles) or elsewhere on
+    /// the row; `None` past the rows.
+    pub(crate) fn click(&mut self, x: u16, y: u16) -> Option<CatalogClick> {
         let pos = ratatui::layout::Position::new(x, y);
         if !self.area.contains(pos) {
-            return false;
+            return None;
         }
         let row = self.offset + (y - self.area.y) as usize;
-        if row < self.visible.len() {
-            self.selected = row;
-            true
+        let node = &self.nodes[*self.visible.get(row)?];
+        self.selected = row;
+        // The arrow and the space after it, past the indent.
+        let arrow = self.area.x + node.depth * 2;
+        let on_arrow = node.expandable() && (arrow..arrow + 2).contains(&x);
+        Some(if on_arrow {
+            CatalogClick::Arrow
         } else {
-            false
-        }
+            CatalogClick::Row
+        })
     }
 
     /// The selected node.
@@ -661,8 +675,8 @@ impl Catalog {
             let marker = match (&node.load, node.expanded, node.expandable()) {
                 (Load::Loading, true, _) => "⟳ ",
                 (Load::Failed(_), _, _) => "✗ ",
-                (_, true, true) => "▾ ",
-                (_, false, true) => "▸ ",
+                (_, true, true) => "▼ ",
+                (_, false, true) => "▶ ",
                 _ => "  ",
             };
             let indent = "  ".repeat(node.depth as usize);
@@ -679,7 +693,8 @@ impl Catalog {
             };
             let prefix = format!("{indent}{marker}");
             let prefix_w = prefix.width();
-            buf.set_stringn(area.x, y, &prefix, width, theme.dim);
+            // In the text colour, not dimmed: they're what you click.
+            buf.set_stringn(area.x, y, &prefix, width, Style::default());
             // The name has priority; the right-hand detail gets what is left
             // (with at least one space between) and is dropped if too cramped.
             let avail = width.saturating_sub(prefix_w);
@@ -787,9 +802,38 @@ mod tests {
             Ok(entries(&[("users", ObjectKind::Table, true)])),
         );
         let l = lines(&mut c);
-        assert_eq!(l[0], "▾ app.db                sqlite");
-        assert_eq!(l[1], "  ▾ main                    db");
-        assert_eq!(l[2], "    ▸ users                  t");
+        assert_eq!(l[0], "▼ app.db                sqlite");
+        assert_eq!(l[1], "  ▼ main                    db");
+        assert_eq!(l[2], "    ▶ users                  t");
+    }
+
+    #[test]
+    fn a_click_on_the_arrow_toggles_elsewhere_selects() {
+        let mut c = sample();
+        c.move_by(1);
+        let req = c.expand().expect("load");
+        c.loaded(
+            0,
+            &req.path,
+            Ok(entries(&[
+                ("users", ObjectKind::Table, true),
+                ("id", ObjectKind::Column, false),
+            ])),
+        );
+        lines(&mut c); // draws, so the catalog knows its area
+        let (x, y) = (c.area.x, c.area.y);
+        // users, at depth 2: its arrow is at columns 4 and 5.
+        assert_eq!(c.click(x + 4, y + 2), Some(CatalogClick::Arrow));
+        assert_eq!(c.click(x + 5, y + 2), Some(CatalogClick::Arrow));
+        assert_eq!(c.selection().map(|s| s.name), Some("users".to_owned()));
+        assert_eq!(c.click(x + 6, y + 2), Some(CatalogClick::Row), "its name");
+        assert_eq!(c.click(x + 3, y + 2), Some(CatalogClick::Row), "the indent");
+        // The root's arrow, at the left edge.
+        assert_eq!(c.click(x, y), Some(CatalogClick::Arrow));
+        // A row with nothing to expand has no arrow.
+        assert_eq!(c.click(x + 4, y + 3), Some(CatalogClick::Row));
+        // Past the rows: nothing.
+        assert_eq!(c.click(x, y + 10), None);
     }
 
     #[test]
@@ -881,8 +925,8 @@ mod tests {
         assert_eq!(
             lines(&mut c),
             vec![
-                "▸ saved               postgres",
-                "▸ other                 sqlite"
+                "▶ saved               postgres",
+                "▶ other                 sqlite"
             ]
         );
         let req = c.expand().expect("connect + load");
@@ -897,7 +941,7 @@ mod tests {
         assert_eq!(lines(&mut c).len(), 2);
         c.rename_session(1, "renamed".into(), "sqlite".into());
         c.remove_session(0);
-        assert_eq!(lines(&mut c), vec!["▸ renamed               sqlite"]);
+        assert_eq!(lines(&mut c), vec!["▶ renamed               sqlite"]);
         c.select_session(1);
         assert_eq!(c.selection().map(|s| s.session), Some(1));
     }
@@ -906,9 +950,9 @@ mod tests {
     fn clicks_select_rows() {
         let mut c = sample();
         lines(&mut c); // render to record the area
-        assert!(c.click(3, 1));
+        assert!(c.click(3, 1).is_some());
         assert_eq!(c.selection().map(|s| s.name).as_deref(), Some("main"));
-        assert!(!c.click(3, 9), "below the last row");
+        assert!(c.click(3, 9).is_none(), "below the last row");
     }
 
     #[test]

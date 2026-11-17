@@ -651,13 +651,13 @@ fn json_cells_open_as_a_tree() {
     h.app.set_focus(Focus::Results);
     h.draw();
     h.key(KeyCode::Enter);
-    assert!(h.contains("▾ user: { 2 }"), "{}", h.screen());
+    assert!(h.contains("▼ user: { 2 }"), "{}", h.screen());
     assert!(h.contains("n: 1.10"), "numbers as stored");
     assert!(h.contains("p copy path"));
     // Down to "user", fold it.
     h.key(KeyCode::Down);
     h.key(KeyCode::Left);
-    assert!(h.contains("▸ user: {…} 2 keys"), "{}", h.screen());
+    assert!(h.contains("▶ user: {…} 2 keys"), "{}", h.screen());
     assert!(!h.contains("langs"));
     // Enter folds/unfolds rather than closing.
     h.key(KeyCode::Enter);
