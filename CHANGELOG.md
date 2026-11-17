@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — The README says why DuckDB is a separate program
+
+Its size surprised people: 43 MB for the plugin, against 15 MB for
+tablecli. The README now says it's the whole DuckDB engine, why it runs as
+its own process (only when used, and its crashes stay out of the app), and
+that deleting it is the light install. Building from source states the
+current sizes.
+
 ### 2026-11-17 — The DuckDB plugin's engine is compiled at -O2
 
 The `tablecli-duckdb` plugin was 49.3 MB, about 98% of it the DuckDB

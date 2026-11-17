@@ -43,6 +43,14 @@
 Adding one is [a small Rust crate](docs/adapters.md) or a
 [plugin in any language](docs/plugins.md).
 
+DuckDB comes as a separate, optional program next to `tablecli`:
+`tablecli-duckdb`, about 43 MB, because it contains the whole DuckDB
+engine (a C++ database; the tablecli code in it is about 1 MB). It runs
+only when you open a DuckDB database or a data file, and a crash in it
+can't take the app down. For the lighter install, delete
+`tablecli-duckdb`: everything else works, and the main program is about
+15 MB.
+
 ## Features
 
 - 🗂️ **Catalog:** browse and search tables and columns; structure, keys and
