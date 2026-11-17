@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — The diagram is a results view (17.6)
+
+The diagram became `View::Diagram`, implementing the same interface as
+messages: it draws, scrolls (through the shared `Scroll`), takes keys and
+clicks, and names its scope. Its keys ask the app for the existing
+actions (`/` find, `y` copy, Enter open; a double-click opens too)
+instead of calling into it. Gone: the tab's separate `diagram` field and
+the intercepts for it in key, wheel, click, scrollbar and scope handling,
+and its two scrollbar targets. Behaviour is unchanged. New tests drive the
+view directly (drawing, both scroll directions, resize, keys, clicks, the
+outline, the title, 100 frames of a 300-table diagram) and through the
+app (Shift+wheel across, scrollbar, `?`, a run replacing it).
+
 ### 2026-11-17 — A message has its own keys: `y` copies it (17.5)
 
 With a message (an outcome or an error) in the results pane, `?` and the

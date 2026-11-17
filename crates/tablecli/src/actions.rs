@@ -614,9 +614,7 @@ impl App {
     /// Whose keys apply: the focused pane's, or the diagram's when the
     /// results pane shows one.
     pub(crate) fn scope(&self) -> Scope {
-        if self.focus == Focus::Results && self.tabs[self.tab].diagram.is_some() {
-            Scope::Diagram
-        } else if self.focus == Focus::Results
+        if self.focus == Focus::Results
             && let Some(scope) = self.tabs[self.tab].view.scope()
         {
             scope
@@ -728,7 +726,7 @@ impl App {
             A::UndoEdit => self.undo_edit(),
             A::ReviewEdits => self.review_edits(),
             A::DiagramFind | A::DiagramCopy | A::DiagramOpen
-                if self.tabs[self.tab].diagram.is_none() =>
+                if self.tabs[self.tab].view.diagram().is_none() =>
             {
                 self.status = Some(crate::app::Outcome::Error(
                     "No diagram in this tab: :erd draws one".into(),

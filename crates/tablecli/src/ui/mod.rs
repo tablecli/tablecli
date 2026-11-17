@@ -215,9 +215,6 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    if app.tabs[app.tab].diagram.is_some() {
-        return diagram::draw(frame, app, area);
-    }
     if app.tabs[app.tab].view.pane().is_some() {
         return draw_view(frame, app, area);
     }
@@ -2003,9 +2000,7 @@ fn scrollbar(
     }
     let horizontal = matches!(
         target,
-        ScrollTarget::ResultsCols
-            | ScrollTarget::DiagramCols
-            | ScrollTarget::View(crate::view::Axis::Cols)
+        ScrollTarget::ResultsCols | ScrollTarget::View(crate::view::Axis::Cols)
     );
     let bar = scrollbar_widget(!horizontal, &app.theme);
     // Positions range over [0, total - visible] so the thumb reaches the end.

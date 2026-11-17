@@ -796,6 +796,60 @@ fn clicking_in_the_editor_moves_the_cursor() {
     assert!(!h.app.tabs[0].editor.has_selection());
 }
 
+/// A diagram tab's pane: keys, Shift+wheel across, the scrollbar, a click
+/// on a box, and its own keys in `?`.
+#[test]
+fn a_diagram_is_driven_through_its_view() {
+    let mut h = Harness::new(100, 30);
+    h.app.dismiss_overlays();
+    h.app.tabs[0].view = crate::view::View::Diagram(Box::new(crate::ui::diagram::tests::view(12)));
+    h.app.focus = Focus::Results;
+    h.draw();
+    assert!(
+        h.contains("[3] Diagram · 12 tables · 11 keys"),
+        "{}",
+        h.screen()
+    );
+    assert_eq!(h.app.scope(), crate::actions::Scope::Diagram);
+    let offset = |h: &Harness| h.app.tabs[0].view.diagram().expect("diagram").scroll.offset;
+    h.keys("j");
+    assert_eq!(offset(&h).1, 1);
+    let (x, y) = (h.app.areas.results.x + 3, h.app.areas.results.y + 3);
+    let wheel = |h: &mut Harness, kind, modifiers| {
+        h.app.on_event(Event::Mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers,
+        }));
+        h.draw();
+    };
+    wheel(&mut h, MouseEventKind::ScrollDown, KeyModifiers::NONE);
+    assert!(offset(&h).1 > 1, "the wheel scrolls down");
+    // Shift+wheel goes across, never down.
+    let rows_before = offset(&h).1;
+    wheel(&mut h, MouseEventKind::ScrollDown, KeyModifiers::SHIFT);
+    assert_eq!(offset(&h).1, rows_before);
+    // The vertical scrollbar's bottom shows the end.
+    let (track, _, _) = *h
+        .app
+        .areas
+        .scrollbars
+        .iter()
+        .find(|(_, t, _)| *t == ScrollTarget::View(crate::view::Axis::Rows))
+        .expect("a scrollbar");
+    h.click_at(track.x, track.bottom() - 1, MouseButton::Left);
+    assert!(h.contains("t11"), "{}", h.screen());
+    // `?` lists the diagram's keys, not the grid's.
+    h.keys("?");
+    assert!(h.contains("Find a table"), "{}", h.screen());
+    assert!(!h.contains("Sort by"), "{}", h.screen());
+    h.key(KeyCode::Esc);
+    // Running a query replaces it with the grid.
+    h.app.tabs[0].clear_results();
+    assert!(matches!(h.app.tabs[0].view, crate::view::View::Grid));
+}
+
 /// An error longer than the results pane scrolls: keys, wheel, scrollbar.
 #[test]
 fn a_long_error_scrolls() {

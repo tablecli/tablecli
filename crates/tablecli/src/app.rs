@@ -426,8 +426,6 @@ enum Split {
 pub(crate) enum ScrollTarget {
     ResultsRows,
     ResultsCols,
-    DiagramRows,
-    DiagramCols,
     /// A results view (`view.rs`) along one axis.
     View(crate::view::Axis),
     Catalog,
@@ -1319,20 +1317,6 @@ impl App {
                         _ => {}
                     }
                 }
-                // A click on a diagram's table outlines it.
-                if hit == Some(Focus::Results)
-                    && let Some(view) = self.tabs[self.tab].diagram.as_mut()
-                {
-                    let r = self.areas.results;
-                    let x = usize::from(mouse.column.saturating_sub(r.x + 1)) + view.scroll.0;
-                    let y = usize::from(mouse.row.saturating_sub(r.y + 1)) + view.scroll.1;
-                    view.found = view.drawing.box_at(x, y).map(|b| b.table);
-                    // A double-click on a box opens its table.
-                    if view.found.is_some() && self.is_double_click(mouse.column, mouse.row) {
-                        self.open_diagram_table();
-                    }
-                    return;
-                }
                 // A left click in the editor moves the cursor there (and a
                 // drag from it selects).
                 if hit == Some(Focus::Editor)
@@ -1400,12 +1384,13 @@ impl App {
                     }
                 }
             }
-            // A diagram scrolls both ways (Shift or a sideways wheel: across).
+            // A results view (a message, a diagram…) scrolls itself, both
+            // ways (Shift or a sideways wheel: across).
             MouseEventKind::ScrollDown
             | MouseEventKind::ScrollUp
             | MouseEventKind::ScrollLeft
             | MouseEventKind::ScrollRight
-                if hit == Some(Focus::Results) && self.tabs[self.tab].diagram.is_some() =>
+                if hit == Some(Focus::Results) && self.tabs[self.tab].view.pane().is_some() =>
             {
                 let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
                 let step = WHEEL_STEP as isize;
@@ -1417,7 +1402,9 @@ impl App {
                     MouseEventKind::ScrollRight => (step * 2, 0),
                     _ => (-step * 2, 0),
                 };
-                self.scroll_diagram(dx, dy);
+                if let Some(view) = self.tabs[self.tab].view.pane() {
+                    view.scroll_by(dx, dy);
+                }
             }
             MouseEventKind::ScrollDown
                 if hit == Some(Focus::Results) && mouse.modifiers.contains(KeyModifiers::SHIFT) =>
@@ -1440,18 +1427,6 @@ impl App {
             }
             MouseEventKind::ScrollUp if hit == Some(Focus::Catalog) => {
                 self.catalog.move_by(-(WHEEL_STEP as isize));
-            }
-            // A view (a message…) scrolls itself.
-            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
-                if hit == Some(Focus::Results)
-                    && let Some(view) = self.tabs[self.tab].view.pane() =>
-            {
-                let step = WHEEL_STEP as isize;
-                if mouse.kind == MouseEventKind::ScrollDown {
-                    view.scroll_by(0, step);
-                } else {
-                    view.scroll_by(0, -step);
-                }
             }
             MouseEventKind::ScrollDown if hit == Some(Focus::Results) => self.tabs[self.tab]
                 .results_mut()
@@ -1503,16 +1478,7 @@ impl App {
             return self.cancel();
         }
 
-        // A diagram in the results pane takes its scrolling keys first.
-        if self.focus == Focus::Results
-            && !self.is_inserting()
-            && self.tabs[self.tab].diagram.is_some()
-            && self.on_diagram_key(key)
-        {
-            return;
-        }
-
-        // A results view (a message…) takes its keys first.
+        // A results view (a message, a diagram…) takes its keys first.
         if self.focus == Focus::Results
             && !self.is_inserting()
             && let Some(view) = self.tabs[self.tab].view.pane()
@@ -1693,9 +1659,7 @@ impl App {
     /// Jumps to the position of a click on a scrollbar track.
     fn scroll_to(&mut self, rect: Rect, target: ScrollTarget, total: usize, x: u16, y: u16) {
         let fraction = match target {
-            ScrollTarget::ResultsCols
-            | ScrollTarget::DiagramCols
-            | ScrollTarget::View(crate::view::Axis::Cols) => {
+            ScrollTarget::ResultsCols | ScrollTarget::View(crate::view::Axis::Cols) => {
                 f64::from(x - rect.x) / f64::from(rect.width.saturating_sub(1).max(1))
             }
             _ => f64::from(y - rect.y) / f64::from(rect.height.saturating_sub(1).max(1)),
@@ -1708,17 +1672,6 @@ impl App {
             ScrollTarget::View(axis) => {
                 if let Some(view) = self.tabs[self.tab].view.pane() {
                     view.jump(axis, index);
-                }
-            }
-            ScrollTarget::DiagramRows | ScrollTarget::DiagramCols => {
-                if let Some(view) = self.tabs[self.tab].diagram.as_mut() {
-                    // `total` counts the scroll positions (content - view).
-                    if target == ScrollTarget::DiagramRows {
-                        view.scroll.1 = index;
-                    } else {
-                        view.scroll.0 = index;
-                    }
-                    view.clamp();
                 }
             }
             ScrollTarget::Editor => {

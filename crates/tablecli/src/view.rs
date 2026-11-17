@@ -48,6 +48,8 @@ pub(crate) enum View {
     Grid,
     /// A message: a statement's outcome, an error. Scrolls when long.
     Text(TextView),
+    /// An ER diagram (`:erd`, `erd.rs`; drawn by `ui/diagram.rs`).
+    Diagram(Box<crate::erd::DiagramView>),
 }
 
 impl View {
@@ -57,6 +59,22 @@ impl View {
         match self {
             Self::Grid => None,
             Self::Text(t) => Some(t),
+            Self::Diagram(d) => Some(d.as_mut()),
+        }
+    }
+
+    /// The diagram shown, if this is one.
+    pub(crate) fn diagram(&self) -> Option<&crate::erd::DiagramView> {
+        match self {
+            Self::Diagram(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn diagram_mut(&mut self) -> Option<&mut crate::erd::DiagramView> {
+        match self {
+            Self::Diagram(d) => Some(d),
+            _ => None,
         }
     }
 
@@ -65,6 +83,7 @@ impl View {
         match self {
             Self::Grid => None,
             Self::Text(t) => Some(t.scope()),
+            Self::Diagram(d) => Some(d.scope()),
         }
     }
 
@@ -72,7 +91,7 @@ impl View {
     pub(crate) fn message_text(&self) -> Option<&str> {
         match self {
             Self::Text(t) => Some(&t.text),
-            Self::Grid => None,
+            Self::Grid | Self::Diagram(_) => None,
         }
     }
 
@@ -81,7 +100,7 @@ impl View {
     pub(crate) fn message(&self) -> Option<&TextView> {
         match self {
             Self::Text(t) => Some(t),
-            Self::Grid => None,
+            Self::Grid | Self::Diagram(_) => None,
         }
     }
 }

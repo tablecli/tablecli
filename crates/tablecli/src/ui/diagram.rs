@@ -1,102 +1,153 @@
-//! The ER diagram in the results pane (`:erd`, see `erd.rs`): the visible
-//! part of the drawing, coloured from the theme, with scrollbars both
-//! ways; and the `/` popup to find a table in it.
+//! The ER diagram as a results view (`:erd`, see `erd.rs`, ADR 0015): the
+//! visible part of the drawing, coloured from the theme, scrolling both
+//! ways, keys and clicks; and the `/` popup to find a table in it.
 
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::{App, Focus, ScrollTarget};
+use crate::actions::{Action, Scope};
+use crate::app::App;
+use crate::erd::DiagramView;
 use crate::erd::draw::Cell;
+use crate::ui::theme::Theme;
+use crate::view::{Axis, Bar, Handled, PaneView};
 
-/// Draws the tab's diagram into the results pane `area`.
-pub(super) fn draw(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    let theme = app.theme.clone();
-    let Some(view) = app.tabs[app.tab].diagram.as_ref() else {
-        return;
-    };
-    let mut title = vec![
-        Span::raw(" [3] Diagram "),
-        Span::styled("· ", theme.dim),
-        Span::raw(format!(
-            "{} table{} · {} key{} ",
-            view.tables,
-            if view.tables == 1 { "" } else { "s" },
-            view.links,
-            if view.links == 1 { "" } else { "s" }
-        )),
-    ];
-    if view.skipped > 0 {
-        title.push(Span::styled(
-            format!("· {} more left out ", view.skipped),
-            theme.accent,
-        ));
-    }
-    let block = super::pane(app, Line::from(title), Focus::Results);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let Some(view) = app.tabs[app.tab].diagram.as_mut() else {
-        return;
-    };
-    view.view = (usize::from(inner.width), usize::from(inner.height));
-    view.clamp();
-    let (sx, sy) = view.scroll;
-    let found = view
-        .found
-        .and_then(|t| view.drawing.boxes.iter().find(|b| b.table == t))
-        .cloned();
-    let style = |cell: Cell| -> Style {
-        match cell {
-            Cell::Blank | Cell::Column => Style::default(),
-            Cell::Line => theme.border_focused,
-            Cell::Arrow => theme.accent,
-            Cell::Frame => theme.border,
-            Cell::Name => theme.accent.add_modifier(Modifier::BOLD),
-            Cell::Type | Cell::More => theme.dim,
-            Cell::Key => theme.key,
+impl PaneView for DiagramView {
+    fn title(&self, theme: &Theme) -> Vec<Span<'static>> {
+        let mut title = vec![
+            Span::raw(" [3] Diagram "),
+            Span::styled("· ", theme.dim),
+            Span::raw(format!(
+                "{} table{} · {} key{} ",
+                self.tables,
+                if self.tables == 1 { "" } else { "s" },
+                self.links,
+                if self.links == 1 { "" } else { "s" }
+            )),
+        ];
+        if self.skipped > 0 {
+            title.push(Span::styled(
+                format!("· {} more left out ", self.skipped),
+                theme.accent,
+            ));
         }
-    };
-    let buf = frame.buffer_mut();
-    for row in 0..usize::from(inner.height) {
-        let y = sy + row;
-        let (Some(chars), Some(cells)) = (view.drawing.rows.get(y), view.drawing.cells.get(y))
-        else {
-            break;
+        title
+    }
+
+    fn scope(&self) -> Scope {
+        Scope::Diagram
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
+        self.scroll.viewport = (usize::from(area.width), usize::from(area.height));
+        let content = self.content();
+        self.scroll.clamp(content);
+        let (sx, sy) = self.scroll.offset;
+        let found = self
+            .found
+            .and_then(|t| self.drawing.boxes.iter().find(|b| b.table == t))
+            .cloned();
+        let style = |cell: Cell| -> Style {
+            match cell {
+                Cell::Blank | Cell::Column => Style::default(),
+                Cell::Line => theme.border_focused,
+                Cell::Arrow => theme.accent,
+                Cell::Frame => theme.border,
+                Cell::Name => theme.accent.add_modifier(Modifier::BOLD),
+                Cell::Type | Cell::More => theme.dim,
+                Cell::Key => theme.key,
+            }
         };
-        for col in 0..usize::from(inner.width) {
-            let x = sx + col;
-            let (Some(&ch), Some(&cell)) = (chars.get(x), cells.get(x)) else {
+        // Only the visible part is copied.
+        for row in 0..usize::from(area.height) {
+            let y = sy + row;
+            let (Some(chars), Some(cells)) = (self.drawing.rows.get(y), self.drawing.cells.get(y))
+            else {
                 break;
             };
-            if ch == ' ' {
-                continue;
+            for col in 0..usize::from(area.width) {
+                let x = sx + col;
+                let (Some(&ch), Some(&cell)) = (chars.get(x), cells.get(x)) else {
+                    break;
+                };
+                if ch == ' ' {
+                    continue;
+                }
+                let mut st = style(cell);
+                if cell == Cell::Frame
+                    && found.as_ref().is_some_and(|b| {
+                        x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+                    })
+                {
+                    st = theme.accent.add_modifier(Modifier::BOLD);
+                }
+                let pos = (area.x + col as u16, area.y + row as u16);
+                buf[pos].set_char(ch).set_style(st);
             }
-            let mut st = style(cell);
-            if cell == Cell::Frame
-                && found.as_ref().is_some_and(|b| {
-                    x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
-                })
-            {
-                st = theme.accent.add_modifier(Modifier::BOLD);
-            }
-            let pos = (inner.x + col as u16, inner.y + row as u16);
-            buf[pos].set_char(ch).set_style(st);
         }
     }
-    let rows = (view.drawing.height(), sy, view.view.1);
-    let cols = (view.drawing.width, sx, view.view.0);
-    super::scrollbar(frame, app, area, ScrollTarget::DiagramRows, rows);
-    super::scrollbar(frame, app, area, ScrollTarget::DiagramCols, cols);
+
+    fn bars(&self) -> [Option<Bar>; 2] {
+        self.scroll.bars(self.content())
+    }
+
+    fn scroll_by(&mut self, dx: isize, dy: isize) {
+        let content = self.content();
+        self.scroll.by(dx, dy, content);
+    }
+
+    fn jump(&mut self, axis: Axis, index: usize) {
+        let content = self.content();
+        self.scroll.jump(axis, index, content);
+    }
+
+    fn on_key(&mut self, key: &KeyEvent) -> Handled {
+        let plain = !crate::keys::cmd(key);
+        match key.code {
+            KeyCode::Char('/') if plain => Handled::Do(Action::DiagramFind),
+            KeyCode::Char('y') if plain => Handled::Do(Action::DiagramCopy),
+            KeyCode::Enter => Handled::Do(Action::DiagramOpen),
+            KeyCode::Esc if self.found.is_some() => {
+                self.found = None;
+                Handled::Yes
+            }
+            _ => {
+                let content = self.content();
+                if self.scroll.key(key, content) {
+                    Handled::Yes
+                } else {
+                    Handled::No
+                }
+            }
+        }
+    }
+
+    /// A click outlines the box under it (or clears the outline); a
+    /// double-click on a box opens its table.
+    fn on_click(&mut self, area: Rect, x: u16, y: u16, double: bool) -> Handled {
+        // `area` is the pane, border included.
+        let cx = usize::from(x.saturating_sub(area.x + 1)) + self.scroll.offset.0;
+        let cy = usize::from(y.saturating_sub(area.y + 1)) + self.scroll.offset.1;
+        self.found = self.drawing.box_at(cx, cy).map(|b| b.table);
+        if self.found.is_some() && double {
+            Handled::Do(Action::DiagramOpen)
+        } else {
+            Handled::Yes
+        }
+    }
 }
 
 /// The `/` popup: tables matching what's typed; Enter scrolls to one.
 pub(super) fn draw_find(frame: &mut Frame<'_>, app: &mut App, query: &str, selected: usize) {
     use super::modal::{Modal, Size, hint};
     let hits = app.tabs[app.tab]
-        .diagram
-        .as_ref()
+        .view
+        .diagram()
         .map(|v| v.find(query))
         .unwrap_or_default();
     let theme = app.theme.clone();
@@ -142,4 +193,204 @@ pub(super) fn draw_find(frame: &mut Frame<'_>, app: &mut App, query: &str, selec
         (hits.len(), offset, body_rows),
         &theme,
     );
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crossterm::event::KeyModifiers;
+    use tablecli_core::erd::{Diagram, DiagramTable};
+    use tablecli_core::{ColumnInfo, ForeignKey, ObjectKind, ObjectPath, TableInfo};
+
+    fn table(name: &str, refs: &[&str]) -> DiagramTable {
+        let mut columns = vec![ColumnInfo {
+            name: "id".into(),
+            type_name: "INTEGER".into(),
+            nullable: false,
+            default: None,
+            primary_key: true,
+        }];
+        let mut foreign_keys = Vec::new();
+        for r in refs {
+            columns.push(ColumnInfo {
+                name: format!("{r}_id"),
+                type_name: "INTEGER".into(),
+                nullable: false,
+                default: None,
+                primary_key: false,
+            });
+            foreign_keys.push(ForeignKey {
+                name: None,
+                columns: vec![format!("{r}_id")],
+                ref_schema: None,
+                ref_table: (*r).into(),
+                ref_columns: vec!["id".into()],
+            });
+        }
+        DiagramTable {
+            schema: None,
+            name: name.into(),
+            path: ObjectPath::root().child(ObjectKind::Table, name),
+            info: TableInfo {
+                columns,
+                foreign_keys,
+                ..TableInfo::default()
+            },
+        }
+    }
+
+    /// A chain of `n` tables, each referencing the previous one.
+    pub(crate) fn view(n: usize) -> DiagramView {
+        let tables: Vec<DiagramTable> = (0..n)
+            .map(|i| {
+                let prev = format!("t{}", i.saturating_sub(1));
+                if i == 0 {
+                    table("t0", &[])
+                } else {
+                    table(&format!("t{i}"), &[prev.as_str()])
+                }
+            })
+            .collect();
+        let diagram = Diagram { tables, skipped: 0 };
+        DiagramView {
+            drawing: crate::erd::draw::draw(&diagram),
+            tables: n,
+            links: n.saturating_sub(1),
+            ..DiagramView::default()
+        }
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn render(v: &mut DiagramView, w: u16, h: u16) -> String {
+        let area = Rect::new(0, 0, w, h);
+        let mut buf = Buffer::empty(area);
+        v.render(area, &mut buf, &Theme::default());
+        (0..h)
+            .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+            .collect()
+    }
+
+    #[test]
+    fn draws_the_visible_part_and_scrolls_both_ways() {
+        let mut v = view(6);
+        let shown = render(&mut v, 30, 8);
+        assert!(shown.contains("t0"), "{shown}");
+        let [rows, _] = v.bars();
+        let (total, _, visible) = rows.expect("taller than 8 rows");
+        assert_eq!((total, visible), (v.drawing.height(), 8));
+        assert_eq!(v.on_key(&key(KeyCode::Char('G'))), Handled::Yes);
+        render(&mut v, 30, 8);
+        assert_eq!(v.scroll.offset.1, v.drawing.height() - 8);
+        assert!(render(&mut v, 30, 8).contains("t5"));
+        v.scroll_by(0, -1000);
+        assert_eq!(v.scroll.offset, (0, 0));
+        v.jump(Axis::Rows, 3);
+        assert_eq!(v.scroll.offset.1, 3);
+        // A resize keeps the scroll inside the drawing.
+        v.scroll.offset = (10_000, 10_000);
+        render(&mut v, 200, 200);
+        assert_eq!(v.scroll.offset, (0, 0));
+    }
+
+    #[test]
+    fn keys_ask_the_app_for_diagram_actions() {
+        let mut v = view(2);
+        render(&mut v, 40, 10);
+        assert_eq!(
+            v.on_key(&key(KeyCode::Char('/'))),
+            Handled::Do(Action::DiagramFind)
+        );
+        assert_eq!(
+            v.on_key(&key(KeyCode::Char('y'))),
+            Handled::Do(Action::DiagramCopy)
+        );
+        assert_eq!(
+            v.on_key(&key(KeyCode::Enter)),
+            Handled::Do(Action::DiagramOpen)
+        );
+        // Esc clears an outline, else is left to the app (unzoom…).
+        assert_eq!(v.on_key(&key(KeyCode::Esc)), Handled::No);
+        v.found = Some(0);
+        assert_eq!(v.on_key(&key(KeyCode::Esc)), Handled::Yes);
+        assert_eq!(v.found, None);
+        assert_eq!(v.on_key(&key(KeyCode::Char('?'))), Handled::No);
+        assert_eq!(v.scope(), Scope::Diagram);
+        let ctrl_slash = KeyEvent::new(KeyCode::Char('/'), KeyModifiers::CONTROL);
+        assert_eq!(v.on_key(&ctrl_slash), Handled::No);
+    }
+
+    #[test]
+    fn clicks_outline_and_double_clicks_open() {
+        let mut v = view(2);
+        render(&mut v, 60, 20);
+        let b = v.drawing.boxes[0].clone();
+        // The pane's area includes its border: content starts at +1.
+        let pane = Rect::new(0, 0, 62, 22);
+        let (x, y) = (b.x as u16 + 2, b.y as u16 + 2);
+        assert_eq!(v.on_click(pane, x, y, false), Handled::Yes);
+        assert_eq!(v.found, Some(b.table));
+        assert_eq!(
+            v.on_click(pane, x, y, true),
+            Handled::Do(Action::DiagramOpen)
+        );
+        // Outside any box: the outline goes, nothing opens.
+        let blank = v.drawing.width as u16 + 1;
+        assert_eq!(v.on_click(pane, blank, 1, true), Handled::Yes);
+        assert_eq!(v.found, None);
+    }
+
+    #[test]
+    fn the_outlined_box_is_drawn_in_the_accent() {
+        let mut v = view(2);
+        v.found = Some(v.drawing.boxes[0].table);
+        let theme = Theme::default();
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buf = Buffer::empty(area);
+        v.render(area, &mut buf, &theme);
+        let b = &v.drawing.boxes[0];
+        let corner = &buf[(b.x as u16, b.y as u16)];
+        assert_eq!(corner.symbol(), "┌");
+        assert_eq!(Some(corner.fg), theme.accent.fg);
+        let other = &v.drawing.boxes[1];
+        let corner = &buf[(other.x as u16, other.y as u16)];
+        assert_eq!(Some(corner.fg), theme.border.fg);
+    }
+
+    #[test]
+    fn the_title_counts_tables_keys_and_what_was_left_out() {
+        let mut v = view(3);
+        let text = |v: &DiagramView| -> String {
+            v.title(&Theme::default())
+                .iter()
+                .map(|s| s.content.to_string())
+                .collect()
+        };
+        assert_eq!(text(&v), " [3] Diagram · 3 tables · 2 keys ");
+        v.skipped = 4;
+        v.tables = 1;
+        v.links = 1;
+        assert_eq!(
+            text(&v),
+            " [3] Diagram · 1 table · 1 key · 4 more left out "
+        );
+    }
+
+    #[test]
+    fn a_300_table_diagram_draws_a_frame_quickly() {
+        let mut v = view(300);
+        let started = std::time::Instant::now();
+        for i in 0..100 {
+            v.scroll_by(i % 7, i % 5);
+            render(&mut v, 200, 60);
+        }
+        // 100 frames of the visible part only; generous for a debug build.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
+    }
 }
