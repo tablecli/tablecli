@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Long messages draw only their visible lines
+
+A message in the results pane (a long error, a big notice) used to be
+wrapped from its first line on every frame, so a 100,000-line message
+cost about 35 ms a frame in a debug build however it was scrolled. Each
+line's wrapped height and where it starts are now worked out once per
+pane width (about 0.35 s for that message in a debug build, once), and a
+frame draws only the lines it shows: under a millisecond, scrolled
+anywhere. A test checks the partial draw against drawing the whole text at
+every scroll position, wrapped lines included.
+
 ### 2026-11-17 — Mermaid ER text draws without a database (17.9)
 
 A tab whose text is a Mermaid `erDiagram` draws it in the results pane

@@ -128,8 +128,11 @@ pub(crate) struct TextView {
     pub(crate) text: String,
     pub(crate) tone: Tone,
     pub(crate) scroll: Scroll,
-    /// Wrapped lines at the width last drawn: (width, lines).
-    wrapped: (u16, usize),
+    /// At the width last drawn: the wrapped rows before each line of the
+    /// text, and the total last (so a frame draws only what's visible).
+    wrapped: (u16, Vec<usize>),
+    /// Where each line starts in `text`, in bytes.
+    line_starts: Vec<usize>,
 }
 
 impl TextView {
@@ -138,7 +141,8 @@ impl TextView {
             text: text.into(),
             tone,
             scroll: Scroll::default(),
-            wrapped: (0, 0),
+            wrapped: (0, vec![0]),
+            line_starts: Vec::new(),
         }
     }
 
@@ -149,15 +153,20 @@ impl TextView {
         }
     }
 
-    fn paragraph(&self, theme: &Theme) -> Paragraph<'_> {
-        Paragraph::new(self.text.as_str())
+    fn paragraph<'a>(
+        &self,
+        text: impl Into<ratatui::text::Text<'a>>,
+        theme: &Theme,
+    ) -> Paragraph<'a> {
+        Paragraph::new(text)
             .style(self.style(theme))
             .wrap(Wrap { trim: false })
     }
 
     /// Content size: the pane's width, the wrapped lines.
     fn content(&self) -> (usize, usize) {
-        (self.scroll.viewport.0, self.wrapped.1)
+        let rows = self.wrapped.1.last().copied().unwrap_or(0);
+        (self.scroll.viewport.0, rows)
     }
 }
 
@@ -172,14 +181,42 @@ impl PaneView for TextView {
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         use ratatui::widgets::Widget;
-        if self.wrapped.0 != area.width {
-            // Wrapping is the costly part: only when the width changes.
-            self.wrapped = (area.width, self.paragraph(theme).line_count(area.width));
+        if self.wrapped.0 != area.width || self.wrapped.1.len() == 1 {
+            // Wrapping is the costly part: each line once per width.
+            let mut starts = Vec::with_capacity(self.text.len() / 40 + 2);
+            let mut bytes = Vec::with_capacity(starts.capacity());
+            let mut rows = 0;
+            starts.push(0);
+            for line in self.text.lines() {
+                // `lines` hands out slices of `text`: their offset is the start.
+                bytes.push(line.as_ptr() as usize - self.text.as_ptr() as usize);
+                rows += self.paragraph(line, theme).line_count(area.width).max(1);
+                starts.push(rows);
+            }
+            self.wrapped = (area.width, starts);
+            self.line_starts = bytes;
         }
         self.scroll.viewport = (usize::from(area.width), usize::from(area.height));
         self.scroll.clamp(self.content());
-        let top = u16::try_from(self.scroll.offset.1).unwrap_or(u16::MAX);
-        self.paragraph(theme).scroll((top, 0)).render(area, buf);
+        // Only the lines from the one holding the top row, as many as fill
+        // the pane (each takes at least a row).
+        let top = self.scroll.offset.1;
+        let starts = &self.wrapped.1;
+        let first = starts.partition_point(|&s| s <= top).saturating_sub(1);
+        let skip = u16::try_from(top - starts[first]).unwrap_or(u16::MAX);
+        let from = self
+            .line_starts
+            .get(first)
+            .copied()
+            .unwrap_or(self.text.len());
+        let shown: Vec<ratatui::text::Line<'_>> = self.text[from..]
+            .lines()
+            .take(usize::from(area.height) + 1)
+            .map(ratatui::text::Line::raw)
+            .collect();
+        self.paragraph(shown, theme)
+            .scroll((skip, 0))
+            .render(area, buf);
     }
 
     fn bars(&self) -> [Option<Bar>; 2] {
@@ -614,17 +651,56 @@ mod tests {
     }
 
     #[test]
+    fn drawing_only_the_visible_lines_matches_drawing_them_all() {
+        let text = "short\n\n".to_owned()
+            + &"a long line that wraps over several rows ".repeat(4)
+            + "\nmiddle\n"
+            + &"x".repeat(75)
+            + "\nend";
+        let theme = Theme::default();
+        let (w, h) = (20u16, 4u16);
+        let mut t = TextView::new(Tone::Error, text.as_str());
+        draw(&mut t, w, h);
+        let rows = t.content().1;
+        assert!(rows > 12, "{rows}");
+        for top in 0..rows {
+            t.jump(Axis::Rows, top);
+            let ours = draw(&mut t, w, h);
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            let at = u16::try_from(t.scroll.offset.1).expect("small");
+            use ratatui::widgets::Widget;
+            t.paragraph(text.as_str(), &theme)
+                .scroll((at, 0))
+                .render(area, &mut buf);
+            let all: Vec<String> = (0..h)
+                .map(|y| {
+                    let row: String = (0..w).map(|x| buf[(x, y)].symbol()).collect();
+                    row.trim_end().to_owned()
+                })
+                .collect();
+            assert_eq!(ours, all, "scrolled to row {top}");
+        }
+    }
+
+    #[test]
     fn a_huge_message_draws_fast() {
         let mut t = TextView::new(Tone::Error, lines(100_000));
         let started = std::time::Instant::now();
-        for _ in 0..50 {
+        draw(&mut t, 120, 40);
+        let first = started.elapsed();
+        // Wrapped once per width, then each frame draws only its 40 lines,
+        // wherever it is scrolled.
+        let started = std::time::Instant::now();
+        for i in 0..50 {
+            t.jump(Axis::Rows, i * 2_000);
             draw(&mut t, 120, 40);
         }
-        // Wrapped once (same width), then each frame shows 40 lines.
+        let frames = started.elapsed();
+        assert!(first < std::time::Duration::from_secs(2), "first {first:?}");
         assert!(
-            started.elapsed() < std::time::Duration::from_secs(3),
-            "{:?}",
-            started.elapsed()
+            frames < std::time::Duration::from_millis(100),
+            "50 frames {frames:?}"
         );
         assert_eq!(t.bars()[0].map(|b| b.0), Some(100_000));
     }
