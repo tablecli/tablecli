@@ -248,6 +248,7 @@ pub fn entries_to_json(entries: &[CatalogEntry]) -> Json {
         .map(|e| {
             json!({
                 "name": e.name,
+                "label": e.label,
                 "kind": kind_name(e.kind),
                 "detail": e.detail,
                 "has_children": e.has_children,
@@ -268,6 +269,7 @@ pub fn entries_from_json(j: &Json) -> Result<Vec<CatalogEntry>, String> {
                     .and_then(Json::as_str)
                     .ok_or("entry without name")?
                     .to_owned(),
+                label: e.get("label").and_then(Json::as_str).map(str::to_owned),
                 kind: kind_from_name(e.get("kind").and_then(Json::as_str).unwrap_or("folder")),
                 detail: e.get("detail").and_then(Json::as_str).map(str::to_owned),
                 has_children: e
@@ -507,6 +509,18 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn entries_keep_their_label_and_file_kind() {
+        let entries = vec![
+            CatalogEntry::leaf(ObjectKind::File, "/data/sales.csv").with_label("sales.csv"),
+            CatalogEntry::branch(ObjectKind::Folder, "raw"),
+        ];
+        let back = entries_from_json(&entries_to_json(&entries)).expect("reads back");
+        assert_eq!(back, entries);
+        assert_eq!(back[0].display(), "sales.csv");
+        assert_eq!(back[1].display(), "raw");
+    }
+
     use super::*;
 
     fn round_trip(v: Value) {

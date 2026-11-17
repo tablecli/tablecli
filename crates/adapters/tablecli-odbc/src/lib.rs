@@ -323,6 +323,7 @@ impl BlockingConnection for OdbcConnection {
         let leaf = |schema: &str, name: &str, view: bool| {
             CatalogEntry {
                 name: name.to_owned(),
+                label: None,
                 kind: if view {
                     ObjectKind::View
                 } else {
@@ -379,6 +380,7 @@ impl BlockingConnection for OdbcConnection {
                         .to_lowercase();
                     out.push(CatalogEntry {
                         name,
+                        label: None,
                         kind: ObjectKind::Column,
                         detail: Some(ty),
                         has_children: false,

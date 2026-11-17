@@ -42,13 +42,17 @@ pub enum ObjectKind {
     Trigger,
     /// A collection in a non-relational store (DynamoDB table, Mongo collection).
     Collection,
+    /// A data file read in place (CSV, Parquet, JSON…): its entry's name is
+    /// its full location, which becomes a string literal in SQL
+    /// (`FROM 's3://bucket/sales.parquet'`), and its label the file name.
+    File,
     /// Anything else.
     Other,
 }
 
 impl ObjectKind {
     /// Every kind, with its name in text (saved state, the plugin protocol).
-    const NAMES: [(ObjectKind, &'static str); 15] = [
+    const NAMES: [(ObjectKind, &'static str); 16] = [
         (Self::Database, "database"),
         (Self::Schema, "schema"),
         (Self::Folder, "folder"),
@@ -63,6 +67,7 @@ impl ObjectKind {
         (Self::Sequence, "sequence"),
         (Self::Trigger, "trigger"),
         (Self::Collection, "collection"),
+        (Self::File, "file"),
         (Self::Other, "other"),
     ];
 
@@ -100,6 +105,7 @@ impl ObjectKind {
             Self::Sequence => "seq",
             Self::Trigger => "trg",
             Self::Collection => "coll",
+            Self::File => "file",
             Self::Other => "",
         }
     }
@@ -113,6 +119,7 @@ impl ObjectKind {
                 | Self::MaterializedView
                 | Self::ForeignTable
                 | Self::Collection
+                | Self::File
         )
     }
 }
@@ -192,8 +199,12 @@ impl fmt::Display for ObjectPath {
 /// A node returned by [`crate::Connection::children`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogEntry {
-    /// Display name (and path segment name), unquoted.
+    /// Path segment name, unquoted; also the display name unless `label`
+    /// says otherwise.
     pub name: String,
+    /// What the catalog shows instead of `name` (a file's name when `name`
+    /// is its full location).
+    pub label: Option<String>,
     /// Object kind.
     pub kind: ObjectKind,
     /// Extra dimmed detail, e.g. a column's type (`integer not null`).
@@ -207,6 +218,7 @@ impl CatalogEntry {
     pub fn branch(kind: ObjectKind, name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            label: None,
             kind,
             detail: None,
             has_children: true,
@@ -217,10 +229,23 @@ impl CatalogEntry {
     pub fn leaf(kind: ObjectKind, name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
+            label: None,
             kind,
             detail: None,
             has_children: false,
         }
+    }
+
+    /// Sets what the catalog shows instead of the name.
+    #[must_use]
+    pub fn with_label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// What the catalog shows: the label, else the name.
+    pub fn display(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
     }
 
     /// Adds a detail string.

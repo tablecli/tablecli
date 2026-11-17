@@ -220,7 +220,7 @@ impl Catalog {
                     self.nodes.push(Node {
                         session,
                         path: child_path,
-                        label: entry.name.clone(),
+                        label: entry.display().to_owned(),
                         detail: entry.detail.clone(),
                         entry: Some(entry),
                         depth,
@@ -460,7 +460,8 @@ impl Catalog {
             .filter(|n| n.session == session)
             .filter_map(|n| {
                 let e = n.entry.as_ref()?;
-                if e.kind == ObjectKind::Folder {
+                // Files are named by their location: not identifiers.
+                if matches!(e.kind, ObjectKind::Folder | ObjectKind::File) {
                     return None;
                 }
                 let parent = n
@@ -508,7 +509,7 @@ impl Catalog {
                 session: n.session,
                 path: n.path.clone(),
                 kind: e.kind,
-                name: e.name.clone(),
+                name: e.display().to_owned(),
                 place: place.join(" › "),
             });
         }

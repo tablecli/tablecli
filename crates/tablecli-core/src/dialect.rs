@@ -61,6 +61,10 @@ impl Dialect {
     /// path does not point at (or into) a relation.
     pub fn qualified_name(self, path: &ObjectPath) -> Option<String> {
         let relation = path.relation()?;
+        // A data file: its location as a string literal, which DuckDB reads.
+        if relation.kind == ObjectKind::File {
+            return Some(crate::structure::quote_literal(self, &relation.name));
+        }
         let mut parts = Vec::with_capacity(3);
         if self.qualifies_database()
             && let Some(db) = path.find(ObjectKind::Database)
@@ -635,6 +639,21 @@ mod tests {
         assert_eq!(at(10).as_deref(), Some("select 2"));
         assert_eq!(at(sql.len()).as_deref(), Some("select 2"));
         assert_eq!(statement_at("  ", Dialect::Ansi, 1), None);
+    }
+
+    #[test]
+    fn a_data_file_is_named_by_its_location_as_a_literal() {
+        let path = ObjectPath::root()
+            .child(ObjectKind::Folder, "sales")
+            .child(ObjectKind::File, "s3://bucket/sales/it's.parquet");
+        assert_eq!(
+            Dialect::DuckDb.qualified_name(&path).as_deref(),
+            Some("'s3://bucket/sales/it''s.parquet'")
+        );
+        assert_eq!(
+            Dialect::DuckDb.preview_sql(&path, 5).as_deref(),
+            Some("SELECT * FROM 's3://bucket/sales/it''s.parquet' LIMIT 5")
+        );
     }
 
     #[test]

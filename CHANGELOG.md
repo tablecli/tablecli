@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Data files in the catalog: a `File` kind and display labels (18.2)
+
+A file in a folder or bucket needs a name SQL can use and one people can
+read. The catalog's `File` kind is named by the file's full location
+(`s3://bucket/sales/part-0.parquet`, or an absolute path), which becomes a
+string literal in SQL, and DuckDB reads a literal location directly. A
+catalog entry may now carry a label, shown instead of its name, so the tree
+shows `part-0.parquet`. Preview, browse (filter and sort in SQL), insert
+name and copy name then work on files with no file-specific code. Relative
+paths resolved through DuckDB's `file_search_path` were tried first: they
+work for local folders but not on S3. Files are left out of autocomplete,
+since their names aren't identifiers.
+
 ### 2026-11-17 — A plugin can serve several adapters (18.2)
 
 The folder and S3 sources of milestone 18 are a second adapter, "Files",
