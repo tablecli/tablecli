@@ -277,12 +277,21 @@ impl App {
         } = match result {
             Ok(d) => *d,
             Err(e) => {
-                self.status = Some(Outcome::Error(format!("Diagram: {e}")));
+                let message = format!("Diagram: {e}");
+                // Redrawing a tab: its pane says why; the status bar too.
+                if let Some(i) = into {
+                    self.tabs[i].show_message(crate::view::Tone::Error, message.clone());
+                }
+                self.status = Some(Outcome::Error(message));
                 return;
             }
         };
         if diagram.tables.is_empty() {
-            self.status = Some(Outcome::Info(format!("No tables in {title}")));
+            let message = format!("No tables in {title}");
+            if let Some(i) = into {
+                self.tabs[i].show_message(crate::view::Tone::Success, message.clone());
+            }
+            self.status = Some(Outcome::Info(message));
             return;
         }
         let mermaid = with_header(&diagram.mermaid(), &header);
@@ -598,6 +607,15 @@ mod tests {
         pump(&mut app, &mut rx).await;
         assert!(app.tabs[app.tab].view.diagram().is_none());
         assert_eq!(app.tabs[app.tab].editor.text(), gone);
+        // The tab's pane says why, as well as the status bar.
+        let message = app.tabs[app.tab]
+            .view
+            .message()
+            .map(|m| (m.tone, m.text.clone()));
+        assert!(
+            matches!(&message, Some((crate::view::Tone::Error, t)) if t.contains("No table named gone")),
+            "{message:?}"
+        );
         assert!(
             matches!(&app.status, Some(crate::app::Outcome::Error(e)) if e.contains("No table named gone")),
             "{:?}",

@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — A diagram tab that can't be redrawn says why in its pane (17.7)
+
+When a restored diagram tab is redrawn and that fails (a table is gone,
+the database errors) or finds no tables, the reason now shows in that
+tab's results pane, as a message you can scroll and copy, as well as in
+the status bar, which the next action overwrites. A new diagram from
+`:erd` has no tab yet when it fails, so its error stays in the status bar.
+
 ### 2026-11-17 — The diagram is a results view (17.6)
 
 The diagram became `View::Diagram`, implementing the same interface as

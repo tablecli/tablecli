@@ -16,7 +16,7 @@ the main tab bar. Design: [ADR 0015](../decisions/0015-results-pane-views.md).
 | 17.4 | Messages become `View::Text` (errors, notices, "Running…"); the long-error stopgap is absorbed; tests for each run transition | Done |
 | 17.5 | `Scope::Message` (`?` lists its keys) and `y` copies the message | Done |
 | 17.6 | The diagram moves into `View::Diagram`; scattered intercepts removed | Done |
-| 17.7 | A diagram's error shows in its pane | Planned |
+| 17.7 | A diagram's error shows in its pane | Done |
 | 17.8 | Tab state: a `view` column on saved tabs (`SavedView`), diagrams rebuilt from it; the `%% tablecli :erd` line is read once to upgrade, no longer written | Planned |
 | 17.9 | Mermaid `erDiagram` text draws by default: parsed in core, drawn on open and on run; invalid text shows the error and its line | Planned |
 | 17.10 | Pages: a multi-statement run shows one page per result (grid, error) in a `TabStrip` inside the pane | Planned |
