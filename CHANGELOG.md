@@ -38,6 +38,13 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Object kinds have one text name, in core
+
+`ObjectKind::name` and `ObjectKind::from_name` give each kind a stable
+name (`table`, `materialized_view`, …), moved from the plugin protocol so
+saved tab state can name catalog paths the same way (17.11). The protocol
+is unchanged: it still sends `folder` for kinds it has no name for.
+
 ### 2026-11-17 — Pages: a failed statement is the last page of its run (17.10)
 
 A run with several result sets already showed a label per set above the

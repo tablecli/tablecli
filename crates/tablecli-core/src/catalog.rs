@@ -47,6 +47,42 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
+    /// Every kind, with its name in text (saved state, the plugin protocol).
+    const NAMES: [(ObjectKind, &'static str); 15] = [
+        (Self::Database, "database"),
+        (Self::Schema, "schema"),
+        (Self::Folder, "folder"),
+        (Self::Table, "table"),
+        (Self::View, "view"),
+        (Self::MaterializedView, "materialized_view"),
+        (Self::ForeignTable, "foreign_table"),
+        (Self::Column, "column"),
+        (Self::Index, "index"),
+        (Self::Function, "function"),
+        (Self::Procedure, "procedure"),
+        (Self::Sequence, "sequence"),
+        (Self::Trigger, "trigger"),
+        (Self::Collection, "collection"),
+        (Self::Other, "other"),
+    ];
+
+    /// The kind's name in text, stable across versions: `table`,
+    /// `materialized_view`, ….
+    pub fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find(|(k, _)| *k == self)
+            .map_or("other", |(_, n)| n)
+    }
+
+    /// The kind named `name` (see [`ObjectKind::name`]).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(k, _)| *k)
+    }
+
     /// Short label shown next to the node name (e.g. a column's type).
     pub fn short_label(self) -> &'static str {
         match self {
@@ -198,6 +234,18 @@ impl CatalogEntry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kind_names_are_unique_and_read_back() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (kind, name) in ObjectKind::NAMES {
+            assert_eq!(kind.name(), name);
+            assert_eq!(ObjectKind::from_name(name), Some(kind));
+            assert!(seen.insert(name), "{name} twice");
+        }
+        assert_eq!(ObjectKind::from_name("galaxy"), None);
+        assert_eq!(ObjectKind::MaterializedView.name(), "materialized_view");
+    }
+
     use super::*;
 
     #[test]

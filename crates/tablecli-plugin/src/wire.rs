@@ -203,35 +203,18 @@ pub(crate) fn error_from_json(j: &Json) -> Error {
 
 // ----- catalog --------------------------------------------------------------------
 
-const KINDS: &[(ObjectKind, &str)] = &[
-    (ObjectKind::Database, "database"),
-    (ObjectKind::Schema, "schema"),
-    (ObjectKind::Folder, "folder"),
-    (ObjectKind::Table, "table"),
-    (ObjectKind::View, "view"),
-    (ObjectKind::MaterializedView, "materialized_view"),
-    (ObjectKind::ForeignTable, "foreign_table"),
-    (ObjectKind::Column, "column"),
-    (ObjectKind::Index, "index"),
-    (ObjectKind::Function, "function"),
-    (ObjectKind::Procedure, "procedure"),
-    (ObjectKind::Sequence, "sequence"),
-    (ObjectKind::Trigger, "trigger"),
-    (ObjectKind::Collection, "collection"),
-];
-
+/// The protocol has no `other`: it travels as `folder`.
 fn kind_name(k: ObjectKind) -> &'static str {
-    KINDS
-        .iter()
-        .find(|(kind, _)| *kind == k)
-        .map_or("folder", |(_, n)| n)
+    match k {
+        ObjectKind::Other => "folder",
+        k => k.name(),
+    }
 }
 
 fn kind_from_name(n: &str) -> ObjectKind {
-    KINDS
-        .iter()
-        .find(|(_, name)| *name == n)
-        .map_or(ObjectKind::Folder, |(k, _)| *k)
+    ObjectKind::from_name(n)
+        .filter(|k| *k != ObjectKind::Other)
+        .unwrap_or(ObjectKind::Folder)
 }
 
 /// A catalog path as JSON (`[[kind, name], …]`), as the protocol sends it.
