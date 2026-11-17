@@ -175,6 +175,10 @@ and headless mode are in milestone 10).
   tiberius to read the attention acknowledgement), stopping a result at the
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
+- **Smaller main binary:** DynamoDB as a plugin (the AWS SDK is 3.6 MB of
+  the 15 MB), done together with dropping aws-lc-rs (1.7 MB, a second TLS
+  stack pulled in by tiberius); then measure the main binary at
+  `opt-level = "s"` (10.9 MB) against `scripts/bench.sh`.
 - **Editor:** external `$EDITOR`, formatting.
 - **Result shapes:** a hint from non-SQL adapters (documents, key-values)
   and a renderer for each; tabs without an editor; the cell viewer's JSON

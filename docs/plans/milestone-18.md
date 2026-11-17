@@ -28,6 +28,12 @@ counting and saving a tab work on the view without new code paths.
 
 Notes:
 
+- S3 support adds nothing to the plugin binary: DuckDB fetches its signed
+  `httpfs` extension (about 20 MB) on the first S3 query, in about a
+  second, and caches it under `~/.duckdb/extensions/`; after that it works
+  offline. 18.1 decides whether to fetch it ahead (when an S3 source is
+  added) so a first query offline doesn't fail, and how the error reads if
+  it does.
 - No separate catalog tabs: sources are roots in the one tree, so search,
   completion, the finder and saved tabs work for them unchanged.
 - Secrets follow the house rule: through `SecretStore`, never in

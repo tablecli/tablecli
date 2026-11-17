@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Backlog: a smaller main binary; S3 needs no bigger plugin
+
+Measured by removing each adapter in turn: of the main binary's 15.3 MB,
+DynamoDB's AWS SDK is 3.6 MB, SQL Server 2.5 MB (1.7 MB of it a second TLS
+stack), MySQL 1.4 MB, Postgres 0.8 MB. DynamoDB as a plugin, with the TLS
+stack dropped, goes to the backlog: real work for a gain that matters
+mostly once the project is public. Milestone 18 notes that DuckDB fetches
+its S3 extension on first use (signed, cached, about a second), so S3
+adds nothing to the plugin binary.
+
 ### 2026-11-17 — The README says why DuckDB is a separate program
 
 Its size surprised people: 43 MB for the plugin, against 15 MB for
