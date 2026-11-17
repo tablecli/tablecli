@@ -25,3 +25,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0013](0013-postgres-server-side-cursors.md) | Postgres reads results with a row limit through a server-side cursor | Accepted |
 | [0014](0014-erd-layout-engine.md) | The ER diagram is laid out by ascii-dag; MSRV 1.92 | Accepted |
 | [0015](0015-results-pane-views.md) | The results pane is one container of views (`View` + `PaneView`), pages in a shared `TabStrip`, tab state in a `view` column | Accepted |
+| [0016](0016-files-and-s3-sources.md) | Folders and S3 buckets as sources: listed in the plugin (AWS SDK for S3), read by DuckDB; one credential chain; `httpfs` fetched ahead | Accepted |

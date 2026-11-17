@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Files and S3: listed in the plugin, read by DuckDB (18.1, ADR 0016)
+
+A spike against an S3-compatible server settled how milestone 18 works.
+DuckDB reads everything we need (partitions, Parquet metadata, writes too),
+but its `glob` can't list one level of a bucket: `*` leaves out the
+sub-folders and `**` lists every key, which doesn't scale to big buckets.
+So the plugin lists folders itself, with the AWS SDK for S3 (one level per
+request, in pages), and hands the credentials it resolved to DuckDB, so
+listing and reading use one credential chain: environment, profiles, SSO,
+roles, or a key kept in the keychain. DuckDB's S3 extension is installed
+when an S3 source connects (about 1.4 s, once) so later use works offline,
+and S3 errors are reworded to say what to do. Cost: about 4.5 MB on the
+plugin, none on the main binary. `object_store` would cost 2.4 MB but
+can't read AWS profiles or SSO. Tests use SeaweedFS's S3 gateway, since
+MinIO's images now need an account.
+
 ### 2026-11-17 — Backlog: a smaller main binary; S3 needs no bigger plugin
 
 Measured by removing each adapter in turn: of the main binary's 15.3 MB,

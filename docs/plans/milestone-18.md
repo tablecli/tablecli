@@ -19,7 +19,7 @@ counting and saving a tab work on the view without new code paths.
 
 | # | Task | Status |
 |---|---|---|
-| 18.1 | Spike and ADR 0016: listing (DuckDB `glob` vs listing in the plugin), S3 credentials, how the `httpfs` and `aws` extensions ship (bundled, or fetched and cached; follows the binary size study), test setup with an S3-compatible server in a container | Planned |
+| 18.1 | Spike and ADR 0016: listing (DuckDB `glob` vs listing in the plugin), S3 credentials, how the `httpfs` and `aws` extensions ship (bundled, or fetched and cached; follows the binary size study), test setup with an S3-compatible server in a container | Done ([ADR 0016](../decisions/0016-files-and-s3-sources.md)) |
 | 18.2 | Folder source: a `files` adapter in the DuckDB plugin; target is a folder; the catalog lists sub-folders and data files (hidden files and other extensions left out, Hive partitions `year=2026/` shown as folders, a folder of same-format files also openable as one glob); opening a file creates its view and browses it | Planned |
 | 18.3 | S3 source: `s3://bucket/prefix` targets; connection form options for region, endpoint (S3-compatible stores), URL style, and credentials: the AWS credential chain (environment, profile, SSO) or an access key with its secret in the OS keychain; listing is lazy and capped per folder ("N more") | Planned |
 | 18.4 | Structure and counts for files: columns and types (`DESCRIBE`), Parquet metadata (row count, row groups, compression) without reading the data, the exact row count from Parquet metadata in the header | Planned |
@@ -28,12 +28,12 @@ counting and saving a tab work on the view without new code paths.
 
 Notes:
 
-- S3 support adds nothing to the plugin binary: DuckDB fetches its signed
-  `httpfs` extension (about 20 MB) on the first S3 query, in about a
-  second, and caches it under `~/.duckdb/extensions/`; after that it works
-  offline. 18.1 decides whether to fetch it ahead (when an S3 source is
-  added) so a first query offline doesn't fail, and how the error reads if
-  it does.
+- Decided in ADR 0016: the plugin lists folders itself (S3 through the
+  AWS SDK, one level per request, "N more" while S3 has more); one AWS
+  credential chain resolves credentials for both listing and DuckDB;
+  DuckDB's `httpfs` is installed when an S3 source connects, so later use
+  works offline; tests run against SeaweedFS's S3 gateway in a container.
+  The plugin grows by about 4.5 MB.
 - No separate catalog tabs: sources are roots in the one tree, so search,
   completion, the finder and saved tabs work for them unchanged.
 - Secrets follow the house rule: through `SecretStore`, never in
