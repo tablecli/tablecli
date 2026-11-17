@@ -79,6 +79,9 @@ pub struct TableInfo {
     pub checks: Vec<(String, String)>,
     /// Triggers: (name, when it fires or its definition).
     pub triggers: Vec<(String, String)>,
+    /// Facts about where the rows live, as (label, value): for a data file
+    /// its format, rows, row groups and compression.
+    pub properties: Vec<(String, String)>,
 }
 
 impl TableInfo {
@@ -267,6 +270,9 @@ pub async fn table_info(
     dialect: Dialect,
     path: &ObjectPath,
 ) -> Result<Option<TableInfo>> {
+    if path.relation().is_some_and(|r| r.kind == ObjectKind::File) {
+        return file_info(conn, dialect, path).await;
+    }
     let Some(mut info) = base_info(conn, dialect, path).await? else {
         return Ok(None);
     };
@@ -289,6 +295,75 @@ pub async fn table_info(
         info.triggers = pairs(triggers).await;
     }
     Ok(Some(info))
+}
+
+/// A data file read in place (DuckDB): its columns from `DESCRIBE`, and
+/// for Parquet what its metadata says, without reading the rows.
+async fn file_info(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    path: &ObjectPath,
+) -> Result<Option<TableInfo>> {
+    let Some(name) = dialect.qualified_name(path) else {
+        return Ok(None);
+    };
+    let columns = rows(conn, &format!("DESCRIBE SELECT * FROM {name}"))
+        .await?
+        .iter()
+        .map(|r| ColumnInfo {
+            name: text(r.first()).unwrap_or_default(),
+            type_name: text(r.get(1)).unwrap_or_default().to_lowercase(),
+            nullable: true,
+            default: None,
+            primary_key: false,
+        })
+        .collect();
+    let location = path.relation().map_or("", |r| r.name.as_str());
+    let mut properties = Vec::new();
+    let format = location
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !format.is_empty() {
+        properties.push(("Format".to_owned(), format.clone()));
+    }
+    if format == "parquet" {
+        let meta = rows(
+            conn,
+            &format!(
+                "SELECT count(*), sum(num_rows), sum(num_row_groups), any_value(created_by) \
+                 FROM parquet_file_metadata({name})"
+            ),
+        )
+        .await
+        .unwrap_or_default();
+        if let Some(r) = meta.first() {
+            let files = text(r.first()).unwrap_or_default();
+            if files != "1" {
+                properties.push(("Files".to_owned(), files));
+            }
+            for (label, i) in [("Rows", 1), ("Row groups", 2), ("Written by", 3)] {
+                if let Some(v) = text(r.get(i)).filter(|v| !v.is_empty()) {
+                    properties.push((label.to_owned(), v));
+                }
+            }
+        }
+        let compression = rows(
+            conn,
+            &format!("SELECT string_agg(DISTINCT compression, ', ') FROM parquet_metadata({name})"),
+        )
+        .await
+        .unwrap_or_default();
+        if let Some(c) = compression.first().and_then(|r| text(r.first())) {
+            properties.push(("Compression".to_owned(), c.to_lowercase()));
+        }
+    }
+    properties.push(("Location".to_owned(), location.to_owned()));
+    Ok(Some(TableInfo {
+        columns,
+        properties,
+        ..TableInfo::default()
+    }))
 }
 
 /// Queries for comments, CHECK constraints and triggers (each `(name,
@@ -459,6 +534,7 @@ async fn base_info(
             )
             .await?;
             let mut info = TableInfo {
+                properties: Vec::new(),
                 comments: Vec::new(),
                 checks: Vec::new(),
                 triggers: Vec::new(),
@@ -566,6 +642,7 @@ async fn base_info(
             )
             .await?;
             Ok(Some(TableInfo {
+                properties: Vec::new(),
                 comments: Vec::new(),
                 checks: Vec::new(),
                 triggers: Vec::new(),
@@ -620,6 +697,7 @@ async fn base_info(
             )
             .await?;
             Ok(Some(TableInfo {
+                properties: Vec::new(),
                 comments: Vec::new(),
                 checks: Vec::new(),
                 triggers: Vec::new(),
@@ -693,6 +771,7 @@ async fn base_info(
             )
             .await?;
             Ok(Some(TableInfo {
+                properties: Vec::new(),
                 comments: Vec::new(),
                 checks: Vec::new(),
                 triggers: Vec::new(),
@@ -942,6 +1021,7 @@ async fn information_schema(
         .map(|i| i.columns.clone())
         .unwrap_or_default();
     Ok(TableInfo {
+        properties: Vec::new(),
         comments: Vec::new(),
         checks: Vec::new(),
         triggers: Vec::new(),

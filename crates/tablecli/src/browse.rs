@@ -177,6 +177,19 @@ fn count_sql(
     ))
 }
 
+/// The exact row count of a Parquet file (or glob of them) from its
+/// metadata.
+fn parquet_count_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
+    let file = path.relation().filter(|r| r.kind == ObjectKind::File)?;
+    if !file.name.to_ascii_lowercase().ends_with(".parquet") {
+        return None;
+    }
+    Some(format!(
+        "SELECT sum(num_rows) FROM parquet_file_metadata({})",
+        dialect.qualified_name(path)?
+    ))
+}
+
 /// The catalog's row estimate for a table, where there is a cheap one.
 fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
     let table = path.relation()?;
@@ -415,7 +428,10 @@ impl App {
             return;
         };
         let dialect = session.adapter.info().dialect;
-        if let Some(sql) = estimate_sql(dialect, &src.path) {
+        if let Some(sql) = parquet_count_sql(dialect, &src.path) {
+            // Exact, from the files' metadata: no rows are read.
+            self.spawn_count(sql, String::new(), true);
+        } else if let Some(sql) = estimate_sql(dialect, &src.path) {
             self.spawn_count(sql, String::new(), false);
         }
     }
@@ -523,6 +539,23 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parquet_files_are_counted_from_their_metadata() {
+        let file = |name: &str| ObjectPath::root().child(ObjectKind::File, name);
+        assert_eq!(
+            parquet_count_sql(Dialect::DuckDb, &file("s3://b/x.parquet")).as_deref(),
+            Some("SELECT sum(num_rows) FROM parquet_file_metadata('s3://b/x.parquet')")
+        );
+        assert!(parquet_count_sql(Dialect::DuckDb, &file("/d/**/*.PARQUET")).is_some());
+        assert_eq!(parquet_count_sql(Dialect::DuckDb, &file("/d/x.csv")), None);
+        let table = ObjectPath::root().child(ObjectKind::Table, "x.parquet");
+        assert_eq!(
+            parquet_count_sql(Dialect::DuckDb, &table),
+            None,
+            "only files"
+        );
+    }
+
     use super::*;
 
     fn cols() -> Vec<Column> {

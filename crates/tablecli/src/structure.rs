@@ -356,6 +356,18 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
             let _ = writeln!(out, "  {name}  {def}");
         }
     }
+    if !info.properties.is_empty() {
+        let _ = writeln!(out, "\nFile");
+        let w = info
+            .properties
+            .iter()
+            .map(|(k, _)| k.width())
+            .max()
+            .unwrap_or(0);
+        for (k, v) in &info.properties {
+            let _ = writeln!(out, "  {}  {v}", pad(k, w));
+        }
+    }
     if !info.triggers.is_empty() {
         let _ = writeln!(out, "\nTriggers ({})", info.triggers.len());
         for (name, def) in &info.triggers {
@@ -368,6 +380,29 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_shows_its_facts() {
+        let info = tablecli_core::TableInfo {
+            columns: vec![tablecli_core::ColumnInfo {
+                name: "id".into(),
+                type_name: "bigint".into(),
+                nullable: true,
+                default: None,
+                primary_key: false,
+            }],
+            properties: vec![
+                ("Format".into(), "parquet".into()),
+                ("Row groups".into(), "4".into()),
+            ],
+            ..Default::default()
+        };
+        let text = structure_text(&info);
+        assert!(
+            text.contains("\nFile\n  Format      parquet\n  Row groups  4"),
+            "{text}"
+        );
+    }
+
     use super::*;
     use std::time::Duration;
     use tablecli_core::{ConnectConfig, RowSink};

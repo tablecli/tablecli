@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Files show their columns, structure and row counts (18.4)
+
+A file in the catalog expands to its columns and types, from DuckDB's
+`DESCRIBE`: a CSV is sniffed, a Parquet file read from its footer. The
+structure view (`I`) shows the same columns plus a File section with the
+format and the location, and for Parquet the number of files (for a glob),
+rows, row groups, compression and the writer. All of it comes from the
+metadata, so a file of any size costs the same. A browsed Parquet file or
+glob gets its exact row count the same way as soon as it opens, where
+other tables have an estimate or nothing until `#`. `TableInfo` gained
+`properties` (label, value) for such facts: a generic place rather than
+Parquet fields in core.
+
 ### 2026-11-17 — S3 buckets as sources (18.3)
 
 `tablecli s3://bucket/prefix`, or the Files form with an S3 URL, lists the

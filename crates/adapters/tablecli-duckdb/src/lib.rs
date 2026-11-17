@@ -132,7 +132,7 @@ impl DuckConnection {
         self.conn.execute_batch(sql).map_err(query_error)
     }
 
-    fn strings(&self, sql: &str, args: &[&str]) -> Result<Vec<Vec<String>>> {
+    pub(crate) fn strings(&self, sql: &str, args: &[&str]) -> Result<Vec<Vec<String>>> {
         let mut stmt = self.conn.prepare(sql).map_err(query_error)?;
         let width = stmt.column_count();
         let mut rows = stmt

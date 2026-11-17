@@ -245,7 +245,7 @@ pub(crate) fn entries(
     if let Some(ext) = partitioned {
         let glob = format!("**/*.{ext}");
         out.push(
-            CatalogEntry::leaf(ObjectKind::File, location(&glob))
+            CatalogEntry::branch(ObjectKind::File, location(&glob))
                 .with_label(glob)
                 .with_detail("all partitions"),
         );
@@ -264,7 +264,7 @@ pub(crate) fn entries(
     for (ext, n) in counts.into_iter().filter(|(_, n)| *n > 1) {
         let glob = format!("*.{ext}");
         out.push(
-            CatalogEntry::leaf(ObjectKind::File, location(&glob))
+            CatalogEntry::branch(ObjectKind::File, location(&glob))
                 .with_label(glob)
                 .with_detail(format!("all {n}")),
         );
@@ -275,7 +275,7 @@ pub(crate) fn entries(
             Item::Folder(name) => CatalogEntry::branch(ObjectKind::Folder, name),
             Item::File(name, size) => {
                 let ext = data_extension(&name).unwrap_or_default();
-                CatalogEntry::leaf(ObjectKind::File, location(&name))
+                CatalogEntry::branch(ObjectKind::File, location(&name))
                     .with_label(name)
                     .with_detail(format!("{ext} · {}", size_label(size)))
             }
@@ -365,6 +365,34 @@ impl FilesConnection {
         Some(rel)
     }
 
+    /// A file's columns and types (`DESCRIBE`: a CSV is sniffed, Parquet
+    /// read from its footer).
+    fn columns(&mut self, location: &str) -> Result<Vec<CatalogEntry>> {
+        if matches!(self.root, Root::S3(_)) && S3::needs_renewal(self.expiry) {
+            self.renew_secret()?;
+        }
+        let literal = format!("'{}'", location.replace('\'', "''"));
+        let rows = self
+            .duck
+            .strings(
+                &format!("SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM {literal})"),
+                &[],
+            )
+            .map_err(|e| match e {
+                tablecli_core::Error::Query(m) => {
+                    tablecli_core::Error::Query(s3::explain_duckdb_error(&m))
+                }
+                other => other,
+            })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                CatalogEntry::leaf(ObjectKind::Column, r[0].clone())
+                    .with_detail(r[1].to_lowercase())
+            })
+            .collect())
+    }
+
     /// Gives DuckDB the S3 credentials resolved now.
     fn renew_secret(&mut self) -> Result<()> {
         if let Root::S3(bucket) = &self.root {
@@ -395,6 +423,10 @@ impl BlockingConnection for FilesConnection {
     }
 
     fn children(&mut self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        // A file: its columns, as DuckDB reads them.
+        if let Some(file) = parent.last().filter(|s| s.kind == ObjectKind::File) {
+            return self.columns(&file.name);
+        }
         let Some(rel) = Self::folder(parent) else {
             return Ok(Vec::new());
         };

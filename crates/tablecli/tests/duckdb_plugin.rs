@@ -445,6 +445,43 @@ async fn the_files_adapter_lists_a_folder_and_reads_its_files() {
         &[tablecli_core::Value::Int(9), tablecli_core::Value::Int(3)]
     );
 
+    // A file expands to its columns; its structure comes from DESCRIBE and,
+    // for Parquet, from the metadata (no rows read).
+    let cols = conn.children(&jan).await.expect("columns");
+    let cols: Vec<(&str, Option<&str>)> = cols
+        .iter()
+        .map(|e| (e.name.as_str(), e.detail.as_deref()))
+        .collect();
+    assert_eq!(
+        cols,
+        vec![("id", Some("bigint")), ("amount", Some("bigint"))]
+    );
+    let info = tablecli_core::table_info(conn.as_ref(), Dialect::DuckDb, &jan)
+        .await
+        .expect("structure")
+        .expect("a file has one");
+    assert_eq!(info.columns.len(), 2);
+    assert_eq!(info.properties[0], ("Format".to_owned(), "csv".to_owned()));
+    let all_parts = sales_path.child(ObjectKind::File, &inside[0].name);
+    let info = tablecli_core::table_info(conn.as_ref(), Dialect::DuckDb, &all_parts)
+        .await
+        .expect("structure")
+        .expect("partitions have one");
+    let prop = |k: &str| {
+        info.properties
+            .iter()
+            .find(|(label, _)| label == k)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(prop("Format"), Some("parquet"));
+    assert_eq!(prop("Files"), Some("3"));
+    assert_eq!(prop("Rows"), Some("9"));
+    assert!(prop("Compression").is_some());
+    assert!(
+        info.columns.iter().any(|c| c.name == "k"),
+        "the partition column"
+    );
+
     // A sub-folder; nothing outside the root.
     let raw = conn
         .children(&ObjectPath::root().child(ObjectKind::Folder, "raw"))
