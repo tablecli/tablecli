@@ -19,9 +19,15 @@
 > **Status:** pre-release (0.1.0 release candidates). Things work and are
 > tested against real servers; names and keys may still change.
 
-## Why
+## Why tablecli?
 
-- 📦 **One binary, no runtime.** About 15 MB, starts in 5 ms.
+[Harlequin](https://harlequin.sh) showed how good a SQL IDE in the terminal
+can be, and tablecli owes it a lot. tablecli exists for one reason:
+**nothing to install first**. It's a single binary (about 15 MB, no Python,
+no runtime, no virtualenv) that starts instantly and runs the same on a
+laptop, a server over SSH or a minimal container. Download it, point it at
+a database, a folder of Parquet files or an S3 bucket, and go.
+
 - 🪶 **Light on memory.** Written in Rust; results stream into a virtualised
   grid, so a big query won't eat your RAM. [Benchmarks](docs/benchmarks.md).
 - ⌨️ **Keyboard first, mouse friendly.** `:` for every command, `?` for every
@@ -45,13 +51,11 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
 [plugin in any language](docs/plugins.md).
 
 DuckDB comes as a separate, optional program next to `tablecli`:
-`tablecli-duckdb`, about 47 MB, because it contains the whole DuckDB
-engine (a C++ database; the tablecli code in it is about 1 MB, the S3
-client 4 MB). It runs
-only when you open a DuckDB database, a data file, a folder or a bucket, and a crash in it
-can't take the app down. For the lighter install, delete
-`tablecli-duckdb`: everything else works, and the main program is about
-15 MB.
+`tablecli-duckdb`, about 47 MB, because it contains the whole DuckDB engine
+(a C++ database; the tablecli code in it is about 1 MB, the S3 client
+4 MB). It runs only when you open a DuckDB database, a data file, a folder
+or a bucket, and a crash in it can't take the app down. For the lighter
+install, delete `tablecli-duckdb`: everything else works.
 
 ## Features
 
@@ -77,8 +81,19 @@ can't take the app down. For the lighter install, delete
 
 ## Install
 
-Prebuilt binaries, installers and a Homebrew tap come with the first
-release. Until then, build from source (Rust 1.92 or newer):
+```sh
+# macOS, Linux
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.sh | sh
+# Homebrew (macOS, Linux)
+brew install tgdn/tap/tablecli
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
+```
+
+Or download an archive for macOS (Apple silicon, Intel), Linux (x86_64,
+arm64) or Windows from the [releases page](https://github.com/tgdn/tablecli/releases)
+and keep `tablecli` and `tablecli-duckdb` side by side. From source (Rust
+1.92 or newer):
 
 ```sh
 cargo install --locked --git https://github.com/tgdn/tablecli tablecli
@@ -95,6 +110,8 @@ tablecli --demo                       # a sample shop database to try it on
 tablecli app.db                       # a SQLite file
 tablecli postgres://me@localhost/app  # asks for the password if needed
 tablecli sales.parquet                # CSV, Parquet, JSON files, through DuckDB
+tablecli ~/data                       # a folder of data files
+tablecli s3://bucket/sales            # an S3 bucket or prefix (AWS credentials as usual)
 tablecli "local pg"                   # a saved connection, by name
 tablecli app.db -e "select * from users" > users.csv   # no TUI
 ```

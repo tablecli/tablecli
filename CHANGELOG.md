@@ -69,6 +69,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — The README names the tool that inspired tablecli (19.2)
+
+A "Why tablecli?" section now names Harlequin, credits it, and gives the
+real reason tablecli exists: nothing to install first, one binary with no
+Python or other runtime. Earlier the README named no other tool. Once
+public, the first question people ask is "why not Harlequin?", and
+answering it plainly is more honest than leaving them to guess. There is
+no comparison table: those age quickly, invite disputes, and would claim
+things about other tools we haven't measured, so the README says what
+tablecli is and nothing about the rest. Install now lists the installers,
+Homebrew and the release archives instead of "binaries come with the first
+release". The quick start shows folders and S3. The demo GIF is
+re-recorded with the current UI. `nix run` stays out until the flake
+passes CI again (19.4).
+
 ### 2026-11-17 — History audit before going public (19.1)
 
 Every commit becomes public, so all 257 were checked. gitleaks found no
