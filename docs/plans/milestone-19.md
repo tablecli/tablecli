@@ -8,7 +8,7 @@ not part of any commit.
 
 | # | Task | Status |
 |---|---|---|
-| 19.1 | Audit the whole history (every commit, message and author): secrets, tokens, hostnames, IP addresses, personal paths and e-mail addresses, private notes; findings reported, any rewrite of history decided by the owner | Planned |
+| 19.1 | Audit the whole history (every commit, message and author): secrets, tokens, hostnames, IP addresses, personal paths and e-mail addresses, private notes; findings reported, any rewrite of history decided by the owner | Done |
 | 19.2 | README for strangers: what it is in one screen, a fresh demo GIF, install without private-repo caveats, the comparison table the owner approves | Planned |
 | 19.3 | Project files: CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and pull request templates; Discussions | Planned |
 | 19.4 | CI back on: free for public repositories, so every push and pull request runs it again; the `[skip ci]` and no-tags habits end | Planned |

@@ -77,10 +77,13 @@ paths, private hostnames or addresses (only documentation examples such as
 `10.0.3.7` and `127.0.0.1`), and no e-mail address in the files. Two things
 were still in the tree and are fixed here: a test's sample error message
 used a real connection name from another project, and a decision note
-mentioned private plans. What remains in history (the author address on
-every commit, session links in commit messages, an older wording naming
-another tool, that test string) is left to the owner: changing history
-means rewriting every commit.
+mentioned private plans. The owner then chose to rewrite history once (`git filter-repo`) for
+what remained in old commits: the author address is now the GitHub no-reply
+address, which links commits to the account without exposing a mailbox.
+Session links were dropped from commit messages, an older wording naming
+another tool was reworded, and the test string matches today's. The files
+at the tip are byte-for-byte unchanged. The rc.3 tag and pre-release were
+re-created on the new history with the same archives, without a rebuild.
 
 ### 2026-11-17 — Milestone 19 planned: going public
 
