@@ -38,6 +38,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Milestone 18 planned: files and S3 as catalog sources
+
+Data files become a source like a database: a folder or an S3 bucket is a
+root in the catalog, expanding into folders and CSV, TSV, Parquet and JSON
+files that open like tables. Roots in the one tree rather than tabs in the
+catalog, so search, completion, the finder and saved tabs work for files
+without new code. Reading goes through the DuckDB plugin, which reads these
+formats locally and over S3, keeping the main binary small; each opened file
+becomes a view, as `tablecli sales.csv` already does. Cloud documents and
+spreadsheets are left to plugins: their logins and APIs don't fit a terminal
+tool's core. How the S3 support in DuckDB ships (bundled or fetched) waits
+for the binary size study.
+
 ### 2026-11-17 — Catalog arrows: bigger, brighter, and a click toggles
 
 The tree's arrows were `▸`/`▾` in the dim colour: small in most fonts and

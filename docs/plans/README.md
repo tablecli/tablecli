@@ -116,6 +116,12 @@ behind one interface, pages for multi-statement runs in a shared tab
 strip, tab state saved, Mermaid drawn from its text: see
 [milestone-17.md](milestone-17.md).
 
+## Milestone 18
+
+Files and S3 in the catalog: folders and buckets as catalog roots, data
+files opened like tables, through the DuckDB plugin: see
+[milestone-18.md](milestone-18.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
