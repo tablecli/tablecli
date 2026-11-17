@@ -38,6 +38,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Pages: a failed statement is the last page of its run (17.10)
+
+A run with several result sets already showed a label per set above the
+grid. Those labels are now drawn by the shared tab strip (ADR 0015), so
+they look and behave like the main tab bar: the shown page highlighted
+and kept in view, `‹ N` / `N ›` counting hidden pages (a click shows the
+nearest), and the wheel over them switching pages. When a statement fails
+after earlier ones returned rows, its error is now the run's last page,
+shown and drawn in red, with the rows still a key away (`J`). Before, the
+error went only to the status bar, which the next action overwrote.
+Statements that only change rows still get no page, and an error with no
+rows before it is still the pane's only message.
+
+The result sets stay on the tab instead of moving into `View::Grid` as the
+plan said: pages index over them and the error page, the grid is reached
+from 129 places, and moving the sets would change them all for no
+difference in behaviour (ADR 0015, amended).
+
 ### 2026-11-17 — Long messages draw only their visible lines
 
 A message in the results pane (a long error, a big notice) used to be

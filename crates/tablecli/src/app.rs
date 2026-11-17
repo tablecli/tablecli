@@ -465,6 +465,9 @@ pub(crate) struct Areas {
     pub(crate) json_tree: Option<Rect>,
     /// The tab bar: the wheel over it moves between tabs.
     pub(crate) tab_bar: Rect,
+    /// The results pane's row of pages: the wheel over it moves between
+    /// them.
+    pub(crate) result_pages: Rect,
     /// The tab bar's `‹ N` / `N ›` markers for hidden tabs, and the tab a
     /// click on each selects.
     pub(crate) tab_arrows: Vec<(Rect, usize)>,
@@ -842,8 +845,9 @@ impl App {
                 self.tabs[ti].discard_partial(index);
                 let message = format!("{prefix}{e}");
                 if self.tabs[ti].any_result_set() {
-                    // Earlier statements' results stay visible; the error
-                    // goes to the status bar so it isn't hidden by them.
+                    // Earlier statements' results stay, as pages before
+                    // the error's.
+                    self.tabs[ti].show_error_page(index, message.clone());
                     self.status = Some(Outcome::Error(message));
                 } else {
                     self.tabs[ti].show_message(crate::view::Tone::Error, message);
@@ -1071,6 +1075,20 @@ impl App {
         }
         // The tab bar: the wheel moves between tabs, and the markers for
         // hidden tabs select the nearest one on their side.
+        // The pages of a run: the wheel moves between them.
+        if self.overlay.is_none() && self.areas.result_pages.contains(pos) {
+            match mouse.kind {
+                MouseEventKind::ScrollDown | MouseEventKind::ScrollRight => {
+                    self.tabs[self.tab].switch_result(1);
+                    return;
+                }
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollLeft => {
+                    self.tabs[self.tab].switch_result(-1);
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.overlay.is_none() && self.areas.tab_bar.contains(pos) {
             match mouse.kind {
                 MouseEventKind::ScrollDown | MouseEventKind::ScrollRight => {
@@ -1304,11 +1322,10 @@ impl App {
                     self.set_focus(f);
                 }
                 // A results view (a message…) takes its clicks.
-                if hit == Some(Focus::Results) && self.tabs[self.tab].view.pane().is_some() {
+                if hit == Some(Focus::Results) && self.tabs[self.tab].pane().is_some() {
                     let double = self.is_double_click(mouse.column, mouse.row);
                     let area = self.areas.results;
                     let handled = self.tabs[self.tab]
-                        .view
                         .pane()
                         .map(|v| v.on_click(area, mouse.column, mouse.row, double));
                     match handled {
@@ -1390,7 +1407,7 @@ impl App {
             | MouseEventKind::ScrollUp
             | MouseEventKind::ScrollLeft
             | MouseEventKind::ScrollRight
-                if hit == Some(Focus::Results) && self.tabs[self.tab].view.pane().is_some() =>
+                if hit == Some(Focus::Results) && self.tabs[self.tab].pane().is_some() =>
             {
                 let shift = mouse.modifiers.contains(KeyModifiers::SHIFT);
                 let step = WHEEL_STEP as isize;
@@ -1402,7 +1419,7 @@ impl App {
                     MouseEventKind::ScrollRight => (step * 2, 0),
                     _ => (-step * 2, 0),
                 };
-                if let Some(view) = self.tabs[self.tab].view.pane() {
+                if let Some(view) = self.tabs[self.tab].pane() {
                     view.scroll_by(dx, dy);
                 }
             }
@@ -1481,11 +1498,24 @@ impl App {
         // A results view (a message, a diagram…) takes its keys first.
         if self.focus == Focus::Results
             && !self.is_inserting()
-            && let Some(view) = self.tabs[self.tab].view.pane()
+            && let Some(view) = self.tabs[self.tab].pane()
         {
             match view.on_key(&key) {
                 crate::view::Handled::Yes => return,
                 crate::view::Handled::Do(action) => return self.perform(action),
+                // `J`/`K` move between pages from the error page too.
+                crate::view::Handled::No
+                    if key.modifiers.difference(KeyModifiers::SHIFT).is_empty()
+                        && matches!(key.code, KeyCode::Char('J' | 'K')) =>
+                {
+                    let delta = if key.code == KeyCode::Char('K') {
+                        1
+                    } else {
+                        -1
+                    };
+                    self.tabs[self.tab].switch_result(delta);
+                    return;
+                }
                 crate::view::Handled::No => {}
             }
         }
@@ -1670,7 +1700,7 @@ impl App {
             ScrollTarget::ResultsCols => self.tabs[self.tab].results_mut().jump_position(index),
             ScrollTarget::Catalog => self.catalog.jump(index),
             ScrollTarget::View(axis) => {
-                if let Some(view) = self.tabs[self.tab].view.pane() {
+                if let Some(view) = self.tabs[self.tab].pane() {
                     view.jump(axis, index);
                 }
             }
@@ -3619,8 +3649,8 @@ mod tests {
         assert_eq!(active, 1, "the newest is shown");
         assert_eq!((sets[0].statement, sets[0].row_count()), (0, 2));
         assert_eq!((sets[1].statement, sets[1].row_count()), (2, 1));
-        // 4: fails after starting a result set; earlier results stay and the
-        // error reaches the status bar.
+        // 4: fails after starting a result set; earlier results stay as
+        // pages, and the error is the last page, shown.
         send(&mut a, QueryMsg::Started { index: 3 });
         send(
             &mut a,
@@ -3636,18 +3666,83 @@ mod tests {
         );
         assert_eq!(a.tabs[0].result_sets().0.len(), 2);
         assert!(matches!(&a.status, Some(Outcome::Error(e)) if e.contains("boom")));
-        // Switching.
+        assert_eq!(a.tabs[0].error_page(), Some(3));
+        assert_eq!((a.tabs[0].page_count(), a.tabs[0].page()), (3, 2));
+        let message = a.tabs[0].view.message().map(|m| m.text.clone());
+        assert!(
+            message.is_some_and(|m| m.contains("Statement 4/")),
+            "numbered"
+        );
         a.focus = Focus::Results;
+        assert_eq!(a.scope(), crate::actions::Scope::Message);
+        // Switching: J and K walk the pages, the error page included.
+        press(&mut a, KeyCode::Char('J'));
+        assert_eq!(a.tabs[0].page(), 1);
+        assert_eq!(a.scope(), crate::actions::Scope::Results, "a grid page");
+        assert!(a.tabs[0].pane().is_none());
         press(&mut a, KeyCode::Char('J'));
         assert_eq!(a.tabs[0].result_sets().1, 0);
         press(&mut a, KeyCode::Char('J'));
         assert_eq!(a.tabs[0].result_sets().1, 0, "stops at the first");
         press(&mut a, KeyCode::Char('K'));
         assert_eq!(a.tabs[0].result_sets().1, 1);
-        // A new run starts from one empty set.
+        press(&mut a, KeyCode::Char('K'));
+        assert_eq!(a.tabs[0].page(), 2, "back to the error page");
+        assert!(a.tabs[0].pane().is_some());
+        press(&mut a, KeyCode::Char('K'));
+        assert_eq!(a.tabs[0].page(), 2, "stops at the last");
+        // `y` on the error page copies it, as any message.
+        assert_eq!(a.scope(), crate::actions::Scope::Message);
+        // A new run starts from one empty set, without the error page.
         a.tabs[0].clear_results();
         assert_eq!(a.tabs[0].result_sets().0.len(), 1);
         assert!(!a.tabs[0].any_result_set());
+        assert_eq!((a.tabs[0].page_count(), a.tabs[0].error_page()), (1, None));
+    }
+
+    #[test]
+    fn an_error_with_no_rows_before_it_is_a_plain_message() {
+        let mut a = app();
+        a.tabs[0].running = Some(Running {
+            history: false,
+            started: Instant::now(),
+            canceller: None,
+            total: 2,
+            current: 0,
+            session: 0,
+            schema_changed: false,
+            statements: vec![String::new(); 2],
+            connection_label: String::new(),
+            profile_id: None,
+            adapter_id: "sqlite",
+        });
+        a.on_statement_done(0, 0, Err(Error::Query("boom".into())), Duration::ZERO);
+        assert_eq!(a.tabs[0].error_page(), None, "nothing to page through");
+        assert_eq!(a.tabs[0].page_count(), 1);
+        assert!(a.tabs[0].pane().is_some(), "the message is shown");
+    }
+
+    #[test]
+    fn the_error_page_goes_when_another_view_replaces_it() {
+        use tablecli_core::Column;
+        let mut a = app();
+        let tab = &mut a.tabs[0];
+        tab.begin_result_set(0, vec![Column::new("a", "")]);
+        tab.show_error_page(1, "boom".into());
+        assert_eq!(tab.page_count(), 2);
+        tab.show_result(0);
+        assert_eq!(tab.page(), 0);
+        tab.show_result(7);
+        assert_eq!(tab.page(), 0, "no such page");
+        tab.show_result(1);
+        assert_eq!(tab.page(), 1);
+        // Another message, or a diagram, isn't a page of the run.
+        tab.show_message(crate::view::Tone::Success, "done");
+        assert_eq!((tab.page_count(), tab.error_page()), (1, None));
+        tab.show_error_page(1, "boom".into());
+        tab.view = crate::view::View::Diagram(Box::new(crate::ui::diagram::tests::view(1)));
+        assert_eq!(tab.error_page(), None);
+        assert!(tab.pane().is_some(), "the diagram is drawn");
     }
 
     #[test]

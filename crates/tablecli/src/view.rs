@@ -796,10 +796,19 @@ mod run_tests {
         assert_eq!(tone, Tone::Error);
         assert!(text.contains("nope"), "{text}");
 
-        // An error after rows: the rows stay, the error goes to the status.
+        // An error after rows: the rows stay as the first page, the error
+        // is the last, shown (and in the status bar).
         app.run(vec!["select n from t".into(), "select nope from t".into()]);
         pump(&mut app, &mut rx).await;
-        assert!(matches!(app.tabs[app.tab].view, View::Grid));
+        let tab = &app.tabs[app.tab];
+        assert_eq!(
+            (tab.page_count(), tab.page(), tab.error_page()),
+            (2, 1, Some(1))
+        );
+        let (tone, text) = message(&app).expect("the error page");
+        assert_eq!(tone, Tone::Error);
+        assert!(text.contains("Statement 2/2 failed"), "{text}");
+        assert_eq!(app.tabs[app.tab].results().row_count(), 3, "rows kept");
         assert!(
             matches!(&app.status, Some(Outcome::Error(e)) if e.contains("Statement 2/2 failed")),
             "{:?}",
@@ -810,5 +819,6 @@ mod run_tests {
         app.run(vec!["select 1".into()]);
         pump(&mut app, &mut rx).await;
         assert!(matches!(app.tabs[app.tab].view, View::Grid));
+        assert_eq!(app.tabs[app.tab].page_count(), 1);
     }
 }

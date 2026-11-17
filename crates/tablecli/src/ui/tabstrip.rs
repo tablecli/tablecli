@@ -32,7 +32,6 @@ impl TabLabel {
     }
 
     #[must_use]
-    #[cfg_attr(not(test), expect(dead_code, reason = "result pages use it (17.10)"))]
     pub(crate) fn styled(mut self, style: Style) -> Self {
         self.style = Some(style);
         self

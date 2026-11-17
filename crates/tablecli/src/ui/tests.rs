@@ -114,6 +114,17 @@ impl Harness {
         self.draw();
     }
 
+    /// A wheel event (`kind`, a `Scroll*`) at (`x`, `y`).
+    fn scroll_at(&mut self, x: u16, y: u16, kind: MouseEventKind) {
+        self.app.on_event(Event::Mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+        self.draw();
+    }
+
     /// Clicks the first occurrence of `text` on screen (its first cell).
     fn click(&mut self, text: &str) {
         let (x, y) = self
@@ -686,6 +697,65 @@ fn result_set_labels_show_and_switch_on_click() {
     h.app.tabs[0].begin_result_set(0, vec![Column::new("a", "")]);
     h.draw();
     assert!(!h.contains("#1 ·"));
+}
+
+#[test]
+fn a_run_that_fails_after_rows_ends_with_an_error_page() {
+    use tablecli_core::{Column, Value};
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(0, vec![Column::new("a", "")]);
+    tab.streaming().append(vec![vec![Value::Int(1)].into()]);
+    tab.show_error_page(1, "Statement 2/2 failed: no such table: nope".into());
+    h.draw();
+    // Both pages, the error shown under them in the error colour.
+    assert!(h.contains("#1 · 1 row "), "{}", h.screen());
+    assert!(h.contains("#2 failed"));
+    assert!(h.contains("no such table: nope"));
+    let (x, y) = h.find("#2 failed").expect("the error page's label");
+    let error_fg = h.app.theme.error.fg.expect("a colour");
+    assert_eq!(h.buf()[(x, y)].fg, error_fg);
+    // A click on the first page shows its grid; the error stays a page.
+    h.click("#1 · 1 row");
+    assert_eq!(h.app.tabs[0].page(), 0);
+    assert!(!h.contains("no such table: nope"), "{}", h.screen());
+    assert!(h.contains("#2 failed"));
+    // The wheel over the pages moves between them.
+    let (x, y) = h.find("#1 · 1 row").expect("label");
+    h.scroll_at(x, y, MouseEventKind::ScrollDown);
+    assert_eq!(h.app.tabs[0].page(), 1);
+    assert!(h.contains("no such table: nope"));
+    h.scroll_at(x, y, MouseEventKind::ScrollUp);
+    assert_eq!(h.app.tabs[0].page(), 0);
+}
+
+#[test]
+fn many_pages_keep_the_shown_one_in_view() {
+    use tablecli_core::Column;
+    let mut h = Harness::new(60, 20);
+    h.app.dismiss_overlays();
+    for i in 0..30 {
+        h.app.tabs[0].begin_result_set(i, vec![Column::new("a", "")]);
+    }
+    h.app.tabs[0].show_error_page(30, "boom".into());
+    h.draw();
+    assert!(h.contains("#31 failed"), "{}", h.screen());
+    assert!(h.contains("‹ "), "hidden pages counted");
+    // The oldest sets past the cap are gone: the first page left is #11.
+    h.app.tabs[0].show_result(0);
+    h.draw();
+    let first = crate::tabs::MAX_RESULT_SETS;
+    assert!(
+        h.contains(&format!("#{} · 0 rows", 31 - first)),
+        "{}",
+        h.screen()
+    );
+    assert!(h.contains(" › "));
+    // The marker shows the nearest hidden page.
+    let (x, y) = h.find(" › ").expect("marker");
+    h.click_at(x + 1, y, MouseButton::Left);
+    assert!(h.app.tabs[0].page() > 0);
 }
 
 // ----- range selection ----------------------------------------------------------------

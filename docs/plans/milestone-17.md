@@ -19,7 +19,7 @@ the main tab bar. Design: [ADR 0015](../decisions/0015-results-pane-views.md).
 | 17.7 | A diagram's error shows in its pane | Done |
 | 17.8 | Tab state: a `view` column on saved tabs (`SavedView`), diagrams rebuilt from it; the `%% tablecli :erd` line is read once to upgrade, no longer written | Done |
 | 17.9 | Mermaid `erDiagram` text draws by default: parsed in core, drawn on open and on run; invalid text shows the error and its line | Done |
-| 17.10 | Pages: a multi-statement run shows one page per result (grid, error) in a `TabStrip` inside the pane | Planned |
+| 17.10 | Pages: a multi-statement run shows one page per result (grid, error) in a `TabStrip` inside the pane | Done |
 | 17.11 | Browse tabs (a table opened from the catalog) are saved and come back with their filter and sort; Enter reloads | Planned |
 | 17.12 | Docs, performance checks | Planned |
 
@@ -34,8 +34,10 @@ Notes:
   selection or the statement under the cursor (vim visual and mouse
   selections included). A run stops at the first failing statement, which
   becomes the last page. Statements that only change rows get no page.
-- The grid keeps its code; it becomes `View::Grid` owning its result set
-  when pages land (17.10).
+- The grid keeps its code. Its result sets stay on the tab rather than
+  moving into `View::Grid` (17.10): pages index over them and the error
+  page, which gives the same behaviour without touching the grid's
+  129 call sites.
 - Saved state: the `view` column is JSON the binary defines; new kinds of
   views need no further migration. An older tablecli can't open the newer
   `state.db` and runs without history and saved tabs until upgraded, as

@@ -615,7 +615,7 @@ impl App {
     /// results pane shows one.
     pub(crate) fn scope(&self) -> Scope {
         if self.focus == Focus::Results
-            && let Some(scope) = self.tabs[self.tab].view.scope()
+            && let Some(scope) = self.tabs[self.tab].pane_scope()
         {
             scope
         } else {

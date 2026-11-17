@@ -40,6 +40,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.areas.scrollbars.clear();
     app.areas.tab_arrows.clear();
     app.areas.tab_bar = Rect::default();
+    app.areas.result_pages = Rect::default();
     draw_top_bar(frame, app, top);
 
     // Zoomed: the focused pane takes the whole middle (the others aren't
@@ -215,7 +216,7 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    if app.tabs[app.tab].view.pane().is_some() {
+    if app.tabs[app.tab].pane().is_some() {
         return draw_view(frame, app, area);
     }
     let theme = app.theme.clone();
@@ -321,14 +322,16 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_view(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     use crate::view::Axis;
     let theme = app.theme.clone();
-    let Some(view) = app.tabs[app.tab].view.pane() else {
+    let Some(view) = app.tabs[app.tab].pane() else {
         return;
     };
     let title = Line::from(view.title(&theme));
     let block = pane(app, title, Focus::Results);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let Some(view) = app.tabs[app.tab].view.pane() else {
+    // The error page of a run: the pages above it.
+    let inner = draw_result_sets(frame, app, inner);
+    let Some(view) = app.tabs[app.tab].pane() else {
         return;
     };
     view.render(inner, frame.buffer_mut(), &theme);
@@ -341,62 +344,68 @@ fn draw_view(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
 }
 
-/// When a run produced several result sets, draws their labels on the first
-/// row of `inner` (clickable, the shown one highlighted; `J`/`K` switch) and
-/// returns the area left for the grid.
+/// When a run has several pages (result sets, then the error that ended
+/// it), draws them as a [`tabstrip::TabStrip`] on the first row of `inner`
+/// (clickable, the shown one highlighted; `J`/`K` or the wheel switch) and
+/// returns the area left for the page.
 fn draw_result_sets(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
-    let (sets, active) = app.tabs[app.tab].result_sets();
-    if sets.len() < 2 || inner.height < 3 {
+    use tabstrip::{StripHit, TabLabel, TabStrip};
+    let tab = &app.tabs[app.tab];
+    if tab.page_count() < 2 || inner.height < 3 {
         return inner;
     }
-    let labels: Vec<String> = sets
-        .iter()
-        .map(|r| {
-            let n = r.row_count();
-            let more = r
-                .summary
-                .as_ref()
-                .is_some_and(|s| s.truncated || s.memory_capped);
-            format!(
-                " #{} · {n}{} row{} ",
-                r.statement + 1,
-                if more { "+" } else { "" },
-                if n == 1 && !more { "" } else { "s" }
-            )
-        })
-        .collect();
     let theme = app.theme.clone();
-    let buf = frame.buffer_mut();
-    let mut x = inner.x;
-    // Keep the shown label visible: start late enough that it fits.
-    let widths: Vec<u16> = labels
-        .iter()
-        .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()) as u16 + 1)
-        .collect();
-    let mut first = 0;
-    while first < active && widths[first..=active].iter().sum::<u16>() > inner.width {
-        first += 1;
-    }
-    for (i, label) in labels.iter().enumerate().skip(first) {
-        let w = widths[i] - 1;
-        if x + w > inner.right() {
-            break;
-        }
-        let style = if i == active {
+    let (sets, _) = tab.result_sets();
+    let page = tab.page();
+    let mut labels: Vec<TabLabel> = sets.iter().map(|r| TabLabel::new(page_label(r))).collect();
+    if let Some(statement) = tab.error_page() {
+        let base = if page == sets.len() {
             theme.tab_active
         } else {
             theme.tab
         };
-        buf.set_string(x, inner.y, label, style);
-        app.areas
-            .clickable
-            .push((Rect::new(x, inner.y, w, 1), Action::ShowResult(i)));
-        x += w + 1;
+        let style = match theme.error.fg {
+            Some(fg) => base.fg(fg),
+            None => base,
+        };
+        labels.push(TabLabel::new(format!(" #{} failed ", statement + 1)).styled(style));
     }
-    if x < inner.right() {
-        buf.set_stringn(x, inner.y, "J/K", (inner.right() - x) as usize, theme.dim);
+    let row = Rect::new(inner.x, inner.y, inner.width, 1);
+    app.areas.result_pages = row;
+    let strip = TabStrip {
+        labels: &labels,
+        active: page,
+        close: false,
+        add: false,
+    };
+    let buf = frame.buffer_mut();
+    let hits = strip.render(row, buf, &theme);
+    let mut end = row.x;
+    for (rect, hit) in hits {
+        end = end.max(rect.right() + 1);
+        if let StripHit::Select(i) | StripHit::Reveal(i) = hit {
+            app.areas.clickable.push((rect, Action::ShowResult(i)));
+        }
+    }
+    if end < row.right() {
+        buf.set_stringn(end, row.y, "J/K", usize::from(row.right() - end), theme.dim);
     }
     Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1)
+}
+
+/// A result set's page label: its statement and how many rows.
+fn page_label(r: &crate::ui::results::Results) -> String {
+    let n = r.row_count();
+    let more = r
+        .summary
+        .as_ref()
+        .is_some_and(|s| s.truncated || s.memory_capped);
+    format!(
+        " #{} · {n}{} row{} ",
+        r.statement + 1,
+        if more { "+" } else { "" },
+        if n == 1 && !more { "" } else { "s" }
+    )
 }
 
 /// Top bar: app name, clickable buttons with underlined shortcut letters,

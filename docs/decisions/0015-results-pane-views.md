@@ -50,6 +50,12 @@ into its Mermaid text.
 - A new view is a struct, a `PaneView` impl, an enum arm and maybe a
   scope; no edits in key, mouse, drawing or scrollbar code.
 - The grid keeps its code and joins as `View::Grid` with pages.
+  Amended when pages landed: the result sets stay on the tab, not inside
+  `View::Grid`. Pages are the tab's result sets plus the error page; the
+  grid is reached through `Tab::results()` from 129 places (edits,
+  browsing, export, compare, structure), and moving the sets would change
+  them all for no difference in behaviour. Revisit when a view needs a
+  result set of its own.
 - Inside a non-grid view its keys come before user key bindings, as the
   diagram's do today; making view actions bindable is a later step.
 - The `view` column is one migration: an older binary refuses the newer

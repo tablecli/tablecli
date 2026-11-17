@@ -43,6 +43,12 @@ pub(crate) struct Tab {
     active: usize,
     /// What the results pane shows: the grid, or a message (ADR 0015).
     pub(crate) view: crate::view::View,
+    /// The statement whose error ended the run after earlier statements
+    /// returned rows: its message (in `view`) is the last page, after the
+    /// result sets.
+    error_page: Option<usize>,
+    /// That error page is the one shown (else the result set `active`).
+    on_error_page: bool,
     pub(crate) running: Option<Running>,
     /// Id of the tab's latest query run; older messages are ignored.
     pub(crate) run_id: u64,
@@ -77,6 +83,8 @@ impl Tab {
             sets: vec![Results::default()],
             active: 0,
             view: crate::view::View::Grid,
+            error_page: None,
+            on_error_page: false,
             running: None,
             run_id: 0,
             file: None,
@@ -111,6 +119,8 @@ impl Tab {
     /// Forgets every result set (a new run starts).
     pub(crate) fn clear_results(&mut self) {
         self.view = crate::view::View::Grid;
+        self.error_page = None;
+        self.on_error_page = false;
         // Running something in the tab replaces what was to be rebuilt.
         self.pending_view = None;
         self.unknown_view = None;
@@ -169,22 +179,72 @@ impl Tab {
         self.sets.iter().any(Results::has_result_set)
     }
 
-    /// Shows the next (`delta` 1) or previous (-1) result set; returns false
+    /// The statement of the error page, when the run has one (see
+    /// [`Tab::show_error_page`]).
+    pub(crate) fn error_page(&self) -> Option<usize> {
+        self.error_page
+            .filter(|_| matches!(self.view, crate::view::View::Text(_)))
+    }
+
+    /// Pages of the latest run: one per result set, then the error page.
+    pub(crate) fn page_count(&self) -> usize {
+        self.sets.len() + usize::from(self.error_page().is_some())
+    }
+
+    /// The page shown: a result set's index, or the error page's (last).
+    pub(crate) fn page(&self) -> usize {
+        if self.on_error_page && self.error_page().is_some() {
+            self.sets.len()
+        } else {
+            self.active
+        }
+    }
+
+    /// Statement `statement` failed after earlier ones returned rows: its
+    /// error becomes the last page, and is shown.
+    pub(crate) fn show_error_page(&mut self, statement: usize, message: String) {
+        self.show_message(crate::view::Tone::Error, message);
+        self.error_page = Some(statement);
+        self.on_error_page = true;
+    }
+
+    /// The view drawn in the pane, unless it's the grid: the message or
+    /// diagram, or the error page while it's the page shown.
+    pub(crate) fn pane(&mut self) -> Option<&mut dyn crate::view::PaneView> {
+        if self.error_page().is_some() && !self.on_error_page {
+            return None;
+        }
+        self.view.pane()
+    }
+
+    /// The scope of [`Tab::pane`], if any.
+    pub(crate) fn pane_scope(&self) -> Option<crate::actions::Scope> {
+        if self.error_page().is_some() && !self.on_error_page {
+            return None;
+        }
+        self.view.scope()
+    }
+
+    /// Shows the next (`delta` 1) or previous (-1) page; returns false
     /// when there is nowhere to go.
     pub(crate) fn switch_result(&mut self, delta: isize) -> bool {
-        let n = self.sets.len() as isize;
-        let next = self.active as isize + delta;
+        let n = self.page_count() as isize;
+        let next = self.page() as isize + delta;
         if n < 2 || !(0..n).contains(&next) {
             return false;
         }
-        self.active = next as usize;
+        self.show_result(next as usize);
         true
     }
 
-    /// Shows result set `index`, if it exists.
+    /// Shows page `index` (a result set, or the error page after them), if
+    /// it exists.
     pub(crate) fn show_result(&mut self, index: usize) {
         if index < self.sets.len() {
             self.active = index;
+            self.on_error_page = false;
+        } else if index == self.sets.len() && self.error_page().is_some() {
+            self.on_error_page = true;
         }
     }
 
@@ -496,6 +556,8 @@ impl Tab {
     /// Shows a message in the results pane (from its top).
     pub(crate) fn show_message(&mut self, tone: crate::view::Tone, text: impl Into<String>) {
         self.view = crate::view::View::Text(crate::view::TextView::new(tone, text));
+        self.error_page = None;
+        self.on_error_page = false;
     }
 }
 
