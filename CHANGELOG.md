@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — One tab strip component (17.2)
+
+The main tab bar's drawing moved into `ui/tabstrip.rs` as `TabStrip`: a
+row of labels with the active one highlighted and kept in view, an
+optional `×` per tab and `+` at the end, `‹ N` / `N ›` markers for hidden
+tabs, and custom styles per label (an error page). It returns hit areas
+and never touches the app, so each caller maps clicks to its own actions;
+the result pages of a multi-statement run (17.10) will use the same
+component instead of a second, different strip. Finding the first tab to
+show is now linear in the number of tabs. No visible change.
+
 ### 2026-11-17 — Milestone 17 planned: one container for the results pane
 
 The results pane's displays (grid, message, diagram) were each

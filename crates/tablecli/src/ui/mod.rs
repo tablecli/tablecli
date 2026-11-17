@@ -13,6 +13,7 @@ pub(crate) mod menu_list;
 pub(crate) mod modal;
 pub(crate) mod results;
 pub(crate) mod rowview;
+pub(crate) mod tabstrip;
 #[cfg(test)]
 mod tests;
 pub(crate) mod theme;
@@ -1653,91 +1654,35 @@ fn draw_tab_list(frame: &mut Frame<'_>, app: &mut App, query: &str, selected: us
 /// The top bar's zoom label; a click on it leaves the zoom.
 const ZOOMED: &str = "zoomed (Esc)";
 
-/// Tab bar above the editor: clickable tabs and a "+" button.
+/// Tab bar above the editor: clickable tabs and a "+" button (a
+/// [`tabstrip::TabStrip`]).
 fn draw_tab_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    let theme = app.theme.clone();
-    let buf = frame.buffer_mut();
-    let labels: Vec<(String, u16)> = app
+    use tabstrip::{StripHit, TabLabel, TabStrip};
+    let labels: Vec<TabLabel> = app
         .tabs
         .iter()
         .enumerate()
         .map(|(i, tab)| {
             let running = if tab.running.is_some() { " ⏳" } else { "" };
-            let label = format!(" {}:{}{running} ", i + 1, tab.name);
-            let w = unicode_width::UnicodeWidthStr::width(label.as_str()) as u16;
-            (label, w)
+            TabLabel::new(format!(" {}:{}{running} ", i + 1, tab.name))
         })
         .collect();
     app.areas.tab_bar = area;
-    // Scroll so the active tab is always shown: start at the first tab from
-    // which everything up to the active one fits (room for the `‹ N` and
-    // `N ›` markers and `+`).
-    let room = area.width.saturating_sub(14);
-    let mut start = 0;
-    while start < app.tab
-        && labels[start..=app.tab]
-            .iter()
-            .map(|(_, w)| w + 3)
-            .sum::<u16>()
-            > room
-    {
-        start += 1;
-    }
-    let mut x = area.x;
-    if start > 0 {
-        // Hidden tabs on the left: a click selects the nearest one.
-        let marker = format!("‹ {start} ");
-        let w = marker.chars().count() as u16;
-        buf.set_stringn(x, area.y, &marker, w as usize, theme.button);
-        app.areas
-            .tab_arrows
-            .push((Rect::new(x, area.y, w, 1), start - 1));
-        x += w + 1;
-    }
-    for (i, (label, w)) in labels.iter().enumerate().skip(start) {
-        let w = *w;
-        let rest = labels.len() - i;
-        let marker = format!(" {rest} › ");
-        let marker_w = marker.chars().count() as u16;
-        // Room for this tab and its `×`, and for the marker and `+` when
-        // tabs remain after it.
-        let tail = if rest > 1 { marker_w + 4 } else { 3 };
-        if x + w + 3 + tail > area.right() {
-            // Hidden tabs on the right: a click selects the nearest one.
-            buf.set_stringn(x, area.y, &marker, marker_w as usize, theme.button);
-            app.areas
-                .tab_arrows
-                .push((Rect::new(x, area.y, marker_w, 1), i));
-            x += marker_w + 1;
-            break;
+    let strip = TabStrip {
+        labels: &labels,
+        active: app.tab,
+        close: true,
+        add: true,
+    };
+    let hits = strip.render(area, frame.buffer_mut(), &app.theme);
+    for (rect, hit) in hits {
+        match hit {
+            StripHit::Select(i) => app.areas.clickable.push((rect, Action::SelectTab(i))),
+            // First, so it wins over the label's area.
+            StripHit::Close(i) => app.areas.clickable.insert(0, (rect, Action::CloseTabAt(i))),
+            StripHit::Add => app.areas.clickable.push((rect, Action::NewTab)),
+            StripHit::Reveal(i) => app.areas.tab_arrows.push((rect, i)),
         }
-        let style = if i == app.tab {
-            theme.tab_active
-        } else {
-            theme.tab
-        };
-        buf.set_stringn(x, area.y, label, w as usize, style);
-        app.areas.clickable.push((
-            Rect::new(x, area.y, w, 1),
-            crate::actions::Action::SelectTab(i),
-        ));
-        // A close button right after the label (clicks on it close the tab;
-        // listed first so it wins over the label's hit area).
-        buf.set_stringn(x + w, area.y, "× ", 2, style);
-        app.areas.clickable.insert(
-            0,
-            (
-                Rect::new(x + w, area.y, 2, 1),
-                crate::actions::Action::CloseTabAt(i),
-            ),
-        );
-        x += w + 3;
-    }
-    if x + 3 <= area.right() {
-        buf.set_stringn(x, area.y, " + ", 3, theme.button);
-        app.areas
-            .clickable
-            .push((Rect::new(x, area.y, 3, 1), crate::actions::Action::NewTab));
     }
 }
 

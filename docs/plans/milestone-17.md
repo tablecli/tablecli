@@ -11,7 +11,7 @@ the main tab bar. Design: [ADR 0015](../decisions/0015-results-pane-views.md).
 | # | Task | Status |
 |---|---|---|
 | 17.1 | Plan, ADR 0015 | Done |
-| 17.2 | `TabStrip`: one tab strip component (labels, active, `×`, `+`, `‹ N` / `N ›`, hit areas); the main tab bar uses it | Planned |
+| 17.2 | `TabStrip`: one tab strip component (labels, active, `×`, `+`, `‹ N` / `N ›`, hit areas); the main tab bar uses it | Done |
 | 17.3 | `view.rs`: `Scroll`, `Axis`, `Handled`, `PaneView`; unit tests for every scroll operation and key | Planned |
 | 17.4 | Messages become `View::Text` (errors, notices, "Running…"); the long-error stopgap is absorbed; tests for each run transition | Planned |
 | 17.5 | `Scope::Message` (`?` lists its keys) and `y` copies the message | Planned |
