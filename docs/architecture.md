@@ -186,6 +186,13 @@ highlighting.
   drawn by one component, `ui/tabstrip.rs`. A view that can be rebuilt
   after a restart (a diagram, a browsed table) saves a `SavedView` as JSON
   in the tab's `view` column of `state.db`.
+- **Files and S3** ([ADR 0016](decisions/0016-files-and-s3-sources.md)). The
+  DuckDB plugin serves a second adapter, Files: a folder or an S3 bucket
+  whose catalog lists folders and data files. A file is an
+  `ObjectKind::File` named by its location, which `qualified_name` turns
+  into a string literal, so preview, browse and structure work unchanged;
+  an in-memory DuckDB reads it. S3 is listed with the AWS SDK, whose
+  resolved credentials are handed to DuckDB as a secret.
 - **ER diagrams.** `tablecli_core::erd` reads a database's tables into a
   `Diagram`, writes it as Mermaid, and reads Mermaid `erDiagram` text back
   (`erd::parse`); `erd/draw.rs` in the binary lays it out as boxes and lines.

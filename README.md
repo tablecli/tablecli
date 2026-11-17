@@ -36,6 +36,7 @@
 | ✅ MySQL / MariaDB | ⏳ libSQL / Turso |
 | ✅ SQL Server | ⏳ Cloudflare D1 |
 | ✅ DuckDB (and CSV, Parquet, JSON files) | ⏳ BigQuery |
+| ✅ Folders and S3 buckets of data files | |
 | ✅ ClickHouse | ⏳ Snowflake |
 | ✅ DynamoDB | ⏳ Trino |
 | ✅ Any ODBC source | |
@@ -44,9 +45,10 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
 [plugin in any language](docs/plugins.md).
 
 DuckDB comes as a separate, optional program next to `tablecli`:
-`tablecli-duckdb`, about 43 MB, because it contains the whole DuckDB
-engine (a C++ database; the tablecli code in it is about 1 MB). It runs
-only when you open a DuckDB database or a data file, and a crash in it
+`tablecli-duckdb`, about 47 MB, because it contains the whole DuckDB
+engine (a C++ database; the tablecli code in it is about 1 MB, the S3
+client 4 MB). It runs
+only when you open a DuckDB database, a data file, a folder or a bucket, and a crash in it
 can't take the app down. For the lighter install, delete
 `tablecli-duckdb`: everything else works, and the main program is about
 15 MB.
@@ -62,6 +64,8 @@ can't take the app down. For the lighter install, delete
   keys, history and saved queries.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
   tree, compare two results; a page per result set of a script.
+- 📁 **Files and S3:** a folder or an S3 bucket in the catalog; CSV, Parquet
+  and JSON files open like tables, partitions as one table, SQL across them.
 - 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
 - 🔌 **Connections:** SSH tunnels, Docker discovery, project connections
   shared in git.

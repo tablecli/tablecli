@@ -471,10 +471,10 @@ cargo build --release --locked  # binary at target/release/tablecli
 ones that are tested.
 
 This builds two binaries: `tablecli` (about 15 MB) and the DuckDB plugin
-`tablecli-duckdb` (about 43 MB, since it compiles DuckDB from source; its
+`tablecli-duckdb` (about 47 MB, since it compiles DuckDB from source; its
 C++ is built at `-O2`, a little smaller than `-O3` for at most 15% slower
 queries). Keep them in the same directory. Without the plugin, everything
-but DuckDB databases and data files works. Adapters are Cargo features:
+but DuckDB databases, data files, folders and buckets works. Adapters are Cargo features:
 
 ```sh
 # without DuckDB (no plugin binary)

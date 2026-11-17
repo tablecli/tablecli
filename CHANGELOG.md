@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Milestone 18 done: docs and timings (18.6)
+
+The README lists folders and S3 buckets as sources, and the docs say how
+to open them and what is read when. Timing tests, each failing if it slows
+down; debug build, local S3 server:
+
+| Check | Time |
+|---|---|
+| A local folder of 10,000 files lists its first 1,000 (of 10,000) | 42 ms |
+| An S3 folder of 1,100 sub-folders lists in two requests | 14 ms |
+| The first page of a 2-million-row Parquet file on S3 | 89 ms |
+
+The Parquet file's row count comes from its metadata. Release sizes: the
+DuckDB plugin is 47.0 MB (42.9 before; the AWS SDK, as ADR 0016 measured)
+and the main binary 15.4 MB, unchanged.
+
 ### 2026-11-17 — Files come back, and are found by name (18.5)
 
 The pieces were already generic, so this is mostly tests. A browsed file is

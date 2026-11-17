@@ -118,8 +118,8 @@ strip, tab state saved, Mermaid drawn from its text: see
 
 ## Milestone 18
 
-Files and S3 in the catalog: folders and buckets as catalog roots, data
-files opened like tables, through the DuckDB plugin: see
+Files and S3 in the catalog (done): folders and buckets as catalog roots,
+data files opened like tables, through the DuckDB plugin: see
 [milestone-18.md](milestone-18.md).
 
 ## Roadmap: feature parity and beyond

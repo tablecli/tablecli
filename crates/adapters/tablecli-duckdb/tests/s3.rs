@@ -195,3 +195,69 @@ fn s3_targets_parse_with_their_options() {
     assert_eq!(v("nope"), None);
     assert!(FilesAdapter.parse_target("s3://").is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn big_listings_and_big_files_stay_quick() {
+    let Some(server) = tablecli_testdb::s3().await else {
+        return;
+    };
+    let endpoint = server.url.clone();
+    create_bucket(&endpoint, "tablecli-big").await;
+    let conn = FilesAdapter
+        .connect(config("s3://tablecli-big/", &endpoint))
+        .await
+        .expect("connects");
+    // 1,100 folders at one level (one small file in each), and a
+    // 2-million-row Parquet file.
+    for sql in [
+        "COPY (SELECT range AS id, 1 AS v FROM range(1100)) TO 's3://tablecli-big/many' (FORMAT csv, PARTITION_BY id)",
+        "COPY (SELECT range AS id, md5(range::VARCHAR) AS h FROM range(2000000)) TO 's3://tablecli-big/big.parquet'",
+    ] {
+        let (r, _) = run(conn.as_ref(), sql).await;
+        r.unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    // 1,000 shown; the second page ended the listing, so the rest is
+    // counted (past it, "more" isn't: see the unit tests).
+    let many = ObjectPath::root().child(ObjectKind::Folder, "many");
+    let started = std::time::Instant::now();
+    let entries = conn.children(&many).await.expect("lists");
+    let listed = started.elapsed();
+    // `id=N` folders are partitions: one table for all of them first.
+    assert_eq!(entries[0].display(), "**/*.csv");
+    assert_eq!(entries.len(), 1 + 1000 + 1, "{} entries", entries.len());
+    assert_eq!(entries[1001].display(), "… 100 more");
+    assert!(listed < std::time::Duration::from_secs(5), "{listed:?}");
+    // The first page of the big file, as the app opens it: only what it
+    // needs is read, so it's quick however big the file is.
+    let root = conn.children(&ObjectPath::root()).await.expect("lists");
+    let big = root
+        .iter()
+        .find(|e| e.display() == "big.parquet")
+        .expect("listed");
+    let path = ObjectPath::root().child(ObjectKind::File, &big.name);
+    let started = std::time::Instant::now();
+    let (r, rows) = run(
+        conn.as_ref(),
+        &FilesAdapter.preview_sql(&path, 1001).expect("sql"),
+    )
+    .await;
+    let first_page = started.elapsed();
+    r.expect("previews");
+    assert_eq!(rows.len(), 1001);
+    assert!(
+        first_page < std::time::Duration::from_secs(5),
+        "{first_page:?}"
+    );
+    // Its row count comes from the metadata.
+    let (r, rows) = run(
+        conn.as_ref(),
+        &format!(
+            "SELECT sum(num_rows) FROM parquet_file_metadata('{}')",
+            big.name
+        ),
+    )
+    .await;
+    r.expect("metadata");
+    assert_eq!(rows[0][0], Value::Int(2_000_000));
+    eprintln!("S3 timings: listing 1,100 folders {listed:?}, first page of 2M rows {first_page:?}");
+}
