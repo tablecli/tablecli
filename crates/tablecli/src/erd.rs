@@ -23,6 +23,17 @@ pub(crate) struct Loaded {
     pub(crate) picks: Vec<Pick>,
 }
 
+/// What [`App::draw_text_diagram`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TextDiagram {
+    /// The text isn't a Mermaid ER diagram.
+    NotOne,
+    /// Drawn (or already drawn from this text).
+    Drawn,
+    /// It can't be read: why, shown in the pane too.
+    Invalid(String),
+}
+
 /// The drawing shown in a tab's results pane, and where it's scrolled.
 #[derive(Debug, Default)]
 pub(crate) struct DiagramView {
@@ -344,11 +355,121 @@ impl App {
             ));
             return;
         };
-        let (Some(session), Some((path, name))) = (view.session, view.paths.get(table).cloned())
-        else {
+        let Some((path, name)) = view.paths.get(table).cloned() else {
             return;
         };
-        self.open_path_in_tab(session, path, name);
+        if let Some(session) = view.session {
+            return self.open_path_in_tab(session, path, name);
+        }
+        // Drawn from text: a table of that name in a connected catalog.
+        match self.catalog_table(&path) {
+            Some((session, path, name)) => self.open_path_in_tab(session, path, name),
+            None => {
+                self.status = Some(Outcome::Info(format!(
+                    "No table named {name} in a connected catalog (expand its schema first)"
+                )));
+            }
+        }
+    }
+
+    /// Draws tab `i`'s text in its pane when it is a Mermaid ER diagram,
+    /// or shows why it can't be read (and on which line). Drawn on run and
+    /// when a tab opens, not as you type.
+    pub(crate) fn draw_text_diagram(&mut self, i: usize) -> TextDiagram {
+        let Some(tab) = self.tabs.get(i) else {
+            return TextDiagram::NotOne;
+        };
+        let text = tab.editor.text();
+        if !tablecli_core::erd::is_er_diagram(&text) {
+            return TextDiagram::NotOne;
+        }
+        // Drawn from this very text already (by `:erd`, say): keep it, and
+        // how to rebuild it from the database.
+        if tab
+            .view
+            .diagram()
+            .is_some_and(|v| v.mermaid.trim_end() == text.trim_end())
+        {
+            return TextDiagram::Drawn;
+        }
+        let diagram = match tablecli_core::erd::parse(&text) {
+            Ok(d) => d,
+            Err(e) => {
+                let message = format!("Mermaid {e}");
+                self.tabs[i].show_message(crate::view::Tone::Error, message.clone());
+                return TextDiagram::Invalid(message);
+            }
+        };
+        if diagram.tables.is_empty() {
+            self.tabs[i].show_message(
+                crate::view::Tone::Success,
+                "No entities in this diagram yet: name {} blocks under erDiagram",
+            );
+            return TextDiagram::Drawn;
+        }
+        // About 10 ms for 300 tables.
+        let drawing = draw::draw(&diagram);
+        let view = DiagramView {
+            drawing,
+            tables: diagram.tables.len(),
+            links: diagram.links().len(),
+            mermaid: text,
+            // Not from a connection: Enter looks the table up by name.
+            session: None,
+            paths: diagram
+                .tables
+                .iter()
+                .map(|t| (t.path.clone(), t.name.clone()))
+                .collect(),
+            ..DiagramView::default()
+        };
+        self.tabs[i].view = crate::view::View::Diagram(Box::new(view));
+        TextDiagram::Drawn
+    }
+
+    /// Running a tab whose text is a Mermaid ER diagram draws it instead;
+    /// false for any other text.
+    pub(crate) fn run_text_diagram(&mut self) -> bool {
+        match self.draw_text_diagram(self.tab) {
+            TextDiagram::NotOne => return false,
+            TextDiagram::Drawn => {
+                self.status = Some(Outcome::Info(
+                    "Diagram drawn from the text: / finds a table, Enter opens it".into(),
+                ));
+            }
+            TextDiagram::Invalid(message) => {
+                self.status = Some(Outcome::Error(format!("Diagram: {message}")));
+            }
+        }
+        true
+    }
+
+    /// The table drawn as `name` (path from the text: a schema, if named,
+    /// and the table) in a loaded catalog, the tab's connection first.
+    fn catalog_table(&self, path: &ObjectPath) -> Option<(SessionId, ObjectPath, String)> {
+        let name = path.last()?.name.as_str();
+        let schema = path.find(ObjectKind::Schema);
+        let preferred = self.tabs[self.tab].session.or(self.active);
+        let mut hits: Vec<_> = self
+            .catalog
+            .searchable()
+            .into_iter()
+            .filter(|f| {
+                f.kind == ObjectKind::Table
+                    && f.name.eq_ignore_ascii_case(name)
+                    && schema.is_none_or(|s| {
+                        f.path
+                            .find(ObjectKind::Schema)
+                            .is_some_and(|fs| fs.eq_ignore_ascii_case(s))
+                    })
+                    && self
+                        .sessions
+                        .get(f.session)
+                        .is_some_and(|s| s.conn.is_some())
+            })
+            .collect();
+        hits.sort_by_key(|f| Some(f.session) != preferred);
+        hits.into_iter().next().map(|f| (f.session, f.path, f.name))
     }
 
     /// `y` on a diagram: the Mermaid text to the clipboard.
@@ -470,6 +591,175 @@ mod header_tests {
         for other in ["select 1", "erDiagram\n    a {\n    }", "", "erDiagram"] {
             assert_eq!(upgrade_saved_text(other), None, "{other:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+    use crate::view::{PaneView, Tone, View};
+
+    fn app() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        )
+    }
+
+    const SHOP: &str = "erDiagram
+    customers {
+        int id PK
+    }
+    orders {
+        int id PK
+        int customer FK
+    }
+    customers ||--o{ orders : customer";
+
+    fn drawn(app: &App) -> Option<(usize, usize)> {
+        app.tabs[app.tab]
+            .view
+            .diagram()
+            .map(|v| (v.tables, v.links))
+    }
+
+    fn message(app: &App) -> Option<(Tone, String)> {
+        app.tabs[app.tab]
+            .view
+            .message()
+            .map(|m| (m.tone, m.text.clone()))
+    }
+
+    #[test]
+    fn running_mermaid_text_draws_it_without_a_connection() {
+        let mut a = app();
+        a.tabs[0].editor.set_text(SHOP);
+        a.run_all();
+        assert_eq!(drawn(&a), Some((2, 1)), "{:?}", a.status);
+        assert!(matches!(&a.status, Some(Outcome::Info(m)) if m.contains("drawn from the text")));
+        let view = a.tabs[0].view.diagram().expect("drawn");
+        assert_eq!(view.mermaid, SHOP, "y copies the text as written");
+        assert_eq!(view.session, None);
+        assert_eq!(view.saved(), None, "the text is enough to draw it again");
+        // The statement under the cursor runs the same way.
+        a.tabs[0].view = View::Grid;
+        a.run_selection();
+        assert_eq!(drawn(&a), Some((2, 1)));
+        // Other text still needs a connection.
+        a.tabs[0].editor.set_text("select 1");
+        a.run_all();
+        assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains("Not connected")));
+    }
+
+    #[test]
+    fn edited_text_is_redrawn_and_an_erd_drawing_of_the_same_text_kept() {
+        let mut a = app();
+        a.tabs[0].editor.set_text(SHOP);
+        a.run_all();
+        let more = format!("{SHOP}\n    products {{\n    }}");
+        a.tabs[0].editor.set_text(&more);
+        a.run_all();
+        assert_eq!(drawn(&a), Some((3, 1)));
+        // A drawing from `:erd` whose text is unchanged stays as it is,
+        // with what it needs to be rebuilt from the database.
+        let mut view = crate::ui::diagram::tests::view(2);
+        let source = (ObjectPath::root(), Pick::parse("orders+"));
+        view.source = Some(source.clone());
+        view.mermaid = format!("{SHOP}\n");
+        a.tabs[0].view = View::Diagram(Box::new(view));
+        a.tabs[0].editor.set_text(SHOP);
+        a.run_all();
+        let kept = a.tabs[0].view.diagram().expect("kept");
+        assert_eq!(kept.source, Some(source));
+    }
+
+    #[test]
+    fn invalid_text_shows_why_and_on_which_line() {
+        let mut a = app();
+        a.tabs[0]
+            .editor
+            .set_text("erDiagram\n    a {\n        int\n    }");
+        a.run_all();
+        let (tone, text) = message(&a).expect("a message");
+        assert_eq!(tone, Tone::Error);
+        assert!(text.starts_with("Mermaid line 3:"), "{text}");
+        assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains("line 3")));
+        // An empty diagram says what to write.
+        a.tabs[0].editor.set_text("erDiagram");
+        a.run_all();
+        let (tone, text) = message(&a).expect("a message");
+        assert_eq!(tone, Tone::Success);
+        assert!(text.contains("No entities"), "{text}");
+        // Fixed, it draws.
+        a.tabs[0].editor.set_text(SHOP);
+        a.run_all();
+        assert_eq!(drawn(&a), Some((2, 1)));
+    }
+
+    #[test]
+    fn opening_a_mermaid_file_draws_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-erd-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let good = dir.join("shop.mmd");
+        std::fs::write(&good, format!("{SHOP}\n")).expect("write");
+        let bad = dir.join("bad.mmd");
+        std::fs::write(&bad, "erDiagram\n  a ->> b : x\n").expect("write");
+        let mut a = app();
+        a.open_file(&good.display().to_string());
+        assert_eq!(drawn(&a), Some((2, 1)));
+        assert!(matches!(&a.status, Some(Outcome::Info(m)) if m.contains("drawn below")));
+        a.open_file(&bad.display().to_string());
+        assert!(drawn(&a).is_none());
+        assert!(matches!(&message(&a), Some((Tone::Error, t)) if t.contains("line 2")));
+        assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains("line 2")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enter_on_a_table_drawn_from_text_looks_it_up_by_name() {
+        let mut a = app();
+        a.tabs[0].editor.set_text(SHOP);
+        a.run_all();
+        a.open_diagram_table();
+        assert!(matches!(&a.status, Some(Outcome::Info(m)) if m.contains("Outline a table")));
+        a.tabs[0].view.diagram_mut().expect("drawn").center_on(1);
+        a.open_diagram_table();
+        assert_eq!(a.tabs.len(), 1, "nothing to open it from");
+        assert!(
+            matches!(&a.status, Some(Outcome::Info(m)) if m.contains("No table named orders")),
+            "{:?}",
+            a.status
+        );
+    }
+
+    #[test]
+    fn a_300_table_text_draws_quickly() {
+        let mut text = String::from("erDiagram\n");
+        for i in 0..300 {
+            text.push_str(&format!("    t{i} {{\n"));
+            for c in 0..20 {
+                text.push_str(&format!("        text c{c}\n"));
+            }
+            text.push_str("        int parent FK\n    }\n");
+        }
+        for i in 1..300 {
+            text.push_str(&format!("    t{} ||--o{{ t{i} : parent\n", i / 2));
+        }
+        let mut a = app();
+        a.tabs[0].editor.set_text(&text);
+        let started = std::time::Instant::now();
+        a.run_all();
+        let took = started.elapsed();
+        assert_eq!(drawn(&a), Some((300, 299)));
+        // Parse and lay out, in a debug build.
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
     }
 }
 
@@ -638,5 +928,22 @@ mod tests {
             app.tabs[app.tab].view.message().is_some(),
             "not asked again"
         );
+
+        // Drawn from text: Enter opens a table of that name from the
+        // connected catalog.
+        app.new_tab(None);
+        app.tabs[app.tab]
+            .editor
+            .set_text("erDiagram\n    ORDERS {\n    }\n    customers ||--o{ ORDERS : customer");
+        app.run_all();
+        let catalog_has_orders = app.catalog.searchable().iter().any(|f| f.name == "orders");
+        assert!(catalog_has_orders, "the catalog loaded its tables");
+        let view = app.tabs[app.tab].view.diagram_mut().expect("drawn");
+        let orders = view.paths.iter().position(|(_, n)| n == "ORDERS");
+        view.center_on(orders.expect("drawn"));
+        let tabs = app.tabs.len();
+        app.open_diagram_table();
+        assert_eq!(app.tabs.len(), tabs + 1, "{:?}", app.status);
+        assert_eq!(app.tabs[app.tab].name, "orders");
     }
 }

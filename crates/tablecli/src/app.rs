@@ -3108,6 +3108,9 @@ impl App {
     }
 
     pub(crate) fn run_selection(&mut self) {
+        if self.run_text_diagram() {
+            return;
+        }
         let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
@@ -3117,6 +3120,9 @@ impl App {
     }
 
     pub(crate) fn run_all(&mut self) {
+        if self.run_text_diagram() {
+            return;
+        }
         let Some(dialect) = self.session().map(|s| s.adapter.info().dialect) else {
             self.status = Some(Outcome::Error("Not connected".into()));
             return;
@@ -3693,6 +3699,12 @@ mod tests {
             a.tabs[0].editor.set_text("select 1;");
             a.new_tab(Some("second".into()));
             a.tabs[1].editor.set_text("select 2;");
+            // Mermaid text with no view saved: drawn from the text.
+            a.new_tab(Some("er".into()));
+            a.tabs[2]
+                .editor
+                .set_text("erDiagram\n  a {\n    int id PK\n  }\n  a ||--o{ b : a_id");
+            a.select_tab(1);
             a.persist_tabs();
         }
         let mut a = app();
@@ -3704,9 +3716,12 @@ mod tests {
             .iter()
             .map(|t| (t.name.clone(), t.editor.text()))
             .collect();
-        assert_eq!(names.len(), 2, "placeholder replaced by the two saved tabs");
+        assert_eq!(names.len(), 3, "placeholder replaced by the saved tabs");
         assert_eq!(names[1], ("second".to_owned(), "select 2;".to_owned()));
         assert_eq!(a.tab, 1, "the active tab is restored");
+        let er = a.tabs[2].view.diagram().map(|v| (v.tables, v.links));
+        assert_eq!(er, Some((2, 1)), "drawn from its text on restore");
+        assert!(a.tabs[0].view.diagram().is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

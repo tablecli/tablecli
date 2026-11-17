@@ -270,7 +270,11 @@ impl App {
             if st.active {
                 active = start + i;
             }
+            let drawn_from_text = tab.pending_view.is_none() && tab.unknown_view.is_none();
             self.tabs.push(tab);
+            if drawn_from_text {
+                self.draw_text_diagram(self.tabs.len() - 1);
+            }
         }
         self.saved_tabs.insert(key, saved);
         self.select_tab(active);

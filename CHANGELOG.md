@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Mermaid ER text draws without a database (17.9)
+
+A tab whose text is a Mermaid `erDiagram` draws it in the results pane
+when the tab opens (`:e diagram.mmd`, restored at start) and when it is
+run (`r`/`R`), which for this text means "draw" rather than "send to the
+database", so no connection is needed. Not as you type: a half-written
+line would flash errors, and drawing 300 tables on every key costs more
+than it gives. Text that can't be read shows the error and its line in
+the pane. A drawing made by `:erd` whose text is unchanged is kept, with
+what it needs to be rebuilt from the database; edited text is redrawn
+from the text. `Enter` on a table drawn from text opens the table of that
+name in a connected catalog, the tab's connection first, or says there is
+none.
+
 ### 2026-11-17 — Mermaid ER text is read back in core (17.9)
 
 `tablecli_core::erd::parse` reads `erDiagram` text into the same

@@ -314,7 +314,17 @@ impl App {
         tab.file = Some(path.clone());
         self.set_focus(Focus::Editor);
         self.insert = false;
-        self.status = Some(Outcome::Info(format!("Opened {}", path.display())));
+        self.status = Some(match self.draw_text_diagram(i) {
+            crate::erd::TextDiagram::NotOne => Outcome::Info(format!("Opened {}", path.display())),
+            crate::erd::TextDiagram::Drawn => Outcome::Info(format!(
+                "Opened {}, drawn below: / finds a table",
+                path.display()
+            )),
+            crate::erd::TextDiagram::Invalid(e) => Outcome::Error(format!(
+                "Opened {}; the diagram has an error: {e}",
+                path.display()
+            )),
+        });
     }
 
     /// `v`: asks the main loop to run the external editor on the buffer.
