@@ -94,6 +94,11 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# DuckDB's C++ (the `tablecli-duckdb` plugin) at -O2 instead of -O3:
+# 49 MB → 43 MB for at most 15% slower queries (CHANGELOG, 2026-11-17).
+[profile.release.package.libduckdb-sys]
+opt-level = 2
+
 # Profile used by `dist` for release artifacts (same as release).
 [profile.dist]
 inherits = "release"

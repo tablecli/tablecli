@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — The DuckDB plugin's engine is compiled at -O2
+
+The `tablecli-duckdb` plugin was 49.3 MB, about 98% of it the DuckDB
+engine compiled from C++ at `-O3` (the Rust code is about 1 MB). A size
+study measured the options. At `-O2` the plugin is 42.9 MB (9.0 MB as
+`.tar.xz`) and queries run at most 15% slower. Optimising for size (`-Os`)
+gives 38.5 MB but up to 40% slower aggregates and joins, which matter once
+files and S3 go through DuckDB (milestone 18). Dropping the bundled Parquet
+and JSON extensions saves 3 MB but downloads about 67 MB of extensions on
+first use. Linking to a shared libduckdb is larger in total, or follows
+another engine version. A packer (UPX) breaks code signing on macOS. One
+profile override in the workspace `Cargo.toml`. The main binary is
+unchanged: DuckDB was never in it.
+
 ### 2026-11-17 — Milestone 18 planned: files and S3 as catalog sources
 
 Data files become a source like a database: a folder or an S3 bucket is a
