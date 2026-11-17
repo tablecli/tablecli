@@ -682,7 +682,9 @@ impl Catalog {
             };
             let indent = "  ".repeat(node.depth as usize);
             let right = match (&node.entry, &node.detail) {
-                (Some(e), Some(d)) if e.kind == ObjectKind::Column => d.clone(),
+                (Some(e), Some(d)) if matches!(e.kind, ObjectKind::Column | ObjectKind::File) => {
+                    d.clone()
+                }
                 (Some(e), _) => e.kind.short_label().to_owned(),
                 (None, Some(d)) => d.clone(),
                 (None, None) => String::new(),

@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tablecli_core::{
-    Adapter, ConnectConfig, Connection, Error, ExecSummary, ObjectKind, ObjectPath, OptionValues,
-    ResultEvent, Row, RowSink,
+    Adapter, ConnectConfig, Connection, Dialect, Error, ExecSummary, ObjectKind, ObjectPath,
+    OptionValues, ResultEvent, Row, RowSink,
 };
 use tablecli_plugin::host::PluginAdapter;
 
@@ -322,4 +322,144 @@ async fn writes_parquet_from_json_lines() {
     );
     assert!(rows[1][1].is_null());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The plugin's second adapter, Files: a folder whose data files open like
+/// tables, read by DuckDB (ADR 0016).
+#[tokio::test]
+async fn the_files_adapter_lists_a_folder_and_reads_its_files() {
+    let dir = std::env::temp_dir().join(format!("tablecli-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("raw")).expect("dir");
+    std::fs::create_dir_all(dir.join(".hidden")).expect("dir");
+    std::fs::write(dir.join("jan.csv"), "id,amount\n1,10\n2,20\n").expect("csv");
+    std::fs::write(dir.join("feb.csv"), "id,amount\n3,30\n").expect("csv");
+    std::fs::write(dir.join("notes.txt"), "not data").expect("txt");
+    std::fs::write(
+        dir.join("raw").join("events.jsonl"),
+        "{\"e\":1}\n{\"e\":2}\n",
+    )
+    .expect("jsonl");
+    // Hive partitions, written by DuckDB itself.
+    let duck = tablecli_duckdb::DuckDbAdapter;
+    let mem = duck
+        .connect(config(&duck, ":memory:"))
+        .await
+        .expect("duckdb");
+    let sales = dir.join("sales");
+    let (r, _, _) = run(
+        mem.as_ref(),
+        &format!(
+            "COPY (SELECT range AS id, range % 3 AS k FROM range(9)) TO '{}' (FORMAT parquet, PARTITION_BY k)",
+            sales.display()
+        ),
+        None,
+        None,
+    )
+    .await;
+    r.expect("partitioned parquet written");
+
+    // One plugin, two adapters.
+    let all =
+        PluginAdapter::probe_all(Path::new(env!("CARGO_BIN_EXE_tablecli-duckdb"))).expect("probe");
+    let ids: Vec<&str> = all.iter().map(|a| a.info().id).collect();
+    assert_eq!(ids, vec!["duckdb", "files"]);
+    let files = all[1];
+    assert_eq!(files.info().name, "Files");
+
+    // A folder target goes to Files; the DuckDB adapter doesn't take it.
+    let target = dir.display().to_string();
+    let parsed = files.parse_target(&target).expect("a folder");
+    assert!(all[0].parse_target(&target).is_none());
+    let canonical = dir.canonicalize().expect("canonical");
+    assert_eq!(
+        parsed.values.get("path").map(String::as_str),
+        canonical.to_str()
+    );
+    assert_eq!(
+        files.describe(&parsed.values),
+        format!(
+            "{}/",
+            dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
+        )
+    );
+
+    let conn = files
+        .connect(
+            ConnectConfig::new(files.options(), parsed.values.clone(), BTreeMap::new())
+                .expect("config"),
+        )
+        .await
+        .expect("connects");
+    let root = conn.children(&ObjectPath::root()).await.expect("lists");
+    let shown: Vec<(ObjectKind, &str)> = root.iter().map(|e| (e.kind, e.display())).collect();
+    assert_eq!(
+        shown,
+        vec![
+            (ObjectKind::File, "*.csv"),
+            (ObjectKind::Folder, "raw"),
+            (ObjectKind::Folder, "sales"),
+            (ObjectKind::File, "feb.csv"),
+            (ObjectKind::File, "jan.csv"),
+        ],
+        "hidden folders and other files left out"
+    );
+
+    // Opening a file: the preview the app runs, then a filter and sort in SQL.
+    let jan = ObjectPath::root().child(ObjectKind::File, &root[4].name);
+    let preview = files.preview_sql(&jan, 100).expect("a relation");
+    let (r, cols, rows) = run(conn.as_ref(), &preview, None, None).await;
+    r.expect("previews");
+    assert_eq!(cols, vec!["id", "amount"]);
+    assert_eq!(rows.len(), 2);
+    // Every CSV as one table.
+    let all_csv = ObjectPath::root().child(ObjectKind::File, &root[0].name);
+    let sql = format!(
+        "SELECT sum(amount) FROM {}",
+        Dialect::DuckDb.qualified_name(&all_csv).expect("literal")
+    );
+    let (r, _, rows) = run(conn.as_ref(), &sql, None, None).await;
+    r.expect("sums");
+    assert_eq!(rows[0][0], tablecli_core::Value::Int(60));
+
+    // Partitions: one table with the partition column.
+    let sales_path = ObjectPath::root().child(ObjectKind::Folder, "sales");
+    let inside = conn.children(&sales_path).await.expect("lists sales");
+    assert_eq!(inside[0].display(), "**/*.parquet");
+    assert_eq!(inside[0].detail.as_deref(), Some("all partitions"));
+    assert!(
+        inside
+            .iter()
+            .any(|e| e.kind == ObjectKind::Folder && e.name == "k=0")
+    );
+    let sql = format!(
+        "SELECT count(*), count(DISTINCT k) FROM {}",
+        Dialect::DuckDb
+            .qualified_name(&sales_path.child(ObjectKind::File, &inside[0].name))
+            .expect("literal")
+    );
+    let (r, _, rows) = run(conn.as_ref(), &sql, None, None).await;
+    r.expect("reads partitions");
+    assert_eq!(
+        &rows[0][..],
+        &[tablecli_core::Value::Int(9), tablecli_core::Value::Int(3)]
+    );
+
+    // A sub-folder; nothing outside the root.
+    let raw = conn
+        .children(&ObjectPath::root().child(ObjectKind::Folder, "raw"))
+        .await
+        .expect("lists raw");
+    assert_eq!(raw.len(), 1);
+    assert_eq!(
+        raw[0].detail.as_deref().map(|d| d.starts_with("jsonl")),
+        Some(true)
+    );
+    let escape = conn
+        .children(&ObjectPath::root().child(ObjectKind::Folder, ".."))
+        .await
+        .expect("no error");
+    assert!(escape.is_empty(), "no way out of the root");
+    let _ = conn.close().await;
+    let _ = std::fs::remove_dir_all(dir);
 }

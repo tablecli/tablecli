@@ -124,6 +124,8 @@ impl PluginAdapter {
             .map(str::to_ascii_lowercase);
         scheme.is_some_and(|s| self.info.url_schemes.contains(&s.as_str()))
             || ext.is_some_and(|e| self.info.file_extensions.contains(&e.as_str()))
+            // A folder: a plugin may serve it (the Files adapter does).
+            || Path::new(target).is_dir()
     }
 }
 

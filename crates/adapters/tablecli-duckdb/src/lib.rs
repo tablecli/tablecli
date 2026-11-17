@@ -8,6 +8,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
+mod files;
+pub use files::FilesAdapter;
+
 use duckdb::core::LogicalTypeId;
 use duckdb::types::{TimeUnit, Value as DuckValue};
 use duckdb::{AccessMode, Config};
@@ -102,12 +105,12 @@ impl Adapter for DuckDbAdapter {
     }
 }
 
-struct DuckConnection {
+pub(crate) struct DuckConnection {
     conn: duckdb::Connection,
 }
 
 impl DuckConnection {
-    fn open(path: &str, read_only: bool) -> Result<Self> {
+    pub(crate) fn open(path: &str, read_only: bool) -> Result<Self> {
         let mut config = Config::default();
         if read_only {
             config = config

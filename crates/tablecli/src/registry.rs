@@ -19,6 +19,8 @@ static BUILTIN: &[&dyn Adapter] = &[
     &tablecli_postgres::PostgresAdapter,
     #[cfg(feature = "duckdb")]
     &tablecli_duckdb::DuckDbAdapter,
+    #[cfg(feature = "duckdb")]
+    &tablecli_duckdb::FilesAdapter,
     #[cfg(feature = "mysql")]
     &tablecli_mysql::MySqlAdapter,
     #[cfg(feature = "clickhouse")]

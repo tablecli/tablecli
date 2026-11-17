@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Folders as sources: the Files adapter (18.2)
+
+`tablecli ~/data`, or a Files connection in the form, lists the folder in
+the catalog: sub-folders, then CSV, TSV, Parquet and JSON files with their
+format and size. Hidden files and other kinds of files are left out, and a
+folder shows at most 1,000 entries plus a count of the rest. A file opens
+like a table, and browsing (filter, sort, count, export) works because the
+SQL names the file by its location. Two entries read several files as one
+table: `*.csv` when a folder holds two or more files of a format, and
+`**/*.parquet` when it holds `key=value` partition folders. The format of
+partitioned files is found by looking down one branch, never by listing
+the whole tree. The adapter lives in the DuckDB plugin as its second
+adapter and runs an in-memory DuckDB, so the editor is DuckDB SQL over the
+files. Paths can't leave the folder: catalog paths are checked segment by
+segment.
+
 ### 2026-11-17 — Data files in the catalog: a `File` kind and display labels (18.2)
 
 A file in a folder or bucket needs a name SQL can use and one people can
