@@ -38,6 +38,7 @@ mod themes;
 mod transactions;
 mod tunnel;
 mod ui;
+mod view;
 mod vim;
 
 use std::process::ExitCode;

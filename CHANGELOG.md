@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — `view.rs`: the interface every results view implements (17.3)
+
+`PaneView` (title, scope, render, scrollbars, scroll, jump, key, click),
+`Handled` (what a view did with a key or click: nothing, done, or an
+action for the app to perform) and `Scroll`, the shared offset and
+viewport with the scrolling keys every view larger than the pane gets
+(`j k h l`, `H L`, page keys, `g G`, `0 ^ $`). Unit tests cover each
+operation, each key, the edges and a pane not drawn yet. Nothing uses
+them yet; the views move in from 17.4.
+
 ### 2026-11-17 — One tab strip component (17.2)
 
 The main tab bar's drawing moved into `ui/tabstrip.rs` as `TabStrip`: a
