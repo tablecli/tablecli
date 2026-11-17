@@ -840,9 +840,19 @@ fn a_long_error_scrolls() {
         .expect("a scrollbar");
     h.click_at(track.x, track.bottom() - 1, MouseButton::Left);
     assert!(h.contains("error line 60"), "{}", h.screen());
-    // `?` still opens the keys menu over a message.
+    // `?` lists the message's keys first, not the grid's.
+    assert_eq!(h.app.scope(), crate::actions::Scope::Message);
     h.keys("?");
-    assert!(h.app.overlay.is_some());
+    assert!(h.contains("Copy the message"), "{}", h.screen());
+    assert!(!h.contains("Sort by"), "no grid keys: {}", h.screen());
+    h.key(KeyCode::Esc);
+    // `y` copies it (tests never touch the real clipboard).
+    h.keys("y");
+    assert!(
+        matches!(&h.app.status, Some(crate::app::Outcome::Info(m)) if m == "Copied the message to clipboard"),
+        "{:?}",
+        h.app.status
+    );
 }
 
 #[test]

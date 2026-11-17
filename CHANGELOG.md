@@ -38,6 +38,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — A message has its own keys: `y` copies it (17.5)
+
+With a message (an outcome or an error) in the results pane, `?` and the
+hint bar now list the message's keys (`y` copies it, the scrolling keys)
+first, and leave out the grid's, which don't apply. A long database error
+is often wanted elsewhere (a ticket, a search); copying it took selecting
+in the terminal. `Scope::replaces_grid` names the scopes that stand in
+for the grid (the diagram, the message), replacing a one-off check. The
+action is `message_copy` for `[keys]`.
+
 ### 2026-11-17 — Messages in the results pane are a view (17.4)
 
 A statement's outcome (`OK`, `3 rows affected`) and an error are now a

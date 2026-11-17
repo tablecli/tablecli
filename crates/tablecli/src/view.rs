@@ -26,7 +26,6 @@ pub(crate) enum Handled {
     /// Done.
     Yes,
     /// The app should perform this action.
-    #[expect(dead_code, reason = "views with actions of their own come in 17.5")]
     Do(Action),
 }
 
@@ -66,6 +65,14 @@ impl View {
         match self {
             Self::Grid => None,
             Self::Text(t) => Some(t.scope()),
+        }
+    }
+
+    /// The message's text, if this is one.
+    pub(crate) fn message_text(&self) -> Option<&str> {
+        match self {
+            Self::Text(t) => Some(&t.text),
+            Self::Grid => None,
         }
     }
 
@@ -132,7 +139,7 @@ impl PaneView for TextView {
     }
 
     fn scope(&self) -> Scope {
-        Scope::Results
+        Scope::Message
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
@@ -162,6 +169,9 @@ impl PaneView for TextView {
     }
 
     fn on_key(&mut self, key: &KeyEvent) -> Handled {
+        if key.code == KeyCode::Char('y') && key.modifiers.is_empty() {
+            return Handled::Do(Action::MessageCopy);
+        }
         let content = self.content();
         if self.scroll.key(key, content) {
             Handled::Yes
@@ -451,8 +461,13 @@ mod tests {
         assert_eq!(short.bars(), [None, None]);
         short.on_key(&key(KeyCode::Char('j')));
         assert_eq!(short.scroll.offset, (0, 0));
-        // Keys that aren't for scrolling go back to the app.
+        // Keys that aren't for scrolling go back to the app; `y` copies.
         assert_eq!(t.on_key(&key(KeyCode::Char('?'))), Handled::No);
+        assert_eq!(
+            t.on_key(&key(KeyCode::Char('y'))),
+            Handled::Do(Action::MessageCopy)
+        );
+        assert_eq!(t.scope(), Scope::Message);
     }
 
     #[test]

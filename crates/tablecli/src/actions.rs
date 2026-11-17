@@ -17,6 +17,8 @@ pub(crate) enum Scope {
     Results,
     /// The results pane showing an ER diagram (`:erd`).
     Diagram,
+    /// The results pane showing a message (an outcome, an error).
+    Message,
 }
 
 impl Scope {
@@ -35,7 +37,13 @@ impl Scope {
             Self::Editor => "Editor",
             Self::Results => "Results",
             Self::Diagram => "Diagram",
+            Self::Message => "Message",
         }
+    }
+
+    /// A results view other than the grid: the grid's keys don't apply.
+    pub(crate) fn replaces_grid(self) -> bool {
+        matches!(self, Self::Diagram | Self::Message)
     }
 }
 
@@ -133,6 +141,7 @@ pub(crate) enum Action {
     DiagramFind,
     DiagramCopy,
     DiagramOpen,
+    MessageCopy,
     TabList,
 }
 
@@ -411,6 +420,8 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Copy the Mermaid text",
         true,
     ),
+    // Message (an outcome or an error in the results pane)
+    a(A::MessageCopy, S::Message, "y", "Copy the message", true),
     // Global
     a(A::Connections, S::Global, "c", "Connections", false),
     a(A::NewConnection, S::Global, "n", "New connection", false),
@@ -579,8 +590,7 @@ pub(crate) fn menu_entries(scope: Scope) -> Vec<&'static ActionInfo> {
     order.extend(
         [Scope::Catalog, Scope::Editor, Scope::Results]
             .into_iter()
-            // A diagram replaces the grid: the grid's keys don't apply.
-            .filter(|s| *s != scope && !(scope == Scope::Diagram && *s == Scope::Results)),
+            .filter(|s| *s != scope && !(scope.replaces_grid() && *s == Scope::Results)),
     );
     order
         .into_iter()
@@ -727,6 +737,17 @@ impl App {
             A::DiagramFind => self.open_diagram_find(),
             A::DiagramCopy => self.copy_diagram(),
             A::DiagramOpen => self.open_diagram_table(),
+            A::MessageCopy => match self.tabs[self.tab].view.message_text() {
+                Some(text) => {
+                    let text = text.to_owned();
+                    self.copy(&text, "the message");
+                }
+                None => {
+                    self.status = Some(crate::app::Outcome::Error(
+                        "No message in this tab to copy".into(),
+                    ));
+                }
+            },
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
             }
