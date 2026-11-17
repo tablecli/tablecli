@@ -3,6 +3,10 @@
 //! and foreign keys marked), one relationship per foreign key. The text
 //! pastes into Markdown on most code hosts and wikis, which draw it.
 
+mod parse;
+
+pub use parse::{ParseError, is_er_diagram, parse};
+
 use crate::adapter::Connection;
 use crate::catalog::{ObjectKind, ObjectPath};
 use crate::dialect::Dialect;
@@ -568,5 +572,108 @@ mod tests {
             text.contains("\"hr.staff member\" ||--o{ \"sales.orders\" : \"by\""),
             "{text}"
         );
+    }
+
+    /// Writing, reading back and writing again gives the same text.
+    fn round_trips(tables: &[DiagramTable]) {
+        let text = mermaid(tables);
+        let read = parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        assert_eq!(mermaid(&read.tables), text);
+        assert_eq!(
+            read.links().len(),
+            Diagram {
+                tables: tables.to_vec(),
+                skipped: 0
+            }
+            .links()
+            .len()
+        );
+    }
+
+    #[test]
+    fn written_text_reads_back_the_same() {
+        round_trips(&[
+            table(
+                None,
+                "customers",
+                vec![
+                    col("id", "integer", false, true),
+                    col("name", "character varying(80)", true, false),
+                ],
+                vec![],
+            ),
+            table(
+                None,
+                "orders",
+                vec![
+                    col("id", "integer", false, true),
+                    col("customer", "integer", false, false),
+                    col("referrer", "integer", true, false),
+                    col("a", "int", false, false),
+                    col("b", "int", true, false),
+                ],
+                vec![
+                    fk(&["customer"], None, "customers"),
+                    fk(&["referrer"], None, "customers"),
+                    fk(&["a", "b"], None, "customers"),
+                    fk(&["x"], None, "not_drawn"),
+                ],
+            ),
+            table(
+                None,
+                "order lines",
+                vec![
+                    col("order", "integer", false, true),
+                    col("line", "integer", false, true),
+                    col("parent", "integer", true, false),
+                ],
+                vec![
+                    fk(&["order"], None, "orders"),
+                    fk(&["parent"], None, "order lines"),
+                ],
+            ),
+            table(None, "empty", vec![], vec![]),
+        ]);
+        round_trips(&[
+            table(
+                Some("sales"),
+                "orders",
+                vec![col("by", "int", false, false)],
+                vec![fk(&["by"], Some("hr"), "staff member")],
+            ),
+            table(
+                Some("hr"),
+                "staff member",
+                vec![col("id", "int", false, true)],
+                vec![],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_300_table_diagram_reads_back_quickly() {
+        let tables: Vec<DiagramTable> = (0..MAX_TABLES)
+            .map(|i| {
+                let fks = if i == 0 {
+                    vec![]
+                } else {
+                    vec![fk(&["parent"], None, &format!("t{}", i / 2))]
+                };
+                let mut cols: Vec<ColumnInfo> = (0..20)
+                    .map(|c| col(&format!("c{c}"), "text", true, false))
+                    .collect();
+                cols.push(col("id", "int", false, true));
+                cols.push(col("parent", "int", false, false));
+                table(None, &format!("t{i}"), cols, fks)
+            })
+            .collect();
+        let text = mermaid(&tables);
+        let started = std::time::Instant::now();
+        let read = parse(&text).expect("parses");
+        let took = started.elapsed();
+        assert_eq!(read.tables.len(), MAX_TABLES);
+        assert_eq!(read.links().len(), MAX_TABLES - 1);
+        // Well under a frame even in a debug build.
+        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
     }
 }

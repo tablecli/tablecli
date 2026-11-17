@@ -38,6 +38,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Mermaid ER text is read back in core (17.9)
+
+`tablecli_core::erd::parse` reads `erDiagram` text into the same
+`Diagram` that `:erd` builds from a database, so text written by hand or
+saved earlier can be drawn without connecting. It reads what the writer
+produces (a round-trip test holds them together) and the common Mermaid
+forms around it: entity blocks, aliases, `PK`/`FK`/`UK`, comments,
+relationships in any direction and cardinality, front matter and styling
+lines, which are skipped. A relationship becomes a foreign key on its
+"many" side, named by its label, which for text tablecli wrote is the key's
+columns. Cardinalities written as words (`1 to many`) are not read yet;
+they get an error naming the line, as does anything else not understood.
+Hand-written in core rather than through a parser crate: the grammar is a
+few line shapes and the error messages matter more than coverage.
+
 ### 2026-11-17 — Tab state lives on the tab, not in the diagram text (17.8)
 
 Saved tabs gained a `view` column (state migration 10) holding what the
