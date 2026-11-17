@@ -38,6 +38,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Files come back, and are found by name (18.5)
+
+The pieces were already generic, so this is mostly tests. A browsed file is
+saved with its tab like a table: the path names the file by its location,
+so the tab reloads it with its filter and sort after a restart (Enter, as
+for tables). Catalog search finds listed files by their name, not their
+location. Folders and buckets join the recent connections like any other
+target. Background prefetching only opens databases and schemas, so a Files
+connection is never crawled: nothing is listed until it's expanded, which
+matters on a bucket with millions of keys. Files stay out of autocomplete,
+since a location isn't an identifier.
+
 ### 2026-11-17 — Files show their columns, structure and row counts (18.4)
 
 A file in the catalog expands to its columns and types, from DuckDB's

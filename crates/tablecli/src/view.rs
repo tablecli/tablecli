@@ -563,6 +563,27 @@ impl Scroll {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_browsed_file_comes_back_by_its_location() {
+        use tablecli_core::{Column, Dialect, ObjectKind, ObjectPath};
+        let path = ObjectPath::root()
+            .child(ObjectKind::Folder, "sales")
+            .child(ObjectKind::File, "s3://bucket/sales/jan.parquet");
+        let mut b = crate::browse::Browse::new(100);
+        b.filter = "amount > 10".into();
+        let columns = vec![Column::new("amount", "bigint")];
+        let saved = SavedView::browse(&path, &b, &columns);
+        let back = SavedView::from_json(&saved.to_json()).expect("reads back");
+        let state = back.as_browse().expect("a browse");
+        assert_eq!(state.path, path);
+        let sql = crate::browse::browse_sql(Dialect::DuckDb, &state.path, &b, &state.columns)
+            .expect("sql");
+        assert_eq!(
+            sql,
+            "SELECT * FROM 's3://bucket/sales/jan.parquet' WHERE \"amount\" > 10 LIMIT 101"
+        );
+    }
+
+    #[test]
     fn a_browsed_table_saves_its_filter_sort_and_columns() {
         use tablecli_core::{Column, ObjectKind, ObjectPath};
         let path = ObjectPath::root()

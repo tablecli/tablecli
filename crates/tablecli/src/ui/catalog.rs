@@ -811,6 +811,36 @@ mod tests {
     }
 
     #[test]
+    fn files_are_found_by_name_and_kept_out_of_completion() {
+        let mut c = sample();
+        c.move_by(1);
+        let req = c.expand().expect("load");
+        c.loaded(
+            0,
+            &req.path,
+            Ok(vec![
+                CatalogEntry::branch(ObjectKind::File, "/data/sales/jan.csv")
+                    .with_label("jan.csv")
+                    .with_detail("csv · 1 KB"),
+                CatalogEntry::branch(ObjectKind::Table, "users"),
+            ]),
+        );
+        let found: Vec<(ObjectKind, String)> = c
+            .searchable()
+            .into_iter()
+            .filter(|f| f.kind == ObjectKind::File)
+            .map(|f| (f.kind, f.name))
+            .collect();
+        assert_eq!(found, vec![(ObjectKind::File, "jan.csv".to_owned())]);
+        let names: Vec<&str> = c.names(0).into_iter().map(|(_, n, _)| n).collect();
+        assert!(names.contains(&"users"));
+        assert!(!names.iter().any(|n| n.contains("jan")), "{names:?}");
+        let l = lines(&mut c);
+        assert!(l[2].starts_with("    ▶ jan.csv"), "{l:?}");
+        assert!(l[2].ends_with("csv · 1 KB"), "{l:?}");
+    }
+
+    #[test]
     fn a_click_on_the_arrow_toggles_elsewhere_selects() {
         let mut c = sample();
         c.move_by(1);
