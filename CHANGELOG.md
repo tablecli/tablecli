@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Milestone 17 planned: one container for the results pane
+
+The results pane's displays (grid, message, diagram) were each
+special-cased across drawing, keys, mouse, scrollbars and the `?` menu,
+and more are coming with non-SQL databases. They become views behind one
+small interface ([ADR 0015](docs/decisions/0015-results-pane-views.md)),
+with uniform scrolling, keys and saving. A multi-statement run shows one
+page per result, errors included, in a tab strip that is the same
+component as the main tab bar. A diagram tab is saved as tab state rather
+than a comment in its Mermaid text, and Mermaid text draws by itself.
+Browse tabs are saved too and reload on Enter. No new selection mode is
+needed: what runs is already chosen by `R`, Ctrl/Alt+Enter, vim visual
+and mouse selection.
+
 ### 2026-11-17 — A long error in the results pane scrolls
 
 An error (or notice) longer than the results pane was cut off with no way

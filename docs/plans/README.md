@@ -109,6 +109,13 @@ Getting around: a list of every tab, the zoom left with a click, a table
 opened from the diagram, and `:erd` limited to some tables: see
 [milestone-16.md](milestone-16.md).
 
+## Milestone 17
+
+One container for the results pane: views (grid, message, diagram)
+behind one interface, pages for multi-statement runs in a shared tab
+strip, tab state saved, Mermaid drawn from its text: see
+[milestone-17.md](milestone-17.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -163,6 +170,9 @@ and headless mode are in milestone 10).
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
 - **Editor:** external `$EDITOR`, formatting.
+- **Result shapes:** a hint from non-SQL adapters (documents, key-values)
+  and a renderer for each; tabs without an editor; the cell viewer's JSON
+  tree as a pane view (milestone 17 makes room for them).
 - **ER diagram:** labels or cardinality on the lines, a DOT export
   (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
