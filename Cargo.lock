@@ -4285,6 +4285,7 @@ dependencies = [
  "memory-stats",
  "ratatui",
  "ratatui-textarea",
+ "serde",
  "serde_json",
  "tablecli-clickhouse",
  "tablecli-core",

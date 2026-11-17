@@ -87,6 +87,15 @@ impl View {
         }
     }
 
+    /// How to rebuild this view after a restart, if it's saved.
+    pub(crate) fn saved(&self) -> Option<SavedView> {
+        match self {
+            Self::Grid => None,
+            Self::Text(t) => t.saved(),
+            Self::Diagram(d) => d.saved(),
+        }
+    }
+
     /// The message's text, if this is one.
     pub(crate) fn message_text(&self) -> Option<&str> {
         match self {
@@ -200,6 +209,103 @@ impl PaneView for TextView {
     }
 }
 
+/// How to rebuild a tab's view after a restart, saved with the tab as
+/// JSON (`state.db` keeps it opaque). Messages and grids aren't saved:
+/// results aren't kept, and an error only means something next to its run.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SavedView {
+    /// `:erd`: the database or schema drawn, and the tables asked for.
+    Diagram {
+        parent: Vec<SavedSegment>,
+        #[serde(default)]
+        tables: Vec<SavedPick>,
+    },
+}
+
+/// A database or schema in a saved path.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedSegment {
+    /// `database` or `schema`.
+    pub(crate) kind: String,
+    pub(crate) name: String,
+}
+
+/// A table named in `:erd name …` (`neighbours`: `name+`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedPick {
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) neighbours: bool,
+}
+
+impl SavedView {
+    pub(crate) fn diagram(
+        parent: &tablecli_core::ObjectPath,
+        picks: &[tablecli_core::erd::Pick],
+    ) -> Self {
+        use tablecli_core::ObjectKind;
+        Self::Diagram {
+            parent: parent
+                .segments()
+                .iter()
+                .map(|s| SavedSegment {
+                    kind: match s.kind {
+                        ObjectKind::Schema => "schema",
+                        _ => "database",
+                    }
+                    .to_owned(),
+                    name: s.name.clone(),
+                })
+                .collect(),
+            tables: picks
+                .iter()
+                .map(|p| SavedPick {
+                    name: p.name.clone(),
+                    neighbours: p.neighbours,
+                })
+                .collect(),
+        }
+    }
+
+    /// A diagram's database or schema and tables; `None` for a path with
+    /// a kind this build doesn't know.
+    pub(crate) fn as_diagram(
+        &self,
+    ) -> Option<(tablecli_core::ObjectPath, Vec<tablecli_core::erd::Pick>)> {
+        use tablecli_core::{ObjectKind, ObjectPath};
+        let Self::Diagram { parent, tables } = self;
+        let mut path = ObjectPath::root();
+        for s in parent {
+            let kind = match s.kind.as_str() {
+                "schema" => ObjectKind::Schema,
+                "database" => ObjectKind::Database,
+                _ => return None,
+            };
+            path = path.child(kind, &s.name);
+        }
+        let picks = tables
+            .iter()
+            .map(|p| tablecli_core::erd::Pick {
+                name: p.name.clone(),
+                neighbours: p.neighbours,
+            })
+            .collect();
+        Some((path, picks))
+    }
+
+    pub(crate) fn to_json(&self) -> String {
+        // A plain enum of strings and bools: serialising can't fail.
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// `None` for JSON this build doesn't understand (a newer kind): the
+    /// caller keeps the text as it is.
+    pub(crate) fn from_json(text: &str) -> Option<Self> {
+        serde_json::from_str(text).ok()
+    }
+}
+
 /// What every view offers the results pane.
 pub(crate) trait PaneView {
     /// The pane title after ` [3] `.
@@ -222,6 +328,10 @@ pub(crate) trait PaneView {
     /// A click at screen cell (`x`, `y`) inside the pane's `area`.
     fn on_click(&mut self, _area: Rect, _x: u16, _y: u16, _double: bool) -> Handled {
         Handled::No
+    }
+    /// How to rebuild this view after a restart; `None`: it isn't saved.
+    fn saved(&self) -> Option<SavedView> {
+        None
     }
 }
 

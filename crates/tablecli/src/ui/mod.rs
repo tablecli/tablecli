@@ -4,7 +4,7 @@
 pub(crate) mod about;
 pub(crate) mod catalog;
 pub(crate) mod complete;
-mod diagram;
+pub(crate) mod diagram;
 pub(crate) mod editor;
 pub(crate) mod form;
 pub(crate) mod json;

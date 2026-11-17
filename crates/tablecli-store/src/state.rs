@@ -107,6 +107,11 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (connection, path)
     );
 ",
+    "
+    -- How to rebuild a tab's results pane (a diagram…), as JSON the
+    -- application defines; NULL for a plain query tab.
+    ALTER TABLE tabs ADD COLUMN view TEXT;
+",
 ];
 
 /// A query saved by name.
@@ -193,6 +198,9 @@ pub struct SavedTab {
     pub cursor: (usize, usize),
     /// Whether it was the selected tab.
     pub active: bool,
+    /// What its results pane showed and how to rebuild it, as JSON the
+    /// application defines (opaque here); `None` for a plain query tab.
+    pub view: Option<String>,
 }
 
 /// The open state database.
@@ -594,7 +602,7 @@ impl StateDb {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT name, sql, cursor_row, cursor_col, active FROM tabs \
+                "SELECT name, sql, cursor_row, cursor_col, active, view FROM tabs \
                  WHERE connection_key = ?1 ORDER BY position",
             )
             .map_err(db_error)?;
@@ -608,6 +616,7 @@ impl StateDb {
                         usize::try_from(r.get::<_, i64>(3)?).unwrap_or(0),
                     ),
                     active: r.get(4)?,
+                    view: r.get(5)?,
                 })
             })
             .map_err(db_error)?;
@@ -622,7 +631,7 @@ impl StateDb {
         for (i, t) in tabs.iter().enumerate() {
             tx.execute(
                 "INSERT INTO tabs (connection_key, position, name, sql, cursor_row, cursor_col, \
-                 active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 active, view) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     key,
                     i64::try_from(i).unwrap_or(i64::MAX),
@@ -631,6 +640,7 @@ impl StateDb {
                     i64::try_from(t.cursor.0).unwrap_or(0),
                     i64::try_from(t.cursor.1).unwrap_or(0),
                     t.active,
+                    t.view,
                 ],
             )
             .map_err(db_error)?;
@@ -859,6 +869,7 @@ mod tests {
             sql: format!("select '{name}';"),
             cursor: (0, 3),
             active,
+            view: None,
         };
         db.save_tabs("profile:a", &[tab("one", false), tab("two", true)])
             .expect("save");
@@ -876,6 +887,29 @@ mod tests {
         );
         db.forget_profile("a").expect("forget");
         assert!(db.load_tabs("profile:a").expect("load").is_empty());
+    }
+
+    /// A tab's view description comes back exactly as saved (opaque JSON,
+    /// unicode, NULL).
+    #[test]
+    fn tab_views_round_trip() {
+        let db = StateDb::in_memory().expect("open");
+        let tab = |view: Option<&str>| SavedTab {
+            name: "t".into(),
+            sql: "erDiagram".into(),
+            cursor: (0, 0),
+            active: true,
+            view: view.map(str::to_owned),
+        };
+        let tabs = [
+            tab(Some(
+                r#"{"kind":"diagram","parent":[{"kind":"schema","name":"café"}]}"#,
+            )),
+            tab(None),
+            tab(Some(r#"{"kind":"from_the_future"}"#)),
+        ];
+        db.save_tabs("profile:a", &tabs).expect("save");
+        assert_eq!(db.load_tabs("profile:a").expect("load"), tabs);
     }
 
     #[test]

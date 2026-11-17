@@ -127,6 +127,12 @@ impl PaneView for DiagramView {
         }
     }
 
+    fn saved(&self) -> Option<crate::view::SavedView> {
+        self.source
+            .as_ref()
+            .map(|(parent, picks)| crate::view::SavedView::diagram(parent, picks))
+    }
+
     /// A click outlines the box under it (or clears the outline); a
     /// double-click on a box opens its table.
     fn on_click(&mut self, area: Rect, x: u16, y: u16, double: bool) -> Handled {

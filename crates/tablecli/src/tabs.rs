@@ -54,9 +54,12 @@ pub(crate) struct Tab {
     pub(crate) restore_cursor: Option<(usize, usize)>,
     /// The next run isn't recorded in history (a browse page).
     pub(crate) quiet: bool,
-    /// A diagram was already redrawn (or tried) from the text's
-    /// `%% tablecli :erd` line this run, so it isn't asked again.
-    pub(crate) diagram_tried: bool,
+    /// A view to rebuild once shown and connected (saved with the tab, see
+    /// [`crate::view::SavedView`]); taken when tried.
+    pub(crate) pending_view: Option<crate::view::SavedView>,
+    /// A saved view this build doesn't understand (from a newer tablecli),
+    /// written back unchanged.
+    pub(crate) unknown_view: Option<String>,
 }
 
 impl Tab {
@@ -80,7 +83,8 @@ impl Tab {
             source: None,
             restore_cursor: None,
             quiet: false,
-            diagram_tried: false,
+            pending_view: None,
+            unknown_view: None,
         }
     }
 
@@ -107,6 +111,9 @@ impl Tab {
     /// Forgets every result set (a new run starts).
     pub(crate) fn clear_results(&mut self) {
         self.view = crate::view::View::Grid;
+        // Running something in the tab replaces what was to be rebuilt.
+        self.pending_view = None;
+        self.unknown_view = None;
         let page = self.sets[self.active].page_size();
         self.sets = vec![Results::default()];
         self.sets[0].reset_keeping_page(page);
@@ -183,11 +190,20 @@ impl Tab {
 
     fn snapshot(&self, active: bool) -> SavedTab {
         let cursor = self.editor.textarea.cursor();
+        // Not rebuilt yet: as it was saved; else the view's own; else what
+        // a newer build saved, untouched.
+        let view = self
+            .pending_view
+            .as_ref()
+            .map(crate::view::SavedView::to_json)
+            .or_else(|| self.view.saved().map(|v| v.to_json()))
+            .or_else(|| self.unknown_view.clone());
         SavedTab {
             name: self.name.clone(),
             sql: self.editor.text(),
             cursor: (cursor.0, cursor.1),
             active,
+            view,
         }
     }
 }
@@ -241,7 +257,10 @@ impl App {
             self.next_tab_id += 1;
             let mut tab = Tab::new(self.next_tab_id, st.name.clone(), Some(id), &self.theme);
             tab.editor.textarea.set_tab_length(self.tab_width);
-            tab.editor.set_text(&st.sql);
+            let (text, pending, unknown) = restored_view(st);
+            tab.editor.set_text(&text);
+            tab.pending_view = pending;
+            tab.unknown_view = unknown;
             tab.editor
                 .textarea
                 .move_cursor(ratatui_textarea::CursorMove::Jump(
@@ -444,6 +463,22 @@ impl App {
     }
 }
 
+/// A saved tab's text and view: the view it saved (or, saved by a newer
+/// build, its JSON kept as is); for a diagram tab from before views were
+/// saved, the view its text's header line described, that line removed.
+fn restored_view(st: &SavedTab) -> (String, Option<crate::view::SavedView>, Option<String>) {
+    match st.view.as_deref() {
+        Some(json) => match crate::view::SavedView::from_json(json) {
+            Some(view) => (st.sql.clone(), Some(view), None),
+            None => (st.sql.clone(), None, Some(json.to_owned())),
+        },
+        None => match crate::erd::upgrade_saved_text(&st.sql) {
+            Some((text, view)) => (text, Some(view), None),
+            None => (st.sql.clone(), None, None),
+        },
+    }
+}
+
 /// "1 change" / "3 changes".
 pub(crate) fn changes(n: usize) -> String {
     if n == 1 {
@@ -532,5 +567,100 @@ impl App {
             *selected = i;
         }
         self.on_tab_list_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+}
+
+#[cfg(test)]
+mod view_state_tests {
+    use super::*;
+    use crate::view::SavedView;
+    use tablecli_core::erd::Pick;
+    use tablecli_core::{ObjectKind, ObjectPath};
+
+    fn saved(sql: &str, view: Option<&str>) -> SavedTab {
+        SavedTab {
+            name: "t".into(),
+            sql: sql.into(),
+            cursor: (0, 0),
+            active: true,
+            view: view.map(str::to_owned),
+        }
+    }
+
+    fn diagram() -> SavedView {
+        SavedView::diagram(
+            &ObjectPath::root().child(ObjectKind::Schema, "public"),
+            &Pick::parse("orders+"),
+        )
+    }
+
+    #[test]
+    fn saved_views_have_a_stable_json_form() {
+        let json = diagram().to_json();
+        assert_eq!(
+            json,
+            r#"{"kind":"diagram","parent":[{"kind":"schema","name":"public"}],"tables":[{"name":"orders","neighbours":true}]}"#
+        );
+        assert_eq!(SavedView::from_json(&json), Some(diagram()));
+        // Fields added later default; unknown kinds and junk aren't ours.
+        assert!(SavedView::from_json(r#"{"kind":"diagram","parent":[]}"#).is_some());
+        assert_eq!(SavedView::from_json(r#"{"kind":"redis_keys"}"#), None);
+        assert_eq!(SavedView::from_json("not json"), None);
+        // A path kind this build doesn't know: not rebuilt.
+        let odd = r#"{"kind":"diagram","parent":[{"kind":"galaxy","name":"x"}]}"#;
+        assert_eq!(SavedView::from_json(odd).and_then(|v| v.as_diagram()), None);
+    }
+
+    #[test]
+    fn restoring_reads_the_view_upgrades_old_tabs_and_keeps_unknown_ones() {
+        // Saved with a view.
+        let (text, pending, unknown) =
+            restored_view(&saved("erDiagram", Some(&diagram().to_json())));
+        assert_eq!(
+            (text.as_str(), pending, unknown),
+            ("erDiagram", Some(diagram()), None)
+        );
+        // A plain query tab.
+        assert_eq!(
+            restored_view(&saved("select 1", None)),
+            ("select 1".into(), None, None)
+        );
+        // From before views were saved: the header line becomes the view.
+        let old = "erDiagram\n    %% tablecli :erd @schema:public orders+\n    orders {\n    }";
+        let (text, pending, _) = restored_view(&saved(old, None));
+        assert_eq!(text, "erDiagram\n    orders {\n    }");
+        assert_eq!(pending, Some(diagram()));
+        // From a newer build: kept as is, written back unchanged.
+        let future = r#"{"kind":"redis_keys","pattern":"user:*"}"#;
+        let (_, pending, unknown) = restored_view(&saved("KEYS user:*", Some(future)));
+        assert_eq!((pending, unknown.as_deref()), (None, Some(future)));
+    }
+
+    #[test]
+    fn snapshots_save_pending_shown_and_unknown_views() {
+        let theme = crate::ui::theme::Theme::default();
+        let mut tab = Tab::new(1, "t".into(), None, &theme);
+        assert_eq!(tab.snapshot(true).view, None, "a plain tab");
+        tab.pending_view = Some(diagram());
+        assert_eq!(
+            tab.snapshot(true).view,
+            Some(diagram().to_json()),
+            "not rebuilt yet"
+        );
+        tab.pending_view = None;
+        let mut view = crate::ui::diagram::tests::view(2);
+        view.source = diagram().as_diagram();
+        tab.view = crate::view::View::Diagram(Box::new(view));
+        assert_eq!(tab.snapshot(true).view, Some(diagram().to_json()), "drawn");
+        tab.view = crate::view::View::Grid;
+        tab.unknown_view = Some("{\"kind\":\"later\"}".into());
+        assert_eq!(
+            tab.snapshot(true).view.as_deref(),
+            Some("{\"kind\":\"later\"}")
+        );
+        // Running a query in the tab drops what was to be rebuilt.
+        tab.pending_view = Some(diagram());
+        tab.clear_results();
+        assert_eq!(tab.snapshot(true).view, None);
     }
 }

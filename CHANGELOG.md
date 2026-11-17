@@ -38,6 +38,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Tab state lives on the tab, not in the diagram text (17.8)
+
+Saved tabs gained a `view` column (state migration 10) holding what the
+results pane showed, as JSON tagged by kind. For a diagram it is the
+schema or database and the tables picked, so a restored diagram tab is
+rebuilt from that rather than from a `%% tablecli :erd` comment line in
+the Mermaid text. The editor now holds only plain Mermaid that any other
+tool reads unchanged. Tabs saved with the old comment line are upgraded
+on first restore: the line is read once, turned into the view state and
+removed from the text. A view kind this version does not know is kept as
+it is and written back, so a newer state file survives an older binary.
+
+The migration is one-way: an older binary opening the upgraded state file
+sees a schema it does not know, shows "History disabled" and runs without
+history and saved tabs until it is upgraded. Nothing is lost.
+
 ### 2026-11-17 — A diagram tab that can't be redrawn says why in its pane (17.7)
 
 When a restored diagram tab is redrawn and that fails (a table is gone,

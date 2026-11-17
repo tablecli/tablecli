@@ -18,8 +18,9 @@ use crate::ui::catalog::SessionId;
 pub(crate) struct Loaded {
     pub(crate) diagram: Diagram,
     pub(crate) drawing: draw::Drawing,
-    /// The `%% tablecli :erd` line saying what was drawn.
-    pub(crate) header: String,
+    /// What was asked for: the database or schema, and the tables.
+    pub(crate) parent: ObjectPath,
+    pub(crate) picks: Vec<Pick>,
 }
 
 /// The drawing shown in a tab's results pane, and where it's scrolled.
@@ -38,6 +39,9 @@ pub(crate) struct DiagramView {
     /// name (by index), to open a table from it.
     pub(crate) session: Option<SessionId>,
     pub(crate) paths: Vec<(ObjectPath, String)>,
+    /// What was asked for (the database or schema, the tables), to
+    /// rebuild it after a restart; `None` when it didn't come from `:erd`.
+    pub(crate) source: Option<(ObjectPath, Vec<Pick>)>,
 }
 
 impl DiagramView {
@@ -90,39 +94,14 @@ impl DiagramView {
     }
 }
 
-/// Start of the line the Mermaid text carries after `erDiagram`, saying
-/// what was drawn, so a restored tab (or a saved `.mmd` file) can be
-/// redrawn from the database: `%% tablecli :erd @schema:public orders+`.
+/// Start of the line older versions wrote into a diagram's Mermaid text
+/// (after `erDiagram`) to say what was drawn: `%% tablecli :erd
+/// @schema:public orders+`. Only read, to upgrade tabs saved that way
+/// (see [`upgrade_saved_text`]); the tab's `view` holds it now.
 const HEADER: &str = "%% tablecli :erd";
-
-/// `name` with `%` and spaces escaped, to stay one word.
-fn escape(name: &str) -> String {
-    name.replace('%', "%25").replace(' ', "%20")
-}
 
 fn unescape(word: &str) -> String {
     word.replace("%20", " ").replace("%25", "%")
-}
-
-/// The header line for a diagram of `parent` (a database or schema path)
-/// limited to `picks`.
-fn header(parent: &ObjectPath, picks: &[Pick]) -> String {
-    let mut line = HEADER.to_owned();
-    for s in parent.segments() {
-        let kind = match s.kind {
-            ObjectKind::Schema => "schema",
-            _ => "database",
-        };
-        line.push_str(&format!(" @{kind}:{}", escape(&s.name)));
-    }
-    for p in picks {
-        line.push(' ');
-        line.push_str(&p.name);
-        if p.neighbours {
-            line.push('+');
-        }
-    }
-    line
 }
 
 /// The parent and picks of a header line; `None` if it isn't one.
@@ -146,13 +125,23 @@ fn parse_header(line: &str) -> Option<(ObjectPath, Vec<Pick>)> {
     Some((parent, Pick::parse(&names.join(" "))))
 }
 
-/// `mermaid` (which starts with `erDiagram`) with the header line after
-/// its first line.
-fn with_header(mermaid: &str, header: &str) -> String {
-    match mermaid.split_once('\n') {
-        Some((first, rest)) => format!("{first}\n    {header}\n{rest}"),
-        None => format!("{mermaid}\n    {header}"),
+/// A tab saved by an older version with the header line in its text: the
+/// text without that line, and what it said as a [`SavedView`]. `None`
+/// for any other text.
+pub(crate) fn upgrade_saved_text(text: &str) -> Option<(String, crate::view::SavedView)> {
+    let mut lines = text.split('\n');
+    if lines.next().map(str::trim) != Some("erDiagram") {
+        return None;
     }
+    let second = lines.next()?;
+    let (parent, picks) = parse_header(second)?;
+    let rest: Vec<&str> = lines.collect();
+    let text = if rest.is_empty() {
+        "erDiagram".to_owned()
+    } else {
+        format!("erDiagram\n{}", rest.join("\n"))
+    };
+    Some((text, crate::view::SavedView::diagram(&parent, &picks)))
 }
 
 impl App {
@@ -212,11 +201,11 @@ impl App {
                 .map(|diagram| {
                     // About 10 ms for the 300-table maximum.
                     let drawing = draw::draw(&diagram);
-                    let header = header(&parent, &picks);
                     Box::new(Loaded {
                         diagram,
                         drawing,
-                        header,
+                        parent,
+                        picks,
                     })
                 })
                 .map_err(|e| e.to_string());
@@ -229,25 +218,17 @@ impl App {
         });
     }
 
-    /// The current tab holds a diagram's Mermaid text (with its
-    /// `%% tablecli :erd` line) but no drawing, as after a restart or when
-    /// a saved `.mmd` file is opened: redraw it from the database, once,
-    /// when its connection is up. Cheap when there's nothing to do (called
-    /// before every frame).
-    pub(crate) fn redraw_diagram_if_needed(&mut self) {
+    /// The shown tab has a view to rebuild (saved with it, as after a
+    /// restart): rebuild it once its connection is up. Taking it means it's
+    /// tried once; a failure shows in the tab's pane. Cheap when there's
+    /// nothing to do (called before every frame).
+    pub(crate) fn rebuild_view_if_needed(&mut self) {
         let Some(tab) = self.tabs.get(self.tab) else {
             return;
         };
-        if tab.view.diagram().is_some() || tab.diagram_tried || tab.running.is_some() {
+        if tab.pending_view.is_none() || tab.running.is_some() {
             return;
         }
-        let lines = tab.editor.textarea.lines();
-        if lines.first().map(|l| l.trim()) != Some("erDiagram") {
-            return;
-        }
-        let Some((parent, picks)) = lines.get(1).and_then(|l| parse_header(l)) else {
-            return;
-        };
         let Some(session) = tab.session.or(self.active) else {
             return;
         };
@@ -255,8 +236,16 @@ impl App {
             return; // asked again once connected
         }
         let id = tab.id;
-        self.tabs[self.tab].diagram_tried = true;
-        self.request_diagram(session, parent, picks, Some(id));
+        let Some(saved) = self.tabs[self.tab].pending_view.take() else {
+            return;
+        };
+        match saved.as_diagram() {
+            Some((parent, picks)) => self.request_diagram(session, parent, picks, Some(id)),
+            None => self.tabs[self.tab].show_message(
+                crate::view::Tone::Error,
+                "This diagram was saved by a newer tablecli; :erd draws it again",
+            ),
+        }
     }
 
     pub(crate) fn on_diagram(
@@ -273,7 +262,8 @@ impl App {
         let Loaded {
             diagram,
             drawing,
-            header,
+            parent,
+            picks,
         } = match result {
             Ok(d) => *d,
             Err(e) => {
@@ -294,7 +284,7 @@ impl App {
             self.status = Some(Outcome::Info(message));
             return;
         }
-        let mermaid = with_header(&diagram.mermaid(), &header);
+        let mermaid = diagram.mermaid();
         let view = DiagramView {
             drawing,
             tables: diagram.tables.len(),
@@ -307,6 +297,7 @@ impl App {
                 .iter()
                 .map(|t| (t.path.clone(), t.name.clone()))
                 .collect(),
+            source: Some((parent, picks)),
             ..DiagramView::default()
         };
         if let Some(i) = into {
@@ -316,7 +307,6 @@ impl App {
                 tab.editor.set_text(&mermaid);
             }
             tab.view = crate::view::View::Diagram(Box::new(view));
-            tab.diagram_tried = true;
             if i == self.tab {
                 self.status = Some(Outcome::Info(
                     "Diagram redrawn from the database: / finds a table, Enter opens it".into(),
@@ -329,7 +319,6 @@ impl App {
         let tab = &mut self.tabs[self.tab];
         tab.editor.set_text(&mermaid);
         tab.view = crate::view::View::Diagram(Box::new(view));
-        tab.diagram_tried = true;
         self.insert = false;
         self.set_focus(Focus::Results);
         self.status = Some(Outcome::Info(if diagram.skipped > 0 {
@@ -451,27 +440,36 @@ mod header_tests {
     use super::*;
 
     #[test]
-    fn header_round_trips() {
+    fn old_header_lines_are_read_to_upgrade() {
         let parent = ObjectPath::root()
             .child(ObjectKind::Database, "my db")
             .child(ObjectKind::Schema, "100%");
         let picks = Pick::parse("orders+ customers");
-        let line = header(&parent, &picks);
+        let line = "%% tablecli :erd @database:my%20db @schema:100%25 orders+ customers";
         assert_eq!(
-            line,
-            "%% tablecli :erd @database:my%20db @schema:100%25 orders+ customers"
+            parse_header(&format!("    {line}")),
+            Some((parent.clone(), picks.clone()))
         );
-        assert_eq!(parse_header(&format!("    {line}")), Some((parent, picks)));
         assert_eq!(
             parse_header("%% tablecli :erd"),
             Some((ObjectPath::root(), vec![]))
         );
         assert_eq!(parse_header("%% tablecli :erdx"), None);
+        assert_eq!(parse_header("%% tablecli :erd @table:x"), None);
         assert_eq!(parse_header("%% something else"), None);
+        // A saved tab's text: the line goes, what it said becomes the view.
+        let text = format!("erDiagram\n    {line}\n    orders {{\n    }}");
+        let (clean, saved) = upgrade_saved_text(&text).expect("an old diagram tab");
+        assert_eq!(clean, "erDiagram\n    orders {\n    }");
+        assert_eq!(saved, crate::view::SavedView::diagram(&parent, &picks));
+        assert_eq!(saved.as_diagram(), Some((parent, picks)));
         assert_eq!(
-            with_header("erDiagram\n    a {\n    }", "%% h"),
-            "erDiagram\n    %% h\n    a {\n    }"
+            upgrade_saved_text("erDiagram\n    %% tablecli :erd").map(|u| u.0),
+            Some("erDiagram".to_owned())
         );
+        for other in ["select 1", "erDiagram\n    a {\n    }", "", "erDiagram"] {
+            assert_eq!(upgrade_saved_text(other), None, "{other:?}");
+        }
     }
 }
 
@@ -582,18 +580,28 @@ mod tests {
             app.status
         );
 
-        // Restored after a restart: the text says what was drawn, so the
-        // tab is redrawn from the database once shown, and only once.
-        assert!(
-            text.starts_with("erDiagram\n    %% tablecli :erd"),
-            "{text}"
+        // The Mermaid is pure; the tab's view says what was drawn.
+        assert!(!text.contains("tablecli"), "{text}");
+        let saved = app
+            .tabs
+            .iter()
+            .find(|t| t.name == "customers+ diagram")
+            .and_then(|t| t.view.saved())
+            .expect("a diagram saves how to rebuild it");
+        assert_eq!(
+            saved.as_diagram().map(|(_, picks)| picks),
+            Some(tablecli_core::erd::Pick::parse("customers+"))
         );
-        let restore = |app: &mut App, text: &str| {
+
+        // Restored after a restart: redrawn from the database once shown,
+        // and only once.
+        let restore = |app: &mut App, text: &str, saved: crate::view::SavedView| {
             app.new_tab(Some("restored".into()));
             app.tabs[app.tab].editor.set_text(text);
-            app.redraw_diagram_if_needed();
+            app.tabs[app.tab].pending_view = Some(saved);
+            app.rebuild_view_if_needed();
         };
-        restore(&mut app, &text);
+        restore(&mut app, &text, saved.clone());
         pump(&mut app, &mut rx).await;
         let view = app.tabs[app.tab]
             .view
@@ -602,11 +610,14 @@ mod tests {
         assert_eq!(view, Some((2, 1)), "{:?}", app.status);
         assert_eq!(app.tabs[app.tab].name, "restored", "drawn in place");
         // A table that's gone: an error, the text stays, no retry.
-        let gone = text.replace("customers+", "gone");
-        restore(&mut app, &gone);
+        let gone = crate::view::SavedView::diagram(
+            &saved.as_diagram().expect("diagram").0,
+            &tablecli_core::erd::Pick::parse("gone"),
+        );
+        restore(&mut app, &text, gone);
         pump(&mut app, &mut rx).await;
         assert!(app.tabs[app.tab].view.diagram().is_none());
-        assert_eq!(app.tabs[app.tab].editor.text(), gone);
+        assert_eq!(app.tabs[app.tab].editor.text(), text);
         // The tab's pane says why, as well as the status bar.
         let message = app.tabs[app.tab]
             .view
@@ -621,6 +632,11 @@ mod tests {
             "{:?}",
             app.status
         );
-        assert!(app.tabs[app.tab].diagram_tried);
+        assert!(app.tabs[app.tab].pending_view.is_none(), "tried once");
+        app.rebuild_view_if_needed();
+        assert!(
+            app.tabs[app.tab].view.message().is_some(),
+            "not asked again"
+        );
     }
 }
