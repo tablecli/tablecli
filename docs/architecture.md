@@ -176,5 +176,18 @@ highlighting.
   visible cells' foreground colours are patched from `tokenize`.
 - **Results grid** renders only the visible window and computes column widths from
   a sample, capped, so a million-row result costs the same per frame as ten rows.
+- **Results views** (`view.rs`, [ADR 0015](decisions/0015-results-pane-views.md)).
+  What the results pane shows is one `View` per tab: the grid, a message
+  (`TextView`) or a diagram (`DiagramView`). A non-grid view implements
+  `PaneView` (title, scope, render, scrollbars, keys, clicks) and returns
+  `Handled::Do(Action)` instead of touching `App`; scrolling goes through
+  the shared `Scroll`. A run's pages are the tab's result sets plus, when a
+  statement fails after rows, its error; they and the main tab bar are
+  drawn by one component, `ui/tabstrip.rs`. A view that can be rebuilt
+  after a restart (a diagram, a browsed table) saves a `SavedView` as JSON
+  in the tab's `view` column of `state.db`.
+- **ER diagrams.** `tablecli_core::erd` reads a database's tables into a
+  `Diagram`, writes it as Mermaid, and reads Mermaid `erDiagram` text back
+  (`erd::parse`); `erd/draw.rs` in the binary lays it out as boxes and lines.
 - **Terminal hygiene.** Draws to stderr, restores the terminal from a panic hook,
   ignores key-release events.

@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Milestone 17 done: docs and timing checks (17.12)
+
+The architecture notes describe the results views, the pages, the shared
+tab strip and the saved view state; the README mentions Mermaid files and
+pages. Each new path has a timing test that fails if a frame gets slow,
+measured in a debug build (a release build is several times faster):
+reading 300 tables of Mermaid takes 8 ms; drawing them from text, read
+and laid out, 56 ms, once per run; 100 frames of a 300-table diagram 78 ms;
+100 frames of a 1,000-tab strip 16 ms; a 100,000-line message wraps once
+per width in 0.35 s, then draws in under a millisecond a frame.
+
 ### 2026-11-17 — Browsed tables come back with their filter and sort (17.11)
 
 A table opened from the catalog is now saved with its tab as what it

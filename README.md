@@ -49,11 +49,11 @@ Adding one is [a small Rust crate](docs/adapters.md) or a
   definitions.
 - 🧭 **ER diagrams:** `:erd` draws tables and their foreign keys right in
   the terminal, for a whole schema or a few tables; find a table, open it,
-  copy the Mermaid.
+  copy the Mermaid. Mermaid `erDiagram` files draw too, no database needed.
 - ✍️ **Editor:** highlighting, schema-aware autocomplete, formatting, vim
   keys, history and saved queries.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
-  tree, compare two results.
+  tree, compare two results; a page per result set of a script.
 - 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
 - 🔌 **Connections:** SSH tunnels, Docker discovery, project connections
   shared in git.
