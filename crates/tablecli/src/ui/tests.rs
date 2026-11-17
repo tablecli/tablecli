@@ -713,14 +713,16 @@ fn a_run_that_fails_after_rows_ends_with_an_error_page() {
     assert!(h.contains("#1 · 1 row "), "{}", h.screen());
     assert!(h.contains("#2 failed"));
     assert!(h.contains("no such table: nope"));
+    // Shown: on the error colour; else in it.
     let (x, y) = h.find("#2 failed").expect("the error page's label");
-    let error_fg = h.app.theme.error.fg.expect("a colour");
-    assert_eq!(h.buf()[(x, y)].fg, error_fg);
+    let error = h.app.theme.error.fg.expect("a colour");
+    assert_eq!(h.buf()[(x, y)].bg, error);
     // A click on the first page shows its grid; the error stays a page.
     h.click("#1 · 1 row");
     assert_eq!(h.app.tabs[0].page(), 0);
     assert!(!h.contains("no such table: nope"), "{}", h.screen());
-    assert!(h.contains("#2 failed"));
+    let (x, y) = h.find("#2 failed").expect("the error page's label");
+    assert_eq!(h.buf()[(x, y)].fg, error);
     // The wheel over the pages moves between them.
     let (x, y) = h.find("#1 · 1 row").expect("label");
     h.scroll_at(x, y, MouseEventKind::ScrollDown);

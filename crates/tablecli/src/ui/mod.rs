@@ -359,14 +359,13 @@ fn draw_result_sets(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
     let page = tab.page();
     let mut labels: Vec<TabLabel> = sets.iter().map(|r| TabLabel::new(page_label(r))).collect();
     if let Some(statement) = tab.error_page() {
-        let base = if page == sets.len() {
-            theme.tab_active
-        } else {
-            theme.tab
-        };
-        let style = match theme.error.fg {
-            Some(fg) => base.fg(fg),
-            None => base,
+        // In the error colour: as the background when shown (the active
+        // tab's text stays readable on it), else as the text.
+        let style = match (theme.error.fg, page == sets.len()) {
+            (Some(c), true) => theme.tab_active.bg(c),
+            (Some(c), false) => theme.tab.fg(c),
+            (None, true) => theme.tab_active,
+            (None, false) => theme.tab,
         };
         labels.push(TabLabel::new(format!(" #{} failed ", statement + 1)).styled(style));
     }

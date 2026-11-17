@@ -67,7 +67,8 @@ they look and behave like the main tab bar: the shown page highlighted
 and kept in view, `‹ N` / `N ›` counting hidden pages (a click shows the
 nearest), and the wheel over them switching pages. When a statement fails
 after earlier ones returned rows, its error is now the run's last page,
-shown and drawn in red, with the rows still a key away (`J`). Before, the
+shown, its label in the error colour (as the background while shown, so
+the text stays readable), with the rows still a key away (`J`). Before, the
 error went only to the status bar, which the next action overwrote.
 Statements that only change rows still get no page, and an error with no
 rows before it is still the pane's only message.
