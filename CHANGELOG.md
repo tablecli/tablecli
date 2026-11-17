@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Apple silicon release builds run on an Intel macOS runner
+
+GitHub couldn't start the Apple silicon build of rc.3, twice ("not
+acquired by Runner … capacity constraints" on its arm64 macOS runners),
+while the Intel build ran at once. An Intel Mac compiles for Apple silicon
+as readily as for itself (Xcode's clang and Rust both target both), so dist
+now builds `aarch64-apple-darwin` on `macos-15-intel` too. One config line,
+no workflow change (`dist generate --check` passes). Revert it when the
+arm64 runners are reliable again: native builds avoid any cross-compiling
+surprises.
+
 ### 2026-11-17 — Release archives list their binaries: tablecli and the DuckDB plugin
 
 The first rc.3 build failed on every platform while packaging: dist ships

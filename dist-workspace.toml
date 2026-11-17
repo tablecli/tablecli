@@ -26,3 +26,6 @@ cache-builds = true
 [dist.github-custom-runners]
 aarch64-unknown-linux-gnu = "ubuntu-22.04-arm"
 x86_64-unknown-linux-gnu = "ubuntu-22.04"
+# Apple silicon is built on an Intel runner (cross-compiled): GitHub's
+# arm64 macOS runners were too scarce to start the rc.3 build at all.
+aarch64-apple-darwin = "macos-15-intel"
