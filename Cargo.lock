@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "ascii-dag",
  "clap",
@@ -4443,7 +4443,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-clickhouse"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "serde_json",
  "tablecli-core",
@@ -4454,7 +4454,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-core"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "async-trait",
  "secrecy",
@@ -4464,7 +4464,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-duckdb"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -4477,7 +4477,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-dynamodb"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "aws-config",
  "aws-sdk-dynamodb",
@@ -4489,7 +4489,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-mysql"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "mysql_async",
  "tablecli-core",
@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-odbc"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "odbc-api",
  "tablecli-core",
@@ -4508,7 +4508,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-plugin"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "serde_json",
  "tablecli-core",
@@ -4518,7 +4518,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-postgres"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "fallible-iterator 0.2.0",
  "futures-util",
@@ -4535,7 +4535,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-sqlite"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "rusqlite",
  "tablecli-core",
@@ -4544,7 +4544,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-sqlserver"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "futures-util",
  "rustls",
@@ -4557,7 +4557,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-store"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "apple-native-keyring-store",
  "keyring-core",
@@ -4574,7 +4574,7 @@ dependencies = [
 
 [[package]]
 name = "tablecli-testdb"
-version = "0.1.0-rc.2"
+version = "0.1.0-rc.3"
 dependencies = [
  "testcontainers",
  "tokio",

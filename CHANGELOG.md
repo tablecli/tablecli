@@ -11,6 +11,37 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2026-11-17
+
+Third pre-release, for testing.
+
+- **Files and S3:** a folder or an S3 bucket in the catalog (`tablecli
+  ~/data`, `tablecli s3://bucket/prefix`); CSV, TSV, Parquet and JSON files
+  open like tables, partitions as one table, Parquet row counts from
+  metadata, DuckDB SQL across them. AWS credential chain or a keychain key;
+  S3-compatible stores.
+- **ER diagrams:** `:erd` draws tables and foreign keys in the terminal, for
+  a schema or some tables (`:erd orders+`); find and open tables from it;
+  Mermaid `erDiagram` files draw without a database.
+- **Results:** a page per result set of a script, with a failed statement as
+  the last page; long errors scroll and copy; compare two results; export
+  to Parquet; column picker and order; row view; JSON as a foldable tree.
+- **Tabs:** a list of every tab (`'`), reopen closed tabs, rename, and
+  diagrams and browsed tables (with filter and sort) come back after a
+  restart.
+- **Databases:** SQL Server and ClickHouse; DuckDB and ODBC as plugins
+  (plugins in any language); every database of a server; reconnect after
+  a dropped connection; server-side browsing of big tables.
+- **Safety and servers:** read-only mode, write confirmation for production
+  connections, query timeout, SSH tunnels, pre-connect commands, Docker
+  discovery, project connection files, environment variables in settings.
+- **Editor:** vim editing, formatting, autocomplete that knows CTEs and
+  aliases, catalog search (`/`), headless mode (`-e`), EXPLAIN as a tree,
+  click and drag in the editor.
+- **Look:** custom themes, bigger catalog arrows that toggle on click.
+- Binaries for macOS (Apple silicon, Intel), Linux (x86_64, arm64) and
+  Windows; the DuckDB plugin is 47 MB and optional.
+
 ## [0.1.0-rc.2] - 2026-11-09
 
 Second pre-release, for testing.
@@ -37,6 +68,12 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-11-17 — Version 0.1.0-rc.3
+
+A third test pre-release: everything since rc.2 (milestones 6 to 18) in
+users' hands before going public, S3 with real AWS accounts most of all,
+which the tests can only reach through a local S3-compatible server.
 
 ### 2026-11-17 — Milestone 18 done: docs and timings (18.6)
 
