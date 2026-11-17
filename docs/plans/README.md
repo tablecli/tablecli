@@ -122,6 +122,11 @@ Files and S3 in the catalog (done): folders and buckets as catalog roots,
 data files opened like tables, through the DuckDB plugin: see
 [milestone-18.md](milestone-18.md).
 
+## Milestone 19
+
+Going public: a history audit, a README for strangers, project files, CI
+back on, and version 0.1.0: see [milestone-19.md](milestone-19.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for

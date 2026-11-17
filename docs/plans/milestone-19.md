@@ -1,0 +1,23 @@
+# Milestone 19 — going public
+
+Goal: the repository can be made public with nothing in it, or in its
+history, that shouldn't be; a stranger finds a clear README, can install a
+0.1.0 release from Homebrew or a script, and knows how to contribute and
+report a vulnerability. Making the repository public is the owner's step,
+not part of any commit.
+
+| # | Task | Status |
+|---|---|---|
+| 19.1 | Audit the whole history (every commit, message and author): secrets, tokens, hostnames, IP addresses, personal paths and e-mail addresses, private notes; findings reported, any rewrite of history decided by the owner | Planned |
+| 19.2 | README for strangers: what it is in one screen, a fresh demo GIF, install without private-repo caveats, the comparison table the owner approves | Planned |
+| 19.3 | Project files: CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and pull request templates; Discussions | Planned |
+| 19.4 | CI back on: free for public repositories, so every push and pull request runs it again; the `[skip ci]` and no-tags habits end | Planned |
+| 19.5 | Version 0.1.0: crates.io name and publishing order checked, the Homebrew formula published by dist, release notes | Planned |
+
+Notes:
+
+- The owner checks S3 with a real bucket before 0.1.0; otherwise the
+  README marks S3 support as new.
+- After 0.1.0 the configuration format, the plugin protocol and
+  `state.db` count as stable: changes stay backward compatible or bump
+  the protocol and the migration, as they already do.

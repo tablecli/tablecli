@@ -69,6 +69,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Milestone 19 planned: going public
+
+The code was ready before the project was: everything since rc.2 is in
+rc.3, and the next large feature (queries across connections) makes a
+better second announcement than a reason to wait. Public repositories run
+GitHub Actions for free, which ends the habit of skipping CI to save
+minutes. Before the switch: an audit of the whole history (every commit
+becomes public), a README for strangers, contributor and security files,
+CI back on, and 0.1.0 with its Homebrew formula.
+
 ### 2026-11-17 — Apple silicon release builds run on an Intel macOS runner
 
 GitHub couldn't start the Apple silicon build of rc.3, twice ("not
