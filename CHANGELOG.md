@@ -38,6 +38,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Restored diagram tabs are redrawn from the database (16.7)
+
+Tabs are saved as their name and text, so a diagram tab came back after a
+restart as Mermaid text with an empty results pane. The Mermaid now
+carries a comment line after `erDiagram`, `%% tablecli :erd @schema:public
+orders+`, saying what was drawn (the database or schema, and the tables
+named). When a tab whose text starts that way is shown without a drawing,
+and its connection is up, the diagram is read again from the database and
+drawn in place, and the text is refreshed to match. Reading it again
+rather than saving the drawing means it can't show a schema that has
+since changed. It's tried once per tab per run: a table that's gone, or
+any error, shows in the status bar and leaves the text as it is. Keeping
+the request in the text instead of a new `state.db` column needs no
+migration (an older tablecli could no longer open a migrated `state.db`),
+and also works for a `.mmd` file saved with `:w` and opened later; Mermaid
+ignores `%%` lines.
+
 ### 2026-11-16 — ER diagrams get their own line in the README's features
 
 The diagram was a clause at the end of the Catalog line, easy to miss; it

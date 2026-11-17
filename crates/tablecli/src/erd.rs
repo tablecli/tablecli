@@ -7,7 +7,7 @@
 pub(crate) mod draw;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use tablecli_core::erd::Diagram;
+use tablecli_core::erd::{Diagram, Pick};
 use tablecli_core::{ObjectKind, ObjectPath};
 
 use crate::app::{App, Focus, Msg, Outcome, Overlay};
@@ -18,6 +18,8 @@ use crate::ui::catalog::SessionId;
 pub(crate) struct Loaded {
     pub(crate) diagram: Diagram,
     pub(crate) drawing: draw::Drawing,
+    /// The `%% tablecli :erd` line saying what was drawn.
+    pub(crate) header: String,
 }
 
 /// The drawing shown in a tab's results pane, and where it's scrolled.
@@ -104,11 +106,76 @@ impl DiagramView {
     }
 }
 
+/// Start of the line the Mermaid text carries after `erDiagram`, saying
+/// what was drawn, so a restored tab (or a saved `.mmd` file) can be
+/// redrawn from the database: `%% tablecli :erd @schema:public orders+`.
+const HEADER: &str = "%% tablecli :erd";
+
+/// `name` with `%` and spaces escaped, to stay one word.
+fn escape(name: &str) -> String {
+    name.replace('%', "%25").replace(' ', "%20")
+}
+
+fn unescape(word: &str) -> String {
+    word.replace("%20", " ").replace("%25", "%")
+}
+
+/// The header line for a diagram of `parent` (a database or schema path)
+/// limited to `picks`.
+fn header(parent: &ObjectPath, picks: &[Pick]) -> String {
+    let mut line = HEADER.to_owned();
+    for s in parent.segments() {
+        let kind = match s.kind {
+            ObjectKind::Schema => "schema",
+            _ => "database",
+        };
+        line.push_str(&format!(" @{kind}:{}", escape(&s.name)));
+    }
+    for p in picks {
+        line.push(' ');
+        line.push_str(&p.name);
+        if p.neighbours {
+            line.push('+');
+        }
+    }
+    line
+}
+
+/// The parent and picks of a header line; `None` if it isn't one.
+fn parse_header(line: &str) -> Option<(ObjectPath, Vec<Pick>)> {
+    let rest = line.trim().strip_prefix(HEADER)?;
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    let mut parent = ObjectPath::root();
+    let mut names = Vec::new();
+    for word in rest.split_whitespace() {
+        match word.strip_prefix('@').and_then(|w| w.split_once(':')) {
+            Some(("schema", name)) => parent = parent.child(ObjectKind::Schema, unescape(name)),
+            Some(("database", name)) => {
+                parent = parent.child(ObjectKind::Database, unescape(name));
+            }
+            Some(_) => return None,
+            None => names.push(word),
+        }
+    }
+    Some((parent, Pick::parse(&names.join(" "))))
+}
+
+/// `mermaid` (which starts with `erDiagram`) with the header line after
+/// its first line.
+fn with_header(mermaid: &str, header: &str) -> String {
+    match mermaid.split_once('\n') {
+        Some((first, rest)) => format!("{first}\n    {header}\n{rest}"),
+        None => format!("{mermaid}\n    {header}"),
+    }
+}
+
 impl App {
     /// Draws the database or schema around the catalog's selection.
     /// `picks`: only these tables (and their neighbours for `name+`);
     /// empty for all of them.
-    pub(crate) fn open_diagram(&mut self, picks: Vec<tablecli_core::erd::Pick>) {
+    pub(crate) fn open_diagram(&mut self, picks: Vec<Pick>) {
         let Some(sel) = self.catalog.selection() else {
             self.status = Some(Outcome::Error(
                 "Select a database, schema or table in the catalog first".into(),
@@ -121,7 +188,20 @@ impl App {
             ));
             return;
         };
-        let Some(session) = self.sessions.get(sel.session) else {
+        let session = sel.session;
+        self.request_diagram(session, parent, picks, None);
+    }
+
+    /// Reads and lays out the diagram in the background; it arrives as
+    /// [`Msg::Diagram`], for a new tab or to redraw tab `tab` (by id).
+    fn request_diagram(
+        &mut self,
+        id: SessionId,
+        parent: ObjectPath,
+        picks: Vec<Pick>,
+        tab: Option<u64>,
+    ) {
+        let Some(session) = self.sessions.get(id) else {
             return;
         };
         let Some(conn) = session.conn.clone() else {
@@ -142,31 +222,75 @@ impl App {
         };
         self.status = Some(Outcome::Info(format!("Reading the tables of {title}…")));
         let tx = self.tx.clone();
-        let id = sel.session;
         tokio::spawn(async move {
             let result = tablecli_core::erd::diagram(conn.as_ref(), dialect, &parent, &picks)
                 .await
                 .map(|diagram| {
                     // About 10 ms for the 300-table maximum.
                     let drawing = draw::draw(&diagram);
-                    Box::new(Loaded { diagram, drawing })
+                    let header = header(&parent, &picks);
+                    Box::new(Loaded {
+                        diagram,
+                        drawing,
+                        header,
+                    })
                 })
                 .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Diagram {
                 session: id,
                 title,
+                tab,
                 result,
             });
         });
+    }
+
+    /// The current tab holds a diagram's Mermaid text (with its
+    /// `%% tablecli :erd` line) but no drawing, as after a restart or when
+    /// a saved `.mmd` file is opened: redraw it from the database, once,
+    /// when its connection is up. Cheap when there's nothing to do (called
+    /// before every frame).
+    pub(crate) fn redraw_diagram_if_needed(&mut self) {
+        let Some(tab) = self.tabs.get(self.tab) else {
+            return;
+        };
+        if tab.diagram.is_some() || tab.diagram_tried || tab.running.is_some() {
+            return;
+        }
+        let lines = tab.editor.textarea.lines();
+        if lines.first().map(|l| l.trim()) != Some("erDiagram") {
+            return;
+        }
+        let Some((parent, picks)) = lines.get(1).and_then(|l| parse_header(l)) else {
+            return;
+        };
+        let Some(session) = tab.session.or(self.active) else {
+            return;
+        };
+        if self.sessions.get(session).is_none_or(|s| s.conn.is_none()) {
+            return; // asked again once connected
+        }
+        let id = tab.id;
+        self.tabs[self.tab].diagram_tried = true;
+        self.request_diagram(session, parent, picks, Some(id));
     }
 
     pub(crate) fn on_diagram(
         &mut self,
         session: SessionId,
         title: String,
+        tab: Option<u64>,
         result: Result<Box<Loaded>, String>,
     ) {
-        let Loaded { diagram, drawing } = match result {
+        let into = tab.and_then(|id| self.tabs.iter().position(|t| t.id == id));
+        if tab.is_some() && into.is_none() {
+            return; // the tab was closed meanwhile
+        }
+        let Loaded {
+            diagram,
+            drawing,
+            header,
+        } = match result {
             Ok(d) => *d,
             Err(e) => {
                 self.status = Some(Outcome::Error(format!("Diagram: {e}")));
@@ -177,7 +301,7 @@ impl App {
             self.status = Some(Outcome::Info(format!("No tables in {title}")));
             return;
         }
-        let mermaid = diagram.mermaid();
+        let mermaid = with_header(&diagram.mermaid(), &header);
         let view = DiagramView {
             drawing,
             tables: diagram.tables.len(),
@@ -192,11 +316,27 @@ impl App {
                 .collect(),
             ..DiagramView::default()
         };
+        if let Some(i) = into {
+            // Redrawn in place: the text follows the database as it is now.
+            let tab = &mut self.tabs[i];
+            if tab.editor.text() != mermaid {
+                tab.editor.set_text(&mermaid);
+            }
+            tab.diagram = Some(view);
+            tab.diagram_tried = true;
+            if i == self.tab {
+                self.status = Some(Outcome::Info(
+                    "Diagram redrawn from the database: / finds a table, Enter opens it".into(),
+                ));
+            }
+            return;
+        }
         self.active = Some(session);
         self.new_tab(Some(format!("{title} diagram")));
         let tab = &mut self.tabs[self.tab];
         tab.editor.set_text(&mermaid);
         tab.diagram = Some(view);
+        tab.diagram_tried = true;
         self.insert = false;
         self.set_focus(Focus::Results);
         self.status = Some(Outcome::Info(if diagram.skipped > 0 {
@@ -363,6 +503,35 @@ fn diagram_parent(path: &ObjectPath, kind: Option<ObjectKind>) -> Option<ObjectP
     }
 }
 
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+
+    #[test]
+    fn header_round_trips() {
+        let parent = ObjectPath::root()
+            .child(ObjectKind::Database, "my db")
+            .child(ObjectKind::Schema, "100%");
+        let picks = Pick::parse("orders+ customers");
+        let line = header(&parent, &picks);
+        assert_eq!(
+            line,
+            "%% tablecli :erd @database:my%20db @schema:100%25 orders+ customers"
+        );
+        assert_eq!(parse_header(&format!("    {line}")), Some((parent, picks)));
+        assert_eq!(
+            parse_header("%% tablecli :erd"),
+            Some((ObjectPath::root(), vec![]))
+        );
+        assert_eq!(parse_header("%% tablecli :erdx"), None);
+        assert_eq!(parse_header("%% something else"), None);
+        assert_eq!(
+            with_header("erDiagram\n    a {\n    }", "%% h"),
+            "erDiagram\n    %% h\n    a {\n    }"
+        );
+    }
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use std::time::Duration;
@@ -460,6 +629,8 @@ mod tests {
         assert_eq!(drawn(&mut app, ":erd ORDERS, products").await, Some((2, 0)));
         assert_eq!(drawn(&mut app, ":erd customers+").await, Some((2, 1)));
         assert_eq!(app.tabs[app.tab].name, "customers+ diagram");
+
+        let text = app.tabs[app.tab].editor.text();
         app.select_tab(0);
         assert_eq!(drawn(&mut app, ":erd nope").await, None);
         assert!(
@@ -467,5 +638,37 @@ mod tests {
             "{:?}",
             app.status
         );
+
+        // Restored after a restart: the text says what was drawn, so the
+        // tab is redrawn from the database once shown, and only once.
+        assert!(
+            text.starts_with("erDiagram\n    %% tablecli :erd"),
+            "{text}"
+        );
+        let restore = |app: &mut App, text: &str| {
+            app.new_tab(Some("restored".into()));
+            app.tabs[app.tab].editor.set_text(text);
+            app.redraw_diagram_if_needed();
+        };
+        restore(&mut app, &text);
+        pump(&mut app, &mut rx).await;
+        let view = app.tabs[app.tab]
+            .diagram
+            .as_ref()
+            .map(|v| (v.tables, v.links));
+        assert_eq!(view, Some((2, 1)), "{:?}", app.status);
+        assert_eq!(app.tabs[app.tab].name, "restored", "drawn in place");
+        // A table that's gone: an error, the text stays, no retry.
+        let gone = text.replace("customers+", "gone");
+        restore(&mut app, &gone);
+        pump(&mut app, &mut rx).await;
+        assert!(app.tabs[app.tab].diagram.is_none());
+        assert_eq!(app.tabs[app.tab].editor.text(), gone);
+        assert!(
+            matches!(&app.status, Some(crate::app::Outcome::Error(e)) if e.contains("No table named gone")),
+            "{:?}",
+            app.status
+        );
+        assert!(app.tabs[app.tab].diagram_tried);
     }
 }

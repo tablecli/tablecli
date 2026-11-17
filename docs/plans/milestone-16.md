@@ -12,6 +12,7 @@ diagram, and draw only the tables that matter on a big schema.
 | 16.4 | Open a table from the diagram: Enter on the outlined box, or double-click a box | Done |
 | 16.5 | `:erd name …` draws only the named tables; `name+` adds the tables it links to and from | Done |
 | 16.6 | Docs | Done |
+| 16.7 | A diagram tab restored at start (or a saved `.mmd` opened) is redrawn from the database | Done |
 
 Notes:
 

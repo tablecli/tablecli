@@ -128,6 +128,8 @@ pub(crate) enum Msg {
     Diagram {
         session: SessionId,
         title: String,
+        /// Redrawn into this tab (by id); a new tab when `None`.
+        tab: Option<u64>,
         result: Result<Box<crate::erd::Loaded>, String>,
     },
     /// A table's structure loaded.
@@ -761,8 +763,9 @@ impl App {
             Msg::Diagram {
                 session,
                 title,
+                tab,
                 result,
-            } => self.on_diagram(session, title, result),
+            } => self.on_diagram(session, title, tab, result),
             Msg::Ddl {
                 title,
                 dialect,

@@ -634,6 +634,8 @@ async fn run(
 
     while !app.should_quit {
         let started = std::time::Instant::now();
+        // A restored diagram tab is redrawn from the database once shown.
+        app.redraw_diagram_if_needed();
         tui.draw(|frame| ui::draw(frame, &mut app))?;
         let took = started.elapsed();
         if took > Duration::from_millis(50) {

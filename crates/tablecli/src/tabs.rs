@@ -55,6 +55,9 @@ pub(crate) struct Tab {
     pub(crate) quiet: bool,
     /// An ER diagram shown instead of results (`:erd`), until a run.
     pub(crate) diagram: Option<crate::erd::DiagramView>,
+    /// A diagram was already redrawn (or tried) from the text's
+    /// `%% tablecli :erd` line this run, so it isn't asked again.
+    pub(crate) diagram_tried: bool,
 }
 
 impl Tab {
@@ -79,6 +82,7 @@ impl Tab {
             restore_cursor: None,
             quiet: false,
             diagram: None,
+            diagram_tried: false,
         }
     }
 
