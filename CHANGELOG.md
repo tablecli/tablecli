@@ -38,6 +38,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — A plugin can serve several adapters (18.2)
+
+The folder and S3 sources of milestone 18 are a second adapter, "Files",
+in the DuckDB plugin: it needs DuckDB's readers, and a second plugin
+binary would carry another 43 MB copy of DuckDB. Extending the DuckDB
+adapter instead would have put folder and S3 options (region, endpoint,
+keys) in every DuckDB connection form. So the protocol gained an optional
+part: `hello`'s result may list `adapters`, tablecli registers each, and
+each session names its adapter in `hello`. Plugins with one adapter and
+older plugins are unaffected; an older tablecli sees the first adapter.
+
 ### 2026-11-17 — Files and S3: listed in the plugin, read by DuckDB (18.1, ADR 0016)
 
 A spike against an S3-compatible server settled how milestone 18 works.

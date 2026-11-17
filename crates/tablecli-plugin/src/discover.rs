@@ -95,18 +95,23 @@ pub enum Probe {
 }
 
 /// Probes every candidate in parallel (each answers `hello` or times out).
-/// Results keep the priority order of `candidates`.
+/// Results keep the priority order of `candidates`; a plugin serving
+/// several adapters gives one `Found` per adapter.
 pub fn discover(dirs: &[PathBuf]) -> Vec<Probe> {
     let handles: Vec<_> = candidates(dirs)
         .into_iter()
         .map(|exe| {
-            std::thread::spawn(move || match PluginAdapter::probe(&exe) {
-                Ok(a) => Probe::Found(a),
-                Err(e) => Probe::Failed(exe, e),
+            std::thread::spawn(move || match PluginAdapter::probe_all(&exe) {
+                Ok(all) => all.into_iter().map(Probe::Found).collect(),
+                Err(e) => vec![Probe::Failed(exe, e)],
             })
         })
         .collect();
-    handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    handles
+        .into_iter()
+        .filter_map(|h| h.join().ok())
+        .flatten()
+        .collect()
 }
 
 #[cfg(all(test, unix))]

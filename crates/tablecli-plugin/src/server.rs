@@ -1,7 +1,8 @@
 //! Serving an [`Adapter`] as a plugin process (protocol v1).
 //!
 //! A plugin binary is one line: `fn main() -> ExitCode {
-//! tablecli_plugin::server::main(&MyAdapter) }`. Requests are handled
+//! tablecli_plugin::server::main(&MyAdapter) }`, or [`main_many`] for a
+//! plugin serving several adapters (each session picks one in `hello`). Requests are handled
 //! concurrently (a long `execute` doesn't block catalog loading); responses
 //! go through one writer so lines never interleave.
 
@@ -23,12 +24,18 @@ use crate::wire::{self, PLUGIN_ARG, PROTOCOL};
 /// Entry point for a plugin binary: serves `adapter` on stdin/stdout when
 /// started by tablecli (`--tablecli-plugin`), otherwise explains itself.
 pub fn main(adapter: &'static dyn Adapter) -> ExitCode {
+    main_many(Box::leak(Box::new([adapter])))
+}
+
+/// [`main`] for a plugin serving several adapters, the first by default.
+pub fn main_many(adapters: &'static [&'static dyn Adapter]) -> ExitCode {
     if !std::env::args().any(|a| a == PLUGIN_ARG) {
+        let names: Vec<&str> = adapters.iter().map(|a| a.info().name).collect();
         eprintln!(
             "This is the {} plugin for tablecli. tablecli starts it when needed;\n\
              install it next to the tablecli binary or in its plugins directory\n\
              (see `tablecli --paths`).",
-            adapter.info().name
+            names.join(" and ")
         );
         return ExitCode::from(2);
     }
@@ -42,7 +49,11 @@ pub fn main(adapter: &'static dyn Adapter) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let result = runtime.block_on(serve(adapter, tokio::io::stdin(), tokio::io::stdout()));
+    let result = runtime.block_on(serve_many(
+        adapters,
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+    ));
     // Don't wait for driver threads stuck on I/O.
     runtime.shutdown_background();
     match result {
@@ -56,7 +67,9 @@ pub fn main(adapter: &'static dyn Adapter) -> ExitCode {
 
 /// Shared state of one plugin process (one connection).
 struct State {
-    adapter: &'static dyn Adapter,
+    adapters: &'static [&'static dyn Adapter],
+    /// The adapter this session serves: the first until `hello` names one.
+    adapter: Mutex<&'static dyn Adapter>,
     conn: Mutex<Option<Arc<dyn Connection>>>,
     /// Stop flags of streaming `execute` requests, by request id.
     streams: Mutex<HashMap<u64, Arc<AtomicBool>>>,
@@ -76,6 +89,10 @@ impl State {
         });
     }
 
+    fn adapter(&self) -> &'static dyn Adapter {
+        *lock(&self.adapter)
+    }
+
     fn connection(&self) -> Result<Arc<dyn Connection>, Error> {
         lock(&self.conn).clone().ok_or(Error::Closed)
     }
@@ -92,6 +109,19 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
 {
+    serve_many(Box::leak(Box::new([adapter])), input, output).await
+}
+
+/// [`serve`] for several adapters: `hello` may name the one to serve.
+pub async fn serve_many<R, W>(
+    adapters: &'static [&'static dyn Adapter],
+    input: R,
+    output: W,
+) -> std::io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
     let (out, mut out_rx) = mpsc::unbounded_channel::<Json>();
     let writer = tokio::spawn(async move {
         let mut output = output;
@@ -103,8 +133,12 @@ where
         }
         Ok::<_, std::io::Error>(())
     });
+    let Some(&first) = adapters.first() else {
+        return Err(std::io::Error::other("a plugin needs an adapter"));
+    };
     let state = Arc::new(State {
-        adapter,
+        adapters,
+        adapter: Mutex::new(first),
         conn: Mutex::new(None),
         streams: Mutex::new(HashMap::new()),
         out,
@@ -184,25 +218,42 @@ fn handle(state: &Arc<State>, method: &str, params: Json, id: Option<u64>) {
     match method {
         "hello" => {
             let theirs = params.get("protocol").and_then(Json::as_u64);
-            let result = if theirs == Some(PROTOCOL) {
-                Ok(json!({
-                    "protocol": PROTOCOL,
-                    "adapter": wire::describe_adapter(state.adapter.info(), state.adapter.options()),
-                }))
-            } else {
-                Err(Error::Config(format!(
+            let wanted = params.get("adapter").and_then(Json::as_str);
+            let chosen = match wanted {
+                None => Some(state.adapter()),
+                Some(w) => state.adapters.iter().copied().find(|a| a.info().id == w),
+            };
+            let result = match (theirs == Some(PROTOCOL), chosen) {
+                (false, _) => Err(Error::Config(format!(
                     "protocol {theirs:?} not supported (this plugin speaks {PROTOCOL})"
-                )))
+                ))),
+                (true, None) => Err(Error::Config(format!(
+                    "this plugin has no adapter {}",
+                    wanted.unwrap_or_default()
+                ))),
+                (true, Some(adapter)) => {
+                    *lock(&state.adapter) = adapter;
+                    let describe =
+                        |a: &&'static dyn Adapter| wire::describe_adapter(a.info(), a.options());
+                    let mut reply = json!({
+                        "protocol": PROTOCOL,
+                        "adapter": describe(&adapter),
+                    });
+                    if state.adapters.len() > 1 {
+                        reply["adapters"] = state.adapters.iter().map(describe).collect();
+                    }
+                    Ok(reply)
+                }
             };
             state.reply(id, result);
         }
         "describe" => {
             let values = wire::string_map_from_json(params.get("values"));
-            state.reply(id, Ok(Json::String(state.adapter.describe(&values))));
+            state.reply(id, Ok(Json::String(state.adapter().describe(&values))));
         }
         "parse_target" => {
             let target = params.get("target").and_then(Json::as_str).unwrap_or("");
-            let result = state.adapter.parse_target(target).map_or(Json::Null, |p| {
+            let result = state.adapter().parse_target(target).map_or(Json::Null, |p| {
                 json!({
                     "values": wire::string_map_to_json(p.values.iter().map(|(k, v)| (k, v.as_str()))),
                     "secrets": wire::string_map_to_json(p.secrets.iter().map(|(k, v)| {
@@ -232,8 +283,8 @@ async fn run(state: &Arc<State>, method: &str, params: &Json, id: u64) -> Result
                     .into_iter()
                     .map(|(k, v)| (k, SecretString::from(v)))
                     .collect();
-            let config = ConnectConfig::new(state.adapter.options(), values, secrets)?;
-            let conn = state.adapter.connect(config).await?;
+            let config = ConnectConfig::new(state.adapter().options(), values, secrets)?;
+            let conn = state.adapter().connect(config).await?;
             *lock(&state.conn) = Some(conn);
             Ok(json!({}))
         }
@@ -295,4 +346,114 @@ async fn execute(state: &Arc<State>, params: &Json, id: u64) -> Result<Json, Err
         .map_err(|e| Error::Query(format!("plugin task failed: {e}")))?;
     lock(&state.streams).remove(&id);
     result.map(|s| wire::summary_to_json(&s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tablecli_core::{AdapterInfo, Capabilities, Dialect, OptionSpec, async_trait};
+
+    #[derive(Debug)]
+    struct Named(&'static AdapterInfo);
+
+    #[async_trait]
+    impl Adapter for Named {
+        fn info(&self) -> &'static AdapterInfo {
+            self.0
+        }
+        fn options(&self) -> &'static [OptionSpec] {
+            &[]
+        }
+        async fn connect(
+            &self,
+            _config: ConnectConfig,
+        ) -> tablecli_core::Result<Arc<dyn Connection>> {
+            Err(Error::Connect(format!("connect to {}", self.0.id)))
+        }
+    }
+
+    const fn info(id: &'static str) -> AdapterInfo {
+        AdapterInfo {
+            id,
+            name: id,
+            dialect: Dialect::Ansi,
+            capabilities: Capabilities {
+                cancel: false,
+                ddl: false,
+                transactions: false,
+            },
+            url_schemes: &[],
+            file_extensions: &[],
+        }
+    }
+
+    static A: AdapterInfo = info("first");
+    static B: AdapterInfo = info("second");
+    static BOTH: [&dyn Adapter; 2] = [&Named(&A), &Named(&B)];
+
+    /// Sends `lines` to a server for `adapters` and returns its replies.
+    async fn session(adapters: &'static [&'static dyn Adapter], lines: &[Json]) -> Vec<Json> {
+        let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let (out_w, out_r) = tokio::io::duplex(1 << 16);
+        serve_many(adapters, input.as_bytes(), out_w)
+            .await
+            .expect("served");
+        let mut replies = Vec::new();
+        let mut lines = BufReader::new(out_r).lines();
+        while let Ok(Some(l)) = lines.next_line().await {
+            replies.push(serde_json::from_str(&l).expect("json"));
+        }
+        replies.sort_by_key(|r: &Json| r["id"].as_u64());
+        replies
+    }
+
+    #[tokio::test]
+    async fn a_plugin_with_several_adapters_lists_them_and_serves_the_one_named() {
+        let hello = |adapter: Option<&str>| {
+            let mut params = json!({ "protocol": PROTOCOL });
+            if let Some(a) = adapter {
+                params["adapter"] = json!(a);
+            }
+            json!({ "id": 1, "method": "hello", "params": params })
+        };
+        let connect = json!({ "id": 2, "method": "connect", "params": {} });
+        // No name: the first, and the list of all.
+        let r = session(&BOTH, &[hello(None), connect.clone()]).await;
+        assert_eq!(r[0]["result"]["adapter"]["id"], "first");
+        let ids: Vec<&str> = r[0]["result"]["adapters"]
+            .as_array()
+            .expect("listed")
+            .iter()
+            .filter_map(|a| a["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["first", "second"]);
+        assert!(
+            r[1]["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("first")
+        );
+        // Named: that one serves the session.
+        let r = session(&BOTH, &[hello(Some("second")), connect.clone()]).await;
+        assert_eq!(r[0]["result"]["adapter"]["id"], "second");
+        assert!(
+            r[1]["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("second")
+        );
+        // Unknown name: an error.
+        let r = session(&BOTH, &[hello(Some("third"))]).await;
+        assert!(
+            r[0]["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .contains("third")
+        );
+        // A single adapter: no list, as before.
+        static ONE: [&dyn Adapter; 1] = [&Named(&A)];
+        let r = session(&ONE, &[hello(None)]).await;
+        assert_eq!(r[0]["result"]["adapter"]["id"], "first");
+        assert!(r[0]["result"].get("adapters").is_none());
+    }
 }

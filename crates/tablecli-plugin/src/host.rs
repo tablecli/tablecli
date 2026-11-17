@@ -43,6 +43,9 @@ pub const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(500);
 #[derive(Debug)]
 pub struct PluginAdapter {
     exe: PathBuf,
+    /// The adapter to ask for in `hello`, when the plugin serves several
+    /// (`None`: its only one).
+    select: Option<&'static str>,
     info: &'static AdapterInfo,
     options: &'static [OptionSpec],
     /// `label` from `hello`: how to name a connection, e.g.
@@ -56,27 +59,54 @@ pub struct PluginAdapter {
 }
 
 impl PluginAdapter {
-    /// Starts `exe`, asks for its description and returns the adapter (leaked:
-    /// adapters live for the whole process, like the built-in ones).
+    /// Starts `exe`, asks for its description and returns its (first)
+    /// adapter. See [`PluginAdapter::probe_all`].
     pub fn probe(exe: &Path) -> std::result::Result<&'static Self, String> {
-        let replies = probe_session(exe, &[])?;
+        Self::probe_all(exe)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| "hello reply without adapter".to_owned())
+    }
+
+    /// Starts `exe`, asks for its description and returns every adapter it
+    /// serves (leaked: adapters live for the whole process, like the
+    /// built-in ones). A plugin serving several lists them in `adapters`;
+    /// each session then names the one it wants in `hello`.
+    pub fn probe_all(exe: &Path) -> std::result::Result<Vec<&'static Self>, String> {
+        let replies = probe_session(exe, None, &[])?;
         let hello = replies.into_iter().next().ok_or("no reply to hello")?;
-        let adapter = hello.get("adapter").ok_or("hello reply without adapter")?;
-        let (info, options) = wire::adapter_from_json(adapter)?;
-        Ok(Box::leak(Box::new(Self {
-            exe: exe.to_owned(),
-            info,
-            options,
-            label: adapter
-                .get("label")
-                .and_then(Json::as_str)
-                .map(str::to_owned),
-            can_describe: adapter
-                .get("describe")
-                .and_then(Json::as_bool)
-                .unwrap_or(false),
-            labels: Mutex::new(HashMap::new()),
-        })))
+        let listed = hello
+            .get("adapters")
+            .and_then(Json::as_array)
+            .filter(|l| l.len() > 1);
+        let entries: Vec<(&Json, bool)> = match listed {
+            Some(list) => list.iter().map(|a| (a, true)).collect(),
+            None => vec![(
+                hello.get("adapter").ok_or("hello reply without adapter")?,
+                false,
+            )],
+        };
+        let mut out = Vec::with_capacity(entries.len());
+        for (adapter, selected) in entries {
+            let (info, options) = wire::adapter_from_json(adapter)?;
+            let adapter: &'static Self = Box::leak(Box::new(Self {
+                exe: exe.to_owned(),
+                select: selected.then_some(info.id),
+                info,
+                options,
+                label: adapter
+                    .get("label")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned),
+                can_describe: adapter
+                    .get("describe")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                labels: Mutex::new(HashMap::new()),
+            }));
+            out.push(adapter);
+        }
+        Ok(out)
     }
 
     /// The plugin executable.
@@ -130,9 +160,10 @@ impl Adapter for PluginAdapter {
                 "method": "describe",
                 "params": { "values": wire::string_map_to_json(values.iter().map(|(k, v)| (k, v.as_str()))) },
             });
-            if let Some(label) = blocking_session(&self.exe, &[request], DESCRIBE_TIMEOUT)
-                .ok()
-                .and_then(|r| r.get(1).and_then(Json::as_str).map(str::to_owned))
+            if let Some(label) =
+                blocking_session(&self.exe, self.select, &[request], DESCRIBE_TIMEOUT)
+                    .ok()
+                    .and_then(|r| r.get(1).and_then(Json::as_str).map(str::to_owned))
             {
                 lock(&self.labels).insert(values.clone(), label.clone());
                 return label;
@@ -165,7 +196,7 @@ impl Adapter for PluginAdapter {
             return None;
         }
         let request = json!({ "method": "parse_target", "params": { "target": target } });
-        let replies = probe_session(&self.exe, &[request]).ok()?;
+        let replies = probe_session(&self.exe, self.select, &[request]).ok()?;
         let parsed = replies.get(1)?;
         if parsed.is_null() {
             return None;
@@ -181,9 +212,7 @@ impl Adapter for PluginAdapter {
 
     async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
         let client = Client::spawn(&self.exe, self.info.id)?;
-        let hello = client
-            .request("hello", json!({ "protocol": PROTOCOL }))
-            .await?;
+        let hello = client.request("hello", hello_params(self.select)).await?;
         if hello.get("protocol").and_then(Json::as_u64) != Some(PROTOCOL) {
             return Err(Error::Connect(
                 "plugin speaks another protocol version".into(),
@@ -237,19 +266,33 @@ fn render_label<'a>(template: &str, value: &dyn Fn(&str) -> Option<&'a str>) -> 
 
 /// [`blocking_session`] with [`PROBE_TIMEOUT`], tried once more with
 /// [`SLOW_START_TIMEOUT`] if the plugin didn't answer in time.
-fn probe_session(exe: &Path, requests: &[Json]) -> std::result::Result<Vec<Json>, String> {
-    probe_session_with(exe, requests, PROBE_TIMEOUT, SLOW_START_TIMEOUT)
+fn probe_session(
+    exe: &Path,
+    select: Option<&str>,
+    requests: &[Json],
+) -> std::result::Result<Vec<Json>, String> {
+    probe_session_with(exe, select, requests, PROBE_TIMEOUT, SLOW_START_TIMEOUT)
 }
 
 fn probe_session_with(
     exe: &Path,
+    select: Option<&str>,
     requests: &[Json],
     first: Duration,
     second: Duration,
 ) -> std::result::Result<Vec<Json>, String> {
-    match blocking_session(exe, requests, first) {
-        Err(e) if e == NO_ANSWER => blocking_session(exe, requests, second),
+    match blocking_session(exe, select, requests, first) {
+        Err(e) if e == NO_ANSWER => blocking_session(exe, select, requests, second),
         other => other,
+    }
+}
+
+/// `hello`'s parameters: the protocol, and the adapter wanted when the
+/// plugin serves several.
+fn hello_params(select: Option<&str>) -> Json {
+    match select {
+        Some(id) => json!({ "protocol": PROTOCOL, "adapter": id }),
+        None => json!({ "protocol": PROTOCOL }),
     }
 }
 
@@ -257,6 +300,7 @@ fn probe_session_with(
 /// process, then closes it. Returns the results in order, `hello` first.
 fn blocking_session(
     exe: &Path,
+    select: Option<&str>,
     requests: &[Json],
     timeout: Duration,
 ) -> std::result::Result<Vec<Json>, String> {
@@ -267,7 +311,7 @@ fn blocking_session(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("cannot start: {e}"))?;
-    let mut lines = vec![json!({ "id": 0, "method": "hello", "params": { "protocol": PROTOCOL } })];
+    let mut lines = vec![json!({ "id": 0, "method": "hello", "params": hello_params(select) })];
     lines.extend(requests.iter().enumerate().map(|(i, r)| {
         let mut r = r.clone();
         r["id"] = json!(i + 1);
@@ -575,11 +619,12 @@ mod tests {
         .expect("script");
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
         let fast = Duration::from_millis(500);
-        let replies = super::probe_session_with(&exe, &[], fast, Duration::from_secs(10))
+        let replies = super::probe_session_with(&exe, None, &[], fast, Duration::from_secs(10))
             .expect("second try answers");
         assert_eq!(replies.len(), 1);
         std::fs::write(&exe, "#!/bin/sh\nsleep 5\n").expect("script");
-        let err = super::probe_session_with(&exe, &[], fast, fast).expect_err("never answers");
+        let err =
+            super::probe_session_with(&exe, None, &[], fast, fast).expect_err("never answers");
         assert_eq!(err, super::NO_ANSWER);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -107,6 +107,16 @@ The options drive tablecli's connection form, URL parsing and saved
 connections. Options of kind `secret` (passwords, tokens) are stored in the
 OS keychain and are never written to files.
 
+**Several adapters in one plugin.** A plugin may serve more than one
+adapter (the DuckDB plugin serves DuckDB and Files): its `hello` result
+also lists all of them in `"adapters": [{…}, {…}]`, each described like
+`adapter`, and tablecli shows each as its own database type. Every
+session then names the one it wants: `params` of `hello` are
+`{"protocol": 1, "adapter": "files"}`, and the plugin serves that adapter
+for the rest of the session (`adapter` in the result is that one). An
+unknown name is a `config` error. Without `adapter`, serve the first.
+Plugins with one adapter can ignore all of this.
+
 #### `parse_target`
 
 `params`: `{"target": "data/sales.csv"}`. This turns a command-line target
