@@ -76,3 +76,8 @@ tablecli-testdb.workspace = true
 
 [lints]
 workspace = true
+
+# Release archives (dist): tablecli and the DuckDB plugin. The ODBC plugin
+# needs unixODBC and an opt-in feature, so it isn't built for releases.
+[package.metadata.dist]
+binaries = { "*" = ["tablecli", "tablecli-duckdb"] }

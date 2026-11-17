@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Release archives list their binaries: tablecli and the DuckDB plugin
+
+The first rc.3 build failed on every platform while packaging: dist ships
+every binary a crate declares, and since rc.2 the crate also declares the
+ODBC plugin. That plugin only builds with an opt-in feature, because it
+needs unixODBC at build and run time, so it was never built and dist
+couldn't find it. `[package.metadata.dist] binaries` now names what
+releases ship: `tablecli` and `tablecli-duckdb`. The ODBC plugin stays a
+build-from-source option, as the docs already said. Checked with a local
+`dist build` before tagging again.
+
 ### 2026-11-17 — Version 0.1.0-rc.3
 
 A third test pre-release: everything since rc.2 (milestones 6 to 18) in
