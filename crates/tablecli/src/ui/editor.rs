@@ -275,6 +275,43 @@ impl Editor {
         ))
     }
 
+    /// The text position (row, column in characters) at screen cell
+    /// (`x`, `y`) inside `inner`: past a line's end is its end, below the
+    /// last line is the last line.
+    pub(crate) fn position_at(&self, inner: Rect, x: u16, y: u16) -> Option<(usize, usize)> {
+        use unicode_width::UnicodeWidthChar;
+        if !inner.contains(ratatui::layout::Position::new(x, y)) {
+            return None;
+        }
+        let (top, left) = self.textarea.scroll_offset();
+        let lines = self.textarea.lines();
+        let row = (usize::from(top) + usize::from(y - inner.y)).min(lines.len().saturating_sub(1));
+        let line = lines.get(row)?;
+        let gutter = inner.x + self.textarea.line_number_width();
+        let target = usize::from(left) + usize::from(x.saturating_sub(gutter));
+        let mut width = 0;
+        let mut col = 0;
+        for c in line.chars() {
+            let w = c.width().unwrap_or(0);
+            // A click on a character's right half lands after it.
+            if width + w.div_ceil(2) > target {
+                break;
+            }
+            width += w;
+            col += 1;
+        }
+        Some((row, col))
+    }
+
+    /// Moves the cursor to (`row`, `col`).
+    pub(crate) fn jump_to(&mut self, row: usize, col: usize) {
+        self.textarea
+            .move_cursor(ratatui_textarea::CursorMove::Jump(
+                u16::try_from(row).unwrap_or(u16::MAX),
+                u16::try_from(col).unwrap_or(u16::MAX),
+            ));
+    }
+
     /// The statements to run: every statement in the selection, or the one
     /// under the cursor.
     pub(crate) fn statements_to_run(&self, dialect: Dialect) -> Vec<String> {

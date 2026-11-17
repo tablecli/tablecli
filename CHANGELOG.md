@@ -38,6 +38,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — A click in the editor moves the cursor; a drag selects
+
+Clicking in the editor only focused it; the cursor stayed put and moved
+only with the keys, unlike any other editor (vim included, with the mouse
+on). A left click now puts the cursor on the clicked character (past a
+line's end: its end; below the text: the last line), and dragging from
+there selects, in either mode. Wide characters count by their width.
+
 ### 2026-11-17 — Restored diagram tabs are redrawn from the database (16.7)
 
 Tabs are saved as their name and text, so a diagram tab came back after a

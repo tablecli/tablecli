@@ -752,6 +752,50 @@ fn shift_arrows_v_and_a_select_ranges() {
     assert!(h.app.overlay.is_none());
 }
 
+/// A click in the editor moves the cursor there; a drag selects text.
+#[test]
+fn clicking_in_the_editor_moves_the_cursor() {
+    let mut h = Harness::new(100, 30);
+    h.app.dismiss_overlays();
+    h.app.tabs[0]
+        .editor
+        .set_text("select id, name\nfrom customers\nwhere id = 1");
+    h.app.focus = Focus::Results;
+    h.draw();
+    let (x, y) = h.find("customers").expect("on screen");
+    let mouse = |h: &mut Harness, kind, x, y| {
+        h.app.on_event(Event::Mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+        h.draw();
+    };
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), x + 2, y);
+    mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x + 2, y);
+    assert_eq!(h.app.focus, Focus::Editor);
+    let cursor = h.app.tabs[0].editor.textarea.cursor();
+    assert_eq!((cursor.0, cursor.1), (1, 7), "on the `s` of customers");
+    // Past the end of a line: its end. Below the text: the last line.
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), x + 40, y);
+    let cursor = h.app.tabs[0].editor.textarea.cursor();
+    assert_eq!((cursor.0, cursor.1), (1, 14));
+    mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x + 40, y);
+    // A drag from `from` to the end of `customers` selects it.
+    let (fx, _) = h.find("from").expect("on screen");
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), fx, y);
+    mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), x + 9, y);
+    mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x + 9, y);
+    assert_eq!(
+        h.app.tabs[0].editor.textarea.selection_range(),
+        Some(((1, 0), (1, 14)))
+    );
+    // A plain click clears it.
+    mouse(&mut h, MouseEventKind::Down(MouseButton::Left), fx, y);
+    assert!(!h.app.tabs[0].editor.has_selection());
+}
+
 #[test]
 fn dragging_selects_and_a_click_clears() {
     let mut h = grid_harness();

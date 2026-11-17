@@ -506,6 +506,9 @@ pub(crate) struct App {
     dragging: Option<Split>,
     /// A mouse drag in the results grid is selecting cells.
     selecting: bool,
+    /// Where a left click in the editor put the cursor; a drag from there
+    /// selects text.
+    editor_anchor: Option<(usize, usize)>,
     /// The editor search that `n`/`N` repeat, until Esc ends it.
     pub(crate) last_search: Option<String>,
     /// The main loop should run the external editor on the buffer (`v`).
@@ -591,6 +594,7 @@ impl App {
             layout: Layout::default(),
             dragging: None,
             selecting: false,
+            editor_anchor: None,
             last_search: None,
             external_edit: false,
             overlay: None,
@@ -1124,6 +1128,31 @@ impl App {
                 self.layout = self.layout.clamp();
                 return;
             }
+            MouseEventKind::Drag(crossterm::event::MouseButton::Left)
+                if self.editor_anchor.is_some() =>
+            {
+                let inner = self.areas.editor_inner;
+                // Dragging past the top or bottom edge still selects.
+                let y = mouse
+                    .row
+                    .clamp(inner.y, inner.bottom().saturating_sub(1).max(inner.y));
+                let editor = &mut self.tabs[self.tab].editor;
+                if let (Some((ar, ac)), Some((r, c))) = (
+                    self.editor_anchor,
+                    editor.position_at(inner, mouse.column, y),
+                ) {
+                    if !editor.has_selection() && (r, c) != (ar, ac) {
+                        editor.jump_to(ar, ac);
+                        editor.textarea.start_selection();
+                    }
+                    editor.jump_to(r, c);
+                }
+                return;
+            }
+            MouseEventKind::Up(_) if self.editor_anchor.is_some() => {
+                self.editor_anchor = None;
+                return;
+            }
             MouseEventKind::Drag(crossterm::event::MouseButton::Left) if self.selecting => {
                 self.tabs[self.tab]
                     .results_mut()
@@ -1286,6 +1315,24 @@ impl App {
                         self.open_diagram_table();
                     }
                     return;
+                }
+                // A left click in the editor moves the cursor there (and a
+                // drag from it selects).
+                if hit == Some(Focus::Editor)
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Down(crossterm::event::MouseButton::Left)
+                    )
+                {
+                    let editor = &mut self.tabs[self.tab].editor;
+                    if let Some((r, c)) =
+                        editor.position_at(self.areas.editor_inner, mouse.column, mouse.row)
+                    {
+                        editor.textarea.cancel_selection();
+                        editor.jump_to(r, c);
+                        self.completion = None;
+                        self.editor_anchor = Some((r, c));
+                    }
                 }
                 self.selecting = hit == Some(Focus::Results)
                     && matches!(
