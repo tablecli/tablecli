@@ -1495,6 +1495,19 @@ impl App {
             return self.cancel();
         }
 
+        // Enter on a browsed table restored at start loads its rows.
+        if self.focus == Focus::Results
+            && !self.is_inserting()
+            && key.code == KeyCode::Enter
+            && key.modifiers.is_empty()
+            && matches!(
+                self.tabs[self.tab].pending_view,
+                Some(crate::view::SavedView::Browse { .. })
+            )
+        {
+            return self.reload_browse();
+        }
+
         // A results view (a message, a diagram…) takes its keys first.
         if self.focus == Focus::Results
             && !self.is_inserting()
@@ -3005,11 +3018,19 @@ impl App {
     }
 
     /// Opens a relation's rows in a new tab named `name`.
+    /// Rows a table opened from the catalog loads first: `--limit`, at
+    /// most a page.
+    pub(crate) fn browse_limit(&self) -> u64 {
+        self.limit
+            .unwrap_or(crate::browse::PAGE)
+            .min(crate::browse::PAGE)
+    }
+
     pub(crate) fn open_path_in_tab(&mut self, session: SessionId, path: ObjectPath, name: String) {
         let Some(s) = self.sessions.get(session) else {
             return;
         };
-        let limit = self.limit.unwrap_or(1000).min(1000);
+        let limit = self.browse_limit();
         let Some(sql) = s.adapter.preview_sql(&path, limit) else {
             return;
         };
@@ -3698,6 +3719,30 @@ mod tests {
         assert_eq!(a.tabs[0].result_sets().0.len(), 1);
         assert!(!a.tabs[0].any_result_set());
         assert_eq!((a.tabs[0].page_count(), a.tabs[0].error_page()), (1, None));
+    }
+
+    #[test]
+    fn enter_on_a_restored_browse_tab_waits_for_a_connection() {
+        use tablecli_core::{ObjectKind, ObjectPath};
+        let mut a = app();
+        let path = ObjectPath::root().child(ObjectKind::Table, "t");
+        let saved = crate::view::SavedView::browse(&path, &crate::browse::Browse::new(10), &[]);
+        a.tabs[0].apply_saved(&tablecli_store::SavedTab {
+            name: "t".into(),
+            sql: "SELECT * FROM t;".into(),
+            cursor: (0, 0),
+            active: true,
+            view: Some(saved.to_json()),
+        });
+        assert!(a.tabs[0].view.message().is_some(), "the placeholder");
+        a.focus = Focus::Results;
+        press(&mut a, KeyCode::Enter);
+        assert!(matches!(&a.status, Some(Outcome::Error(e)) if e.contains("Not connected")));
+        assert_eq!(a.tabs[0].pending_view, Some(saved), "kept for later");
+        assert!(a.tabs[0].running.is_none());
+        // Diagrams rebuild on their own; a browse tab doesn't.
+        a.rebuild_view_if_needed();
+        assert!(a.tabs[0].pending_view.is_some());
     }
 
     #[test]

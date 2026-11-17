@@ -38,6 +38,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-17 — Browsed tables come back with their filter and sort (17.11)
+
+A table opened from the catalog is now saved with its tab as what it
+browses: the table's catalog path, the filter and the sort, plus the
+columns' names and types when there is a filter, since `col = 5` or text
+matched in every column needs them to become a `WHERE`. Saving them makes
+reloading one query instead of one to learn the columns and another to
+filter. At the next start the tab says what it will load ("Rows of
+orders, filtered by …: Enter loads them") and `Enter` in the pane runs it
+in place. It does not run on its own: unlike a diagram, which reads only
+the catalog, a table can be large or slow, and a start that fires a query
+per saved tab would surprise. The editor still holds the SQL, which runs
+as a plain query if you run it yourself.
+
 ### 2026-11-17 — Object kinds have one text name, in core
 
 `ObjectKind::name` and `ObjectKind::from_name` give each kind a stable

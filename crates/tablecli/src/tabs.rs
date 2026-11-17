@@ -248,7 +248,35 @@ impl Tab {
         }
     }
 
-    fn snapshot(&self, active: bool) -> SavedTab {
+    /// Puts a saved tab's text and view state into this (new) tab. A
+    /// browsed table says how to load it: no query runs on its own.
+    pub(crate) fn apply_saved(&mut self, st: &SavedTab) {
+        let (text, pending, unknown) = restored_view(st);
+        self.editor.set_text(&text);
+        self.pending_view = pending;
+        self.unknown_view = unknown;
+        if let Some(state) = self
+            .pending_view
+            .as_ref()
+            .and_then(crate::view::SavedView::as_browse)
+        {
+            self.show_message(
+                crate::view::Tone::Success,
+                crate::browse::placeholder(&state),
+            );
+        }
+    }
+
+    /// The browsed table shown, as saved: its filter and sort.
+    fn saved_browse(&self) -> Option<crate::view::SavedView> {
+        let src = self.source.as_ref()?;
+        let browse = src.browse.as_ref()?;
+        let shown = self.results();
+        (shown.sql.trim() == src.sql)
+            .then(|| crate::view::SavedView::browse(&src.path, browse, shown.columns()))
+    }
+
+    pub(crate) fn snapshot(&self, active: bool) -> SavedTab {
         let cursor = self.editor.textarea.cursor();
         // Not rebuilt yet: as it was saved; else the view's own; else what
         // a newer build saved, untouched.
@@ -257,6 +285,7 @@ impl Tab {
             .as_ref()
             .map(crate::view::SavedView::to_json)
             .or_else(|| self.view.saved().map(|v| v.to_json()))
+            .or_else(|| self.saved_browse().map(|v| v.to_json()))
             .or_else(|| self.unknown_view.clone());
         SavedTab {
             name: self.name.clone(),
@@ -317,10 +346,7 @@ impl App {
             self.next_tab_id += 1;
             let mut tab = Tab::new(self.next_tab_id, st.name.clone(), Some(id), &self.theme);
             tab.editor.textarea.set_tab_length(self.tab_width);
-            let (text, pending, unknown) = restored_view(st);
-            tab.editor.set_text(&text);
-            tab.pending_view = pending;
-            tab.unknown_view = unknown;
+            tab.apply_saved(st);
             tab.editor
                 .textarea
                 .move_cursor(ratatui_textarea::CursorMove::Jump(

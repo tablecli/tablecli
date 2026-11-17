@@ -258,12 +258,48 @@ pub(crate) enum SavedView {
         #[serde(default)]
         tables: Vec<SavedPick>,
     },
+    /// A table opened from the catalog (`browse.rs`): its filter and sort,
+    /// and with a filter the columns it needs to become a `WHERE`.
+    Browse {
+        table: Vec<SavedSegment>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        filter: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sort: Option<SavedSort>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        columns: Vec<SavedColumn>,
+    },
 }
 
-/// A database or schema in a saved path.
+/// A browsed table's sort.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedSort {
+    pub(crate) column: String,
+    #[serde(default)]
+    pub(crate) descending: bool,
+}
+
+/// A column of a browsed table, for its filter.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SavedColumn {
+    pub(crate) name: String,
+    #[serde(default, rename = "type")]
+    pub(crate) type_name: String,
+}
+
+/// What a saved browse tab shows: the table, filter, sort and columns.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BrowseState {
+    pub(crate) path: tablecli_core::ObjectPath,
+    pub(crate) filter: String,
+    pub(crate) sort: Option<(String, bool)>,
+    pub(crate) columns: Vec<tablecli_core::Column>,
+}
+
+/// A step of a saved path: its kind (`ObjectKind::name`) and name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SavedSegment {
-    /// `database` or `schema`.
+    /// `database`, `schema`, `table`, … (see `ObjectKind::name`).
     pub(crate) kind: String,
     pub(crate) name: String,
 }
@@ -311,7 +347,9 @@ impl SavedView {
         &self,
     ) -> Option<(tablecli_core::ObjectPath, Vec<tablecli_core::erd::Pick>)> {
         use tablecli_core::{ObjectKind, ObjectPath};
-        let Self::Diagram { parent, tables } = self;
+        let Self::Diagram { parent, tables } = self else {
+            return None;
+        };
         let mut path = ObjectPath::root();
         for s in parent {
             let kind = match s.kind.as_str() {
@@ -329,6 +367,70 @@ impl SavedView {
             })
             .collect();
         Some((path, picks))
+    }
+
+    /// A browsed table as saved: columns only with a filter (it needs
+    /// them; else the run brings them).
+    pub(crate) fn browse(
+        path: &tablecli_core::ObjectPath,
+        browse: &crate::browse::Browse,
+        columns: &[tablecli_core::Column],
+    ) -> Self {
+        let filtered = !browse.filter.trim().is_empty();
+        Self::Browse {
+            table: path
+                .segments()
+                .iter()
+                .map(|s| SavedSegment {
+                    kind: s.kind.name().to_owned(),
+                    name: s.name.clone(),
+                })
+                .collect(),
+            filter: browse.filter.clone(),
+            sort: browse.sort.as_ref().map(|(column, descending)| SavedSort {
+                column: column.clone(),
+                descending: *descending,
+            }),
+            columns: if filtered {
+                columns
+                    .iter()
+                    .map(|c| SavedColumn {
+                        name: c.name.clone(),
+                        type_name: c.type_name.clone(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// A browsed table's state; `None` for another view or a path with a
+    /// kind this build doesn't know.
+    pub(crate) fn as_browse(&self) -> Option<BrowseState> {
+        let Self::Browse {
+            table,
+            filter,
+            sort,
+            columns,
+        } = self
+        else {
+            return None;
+        };
+        let mut path = tablecli_core::ObjectPath::root();
+        for s in table {
+            path = path.child(tablecli_core::ObjectKind::from_name(&s.kind)?, &s.name);
+        }
+        path.last()?;
+        Some(BrowseState {
+            path,
+            filter: filter.clone(),
+            sort: sort.as_ref().map(|s| (s.column.clone(), s.descending)),
+            columns: columns
+                .iter()
+                .map(|c| tablecli_core::Column::new(&c.name, &c.type_name))
+                .collect(),
+        })
     }
 
     pub(crate) fn to_json(&self) -> String {
@@ -460,6 +562,52 @@ impl Scroll {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_browsed_table_saves_its_filter_sort_and_columns() {
+        use tablecli_core::{Column, ObjectKind, ObjectPath};
+        let path = ObjectPath::root()
+            .child(ObjectKind::Schema, "public")
+            .child(ObjectKind::Folder, "Tables")
+            .child(ObjectKind::MaterializedView, "daily");
+        let mut b = crate::browse::Browse::new(1000);
+        let columns = vec![Column::new("day", "date"), Column::new("n", "int")];
+        // No filter: the columns aren't needed, so not saved.
+        let plain = SavedView::browse(&path, &b, &columns);
+        assert_eq!(
+            plain.to_json(),
+            r#"{"kind":"browse","table":[{"kind":"schema","name":"public"},{"kind":"folder","name":"Tables"},{"kind":"materialized_view","name":"daily"}]}"#
+        );
+        b.filter = "n > 3".into();
+        b.sort = Some(("day".into(), true));
+        let full = SavedView::browse(&path, &b, &columns);
+        let back = SavedView::from_json(&full.to_json()).expect("reads back");
+        assert_eq!(back, full);
+        let state = back.as_browse().expect("a browse");
+        assert_eq!(state.path, path);
+        assert_eq!(state.filter, "n > 3");
+        assert_eq!(state.sort, Some(("day".to_owned(), true)));
+        assert_eq!(state.columns, columns);
+        assert_eq!(full.as_diagram(), None, "not a diagram");
+        // A kind this build doesn't know, or no table: not loaded.
+        let odd = r#"{"kind":"browse","table":[{"kind":"galaxy","name":"x"}]}"#;
+        assert_eq!(SavedView::from_json(odd).and_then(|v| v.as_browse()), None);
+        let empty = r#"{"kind":"browse","table":[]}"#;
+        assert_eq!(
+            SavedView::from_json(empty).and_then(|v| v.as_browse()),
+            None
+        );
+        // What it says until loaded.
+        assert_eq!(
+            crate::browse::placeholder(&state),
+            "Rows of daily, filtered by n > 3, sorted by day descending: Enter loads them"
+        );
+        let state = plain.as_browse().expect("a browse");
+        assert_eq!(
+            crate::browse::placeholder(&state),
+            "Rows of daily: Enter loads them"
+        );
+    }
+
     use super::*;
     use crossterm::event::KeyModifiers;
 

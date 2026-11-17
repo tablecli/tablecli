@@ -237,7 +237,13 @@ impl App {
         let Some(tab) = self.tabs.get(self.tab) else {
             return;
         };
-        if tab.pending_view.is_none() || tab.running.is_some() {
+        // Only diagrams rebuild on their own; a browsed table waits for
+        // Enter (`browse.rs`).
+        let diagram = matches!(
+            tab.pending_view,
+            Some(crate::view::SavedView::Diagram { .. })
+        );
+        if !diagram || tab.running.is_some() {
             return;
         }
         let Some(session) = tab.session.or(self.active) else {

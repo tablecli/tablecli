@@ -215,7 +215,73 @@ fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
     }
 }
 
+/// What a browsed table restored at start says until Enter loads it.
+pub(crate) fn placeholder(state: &crate::view::BrowseState) -> String {
+    let name = state.path.last().map_or("", |s| s.name.as_str());
+    let mut text = format!("Rows of {name}");
+    if !state.filter.is_empty() {
+        text.push_str(&format!(", filtered by {}", state.filter));
+    }
+    if let Some((col, desc)) = &state.sort {
+        text.push_str(&format!(
+            ", sorted by {col}{}",
+            if *desc { " descending" } else { "" }
+        ));
+    }
+    text.push_str(": Enter loads them");
+    text
+}
+
 impl App {
+    /// Enter on a browsed table restored at start: runs it in place, with
+    /// its filter and sort, once its connection is up.
+    pub(crate) fn reload_browse(&mut self) {
+        let tab = &self.tabs[self.tab];
+        let Some(state) = tab
+            .pending_view
+            .as_ref()
+            .and_then(crate::view::SavedView::as_browse)
+        else {
+            self.status = Some(Outcome::Error(
+                "This table was saved by a newer tablecli; open it from the catalog".into(),
+            ));
+            return;
+        };
+        let Some((id, session)) = tab
+            .session
+            .or(self.active)
+            .and_then(|id| self.sessions.get(id).map(|s| (id, s)))
+        else {
+            self.status = Some(Outcome::Error("Not connected".into()));
+            return;
+        };
+        if session.conn.is_none() {
+            self.status = Some(Outcome::Error(format!(
+                "{} is not connected — expand it in the catalog (F2)",
+                session.label
+            )));
+            return;
+        }
+        let dialect = session.adapter.info().dialect;
+        let mut browse = Browse::new(self.browse_limit());
+        browse.filter = state.filter;
+        browse.sort = state.sort;
+        let Some(sql) = browse_sql(dialect, &state.path, &browse, &state.columns) else {
+            self.status = Some(Outcome::Error(
+                "This connection can't browse that table".into(),
+            ));
+            return;
+        };
+        self.active = Some(id);
+        self.tabs[self.tab].editor.set_text(&format!("{sql};"));
+        self.set_source(id, state.path, &sql);
+        if let Some(src) = &mut self.tabs[self.tab].source {
+            src.browse = Some(browse);
+        }
+        self.run(vec![sql]);
+        self.browse_estimate();
+    }
+
     /// The browse state of the shown result, if it is a browsed table.
     pub(crate) fn browsing(&self) -> Option<&Browse> {
         self.result_source().and_then(|s| s.browse.as_ref())
@@ -642,6 +708,51 @@ mod app_tests {
         );
         // Still editable: the result's source is the table.
         assert!(app.edit_target().is_ok(), "{:?}", app.edit_target().err());
+
+        // Saved with the tab: the table, its filter and sort, and the
+        // columns the filter needs.
+        let saved = app.tabs[app.tab].snapshot(true);
+        let view = saved
+            .view
+            .as_deref()
+            .and_then(crate::view::SavedView::from_json)
+            .and_then(|v| v.as_browse())
+            .expect("a browse tab saves its state");
+        assert_eq!(view.filter, "n = 7");
+        assert_eq!(view.sort, Some(("id".to_owned(), true)));
+        assert_eq!(view.columns.len(), 3);
+        // Restored: says what it will load, and runs nothing on its own.
+        app.new_tab(Some("restored".into()));
+        app.tabs[app.tab].apply_saved(&saved);
+        app.rebuild_view_if_needed();
+        pump(&mut app, &mut rx).await;
+        let message = app.tabs[app.tab].view.message().map(|m| m.text.clone());
+        assert_eq!(
+            message.as_deref(),
+            Some("Rows of t, filtered by n = 7, sorted by id descending: Enter loads them")
+        );
+        assert!(app.tabs[app.tab].running.is_none());
+        // Enter in the pane loads it in place, filtered and sorted.
+        app.set_focus(crate::app::Focus::Results);
+        let tabs = app.tabs.len();
+        key(&mut app, KeyCode::Enter);
+        pump(&mut app, &mut rx).await;
+        assert_eq!(app.tabs.len(), tabs, "in place");
+        assert_eq!(rows(&app), 25, "{:?}", app.status);
+        let first = app.tabs[app.tab]
+            .results()
+            .selected_value()
+            .map(ToString::to_string);
+        assert_eq!(first.as_deref(), Some("2407"), "sorted descending");
+        let b = app.browsing().expect("browsing again");
+        assert_eq!(
+            (b.filter.as_str(), b.sort.clone()),
+            ("n = 7", Some(("id".into(), true)))
+        );
+        assert!(app.tabs[app.tab].pending_view.is_none());
+        // Saved again as a browse tab, the same.
+        let again = app.tabs[app.tab].snapshot(true).view;
+        assert_eq!(again, saved.view);
         // Browse pages stay out of history.
         let _ = std::fs::remove_dir_all(&dir);
     }
