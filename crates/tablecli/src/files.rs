@@ -390,6 +390,13 @@ pub(crate) fn editor_command() -> String {
         })
 }
 
+/// Writes the editor's temporary file: a new file (never one already at
+/// that path), readable by the user only, since it holds the query.
+fn write_temp(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    tablecli_store::private::create_new_private_file(path)?.write_all(contents.as_bytes())
+}
+
 /// Runs `editor` on a temporary copy of `text` and returns the edited text.
 /// The terminal must be out of TUI mode.
 pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, String> {
@@ -403,7 +410,7 @@ pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, St
     if !contents.ends_with('\n') {
         contents.push('\n');
     }
-    std::fs::write(&path, contents).map_err(|e| format!("Couldn't write a temporary file: {e}"))?;
+    write_temp(&path, &contents).map_err(|e| format!("Couldn't write a temporary file: {e}"))?;
     // Through the shell, so `code --wait` and similar values work.
     #[cfg(unix)]
     let status = std::process::Command::new("sh")
@@ -541,6 +548,14 @@ mod tests {
             run_external_editor(&editor, "select 1").as_deref(),
             Ok("select 1\nwhere 1 = 1\n")
         );
+        // The editor gets a file only the user can read: this one writes
+        // the file's mode into it (BSD `stat`, else GNU `stat`).
+        std::fs::write(
+            &script,
+            "m=$(stat -f %Lp \"$1\" 2>/dev/null || stat -c %a \"$1\"); echo \"$m\" > \"$1\"\n",
+        )
+        .expect("script");
+        assert_eq!(run_external_editor(&editor, "x").as_deref(), Ok("600\n"));
         // A failing editor leaves the buffer alone and says so.
         let err = run_external_editor("false", "x").expect_err("fails");
         assert!(err.contains("unchanged"), "{err}");

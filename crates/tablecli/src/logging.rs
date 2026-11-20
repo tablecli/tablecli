@@ -52,10 +52,7 @@ pub(crate) fn init(flag: Option<&str>) -> Result<Option<PathBuf>, String> {
     let filter = Targets::from_str(&filter_spec(&requested))
         .map_err(|e| format!("invalid log filter {requested:?}: {e}"))?;
     let path = log_path().ok_or("no state directory for the log file")?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = open_log(&path)?;
     let layer = tracing_subscriber::fmt::layer()
         .with_ansi(false)
         .with_target(true)
@@ -76,6 +73,16 @@ pub(crate) fn init(flag: Option<&str>) -> Result<Option<PathBuf>, String> {
 
 use tracing_subscriber::Layer as _;
 
+/// Creates (truncating) the log file, readable by the user only, in a
+/// private state directory.
+fn open_log(path: &std::path::Path) -> Result<std::fs::File, String> {
+    use tablecli_store::private;
+    if let Some(dir) = path.parent() {
+        private::create_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    private::create_private_file(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +98,29 @@ mod tests {
         assert!(t.would_enable("tablecli_postgres::connection", &tracing::Level::DEBUG));
         assert!(!t.would_enable("tokio_postgres::query", &tracing::Level::DEBUG));
         assert!(t.would_enable("tokio_postgres::query", &tracing::Level::WARN));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn log_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-log-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        let path = dir.join("tablecli.log");
+        let mode = |p: &std::path::Path| {
+            std::fs::metadata(p).expect("metadata").permissions().mode() & 0o777
+        };
+        drop(open_log(&path).expect("created"));
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(&dir), 0o700);
+        // A log left by an older version, readable by everyone.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        drop(open_log(&path).expect("reopened"));
+        assert_eq!(mode(&path), 0o600);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

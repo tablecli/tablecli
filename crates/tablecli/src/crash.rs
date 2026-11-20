@@ -69,14 +69,17 @@ fn format_report(message: &str, location: &str, backtrace: &str) -> String {
     )
 }
 
-/// Writes `crash-<unix seconds>.txt` in `dir` (created if needed).
+/// Writes `crash-<unix seconds>.txt` in `dir` (created if needed), readable
+/// by the user only.
 fn write_report(dir: &Path, text: &str) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
+    use std::io::Write as _;
+    use tablecli_store::private;
+    private::create_private_dir(dir)?;
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let path = dir.join(format!("crash-{secs}.txt"));
-    std::fs::write(&path, text)?;
+    private::create_private_file(&path)?.write_all(text.as_bytes())?;
     Ok(path)
 }
 
@@ -118,6 +121,13 @@ mod tests {
         let s = summary("boom", "here", Some(&path));
         assert!(s.contains(&path.display().to_string()) && s.contains(ISSUES_URL));
         assert!(summary("boom", "here", None).contains("message below"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).expect("meta").permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

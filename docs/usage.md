@@ -409,6 +409,13 @@ shares through git:
 | Debug log (only with `--log debug` or `TABLECLI_LOG=debug`) | `tablecli.log` in the state directory. It holds timings, row counts and errors, never secrets, connection settings or cell values |
 | Crash reports | `crash-<time>.txt` in the state directory; the message after a crash says which file |
 
+On Unix, `connections.toml`, the state directory and everything tablecli
+writes in it (`state.db` with its `-wal` and `-shm` files, the log, crash
+reports) are readable by your user only (`0600`, the directory `0700`);
+files an older version created with wider permissions are corrected when
+opened. The temporary file `Alt+e` hands to `$EDITOR` is created new, also
+`0600`, and deleted afterwards.
+
 **Settings** live in `settings.toml` next to `connections.toml`:
 
 ```toml

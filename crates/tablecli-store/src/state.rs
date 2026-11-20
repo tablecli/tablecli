@@ -216,12 +216,35 @@ fn db_error(e: rusqlite::Error) -> StoreError {
 impl StateDb {
     /// Opens (creating if needed) `state.db` in `dir`, applies migrations and
     /// prunes old history.
+    ///
+    /// The directory and the database files are readable by the user only
+    /// (`0700` and `0600` on Unix), corrected if an older version created
+    /// them with the default mode: the history holds every query run.
     pub fn open(dir: &Path) -> Result<Self> {
-        std::fs::create_dir_all(dir).map_err(|source| StoreError::Io {
-            path: dir.to_owned(),
-            source,
-        })?;
-        Self::init(Connection::open(dir.join(FILE_NAME)).map_err(db_error)?)
+        let io = |path: &Path| {
+            let path = path.to_owned();
+            move |source| StoreError::Io { path, source }
+        };
+        crate::private::create_private_dir(dir).map_err(io(dir))?;
+        let path = dir.join(FILE_NAME);
+        // Created here rather than by SQLite so it starts out `0600`; SQLite
+        // gives the `-wal` and `-shm` files the database file's mode.
+        if !path.exists() {
+            drop(crate::private::create_private_file(&path).map_err(io(&path))?);
+        }
+        let files = [
+            path.clone(),
+            dir.join(format!("{FILE_NAME}-wal")),
+            dir.join(format!("{FILE_NAME}-shm")),
+        ];
+        for file in &files {
+            crate::private::make_private(file).map_err(io(file))?;
+        }
+        let db = Self::init(Connection::open(&path).map_err(db_error)?)?;
+        for file in &files {
+            crate::private::make_private(file).map_err(io(file))?;
+        }
+        Ok(db)
     }
 
     /// An in-memory database (tests, or when no state dir is available).
@@ -923,6 +946,36 @@ mod tests {
             db.setting("layout.catalog_width").expect("get").as_deref(),
             Some("44")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_files_are_private_and_corrected_on_open() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::private::mode;
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-state-mode-{}-{}",
+            std::process::id(),
+            crate::new_profile_id()
+        ));
+        let db = StateDb::open(&dir).expect("open");
+        db.record_query(&entry(0, "select 1")).expect("insert");
+        assert_eq!(mode(&dir), 0o700);
+        for name in ["state.db", "state.db-wal", "state.db-shm"] {
+            assert_eq!(mode(&dir.join(name)), 0o600, "{name}");
+        }
+        drop(db);
+
+        // A state.db (and folder) from before, readable by everyone.
+        let lax = std::fs::Permissions::from_mode(0o644);
+        std::fs::set_permissions(dir.join("state.db"), lax).expect("chmod");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let db = StateDb::open(&dir).expect("reopen");
+        assert_eq!(mode(&dir.join("state.db")), 0o600);
+        assert_eq!(mode(&dir), 0o700);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

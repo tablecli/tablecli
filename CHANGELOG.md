@@ -69,6 +69,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Private state files (20.6)
+
+`state.db` holds every query run and the text of every tab, yet it, the
+debug log and crash reports were created with the default mode, often
+readable by other users of the machine; only `connections.toml` was
+`0600`. On Unix the state directory is now `0700` and `state.db` (with its
+`-wal` and `-shm`), `tablecli.log` and `crash-*.txt` are `0600`, set when
+created and corrected when an existing file is opened, so upgrading fixes
+files an older version wrote. `state.db` is created by tablecli before
+SQLite opens it, because SQLite gives the `-wal` and `-shm` files the
+database file's mode. The `$EDITOR` temporary file is created with
+`create_new` and `0600`, so it never writes through a file or link planted
+at that path. The helpers live in `tablecli_store::private`; Windows keeps
+the user profile's own access rules.
+
 ### 2026-11-20 — Milestone 20 planned: hardening before going public
 
 A review of the whole tree before the repository goes public found six

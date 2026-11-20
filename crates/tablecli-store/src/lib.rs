@@ -11,6 +11,7 @@
 //!   (ADR 0008).
 
 mod paths;
+pub mod private;
 mod profiles;
 mod secrets;
 mod settings;
