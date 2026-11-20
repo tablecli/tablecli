@@ -69,6 +69,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A killed external editor doesn't leave the terminal in its mode (23.1, found in review)
+
+On a signal the external editor gets `SIGTERM` and two seconds; one that
+is still there is killed. A killed editor can't put the terminal back,
+and tablecli gave the terminal away when it started the editor, so its
+own restore writes nothing: the shell was left raw, without echo, on the
+alternate screen. A reviewer pointed this out. After a kill by force
+tablecli now resets the terminal itself: `stty sane` for the settings
+(what the editor changed isn't known, so the usual ones), then leave
+the alternate screen, turn mouse reporting and bracketed paste off, show
+the cursor. Not done when the editor ended by itself, which is every
+editor that handles `SIGTERM`. Also, an editor that can't be waited for
+is killed, where it was let go. Test: an editor that ignores `SIGTERM`
+after `stty raw -echo`; the terminal is in line mode afterwards, and raw
+without the change. Plan: [milestone 23](docs/plans/milestone-23.md).
+
 ### 2026-11-20 — After `Ctrl+Z` the terminal is taken back in the foreground only (23.1, found in review)
 
 23.1 waited 50 ms for a signal after being continued, then took the

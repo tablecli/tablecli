@@ -153,6 +153,26 @@ pub(crate) fn restore() {
     let _ = err.flush();
 }
 
+/// Puts back a terminal that another program left in its own mode (the
+/// external editor, killed before it could): line input with echo, the
+/// main screen, the cursor shown. Not for tablecli's own mode, which
+/// [`restore`] undoes exactly.
+pub(crate) fn reset() {
+    // The settings the editor changed are not known here; `stty` has the
+    // usual ones.
+    #[cfg(unix)]
+    let _ = std::process::Command::new("stty").arg("sane").status();
+    let mut err = io::stderr();
+    let _ = execute!(
+        err,
+        DisableBracketedPaste,
+        DisableMouseCapture,
+        LeaveAlternateScreen,
+        crossterm::cursor::Show
+    );
+    let _ = err.flush();
+}
+
 /// Restores the terminal before the panic is reported, so the message is
 /// readable and the shell usable, then writes a crash report
 /// ([`crate::crash`]). Installed before the terminal enters TUI mode.

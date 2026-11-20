@@ -833,7 +833,12 @@ async fn event_loop(
                     tokio::select! {
                         signal = signals.recv_away() => {
                             tracing::info!(signal, "ended by a signal in the external editor");
-                            edit.stop();
+                            if edit.stop() {
+                                // Killed before it could put the terminal
+                                // back: the shell must not be left in the
+                                // editor's mode.
+                                terminal::reset();
+                            }
                             return Ok(Some(signal));
                         }
                         () = tokio::time::sleep(EDITOR_POLL) => {}

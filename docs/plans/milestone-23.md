@@ -76,6 +76,13 @@ Found in review (a second reader went over the branch before merging):
   `Ctrl+Z`, `bg`, `kill %1` ends the job (fails with the check out); `fg`
   draws the screen again and a signal then ends it (fails if tablecli
   never thinks itself in the foreground).
+- **An editor that had to be killed left the terminal as it had it**
+  (raw, no echo, the alternate screen), and tablecli, which no longer
+  holds the terminal at that point, put nothing back. After a kill by
+  force it now resets the terminal (`stty sane`, leave the alternate
+  screen, show the cursor). Test: an editor that ignores `SIGTERM` in raw
+  mode; the terminal is in line mode afterwards (raw without the reset).
+  If the editor can't be waited for, it is killed, not left running.
 
 ## 23.2 The tunnel at exit, in the TUI
 

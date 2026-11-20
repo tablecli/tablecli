@@ -459,7 +459,11 @@ impl ExternalEdit {
         match self.child.try_wait() {
             Ok(None) => None,
             Ok(Some(status)) => Some(self.read(status)),
-            Err(e) => Some(Err(format!("Couldn't wait for {}: {e}", self.editor))),
+            Err(e) => {
+                // Not left running unwatched.
+                let _ = self.child.kill();
+                Some(Err(format!("Couldn't wait for {}: {e}", self.editor)))
+            }
         }
     }
 
@@ -487,8 +491,9 @@ impl ExternalEdit {
     /// Ends the editor because tablecli is ending: asks first (`SIGTERM`,
     /// so that it can put the terminal back), and kills it if it is still
     /// there two seconds later. What a wrapper script started without
-    /// `exec` isn't reached.
-    pub(crate) fn stop(mut self) {
+    /// `exec` isn't reached. Returns whether it had to be killed: it has
+    /// then left the terminal as it had it.
+    pub(crate) fn stop(mut self) -> bool {
         #[cfg(unix)]
         {
             let _ = std::process::Command::new("kill")
@@ -497,13 +502,14 @@ impl ExternalEdit {
             let asked = std::time::Instant::now();
             while asked.elapsed() < std::time::Duration::from_secs(2) {
                 if !matches!(self.child.try_wait(), Ok(None)) {
-                    return;
+                    return false;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        true
     }
 }
 

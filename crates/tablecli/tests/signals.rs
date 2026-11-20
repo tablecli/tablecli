@@ -160,7 +160,16 @@ while True:
         _, status = os.waitpid(pid, 0)
         break
     time.sleep(0.05)
-sys.stdout.buffer.write(b"%d\n" % os.waitstatus_to_exitcode(status) + out[start:])
+# With `PTY_MODE` set, a second line says how the terminal was left.
+mode = b""
+if "PTY_MODE" in os.environ:
+    try:
+        flags = termios.tcgetattr(fd)[3]
+        line = flags & termios.ICANON and flags & termios.ECHO
+        mode = b"line mode\n" if line else b"raw mode\n"
+    except (OSError, termios.error):
+        mode = b"unknown mode\n"
+sys.stdout.buffer.write(b"%d\n" % os.waitstatus_to_exitcode(status) + mode + out[start:])
 "#;
 
 /// The TUI in a pseudo-terminal (see [`PTY_DRIVER`]), its configuration and
@@ -360,6 +369,46 @@ while True:
     threading.Thread(target=pipe, args=(c, u), daemon=True).start()
     threading.Thread(target=pipe, args=(u, c), daemon=True).start()
 "#;
+
+/// An editor that doesn't end when asked is killed, and can't put the
+/// terminal back: tablecli does, so the shell isn't left in the editor's
+/// mode (no echo, the alternate screen).
+#[test]
+fn an_editor_killed_by_force_does_not_leave_its_terminal_mode() {
+    let dir = temp_dir("signal-deaf-editor-bin");
+    let editor = dir.join("editor");
+    let said = dir.join("said");
+    // Ignores `SIGTERM` (as does the `sleep` it becomes), in raw mode on
+    // the alternate screen.
+    let script = format!(
+        "#!/bin/sh\ntrap '' TERM\nstty raw -echo\nprintf '\\033[?1049h'\n\
+         echo \"$$ $1\" > '{}'\nexec sleep 120\n",
+        said.display()
+    );
+    std::fs::write(&editor, script).expect("editor");
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let one = Path::new("1");
+    let env = [
+        ("VISUAL", editor.as_path()),
+        ("EDITOR", editor.as_path()),
+        ("PTY_MODE", one),
+    ];
+    let Some((status, written, _)) = tui_ended_by("editor", "signal-deaf-editor", "select 1", &env)
+    else {
+        return;
+    };
+    let said = std::fs::read_to_string(&said).expect("the editor ran");
+    let (pid, _) = said.trim().split_once(' ').expect("pid and file");
+    let editor_gone = !alive(pid);
+    if !editor_gone {
+        let _ = Command::new("kill").args(["-KILL", pid]).status();
+    }
+    assert_eq!(status, "143", "{written:?}");
+    assert!(editor_gone, "the editor is still running");
+    let (mode, written) = written.split_once('\n').unwrap_or((&written, ""));
+    assert_eq!(mode, "line mode", "{written:?}");
+    assert!(written.contains("\x1b[?1049l"), "{written:?}");
+}
 
 /// Puts the stand-in for `ssh` under `home`; returns a `PATH` that finds it
 /// first, and the file it logs to (to be passed in `FAKE_SSH_LOG`).
