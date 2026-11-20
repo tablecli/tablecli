@@ -35,17 +35,18 @@ a database, a folder of Parquet files or an S3 bucket, and go.
 
 ## Databases
 
-| Supported | Planned |
-|---|---|
-| ✅ SQLite | ⏳ Redis |
-| ✅ PostgreSQL | ⏳ MongoDB |
-| ✅ MySQL / MariaDB | ⏳ libSQL / Turso |
-| ✅ SQL Server | ⏳ Cloudflare D1 |
-| ✅ DuckDB (and CSV, Parquet, JSON files) | ⏳ BigQuery |
-| ✅ Folders and S3 buckets of data files | |
-| ✅ ClickHouse | ⏳ Snowflake |
-| ✅ DynamoDB | ⏳ Trino |
-| ✅ Any ODBC source | |
+| Stable | Experimental | Planned |
+|---|---|---|
+| ✅ SQLite | 🧪 SQL Server | ⏳ Redis |
+| ✅ PostgreSQL | 🧪 ClickHouse | ⏳ MongoDB |
+| ✅ MySQL / MariaDB | 🧪 DynamoDB | ⏳ libSQL / Turso |
+| ✅ DuckDB (and CSV, Parquet, JSON files) | 🧪 Any ODBC source | ⏳ Cloudflare D1 |
+| ✅ Folders of data files | 🧪 S3 buckets of data files | ⏳ BigQuery |
+| | | ⏳ Snowflake |
+| | | ⏳ Trino |
+
+Experimental adapters work and are tested against real servers, but they
+are newer and less used: expect rough edges, and please report them.
 
 Adding one is [a small Rust crate](docs/adapters.md) or a
 [plugin in any language](docs/plugins.md).

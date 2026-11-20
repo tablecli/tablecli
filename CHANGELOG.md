@@ -69,6 +69,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — The README marks adapters stable or experimental (20.7)
+
+The Databases table listed nine sources as equally supported. Four are
+used daily and have the deepest tests: SQLite, PostgreSQL, MySQL/MariaDB
+and DuckDB with data files and folders. SQL Server, ClickHouse, DynamoDB,
+ODBC and S3 buckets are newer and have seen fewer real servers (S3 only
+an S3-compatible store in a container so far), so the table now has an
+Experimental column for them, with one sentence saying what that means.
+Nothing changes in the program: an experimental adapter is built, shipped
+and tested like the others. It moves to Stable once it has been used
+against real servers for a while without surprises.
+
 ### 2026-11-20 — `cargo deny` checks the dependencies (20.10)
 
 The workspace pulls in 556 crates, and the rule that every dependency's
