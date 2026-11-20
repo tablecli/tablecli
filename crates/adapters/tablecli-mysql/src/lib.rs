@@ -14,8 +14,9 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts, OptsBuilder, SslOpts, Value as MyValue};
 use tablecli_core::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
-    Connection, Dialect, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues,
-    ParsedTarget, Result, RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
+    Connection, Dialect, Encryption, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec,
+    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Transport, Value, async_trait,
+    secrecy::SecretString,
 };
 use tokio::sync::Mutex;
 
@@ -143,14 +144,34 @@ impl Adapter for MySqlAdapter {
             base
         };
         let mode = config.require(TLS)?;
-        let (exec, opts) = match mode {
-            "disable" => connect_with(base, None).await?,
-            "require" => connect_with(base, Some(no_verify())).await?,
-            "verify-full" => connect_with(base, Some(SslOpts::default())).await?,
-            // prefer: try TLS, fall back to plain text like libpq's `prefer`.
+        let ((exec, opts), encryption) = match mode {
+            "disable" => (
+                connect_with(base, None).await.map_err(connect_error)?,
+                Encryption::None,
+            ),
+            "require" => (
+                connect_with(base, Some(no_verify()))
+                    .await
+                    .map_err(connect_error)?,
+                Encryption::Unverified,
+            ),
+            "verify-full" => (
+                connect_with(base, Some(SslOpts::default()))
+                    .await
+                    .map_err(connect_error)?,
+                Encryption::Verified,
+            ),
+            // prefer: try TLS, and fall back to plain text like libpq's
+            // `prefer`, but only when TLS itself failed: never after an
+            // authentication or other server error, which would only repeat
+            // the attempt (and send the password) without encryption.
             _ => match connect_with(base.clone(), Some(no_verify())).await {
-                Ok(ok) => ok,
-                Err(_) => connect_with(base, None).await?,
+                Ok(ok) => (ok, Encryption::Unverified),
+                Err(e) if tls_unavailable(&e) => (
+                    connect_with(base, None).await.map_err(connect_error)?,
+                    Encryption::None,
+                ),
+                Err(e) => return Err(connect_error(e)),
             },
         };
         let exec_id = exec.id();
@@ -159,6 +180,7 @@ impl Adapter for MySqlAdapter {
             meta: Mutex::new(None),
             opts,
             exec_id,
+            encryption,
         }))
     }
 }
@@ -180,10 +202,30 @@ fn no_verify() -> SslOpts {
         .with_danger_skip_domain_validation(true)
 }
 
-async fn connect_with(base: OptsBuilder, ssl: Option<SslOpts>) -> Result<(Conn, Opts)> {
+async fn connect_with(
+    base: OptsBuilder,
+    ssl: Option<SslOpts>,
+) -> std::result::Result<(Conn, Opts), mysql_async::Error> {
     let opts: Opts = base.ssl_opts(ssl).into();
-    let conn = Conn::new(opts.clone()).await.map_err(connect_error)?;
+    let conn = Conn::new(opts.clone()).await?;
     Ok((conn, opts))
+}
+
+/// Whether a connection attempt with TLS failed because of TLS: the server
+/// doesn't offer it, or the handshake failed (a TLS error, or the stream
+/// cut or garbled during it). Authentication and other server errors, and
+/// network errors before TLS (refused, timed out), aren't.
+fn tls_unavailable(e: &mysql_async::Error) -> bool {
+    use mysql_async::{DriverError, Error as E, IoError};
+    use std::io::ErrorKind;
+    match e {
+        E::Driver(DriverError::NoClientSslFlagFromServer) | E::Io(IoError::Tls(_)) => true,
+        E::Io(IoError::Io(io)) => matches!(
+            io.kind(),
+            ErrorKind::InvalidData | ErrorKind::ConnectionReset | ErrorKind::UnexpectedEof
+        ),
+        _ => false,
+    }
 }
 
 struct MyConnection {
@@ -193,6 +235,8 @@ struct MyConnection {
     meta: Mutex<Option<Conn>>,
     opts: Opts,
     exec_id: u32,
+    /// How the session is protected (with `prefer`, whether TLS was taken).
+    encryption: Encryption,
 }
 
 impl MyConnection {
@@ -259,6 +303,13 @@ impl Connection for MyConnection {
         let path = path.clone();
         self.with_meta(async move |conn| catalog::ddl(conn, &path).await)
             .await
+    }
+
+    fn transport(&self) -> Option<Transport> {
+        Some(Transport {
+            encryption: self.encryption,
+            fix: "TLS: Verify full (tls=verify-full)",
+        })
     }
 
     fn canceller(&self) -> Option<Canceller> {
@@ -433,6 +484,44 @@ pub(crate) fn query_error(e: mysql_async::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `prefer` retries in plain text only when TLS itself failed.
+    #[test]
+    fn plain_text_retry_only_when_tls_fails() {
+        use mysql_async::{DriverError, Error as E, IoError, ServerError};
+        use std::io::{Error as IoErr, ErrorKind};
+        let auth = E::Server(ServerError {
+            code: 1045,
+            message: "Access denied for user 'app'@'10.0.0.2' (using password: YES)".into(),
+            state: "28000".into(),
+        });
+        assert!(
+            !tls_unavailable(&auth),
+            "never after an authentication error"
+        );
+        let too_many = E::Server(ServerError {
+            code: 1040,
+            message: "Too many connections".into(),
+            state: "08004".into(),
+        });
+        assert!(!tls_unavailable(&too_many));
+        assert!(!tls_unavailable(&E::Io(IoError::Io(IoErr::from(
+            ErrorKind::ConnectionRefused
+        )))));
+        assert!(!tls_unavailable(&E::Io(IoError::Io(IoErr::from(
+            ErrorKind::TimedOut
+        )))));
+        assert!(tls_unavailable(&E::Driver(
+            DriverError::NoClientSslFlagFromServer
+        )));
+        assert!(tls_unavailable(&E::Io(IoError::Io(IoErr::new(
+            ErrorKind::InvalidData,
+            "received corrupt message"
+        )))));
+        assert!(tls_unavailable(&E::Io(IoError::Io(IoErr::from(
+            ErrorKind::UnexpectedEof
+        )))));
+    }
 
     #[test]
     fn parses_urls() {

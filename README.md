@@ -73,8 +73,11 @@ install, delete `tablecli-duckdb`: everything else works.
 - 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
 - 🔌 **Connections:** SSH tunnels, Docker discovery, project connections
   shared in git.
-- 🔒 **Secure by default:** passwords in the OS keychain, never in files;
-  read-only mode, confirm writes, warn on `UPDATE` without `WHERE`.
+- 🔒 **Careful with credentials:** passwords in the OS keychain, never in
+  files; read-only mode; confirmation before writes on connections marked
+  production (destructive ones on staging). Encryption follows each
+  database's own default, and tablecli warns when a remote connection
+  isn't encrypted or verified.
 - 🎨 **Themes:** dark, light, nord, gruvbox, dracula, solarized; preview
   with `:theme`, change any colour.
 - 🤖 **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.

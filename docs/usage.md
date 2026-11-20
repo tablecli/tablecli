@@ -102,6 +102,26 @@ the database that writes can't be recognised from the SQL that calls it
 (`SELECT archive_old_rows()`). For full guarantees, also connect as a
 database user that can only read.
 
+### Encryption
+
+Each database keeps its own client's default:
+
+| Database | Default | Encrypted and verified |
+|---|---|---|
+| PostgreSQL | `sslmode=prefer`: TLS if the server offers it, certificate not checked, else plain text | `sslmode=verify-full` |
+| MySQL / MariaDB | `tls=prefer`: the same; plain text only when the server has no TLS or the TLS handshake fails, never after a refused password | `tls=verify-full` |
+| ClickHouse | plain HTTP | **TLS (HTTPS)** (`secure=true`, port 8443); HTTPS always checks the certificate |
+| SQL Server | encrypted, certificate checked | the default; **Trust server certificate** skips the check |
+
+That suits a database on your machine, in a container or behind a tunnel,
+which rarely has a certificate. For one on another machine, after
+connecting tablecli says once, in the status line, when the connection
+**is not encrypted** or **is encrypted but the certificate wasn't checked**,
+and names the setting that fixes it. With `prefer` it reports what the
+server actually chose. No warning for `localhost`, loopback addresses,
+socket paths, or a connection through an SSH tunnel or a command run
+before connecting. Plugins report nothing.
+
 ### Running a command before connecting
 
 A server connection's **Run before connecting** field takes a shell

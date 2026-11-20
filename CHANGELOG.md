@@ -69,6 +69,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Transport security: warn about remote connections that aren't encrypted or verified (20.3)
+
+Postgres and MySQL default to `prefer` (TLS if offered, certificate not
+checked, plain text otherwise) and ClickHouse to plain HTTP, and nothing
+said which a connection ended up with. The defaults stay, since local and
+container databases rarely have TLS, but connections now report their
+transport through a defaulted `Connection::transport()`: Postgres asks
+`pg_stat_ssl` once after connecting to learn what `prefer` got, MySQL
+knows which branch of its `prefer` succeeded, ClickHouse and SQL Server
+report from their settings, plugins report nothing. After connecting to a
+host that isn't this machine (not loopback, a socket, or behind an SSH
+tunnel or a command run before connecting), the status line says once
+that the connection is not encrypted, or encrypted without a certificate
+check, and names the setting that fixes it. MySQL `prefer` no longer
+retries in plain text after any error: only when the server has no TLS or
+the handshake fails, so a refused password isn't sent again unencrypted;
+an integration test counts the server's `Aborted_connects` to prove it.
+The README's "secure by default" bullet becomes what is true, and
+SECURITY.md says how connections are protected. Decision record:
+[ADR 0018](docs/decisions/0018-transport-security-defaults.md).
+
 ### 2026-11-20 — Project trust: a project file runs nothing until trusted (20.1)
 
 A `.tablecli/connections.toml` found above the working directory was

@@ -583,6 +583,9 @@ pub(crate) struct App {
     pub(crate) keymap: crate::keymap::Keymap,
     /// Transaction mode and state per connection.
     pub(crate) transactions: HashMap<SessionId, crate::transactions::TxState>,
+    /// Connections already warned about an unencrypted or unverified
+    /// transport this run (said once, not at every reconnect).
+    pub(crate) transport_warned: std::collections::HashSet<SessionId>,
     /// Table structures loaded this run, per connection and table.
     pub(crate) structures: HashMap<(SessionId, ObjectPath), tablecli_core::TableInfo>,
     /// Resident memory of the process and when it was sampled.
@@ -647,6 +650,7 @@ impl App {
             read_only: false,
             query_timeout: None,
             transactions: HashMap::new(),
+            transport_warned: std::collections::HashSet::new(),
             structures: HashMap::new(),
             keymap: crate::keymap::Keymap::default(),
             rss: None,

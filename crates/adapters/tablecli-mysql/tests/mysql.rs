@@ -219,3 +219,70 @@ async fn read_only_option_refuses_writes() {
         .expect_err("read-only");
     assert!(err.to_string().to_lowercase().contains("read"), "{err}");
 }
+
+async fn try_connect(url: &str) -> Result<Arc<dyn Connection>, Error> {
+    let parsed = MySqlAdapter.parse_target(url).expect("valid test URL");
+    let config =
+        ConnectConfig::new(MySqlAdapter.options(), parsed.values, parsed.secrets).expect("config");
+    MySqlAdapter.connect(config).await
+}
+
+/// A one-row `SHOW … LIKE` value as text.
+async fn status(conn: &Arc<dyn Connection>, sql: &str) -> String {
+    let (_, _, rows) = run(conn, sql, None).await.expect(sql);
+    rows.first()
+        .and_then(|r| r.get(1))
+        .map(ToString::to_string)
+        .unwrap_or_default()
+}
+
+/// `tls=prefer` reports what it got, and retries in plain text only when
+/// TLS itself fails: an authentication error is one attempt, never a
+/// second one without encryption.
+#[tokio::test]
+async fn prefer_reports_tls_and_never_retries_after_an_auth_error() {
+    use tablecli_core::Encryption;
+    let Some((db, conn)) = connect().await else {
+        return;
+    };
+    let prefer = db.url.replace("tls=disable", "tls=prefer");
+    assert_ne!(prefer, db.url, "the test URL sets tls=disable");
+    let encrypted = try_connect(&prefer).await.expect("prefer connects");
+    let cipher = status(&encrypted, "SHOW SESSION STATUS LIKE 'Ssl_cipher'").await;
+    let expected = if cipher.is_empty() || cipher == "NULL" {
+        Encryption::None
+    } else {
+        Encryption::Unverified
+    };
+    assert_eq!(
+        encrypted.transport().map(|t| t.encryption),
+        Some(expected),
+        "cipher {cipher:?}"
+    );
+    let plain = try_connect(&db.url).await.expect("disable connects");
+    assert_eq!(
+        plain.transport().map(|t| t.encryption),
+        Some(Encryption::None)
+    );
+
+    // Each attempt the server refuses counts once in Aborted_connects.
+    let wrong = prefer.replacen(":tablecli@", ":wrong-password@", 1);
+    assert_ne!(wrong, prefer);
+    let before: u64 = status(&conn, "SHOW GLOBAL STATUS LIKE 'Aborted_connects'")
+        .await
+        .parse()
+        .expect("a count");
+    let err = try_connect(&wrong).await.expect_err("refused");
+    assert!(err.to_string().contains("Access denied"), "{err}");
+    let after: u64 = status(&conn, "SHOW GLOBAL STATUS LIKE 'Aborted_connects'")
+        .await
+        .parse()
+        .expect("a count");
+    if expected == Encryption::Unverified {
+        // Over TLS, refused, and not tried again in plain text.
+        assert_eq!(after - before, 1, "one attempt, no plain-text retry");
+    } else {
+        // A server without TLS: the TLS attempt itself fails first.
+        assert!(after - before <= 2);
+    }
+}

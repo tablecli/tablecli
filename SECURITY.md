@@ -29,3 +29,23 @@ Fixes go into the latest release.
   and never appear in SQL history.
 - The debug log (only with `--log debug`) records timings and errors, never
   connection settings or cell values.
+- `state.db` (query history and tab contents), the log and crash reports are
+  readable by your user only on Unix.
+
+## What tablecli does with connections
+
+- Encryption follows each database's own default: Postgres and MySQL
+  `prefer` (TLS when the server offers it, without checking the
+  certificate), plain HTTP for ClickHouse, encrypted and verified for SQL
+  Server. After connecting to another machine, tablecli warns once when the
+  connection isn't encrypted, or the certificate wasn't checked, and names
+  the setting that fixes it (`sslmode=verify-full`, `tls=verify-full`, …).
+  MySQL falls back to plain text only when the server has no TLS or the
+  handshake fails, never after a refused password.
+- Read-only mode refuses statements that write before they are sent, and
+  the database enforces it too where it can (see the usage guide for which
+  connections rely on tablecli's check alone). Connections marked
+  production ask before writes, staging before destructive statements.
+- A project's `.tablecli/connections.toml` from a repository is used only
+  after you trust it, and again after it changes: its connections can run
+  commands (`password_command`, a command run before connecting).

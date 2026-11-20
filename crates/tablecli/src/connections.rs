@@ -515,6 +515,21 @@ impl App {
                     s.label,
                     s.adapter.info().name
                 )));
+                // A remote connection that isn't encrypted or verified, once.
+                let default_host = s
+                    .adapter
+                    .options()
+                    .iter()
+                    .find(|o| o.key == "host")
+                    .and_then(|o| o.default)
+                    .unwrap_or("localhost");
+                let transport = s.conn.as_ref().and_then(|c| c.transport());
+                if let Some(warning) =
+                    crate::transport::warning(&s.label, &s.values, default_host, transport)
+                    && self.transport_warned.insert(id)
+                {
+                    self.status = Some(Outcome::Error(format!("Connected. {warning}")));
+                }
                 self.active = Some(id);
                 let startup = (s.profile_id.is_none())
                     .then(|| self.startup.take())

@@ -33,7 +33,8 @@ mod url;
 mod value;
 
 pub use adapter::{
-    Adapter, AdapterInfo, Cancel, Canceller, Capabilities, Connection, ParsedTarget,
+    Adapter, AdapterInfo, Cancel, Canceller, Capabilities, Connection, Encryption, ParsedTarget,
+    Transport,
 };
 pub use blocking::{BlockingConnection, spawn_blocking_connection};
 pub use catalog::{CatalogEntry, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment};

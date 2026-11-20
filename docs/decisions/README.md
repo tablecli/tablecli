@@ -27,3 +27,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0015](0015-results-pane-views.md) | The results pane is one container of views (`View` + `PaneView`), pages in a shared `TabStrip`, tab state in a `view` column | Accepted |
 | [0016](0016-files-and-s3-sources.md) | Folders and S3 buckets as sources: listed in the plugin (AWS SDK for S3), read by DuckDB; one credential chain; `httpfs` fetched ahead | Accepted |
 | [0017](0017-project-trust.md) | A project's connections are used only once the user trusts that folder with that exact `connections.toml`; recorded in `state.db` | Accepted |
+| [0018](0018-transport-security-defaults.md) | Encryption follows each database's own default; connections report their transport and remote ones that aren't encrypted or verified get a warning; MySQL `prefer` falls back only when TLS fails | Accepted |

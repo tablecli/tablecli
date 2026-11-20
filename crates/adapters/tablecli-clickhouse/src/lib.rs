@@ -21,6 +21,7 @@ use tablecli_core::{
     OptionSpec, OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Value, async_trait,
     secrecy::SecretString,
 };
+use tablecli_core::{Encryption, Transport};
 
 /// The ClickHouse adapter.
 #[derive(Debug, Clone, Copy, Default)]
@@ -431,6 +432,18 @@ impl Connection for ChConnection {
             .and_then(|r| r.first())
             .and_then(|v| v.as_str())
             .map(str::to_owned))
+    }
+
+    fn transport(&self) -> Option<Transport> {
+        // HTTPS always verifies the certificate (the platform's roots).
+        Some(Transport {
+            encryption: if self.server.base.starts_with("https:") {
+                Encryption::Verified
+            } else {
+                Encryption::None
+            },
+            fix: "TLS (HTTPS) on, port 8443 (secure=true)",
+        })
     }
 
     fn canceller(&self) -> Option<Canceller> {

@@ -36,6 +36,7 @@ mod terminal;
 mod testdb;
 mod themes;
 mod transactions;
+mod transport;
 mod tunnel;
 mod ui;
 mod view;

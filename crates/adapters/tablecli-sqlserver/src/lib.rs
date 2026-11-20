@@ -25,6 +25,7 @@ use tablecli_core::{
     Dialect, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget,
     Result, RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
 };
+use tablecli_core::{Encryption, Transport};
 use tiberius::{AuthMethod, Client, ColumnType, EncryptionLevel, QueryItem};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, Notify};
@@ -192,7 +193,23 @@ impl Adapter for SqlServerAdapter {
         // guard checks every statement either way.
         tds.readonly(config.flag(tablecli_core::READ_ONLY_OPTION));
         let exec = open(&tds).await?;
+        let transport = Transport {
+            encryption: match (
+                config.get(ENCRYPT).unwrap_or("require"),
+                config.flag(TRUST_CERT),
+            ) {
+                ("disable", _) => Encryption::None,
+                (_, true) => Encryption::Unverified,
+                _ => Encryption::Verified,
+            },
+            fix: if config.get(ENCRYPT) == Some("disable") {
+                "Encryption: Require (encrypt=true)"
+            } else {
+                "Trust server certificate off (trustServerCertificate=false)"
+            },
+        };
         Ok(Arc::new(MsConnection {
+            transport,
             config: tds,
             exec: Mutex::new(Some(exec)),
             meta: Mutex::new(None),
@@ -286,6 +303,9 @@ fn translate(sql: &str) -> Cow<'_, str> {
 }
 
 struct MsConnection {
+    /// How the session is protected, from the settings (tiberius encrypts
+    /// as asked or fails).
+    transport: Transport,
     config: tiberius::Config,
     /// The session running user statements; `None` after it broke (it is
     /// opened again on the next statement).
@@ -555,6 +575,10 @@ impl Connection for MsConnection {
         let path = path.clone();
         self.with_meta(async move |c| catalog::ddl(c, &path).await)
             .await
+    }
+
+    fn transport(&self) -> Option<Transport> {
+        Some(self.transport)
     }
 
     fn canceller(&self) -> Option<Canceller> {

@@ -131,10 +131,42 @@ pub trait Connection: Send + Sync {
         None
     }
 
+    /// How the connection's traffic to its server is protected, as learned
+    /// when connecting (with `prefer`, whether the server took TLS). `None`:
+    /// not known or not a network connection (files, plugins). The
+    /// application warns about a remote connection that isn't encrypted or
+    /// verified (ADR 0018).
+    fn transport(&self) -> Option<Transport> {
+        None
+    }
+
     /// Closes the connection gracefully. Dropping it must also be safe.
     async fn close(&self) -> Result<()> {
         Ok(())
     }
+}
+
+/// Whether a connection's traffic is encrypted, and its server checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encryption {
+    /// Plain text.
+    None,
+    /// Encrypted, but the server's certificate wasn't checked: safe from
+    /// eavesdropping, not from someone in the middle.
+    Unverified,
+    /// Encrypted, and the certificate checked against trusted roots and the
+    /// host name.
+    Verified,
+}
+
+/// What [`Connection::transport`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Transport {
+    /// How the traffic is protected.
+    pub encryption: Encryption,
+    /// The setting that would encrypt and verify, as the connection form
+    /// and URLs name it (`SSL mode: Verify full (sslmode=verify-full)`).
+    pub fix: &'static str,
 }
 
 impl fmt::Debug for dyn Connection {

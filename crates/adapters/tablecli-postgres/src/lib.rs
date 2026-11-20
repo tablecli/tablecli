@@ -26,8 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use futures_util::{StreamExt, pin_mut};
 use tablecli_core::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
-    Connection, Dialect, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues,
-    ParsedTarget, Result, RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
+    Connection, Dialect, Encryption, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec,
+    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Transport, Value, async_trait,
+    secrecy::SecretString,
 };
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::ToSql;
@@ -175,6 +176,7 @@ impl Adapter for PostgresAdapter {
         };
         let client = open(&pg, tls.as_ref()).await?;
         let zone = session_zone(&client).await;
+        let transport = transport(mode, &client).await;
         let cancel = Arc::new(PgCancel {
             token: std::sync::Mutex::new(client.cancel_token()),
             tls: tls.clone(),
@@ -186,8 +188,40 @@ impl Adapter for PostgresAdapter {
             cancel,
             in_transaction: AtomicBool::new(false),
             zone: std::sync::Mutex::new(zone),
+            transport,
         }))
     }
+}
+
+/// How the session is protected. With `prefer`, the server says whether it
+/// took TLS (`pg_stat_ssl`, readable by every user since Postgres 9.5);
+/// `None` if it can't tell.
+async fn transport(mode: SslMode, client: &Client) -> Option<Transport> {
+    const FIX: &str = "SSL mode: Verify full (sslmode=verify-full)";
+    let encryption = match mode {
+        SslMode::Disable => Encryption::None,
+        SslMode::Require => Encryption::Unverified,
+        SslMode::VerifyFull => Encryption::Verified,
+        SslMode::Prefer => {
+            let rows = client
+                .simple_query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()")
+                .await
+                .ok()?;
+            let ssl = rows.iter().find_map(|m| match m {
+                tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0).map(|v| v == "t"),
+                _ => None,
+            })?;
+            if ssl {
+                Encryption::Unverified
+            } else {
+                Encryption::None
+            }
+        }
+    };
+    Some(Transport {
+        encryption,
+        fix: FIX,
+    })
 }
 
 /// Opens a session and spawns its connection task.
@@ -217,6 +251,8 @@ struct PgConnection {
     in_transaction: AtomicBool,
     /// The session's `TimeZone`, for showing `timestamptz` (`None`: UTC).
     zone: std::sync::Mutex<Option<jiff::tz::TimeZone>>,
+    /// Learned when connecting; a reconnect uses the same settings.
+    transport: Option<Transport>,
 }
 
 /// The session's time zone (`SHOW TimeZone`); `None` for UTC or one the
@@ -338,6 +374,10 @@ impl Connection for PgConnection {
 
     fn canceller(&self) -> Option<Canceller> {
         Some(Canceller::new(SharedCancel(self.cancel.clone())))
+    }
+
+    fn transport(&self) -> Option<Transport> {
+        self.transport
     }
 }
 

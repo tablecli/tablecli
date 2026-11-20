@@ -379,6 +379,10 @@ impl Connection for Tunneled {
         self.inner.canceller()
     }
 
+    fn transport(&self) -> Option<tablecli_core::Transport> {
+        self.inner.transport()
+    }
+
     async fn close(&self) -> tablecli_core::Result<()> {
         self.inner.close().await
     }

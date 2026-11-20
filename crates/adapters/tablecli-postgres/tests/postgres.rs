@@ -551,3 +551,35 @@ async fn diagram_of_foreign_keys() {
     );
     schema.drop().await;
 }
+
+/// `sslmode=prefer` asks the server whether it took TLS; the test server
+/// has no TLS, so it reports plain text, like `disable`.
+#[tokio::test]
+async fn prefer_reports_what_the_server_took() {
+    use tablecli_core::Encryption;
+    let Some((db, conn)) = connect().await else {
+        return;
+    };
+    assert_eq!(
+        conn.transport().map(|t| t.encryption),
+        Some(Encryption::None)
+    );
+    let prefer = db.url.replace("sslmode=disable", "sslmode=prefer");
+    assert_ne!(prefer, db.url, "the test URL sets sslmode=disable");
+    let conn = connect_url(&prefer, false).await;
+    let (_, _, rows) = run(
+        &conn,
+        "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()",
+        None,
+    )
+    .await
+    .expect("pg_stat_ssl");
+    let expected = if rows[0][0] == Value::Bool(true) {
+        Encryption::Unverified
+    } else {
+        Encryption::None
+    };
+    let transport = conn.transport().expect("reported");
+    assert_eq!(transport.encryption, expected);
+    assert!(transport.fix.contains("sslmode=verify-full"));
+}
