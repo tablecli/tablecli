@@ -198,7 +198,10 @@ fn main() -> ExitCode {
     let log_error = logging::init(cli.log.as_deref()).err();
 
     // Plugins are found before anything resolves a target or lists adapters.
-    registry::load_plugins(tablecli_store::config_dir().as_deref());
+    registry::load_plugins(
+        tablecli_store::config_dir().as_deref(),
+        tablecli_store::state_dir().as_deref(),
+    );
 
     if cli.adapters {
         for a in registry::adapters() {
@@ -648,6 +651,9 @@ async fn run(
     theme: ui::theme::Theme,
     notices: Vec<String>,
 ) -> std::io::Result<()> {
+    // Where start-up time goes, for the debug log (microseconds since here).
+    let boot = std::time::Instant::now();
+    let since_boot = move || boot.elapsed().as_micros() as u64;
     let (tx, mut rx) = mpsc::unbounded_channel();
     let secrets: Arc<dyn tablecli_store::SecretStore> =
         Arc::from(tablecli_store::default_secret_store());
@@ -673,7 +679,9 @@ async fn run(
         }
         None => {}
     }
+    tracing::debug!(us = since_boot(), "start: state opened, layout loaded");
     app.init_connections(target);
+    tracing::debug!(us = since_boot(), "start: connections listed");
     for notice in notices {
         tracing::warn!("{notice}");
         app.status = Some(app::Outcome::Error(notice));
@@ -690,11 +698,15 @@ async fn run(
     let mut persist = tokio::time::interval(Duration::from_secs(2));
     persist.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+    let mut first_frame = true;
     while !app.should_quit {
         let started = std::time::Instant::now();
         // A restored tab's view (a diagram…) is rebuilt once shown.
         app.rebuild_view_if_needed();
         tui.draw(|frame| ui::draw(frame, &mut app))?;
+        if std::mem::take(&mut first_frame) {
+            tracing::debug!(us = since_boot(), "start: first frame drawn");
+        }
         let took = started.elapsed();
         if took > Duration::from_millis(50) {
             tracing::debug!(ms = took.as_millis() as u64, "slow redraw");

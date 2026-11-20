@@ -69,6 +69,36 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Plugins aren't started at every launch: their description is kept (21.3)
+
+Every start ran each plugin once to ask which adapters it serves
+(`hello`). For the DuckDB plugin that took 21 ms, two thirds of the whole
+start of the TUI and 11 of the 19 ms of a headless `-e 'select 1'`. The
+answer depends only on the plugin's executable, so it is now kept in
+`plugins.json` in the state directory together with the file's size and
+modification time; a plugin is started for its description only when it
+is new, has changed, or tablecli itself has (the file names the version
+that wrote it). A file that is missing or damaged is ignored and written
+again, and it is written whole and renamed, so two tablecli starting
+together read one version or the other. With it, `-e 'select 1'` takes
+the same time with the plugin installed as without.
+
+Alternatives: asking the plugins on a background thread still costs the
+time whenever the target needs a plugin, and a start without a target
+would list adapters late; not asking until an adapter is used can't work,
+since which targets a plugin takes (`.parquet`, `s3://`) is in that very
+answer. Plugin authors whose answer changes without the file changing
+`touch` it (documented in `docs/plugins.md`).
+
+This also narrows something the review before milestone 20 noted: every
+`tablecli-*` program next to the binary ran at every start. Now it runs
+once when first seen, and again only when it changes or is used.
+
+`--log debug` now marks the phases of a start (state opened, connections
+listed, first frame), which is how this was found. `PluginAdapter` gains
+`hello` and `from_hello`; `discover_with` takes the kept answers. The
+test runs the real binary with a plugin that counts its own starts.
+
 ### 2026-11-20 — A name an untrusted project defines is an error, also when the user has one of that name (21.2)
 
 Milestone 20 left this open: with a project connection `prod` and a

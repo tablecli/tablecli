@@ -185,7 +185,6 @@ is still missing is listed at the end of
 - **Review follow-ups** (listed in [milestone-20.md](milestone-20.md)):
   the row limit that
   doesn't stop the query on MySQL and SQL Server, work left on the UI
-  thread, `SIGTERM` handling, plugins run at every start (about 11 ms
-  each time with DuckDB installed), import's
+  thread, `SIGTERM` handling, import's
   "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
   keys in ODBC connection strings, CI on Windows, `cargo deny check` in CI.

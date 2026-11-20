@@ -21,9 +21,15 @@ and explains why any candidate was rejected. A built-in adapter wins over a
 plugin with the same id. The first plugin found for an id wins over later
 ones.
 
-At startup tablecli runs every candidate once, in parallel, to ask for its
-description (`hello`). A plugin has 5 seconds to answer. Then it runs one
-plugin process per open connection.
+The first time tablecli sees a candidate it runs it once to ask for its
+description (`hello`); a plugin has 5 seconds to answer. The answer is
+kept in `plugins.json` in the state directory and used at later starts,
+so a plugin isn't started again until one of its connections is opened or
+its file changes (size or modification time), or tablecli is updated.
+Then it runs one plugin process per open connection. While you develop a
+plugin whose `hello` answer changes without the executable changing (a
+script that imports other files), `touch` the executable or delete
+`plugins.json`.
 
 ## Protocol (version 1)
 

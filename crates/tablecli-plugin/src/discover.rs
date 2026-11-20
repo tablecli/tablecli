@@ -98,20 +98,62 @@ pub enum Probe {
 /// Results keep the priority order of `candidates`; a plugin serving
 /// several adapters gives one `Found` per adapter.
 pub fn discover(dirs: &[PathBuf]) -> Vec<Probe> {
-    let handles: Vec<_> = candidates(dirs)
+    discover_with(dirs, &|_| None).0
+}
+
+/// Like [`discover`], but a candidate whose answer to `hello` is `known`
+/// (kept from an earlier start, see [`PluginAdapter::hello`]) isn't
+/// started: its adapters come from that answer. Also returns the answers
+/// obtained by starting a plugin now, for the caller to keep. A known
+/// answer that no longer parses is dropped and the plugin asked again.
+pub fn discover_with(
+    dirs: &[PathBuf],
+    known: &dyn Fn(&Path) -> Option<serde_json::Value>,
+) -> (Vec<Probe>, Vec<(PathBuf, serde_json::Value)>) {
+    type Outcome = (Vec<Probe>, Option<(PathBuf, serde_json::Value)>);
+    let ask = |exe: PathBuf| -> Outcome {
+        match PluginAdapter::hello(&exe).and_then(|hello| {
+            PluginAdapter::from_hello(&exe, &hello).map(|adapters| (adapters, hello))
+        }) {
+            Ok((adapters, hello)) => (
+                adapters.into_iter().map(Probe::Found).collect(),
+                Some((exe, hello)),
+            ),
+            Err(e) => (vec![Probe::Failed(exe, e)], None),
+        }
+    };
+    // Known answers are read here; only the others cost a process, and
+    // those start side by side.
+    enum Pending {
+        Done(Outcome),
+        Asking(std::thread::JoinHandle<Outcome>),
+    }
+    let pending: Vec<Pending> = candidates(dirs)
         .into_iter()
         .map(|exe| {
-            std::thread::spawn(move || match PluginAdapter::probe_all(&exe) {
-                Ok(all) => all.into_iter().map(Probe::Found).collect(),
-                Err(e) => vec![Probe::Failed(exe, e)],
-            })
+            let adapters =
+                known(&exe).and_then(|hello| PluginAdapter::from_hello(&exe, &hello).ok());
+            match adapters {
+                Some(adapters) => {
+                    Pending::Done((adapters.into_iter().map(Probe::Found).collect(), None))
+                }
+                None => Pending::Asking(std::thread::spawn(move || ask(exe))),
+            }
         })
         .collect();
-    handles
-        .into_iter()
-        .filter_map(|h| h.join().ok())
-        .flatten()
-        .collect()
+    let mut probes = Vec::new();
+    let mut fresh = Vec::new();
+    for p in pending {
+        let outcome = match p {
+            Pending::Done(outcome) => Some(outcome),
+            Pending::Asking(handle) => handle.join().ok(),
+        };
+        if let Some((found, hello)) = outcome {
+            probes.extend(found);
+            fresh.extend(hello);
+        }
+    }
+    (probes, fresh)
 }
 
 #[cfg(all(test, unix))]

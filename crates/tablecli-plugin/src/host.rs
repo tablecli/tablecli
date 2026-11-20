@@ -73,8 +73,25 @@ impl PluginAdapter {
     /// built-in ones). A plugin serving several lists them in `adapters`;
     /// each session then names the one it wants in `hello`.
     pub fn probe_all(exe: &Path) -> std::result::Result<Vec<&'static Self>, String> {
+        Self::from_hello(exe, &Self::hello(exe)?)
+    }
+
+    /// Starts `exe` and returns its answer to `hello`: the description of
+    /// the adapters it serves. The answer depends only on the executable,
+    /// so it can be kept and given to [`PluginAdapter::from_hello`] at the
+    /// next start instead of starting the plugin again.
+    pub fn hello(exe: &Path) -> std::result::Result<Json, String> {
         let replies = probe_session(exe, None, &[])?;
-        let hello = replies.into_iter().next().ok_or("no reply to hello")?;
+        replies
+            .into_iter()
+            .next()
+            .ok_or_else(|| "no reply to hello".to_owned())
+    }
+
+    /// The adapters `exe` serves, from its answer to `hello` (fresh from
+    /// [`PluginAdapter::hello`] or kept from an earlier start). Nothing is
+    /// started; the plugin runs when one of its adapters is first used.
+    pub fn from_hello(exe: &Path, hello: &Json) -> std::result::Result<Vec<&'static Self>, String> {
         let listed = hello
             .get("adapters")
             .and_then(Json::as_array)

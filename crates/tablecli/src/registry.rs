@@ -40,17 +40,112 @@ static PLUGINS: OnceLock<PluginReport> = OnceLock::new();
 /// Loaded plugins (adapter id, executable) and rejected candidates (path, why).
 type PluginReport = (Vec<(&'static str, PathBuf)>, Vec<(PathBuf, String)>);
 
+/// What a plugin executable answered to `hello`, kept in the state
+/// directory so the next start doesn't have to start the plugin to learn
+/// which adapters it serves (starting the DuckDB plugin for that took two
+/// thirds of the whole start-up). An entry is used as long as the file it
+/// was read from hasn't changed.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Remembered {
+    path: PathBuf,
+    stamp: Stamp,
+    hello: serde_json::Value,
+}
+
+/// Size and modification time (seconds, nanoseconds) of an executable.
+type Stamp = (u64, u64, u32);
+
+#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Known {
+    /// The tablecli that wrote the file: another version asks again.
+    version: String,
+    plugins: Vec<Remembered>,
+}
+
+const KNOWN_FILE: &str = "plugins.json";
+
+fn stamp(exe: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(exe).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((meta.len(), modified.as_secs(), modified.subsec_nanos()))
+}
+
+impl Known {
+    /// The answers kept in `state_dir`, if they were written by this
+    /// version; nothing otherwise (a missing or damaged file is no error).
+    fn read(state_dir: &Path) -> Self {
+        std::fs::read(state_dir.join(KNOWN_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .filter(|k| k.version == env!("CARGO_PKG_VERSION"))
+            .unwrap_or_default()
+    }
+
+    /// The answer of `exe`, if the file is the one that gave it.
+    fn hello(&self, exe: &Path) -> Option<serde_json::Value> {
+        let now = stamp(exe)?;
+        self.plugins
+            .iter()
+            .find(|r| r.path == exe && r.stamp == now)
+            .map(|r| r.hello.clone())
+    }
+
+    /// Written whole to a file of its own and renamed, so another tablecli
+    /// starting at the same moment reads the old file or the new one.
+    fn write(&self, state_dir: &Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        tablecli_store::private::create_private_dir(state_dir)?;
+        let tmp = state_dir.join(format!("{KNOWN_FILE}.{}", std::process::id()));
+        let mut file = tablecli_store::private::create_private_file(&tmp)?;
+        file.write_all(&serde_json::to_vec(self).map_err(std::io::Error::other)?)?;
+        drop(file);
+        std::fs::rename(&tmp, state_dir.join(KNOWN_FILE))
+    }
+}
+
 /// Finds plugins (in `$TABLECLI_PLUGIN_PATH`, `<config dir>/plugins` and next
 /// to the executable) and registers them. Call once at startup, before
-/// anything looks adapters up; later calls do nothing.
-pub(crate) fn load_plugins(config_dir: Option<&Path>) {
+/// anything looks adapters up; later calls do nothing. A plugin whose
+/// answer to `hello` is kept in `state_dir` isn't started.
+pub(crate) fn load_plugins(config_dir: Option<&Path>, state_dir: Option<&Path>) {
     let started = std::time::Instant::now();
     let mut adapters: Vec<&'static dyn Adapter> = BUILTIN.to_vec();
     let mut found = Vec::new();
     let mut failed = Vec::new();
-    for probe in
-        tablecli_plugin::discover::discover(&tablecli_plugin::discover::plugin_dirs(config_dir))
-    {
+    let known = state_dir.map(Known::read).unwrap_or_default();
+    let (probes, asked) = tablecli_plugin::discover::discover_with(
+        &tablecli_plugin::discover::plugin_dirs(config_dir),
+        &|exe| known.hello(exe),
+    );
+    let started_plugins = asked.len();
+    if let Some(dir) = state_dir {
+        // What is still there and unchanged, plus what was asked just now.
+        let mut plugins: Vec<Remembered> = known
+            .plugins
+            .iter()
+            .filter(|r| stamp(&r.path) == Some(r.stamp))
+            .filter(|r| asked.iter().all(|(path, _)| *path != r.path))
+            .cloned()
+            .collect();
+        plugins.extend(asked.into_iter().filter_map(|(path, hello)| {
+            let stamp = stamp(&path)?;
+            Some(Remembered { path, stamp, hello })
+        }));
+        let now = Known {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            plugins,
+        };
+        if now != known
+            && let Err(e) = now.write(dir)
+        {
+            tracing::debug!("plugin answers not kept: {e}");
+        }
+    }
+    for probe in probes {
         match probe {
             Probe::Found(plugin) => {
                 let id = plugin.info().id;
@@ -70,6 +165,7 @@ pub(crate) fn load_plugins(config_dir: Option<&Path>) {
     }
     tracing::debug!(
         ms = started.elapsed().as_millis() as u64,
+        started = started_plugins,
         "plugin discovery"
     );
     if ALL.set(adapters).is_err() {
