@@ -69,6 +69,34 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Read-only guard: the first word counts whatever follows it (20.2)
+
+`read_only_violation` dropped every word followed by `(` before looking at
+the first one, so `EXEC('DROP TABLE t')` had no words left and passed, and
+`COPY (SELECT 1) TO PROGRAM 'id'` was judged as a `SELECT`; `SELECT
+set_config('default_transaction_read_only','off',false)` lifted the
+server's mode from inside a read. Now the first word of a statement is its
+first keyword or name, whatever follows it, and must be a known read; a
+statement that starts with anything else but a parenthesis (a quoted
+procedure name on SQL Server) is refused, an empty one allowed. Only the
+later scan for writing words still skips function calls (`replace(…)`).
+Functions that lift the mode or act outside the database are refused by
+name, also quoted or schema-qualified: `set_config`,
+`pg_terminate_backend`, `pg_cancel_backend`, the large-object writers,
+`dblink` and `dblink_exec`, `nextval`, `setval`, `load_extension` and a few
+server-administration functions. MySQL executable comments (`/*! … */`,
+`/*M! … */`) are code, so a statement containing one is refused, in every
+dialect, since an ODBC or plugin connection may reach MySQL under another
+dialect. `tx_read_only`, `super_read_only` and `read_only` join the
+mode-change words, also as `@@` variables. `destructive` no longer takes
+the update of an upsert (`ON DUPLICATE KEY UPDATE`, `ON CONFLICT … DO
+UPDATE`) for an `UPDATE` without `WHERE`, and asks before `MERGE`,
+`REPLACE INTO`, SQLite's `INSERT OR REPLACE` and `CREATE OR REPLACE TABLE`.
+The usage guide now says which connections also enforce read-only on the
+server and which rely on this check alone (standalone SQL Server, folders
+and S3, ODBC, DynamoDB, plugins), where a function defined in the database
+can still write.
+
 ### 2026-11-20 — Trigger and procedure bodies stay whole (20.5)
 
 The statement splitter cut at every top-level `;`, so `CREATE TRIGGER …

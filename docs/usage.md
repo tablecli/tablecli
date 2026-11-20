@@ -75,15 +75,32 @@ checkbox does it for one saved connection. The top bar then says
   `SET SESSION TRANSACTION READ ONLY`; ClickHouse sends `readonly=2`;
   SQL Server asks for `ApplicationIntent=ReadOnly`, which only an
   availability group acts on (it routes to a readable secondary).
-- **tablecli**, before sending anything: only reads run (`SELECT`, `WITH`,
-  `SHOW`, `EXPLAIN`, `VALUES`, …). A script with one write runs nothing.
-  This also blocks `BEGIN READ WRITE` and `SET TRANSACTION READ WRITE`,
-  which would otherwise lift the server's mode, and covers DynamoDB,
-  ODBC and a standalone SQL Server, which have no server-side mode.
+- **tablecli**, before sending anything: a statement runs only if its
+  first word is a read (`SELECT`, `WITH`, `SHOW`, `EXPLAIN`, `VALUES`, …),
+  whatever follows it (`EXEC('…')` and `COPY (SELECT …) TO PROGRAM` are
+  refused), and no writing word appears later. A script with one write
+  runs nothing. This also blocks `BEGIN READ WRITE`, `SET TRANSACTION READ
+  WRITE` and the MySQL variables `tx_read_only`, `transaction_read_only`,
+  `read_only` and `super_read_only`, which would otherwise lift the
+  server's mode; functions that lift it or act outside the database
+  (`set_config`, `pg_terminate_backend`, `pg_cancel_backend`, `lo_import`,
+  `lo_export`, `lo_unlink`, `dblink`, `dblink_exec`, `nextval`, `setval`,
+  `load_extension`, …); and MySQL executable comments (`/*! … */`,
+  `/*M! … */`), in every dialect.
 
-Functions with side effects (`SELECT pg_terminate_backend(…)`) can't be
-recognised from the SQL; for full guarantees, also connect as a database
-user that can only read.
+Which layer holds where:
+
+| Connection | Enforced by the server | Relies on tablecli's check alone |
+|---|---|---|
+| SQLite and DuckDB files | yes, the file is opened read-only | |
+| PostgreSQL, MySQL / MariaDB, ClickHouse | yes, the session is read-only | |
+| SQL Server | only in an availability group (routed to a readable secondary) | a standalone server |
+| Folders and S3 (DuckDB in memory), ODBC, DynamoDB, other plugins | | yes |
+
+Where only tablecli's check applies, a function or procedure defined in
+the database that writes can't be recognised from the SQL that calls it
+(`SELECT archive_old_rows()`). For full guarantees, also connect as a
+database user that can only read.
 
 ### Running a command before connecting
 

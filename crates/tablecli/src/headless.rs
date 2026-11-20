@@ -428,6 +428,16 @@ mod tests {
             .await
             .expect_err("refused");
         assert!(err.starts_with("not run"), "{err}");
+        // A first word followed by `(`, or a function that lifts the mode.
+        for sql in [
+            "exec('drop table t')",
+            "select set_config('default_transaction_read_only', 'off', false)",
+        ] {
+            let err = output(sql, OutputFormat::Csv, true)
+                .await
+                .expect_err("refused");
+            assert!(err.starts_with("not run"), "{sql}: {err}");
+        }
         assert_eq!(
             output("  ;  ", OutputFormat::Csv, false)
                 .await
