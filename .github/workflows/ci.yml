@@ -1,15 +1,18 @@
 name: CI
 
-# One Linux job: format, lint, and every test, the integration tests
+# A Linux job: format, lint, and every test, the integration tests
 # included. Real database servers run in Docker through testcontainers
-# (see crates/tablecli-testdb), so there is no per-database job and no build
-# matrix: platform builds happen only when a release tag is pushed
-# (release.yml). macOS is tested locally.
+# (see crates/tablecli-testdb), so there is no per-database job. A Windows
+# job builds and runs the tests that need no container. Release builds for
+# every platform happen only when a release tag is pushed (release.yml).
+# macOS is tested locally.
 
 on:
   push:
     branches: [main]
   pull_request:
+  # By hand, from the Actions tab (also while pushes say [skip ci]).
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -59,3 +62,23 @@ jobs:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
       - name: slim build (no DuckDB)
         run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb
+
+  # Windows ships as a release target, so its code paths (paths, the
+  # credential store, plugin discovery, no Unix permissions) are built and
+  # tested here. GitHub's Windows runners can't run the Linux images of
+  # the database servers, so the server tests are skipped, and the DuckDB
+  # plugin (a long C++ build, covered by the Linux job and by the release
+  # build) is left out.
+  windows:
+    runs-on: windows-latest
+    env:
+      TABLECLI_TEST_CONTAINERS: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: test (libraries and adapters)
+        run: cargo test --workspace --exclude tablecli --exclude tablecli-duckdb --exclude tablecli-odbc
+      - name: test (the application, without the DuckDB plugin)
+        run: cargo test -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver
+

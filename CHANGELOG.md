@@ -69,6 +69,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — CI: a Windows job, and a button to start CI by hand (22.4)
+
+Windows is a release target that no test has run on: its paths, the
+credential store, plugin discovery and everything behind `cfg(windows)`
+were only ever compiled, by the release build. Without a Windows machine
+the way to test it is a `windows-latest` runner, so `ci.yml` gets a second
+job that builds the workspace and runs the tests that need no container
+(the database servers are Linux images, which GitHub's Windows runners
+can't start). The DuckDB plugin is left out there: its C++ build is long,
+and the Linux job and the release build cover it. `workflow_dispatch` is
+added so the workflow can be started from the Actions tab for one run
+while pushes still say `[skip ci]`. The job has not run yet, so expect it
+to find things the first time: Windows-only warnings fail it, as on
+Linux, and tests that assume Unix without saying so will show.
+
 ### 2026-11-20 — Milestone 22 planned: the rest of the review
 
 Three faults from the review before milestone 20 were still in the

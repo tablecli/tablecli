@@ -194,4 +194,4 @@ is still missing is listed at the end of
   doesn't stop the query on MySQL and SQL Server, work left on the UI
   thread, `SIGTERM` handling, import's
   "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
-  keys in ODBC connection strings, CI on Windows, `cargo deny check` in CI.
+  keys in ODBC connection strings, `cargo deny check` in CI.
