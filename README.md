@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="docs/usage.md">usage &amp; keys</a> · <a href="docs/benchmarks.md">benchmarks</a> · <a href="CHANGELOG.md">changelog</a>
+  <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="docs/usage.md">usage &amp; keys</a> · <a href="docs/benchmarks.md">benchmarks</a> · <a href="docs/comparison.md">comparison</a> · <a href="CHANGELOG.md">changelog</a>
 </p>
 
 ---
@@ -29,7 +29,8 @@ laptop, a server over SSH or a minimal container. Download it, point it at
 a database, a folder of Parquet files or an S3 bucket, and go.
 
 - 🪶 **Light on memory.** Written in Rust; results stream into a virtualised
-  grid, so a big query won't eat your RAM. [Benchmarks](docs/benchmarks.md).
+  grid, so a big query won't eat your RAM. [Benchmarks](docs/benchmarks.md),
+  and [how it compares](docs/comparison.md) with other terminal tools.
 - ⌨️ **Keyboard first, mouse friendly.** `:` for every command, `?` for every
   key; click, scroll and resize anything.
 

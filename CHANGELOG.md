@@ -69,6 +69,43 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A measured comparison with other terminal database tools (20.11)
+
+The README says tablecli is light and starts at once, and until now gave
+only its own numbers. `scripts/bench-compare.py` runs tablecli, Harlequin,
+lazysql, rainfrog and sqlit on the same one-million-row SQLite file, each
+with its defaults in a pseudo-terminal, and measures install size, the
+time until the database is on screen, idle memory, and the time and
+memory to show a `select *`; the table and the method are in
+[docs/comparison.md](docs/comparison.md), linked from the README. On the
+reference machine tablecli is up in 86 ms with 10 MiB and holds 15 MiB
+with a result on screen; the two Python tools take 0.5 to 2.5 s and 128
+to 156 MiB before any query; lazysql starts faster than tablecli.
+
+This reverses the decision of 19.2 to have no comparison ("those age
+quickly, invite disputes, and would claim things we haven't measured").
+The objections are met differently: the numbers come from a script in the
+repository that anyone can rerun, the page states the versions and
+defaults, says where the comparison is not like for like (install size
+with and without DuckDB, how many rows each tool loads), says where
+another tool is faster, and asks for corrections. It measures weight and
+speed only, not features. The table stays out of the README itself, which
+links to the page.
+
+The script is Python (standard library only) rather than shell with
+`expect` like `scripts/bench.sh`: it has to time when a text appears on
+five different screens, strip escape sequences and add up a process tree.
+One thing it taught: on macOS a killed program can't finish exiting while
+its terminal still holds unread output, so the script keeps reading after
+the kill.
+
+`docs/benchmarks.md` is re-run on today's tree. The binary is 14.8 MiB
+(11.2 at rc.2: SQL Server, ClickHouse and the rest since). Opening a
+SQLite file and running `SELECT 1` takes 17 ms where rc.2 took 3: about
+11 ms are the DuckDB plugin, which is started for a handshake at every
+start (8 ms with the binary alone). That goes to the backlog entry about
+plugins running at start, which was there for another reason.
+
 ### 2026-11-20 — Documents brought back in line with the code (20.8)
 
 Three documents described an earlier tablecli. `docs/architecture.md`

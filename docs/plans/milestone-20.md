@@ -20,6 +20,7 @@ without it.
 | 20.8 | Documents that drifted from the code: the architecture, the feature checklist, the roadmap | Done |
 | 20.9 | MySQL over TLS: the adapter chooses its TLS provider, so a server that offers TLS no longer crashes the app | Done |
 | 20.10 | `cargo deny`: a `deny.toml` that checks every dependency for known vulnerabilities, a permissive licence and its source | Done |
+| 20.11 | A measured comparison with other terminal database tools: `scripts/bench-compare.py` and `docs/comparison.md`, linked from the README; benchmarks re-run | Done |
 
 ## 20.1 Project trust
 
@@ -219,7 +220,8 @@ These go to the backlog in [README.md](README.md):
   tunnels can be left behind.
 - Plugins found next to the binary run at every start for their
   handshake; with the binary in `~/.cargo/bin`, any `tablecli-*` program
-  there runs.
+  there runs. It also costs time: about 11 ms of every start with the
+  DuckDB plugin installed (20.11 measured it).
 - Import says "nothing was kept" where the database committed the new
   table implicitly (MySQL) or has no transactions.
 - MySQL `DELIMITER` in `.sql` files.
