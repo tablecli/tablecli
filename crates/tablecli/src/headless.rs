@@ -74,7 +74,7 @@ impl From<&str> for Stopped {
 }
 
 /// How long cancelling a statement may take when a signal ends the run.
-const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Connects, runs every statement in order, and prints results to `out`.
 /// Stops at the first error, or at a signal from `signals`.

@@ -56,7 +56,9 @@ echo "select count(*) from orders" | tablecli app.db -e -
 - `SIGTERM`, `SIGHUP` or `SIGINT` (`Ctrl+C`) cancels the running statement
   on the server, closes SSH tunnels, and the exit code is 128 plus the
   signal's number (143 for `SIGTERM`, 130 for `Ctrl+C`), as a shell
-  expects. (Unix; on Windows `Ctrl+C` ends the process as before.)
+  expects. A run that can't get that far, because it waits to write to a
+  pipe nobody reads, is ended six seconds after the signal with the same
+  exit code. (Unix; on Windows `Ctrl+C` ends the process as before.)
 - `--password-stdin` reads the password from the first line of stdin (for
   CI: `echo "$DB_PASSWORD" | tablecli postgres://app@db/app --password-stdin -f q.sql`).
 

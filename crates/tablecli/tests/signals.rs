@@ -319,6 +319,48 @@ while True:
     threading.Thread(target=pipe, args=(u, c), daemon=True).start()
 "#;
 
+/// A run whose output nobody reads waits in a write and never gets to the
+/// signal itself: it is ended all the same, a little later.
+#[test]
+fn sigterm_ends_a_headless_run_that_waits_on_a_full_pipe() {
+    let home = temp_dir("signal-full-pipe");
+    let db = home.join("app.db");
+    std::fs::write(&db, b"").expect("database file");
+    let mut child = tablecli(&home)
+        .arg(&db)
+        .args([
+            "--format",
+            "csv",
+            "-e",
+            "with recursive c(x) as (select 1 union all select x + 1 from c) select x from c",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("tablecli runs");
+    // The pipe is kept open and never read. Its first bytes say the
+    // statement runs; a moment later the pipe is full.
+    let mut out = child.stdout.take().expect("stdout");
+    let mut first = [0u8; 1];
+    out.read_exact(&mut first).expect("the statement started");
+    std::thread::sleep(Duration::from_millis(500));
+    let sent = Instant::now();
+    send(child.id(), "TERM");
+    let status = wait(&mut child, Duration::from_secs(30)).expect("ends after SIGTERM");
+    let mut err = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut err);
+    }
+    assert_eq!(status.code(), Some(143), "{err}");
+    assert!(err.contains("stopped by SIGTERM"), "{err}");
+    assert!(
+        sent.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        sent.elapsed()
+    );
+    drop(out);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sigterm_cancels_the_statement_and_closes_the_tunnel() {
     if !has_python() {

@@ -627,8 +627,13 @@ fn headless_main(
         }
     };
     let result = runtime.block_on(async {
-        let mut signals = signals::Signals::new()
-            .map_err(|e| headless::Stopped::Error(format!("could not listen for signals: {e}")))?;
+        let listening = |e| headless::Stopped::Error(format!("could not listen for signals: {e}"));
+        let mut signals = signals::Signals::new().map_err(listening)?;
+        // The run ends itself at a signal, within the time cancelling may
+        // take; if it can't (it waits in a write to a full pipe), it is
+        // ended a second after that.
+        signals::last_resort(headless::CANCEL_TIMEOUT + Duration::from_secs(1))
+            .map_err(listening)?;
         let stdout = std::io::stdout();
         let mut out = std::io::BufWriter::new(stdout.lock());
         headless::run(target, job, &mut out, &mut signals).await

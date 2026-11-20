@@ -122,7 +122,10 @@ statement to end before closing its tunnel (a cancel sent through a tunnel
 closed at once was lost); every tunnel process still running is stopped at
 exit; a closed terminal ends with status 129 instead of aborting (ratatui's
 drop panicked writing to it); and a `SIGINT` that arrives while the
-external editor has the terminal doesn't end tablecli.
+external editor has the terminal doesn't end tablecli. Found in review
+before merging: a headless run waiting in a write to a full pipe no longer
+ended at a signal; a task on the runtime's worker threads ends it six
+seconds after one.
 
 ## 22.4 Windows in CI
 
@@ -137,7 +140,10 @@ What the job finds is fixed as it comes.
 
 - Headless output that can't be written (a full pipe nobody reads) blocks
   the run where it prints, so a signal isn't seen until the write goes
-  through.
+  through. (Fixed before merging: with signals caught, `kill` no longer
+  ended such a run at all. It is now ended six seconds after the signal.)
+- While the external editor or the shell (`Ctrl+Z`) has the terminal, the
+  TUI acts on a signal only when it gets the terminal back.
 - Other messages headless writes to stderr (`stopped at N rows`, `N rows
   affected`) use `eprintln!`, which panics when stderr is gone.
 - Quitting the TUI (or a signal) while a statement runs doesn't cancel it

@@ -9,6 +9,7 @@
 //! behaviour stays.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 /// Listens for the signals above from the moment it is created.
 pub(crate) struct Signals {
@@ -85,6 +86,30 @@ impl Signals {
         #[cfg(not(unix))]
         std::future::pending().await
     }
+}
+
+/// Ends the process `after` a signal if it is still running by then, with
+/// the status and message a signal ends a headless run with. For a run that
+/// can't get to its signal: one waiting in a write to a full pipe that
+/// nobody reads sees nothing else, and `kill` must still end it. Call it on
+/// a multi-threaded runtime: the wait runs on its worker threads, which a
+/// blocked main thread doesn't hold up.
+pub(crate) fn last_resort(after: Duration) -> std::io::Result<()> {
+    let mut signals = Signals::new()?;
+    tokio::spawn(async move {
+        let signal = signals.recv().await;
+        tokio::time::sleep(after).await;
+        crate::tunnel::close_all();
+        // Not `eprintln!`: it panics when the terminal is gone.
+        let _ = std::io::Write::write_fmt(
+            &mut std::io::stderr(),
+            format_args!("tablecli: stopped by {}\n", name(signal)),
+        );
+        // Stdout's buffer isn't flushed: the main thread holds it, in the
+        // write that doesn't return.
+        std::process::exit(128 + signal);
+    });
+    Ok(())
 }
 
 /// The exit status for a process ended by signal `number`.

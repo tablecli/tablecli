@@ -69,6 +69,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A signal ends a headless run that waits on a full pipe (22.3, found in review)
+
+22.3 made headless mode catch `SIGTERM`, `SIGHUP` and `SIGINT` so it can
+cancel the statement first. The run only notices a signal between two
+things it does, and writing a result to stdout is one of them: with a
+pipe nobody reads (a stalled consumer) it waits in that write, so after
+22.3 `kill` did nothing at all, where before it ended the process at
+once. Found by sending each signal to a run with its output blocked,
+before merging. A task on the runtime's worker threads now listens too,
+and ends the process six seconds after a signal (the five that
+cancelling may take, plus one) with the same message and exit status,
+after stopping the tunnels. A run that gets to its signal itself has
+long exited by then. The test keeps the pipe open without reading it:
+143 after about six seconds; without the change the run was still there
+after thirty.
+
+The TUI has no such fallback: while the external editor or the shell
+(`Ctrl+Z`) has the terminal, a signal is acted on when tablecli gets the
+terminal back.
+
 ### 2026-11-20 — MySQL: the row limit caps plain reads only (22.1, found in review)
 
 22.1 set `sql_select_limit` before every statement run with a row limit,
