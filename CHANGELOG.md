@@ -69,6 +69,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Documents brought back in line with the code (20.8)
+
+Three documents described an earlier tablecli. `docs/architecture.md`
+listed four adapters of eight, trait signatures that have since changed
+(`parse_target`, `connect` returning an `Arc`, `Box<str>` values, the
+sink's events), three capability flags as five, a keychain on macOS only,
+and an update loop the code doesn't have: it said components turn keys
+into actions applied by `App::update`, where in fact `App` owns all state,
+handles input itself, and only named commands go through `Action`. It now
+says what is there, including what that costs (`App` is large, and a new
+SQL dialect touches core and several modules of the binary, not one
+crate). The feature checklist still marked as missing most of what
+milestones 7 to 18 shipped; it is rewritten against `docs/usage.md`, with
+what is really left at the end. The roadmap in `docs/plans/README.md`
+listed ten finished items as the plan; it now says they are done and
+points at the checklist. A contributor reads these first, so a wrong
+picture there costs more than a missing one.
+
 ### 2026-11-20 — The README marks adapters stable or experimental (20.7)
 
 The Databases table listed nine sources as equally supported. Four are

@@ -17,7 +17,7 @@ without it.
 | 20.5 | The statement splitter keeps trigger, procedure and function bodies whole, and agrees with the highlighter on MySQL strings and `$` in names | Done |
 | 20.6 | Private state files: the state directory, `state.db`, the log, crash reports and the `$EDITOR` temporary file are readable by the user only | Done |
 | 20.7 | README: adapters marked stable or experimental | Done |
-| 20.8 | Documents that drifted from the code: the architecture, the feature checklist | Planned |
+| 20.8 | Documents that drifted from the code: the architecture, the feature checklist, the roadmap | Done |
 | 20.9 | MySQL over TLS: the adapter chooses its TLS provider, so a server that offers TLS no longer crashes the app | Done |
 | 20.10 | `cargo deny`: a `deny.toml` that checks every dependency for known vulnerabilities, a permissive licence and its source | Done |
 

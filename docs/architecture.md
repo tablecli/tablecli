@@ -25,13 +25,18 @@ crates/
   tablecli-core/        # UI-free domain: adapter traits, values, catalog, splitting
   tablecli-store/       # connection profiles (TOML) + secret stores (keychain)
   tablecli-plugin/      # out-of-process adapters: protocol, host, server (ADR 0009)
+  tablecli-testdb/      # test only: real servers in containers (ADR 0010)
   adapters/
     tablecli-sqlite/    # one crate per adapter, each depending only on core
     tablecli-postgres/
-    tablecli-duckdb/
     tablecli-mysql/
+    tablecli-duckdb/    # also the Files adapter: folders and S3 buckets
+    tablecli-clickhouse/
+    tablecli-sqlserver/
+    tablecli-dynamodb/
+    tablecli-odbc/
   tablecli/             # the binary: TUI, CLI, adapter registry (built-ins + plugins),
-                        # and the `tablecli-duckdb` plugin binary
+                        # and the `tablecli-duckdb` and `tablecli-odbc` plugin binaries
 ```
 
 **Plugins** ([ADR 0009](decisions/0009-plugins-as-processes.md),
@@ -39,8 +44,8 @@ crates/
 (`tablecli-<name>`), speaking JSON lines over stdin/stdout. At startup the
 registry adds plugins found in `$TABLECLI_PLUGIN_PATH`, `<config>/plugins` and
 next to the binary. `tablecli_plugin::host::PluginAdapter` implements `Adapter`,
-so the rest of the app can't tell a plugin from a built-in. DuckDB ships this
-way.
+so the rest of the app can't tell a plugin from a built-in. DuckDB and ODBC
+ship this way.
 
 **Dependency rule.** `tablecli-core` depends on no driver and no UI crate.
 Adapters depend on core plus their driver. Only the binary knows about ratatui.
@@ -55,8 +60,9 @@ This layering is enforced by the Cargo graph instead of a linter.
 pub trait Adapter: Send + Sync + 'static {
     fn info(&self) -> &'static AdapterInfo;     // id, name, dialect, capabilities
     fn options(&self) -> &'static [OptionSpec]; // declarative connection form
-    fn parse_url(&self, url: &str) -> Option<OptionValues> { None }
-    async fn connect(&self, cfg: &ConnectConfig) -> Result<Box<dyn Connection>>;
+    fn parse_target(&self, target: &str) -> Option<ParsedTarget> { None }
+    async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>>;
+    // with defaults: describe(), preview_sql()
 }
 
 #[async_trait]
@@ -64,14 +70,15 @@ pub trait Connection: Send + Sync {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary>;
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>>;
     fn canceller(&self) -> Option<Canceller>;
-    // optional, with defaults: ddl(), plan(), preview_sql(), close()
+    // optional, with defaults: ddl(), plan(), transport(), close()
 }
 ```
 
 - **`AdapterInfo`** is static metadata: `id` (`"sqlite"`), display name, URL
   schemes, whether the target is file-based, the SQL `Dialect` (quoting, statement
-  splitting, `LIMIT n` or SQL Server's `TOP n`) and `Capabilities` flags (cancel, multiple databases, schemas,
-  transactions, DDL lookup). The UI reads capabilities instead of probing.
+  splitting, `LIMIT n` or SQL Server's `TOP n`) and `Capabilities` flags
+  (cancel, DDL lookup, transactions). The UI reads capabilities instead of
+  probing.
 - **`OptionSpec`** declares each connection field: key, label, kind (`Text`,
   `Port`, `Path`, `Bool`, `Select`, `Secret`), required, default, placeholder and
   help. The connection form, URL parsing, validation and secret routing all derive
@@ -89,11 +96,15 @@ result. The sink:
 - buffers rows into batches (default 512) and sends them over a bounded channel,
 - enforces the row limit with a `limit + 1` probe and reports truncation,
 - returns `ControlFlow::Break` when the limit is hit or the consumer is gone, so
-  adapters stop fetching early.
+  adapters stop fetching early,
+- stops at a memory cap per result (`--max-result-mb`).
 
-It offers both `push(row).await` (async drivers) and `push_blocking(row)` (sync
-drivers on their own threads). The UI receives `ResultEvent::{Columns, Rows, Done,
-Error}` messages and renders progressively.
+`RowSink::push(row).await` serves async drivers; `into_blocking()` gives a
+`BlockingRowSink` with a synchronous `push` for drivers on their own
+threads. The summary of a statement (rows, truncation) exists only as the
+return value of `finish`, so an adapter can't forget to flush. The UI
+receives `ResultEvent::{Columns, Rows}` messages and renders progressively;
+the end of a statement, or its error, is what `execute` returns.
 
 ### Sync drivers: `BlockingConnection`
 
@@ -108,16 +119,17 @@ through a command channel. A sync adapter only writes ordinary blocking code.
 ```rust
 pub enum Value {
     Null, Bool(bool), Int(i64), UInt(u64), Float(f64),
-    Decimal(String), Text(String), Bytes(Vec<u8>),
-    Date(String), Time(String), Timestamp(String), TimestampTz(String),
-    Interval(String), Uuid(String), Json(String),
-    List(Vec<Value>), Other(String),
+    Decimal(Box<str>), Text(Box<str>), Bytes(Box<[u8]>),
+    Date(Box<str>), Time(Box<str>), Timestamp(Box<str>), TimestampTz(Box<str>),
+    Interval(Box<str>), Uuid(Box<str>), Json(Box<str>),
+    List(Box<[Value]>), Other(Box<str>),
 }
 ```
 
 Values keep their *kind* (for alignment, styling, export and future editing)
 without pulling in date/decimal crates; temporal and decimal values arrive already
-formatted by the driver. See [ADR 0004](decisions/0004-value-representation.md).
+formatted by the driver. Boxed slices instead of `String`/`Vec` keep a value at
+24 bytes, which matters with a million of them in a grid. See [ADR 0004](decisions/0004-value-representation.md).
 
 ### Catalog
 
@@ -132,11 +144,25 @@ objects (database, schema, table, view, column, index, function, sequence...) pl
 ### Statement splitting and tokens
 
 `split_statements(sql, dialect)` is a small hand-written lexer that respects
-quotes, identifiers, `--` and `/* */` comments, and Postgres `$tag$` bodies. It
-returns byte ranges, so the editor can run "the statement under the cursor".
-`tokenize(sql, dialect)` shares those rules and classifies every byte
-(keyword, type, function, string, number, comment, parameter...) for syntax
-highlighting.
+quotes, identifiers, `--` and `/* */` comments, Postgres `$tag$` bodies, SQL
+Server `GO` batches, and the `BEGIN … END` body of a trigger, procedure or
+function. It returns byte ranges, so the editor can run "the statement under
+the cursor". `tokenize(sql, dialect)` classifies every byte (keyword, type,
+function, string, number, comment, parameter...) for syntax highlighting. The
+two are separate passes over the same helper functions; a test holds them to
+the same answers on where strings, comments and statements end.
+
+### Dialects and what core knows about SQL
+
+`Dialect` is a closed enum (`Ansi`, `Postgres`, `MySql`, `Sqlite`, `DuckDb`,
+`SqlServer`). Besides lexing and quoting, core holds what the application
+needs to ask a SQL database about itself, per dialect: the queries behind the
+table structure view (`structure.rs`), and the read-only and destructive
+statement checks (`guard.rs`). The binary branches on the dialect for
+browsing, importing, editing and `EXPLAIN`. So an adapter for a database that
+speaks one of these dialects is one crate, one feature and one registry line;
+a new SQL dialect also means a new `Dialect` variant and its branches in
+those places.
 
 ### Other helpers
 
@@ -149,26 +175,46 @@ highlighting.
   (`$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else
   `~/.config/tablecli`; `%APPDATA%\tablecli` on Windows). Files are versioned and
   written atomically (temp file + rename) with `0600` permissions.
-- **Secrets** go through a `SecretStore` trait. The macOS implementation uses the
-  login Keychain (service `tablecli`, account `<profile id>/<option key>`). A
-  memory store is the fallback. Windows/Linux stores slot in behind the same trait.
+- **Secrets** go through a `SecretStore` trait. `OsKeyringStore` uses the
+  macOS Keychain, the Windows Credential Manager, and on Linux the Secret
+  Service or, on a headless machine, the kernel keyring (service `tablecli`,
+  account `<profile id>/<option key>`). A memory store is the fallback. A
+  profile can name a `password_command` instead, and then nothing is stored.
   See [ADR 0005](decisions/0005-secrets-in-os-keychain.md).
-- **State** (query history now; caches and session state later) lives in
-  `state.db`, a SQLite database in the state directory
-  (`~/.local/state/tablecli`), versioned with `PRAGMA user_version`.
+- **State** lives in `state.db`, a SQLite database in the state directory
+  (`~/.local/state/tablecli`), versioned with `PRAGMA user_version`: query
+  history and pins, recent connections, saved tabs, saved queries, hidden
+  columns and column order, the cached catalog, and which projects are
+  trusted. The directory and its files are readable by the user only.
   Configuration stays in TOML. See [ADR 0008](decisions/0008-state-in-sqlite.md).
+- **Projects.** A `.tablecli/` folder in a repository holds connections and
+  queries shared through git. Its connections can run commands, so they are
+  used only once the user has trusted that folder and that exact file
+  content ([ADR 0017](decisions/0017-project-trust.md)).
 
 ## Binary (`tablecli`)
 
 - **Registry.** `adapters()` returns a `&'static [&'static dyn Adapter]` assembled
-  from Cargo features (`sqlite`, `postgres`, `duckdb`, `mysql`). Adding an adapter
-  means adding one crate, one feature and one line.
-- **Runtime.** A small multi-threaded Tokio runtime. The UI loop `select!`s over
-  terminal events, app messages from background tasks and a render tick; the screen
-  redraws only when state changed.
-- **Elm-style updates.** Components (`Catalog`, `Editor`, `Results`, overlays)
-  turn key events into `Action`s; `App::update` applies them and spawns tasks;
-  task results come back as `Msg`s. No component mutates another directly.
+  from Cargo features (`sqlite`, `postgres`, `mysql`, `clickhouse`,
+  `dynamodb`, `sqlserver`, `duckdb`), plus the plugins found at start-up.
+  Adding an adapter for a dialect core already knows means adding one
+  crate, one feature and one line.
+- **Runtime.** A small multi-threaded Tokio runtime. The UI loop draws a
+  frame, then `select!`s over terminal events, messages from background
+  tasks (a burst is taken in one go), a tick while something is running, and
+  a timer that saves the tabs. Every turn of the loop draws, so cost per
+  frame matters more than the number of frames: the grid and the catalog
+  draw only what is visible.
+- **One `App`, messages from tasks.** `App` owns all state. Input goes to
+  `App::on_key` and `App::on_mouse`, which handle it by pane and overlay and
+  change the state directly. Everything that can be done by name (the
+  command palette, the keys menu, custom keymaps, some mouse clicks) is an
+  `Action` in `actions.rs`, applied by `App::perform`. Anything slow
+  (connecting, queries, catalog loads, exports) runs as a task and reports
+  back with a `Msg`, applied in `App::on_msg`; no task touches `App`. `App`
+  is large (`app.rs` plus `impl App` blocks in the feature modules), and
+  drawing takes `&mut App` because a frame records where things are for the
+  mouse.
 - **Sessions.** Every saved profile and ad-hoc target is a session with a
   stable id and a catalog root; it connects on first expand. Connection
   management lives in `connections.rs`, the form in `ui/form.rs`.
@@ -196,5 +242,9 @@ highlighting.
 - **ER diagrams.** `tablecli_core::erd` reads a database's tables into a
   `Diagram`, writes it as Mermaid, and reads Mermaid `erDiagram` text back
   (`erd::parse`); `erd/draw.rs` in the binary lays it out as boxes and lines.
+- **Transport.** A connection reports how its traffic is protected
+  (`Connection::transport`), and the application warns once about a remote
+  connection that isn't encrypted or verified
+  ([ADR 0018](decisions/0018-transport-security-defaults.md)).
 - **Terminal hygiene.** Draws to stderr, restores the terminal from a panic hook,
   ignores key-release events.

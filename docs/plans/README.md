@@ -135,38 +135,15 @@ aren't encrypted or verified, a failed edit that loses nothing, trigger
 and procedure bodies in the splitter, private state files: see
 [milestone-20.md](milestone-20.md).
 
-## Roadmap: feature parity and beyond
+## Roadmap
 
-The aim is to match the most complete terminal SQL tools feature for
-feature, and add more, while staying lighter, faster and sturdier. In
-priority order (the full checklist is in
-[research/feature-checklist.md](../research/feature-checklist.md)):
-
-1. **One result tab per statement** when a script runs several (today only
-   the last result set is shown).
-2. **Export** results to CSV, TSV, JSON/JSONL, Parquet, streamed rather than
-   from memory.
-3. **Range selection** in results (shift+move, drag, select all) and copy as
-   TSV, then CSV/Markdown.
-4. **Editor basics:** find / find next, go to line, toggle comment,
-   indent/dedent.
-5. **Files:** open/save `.sql` files; edit the buffer in `$EDITOR`.
-6. **Configurable keymaps** (TOML, named actions on top of the `actions.rs`
-   registry), with an opt-in **modeless keys preset** (GUI-editor style, off
-   by default; key list in
-   [research/modeless-keymap.md](../research/modeless-keymap.md)). The
-   preset needs an editor without NORMAL mode and
-   gives up some terminal editing keys (`Ctrl+W`, `Ctrl+U`, `Ctrl+A`,
-   `Ctrl+K`) that tablecli's default keys deliberately leave alone.
-7. **Transactions:** Auto/Manual mode indicator, commit/rollback, as an
-   adapter capability.
-8. **SQL formatting.**
-9. **Catalog actions menu** defined by each adapter (describe, count, drop…),
-   and copy name.
-10. **Production safety:** `--read-only`, query timeout, SSH tunnels.
-
-Also: a Files tab for DuckDB (zoom, jump to column, smarter autocomplete
-and headless mode are in milestone 10).
+The first roadmap was a list of ten gaps against the most complete
+terminal SQL tools: a result page per statement, export, range selection,
+editor basics, files and `$EDITOR`, keymaps, transactions, formatting,
+catalog actions and production safety. All ten shipped in milestones 7 to
+12, and the comparison of result sets and the JSON tree after them. What
+is still missing is listed at the end of
+[research/feature-checklist.md](../research/feature-checklist.md).
 
 ### Planned
 
@@ -175,10 +152,6 @@ and headless mode are in milestone 10).
   them. tablecli would generate the `ATTACH` statements from saved
   connections and pass secrets without putting them in SQL history. Caveat:
   DuckDB downloads those connectors on first use.
-- **Compare two result sets** by a key column: rows only on the left, only
-  on the right, and changed cells highlighted.
-
-- **JSON tree** (fold/unfold) in the cell viewer, after coloured JSON (7.1).
 
 ## Backlog (not scheduled)
 
@@ -192,7 +165,6 @@ and headless mode are in milestone 10).
   the 15 MB), done together with dropping aws-lc-rs (1.7 MB, a second TLS
   stack pulled in by tiberius); then measure the main binary at
   `opt-level = "s"` (10.9 MB) against `scripts/bench.sh`.
-- **Editor:** external `$EDITOR`, formatting.
 - **Result shapes:** a hint from non-SQL adapters (documents, key-values)
   and a renderer for each; tabs without an editor; the cell viewer's JSON
   tree as a pane view (milestone 17 makes room for them).
