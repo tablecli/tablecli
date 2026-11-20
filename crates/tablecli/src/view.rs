@@ -867,8 +867,11 @@ mod tests {
         }
         let frames = started.elapsed();
         assert!(first < std::time::Duration::from_secs(2), "first {first:?}");
+        // A frame that looked at every line would take seconds for 50 of
+        // them; the bound is loose so a busy machine doesn't fail the test
+        // (2 ms a frame is typical in a debug build).
         assert!(
-            frames < std::time::Duration::from_millis(100),
+            frames < std::time::Duration::from_secs(1),
             "50 frames {frames:?}"
         );
         assert_eq!(t.bars()[0].map(|b| b.0), Some(100_000));

@@ -376,13 +376,22 @@ async fn the_files_adapter_lists_a_folder_and_reads_its_files() {
         parsed.values.get("path").map(String::as_str),
         canonical.to_str()
     );
-    assert_eq!(
-        files.describe(&parsed.values),
-        format!(
-            "{}/",
-            dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
-        )
+    // The label is the plugin's answer to `describe`, which the host waits
+    // 500 ms for before it uses a generic one (and asks again next time).
+    // A debug build of the plugin on a busy machine can take longer to
+    // start, so ask until it has answered once.
+    let label = format!(
+        "{}/",
+        dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
     );
+    let mut described = files.describe(&parsed.values);
+    for _ in 0..40 {
+        if described == label {
+            break;
+        }
+        described = files.describe(&parsed.values);
+    }
+    assert_eq!(described, label);
 
     let conn = files
         .connect(

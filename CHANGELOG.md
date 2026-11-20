@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Two tests no longer fail on a busy machine (21.5)
+
+`a_huge_message_draws_fast` asked 50 frames of a 100,000-line message to
+draw in 100 ms, and `the_files_adapter_lists_a_folder_and_reads_its_files`
+expected the debug build of the DuckDB plugin (over 200 MB) to start and
+answer `describe` within the host's 500 ms. Both hold on an idle machine
+and failed now and then on a loaded one, which a CI runner is. The first
+keeps its meaning with a bound of one second (a frame that looked at
+every line would take far longer). The second asks until the plugin has
+answered in time once, which is what the application does too: a label
+that came too late is asked for again. The 500 ms the UI waits is
+unchanged.
+
 ### 2026-11-20 — A frame is one write to the terminal (21.3)
 
 tablecli draws to stderr, which Rust doesn't buffer, and ratatui's
