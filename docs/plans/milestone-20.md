@@ -19,6 +19,7 @@ without it.
 | 20.7 | README: adapters marked stable or experimental | Planned |
 | 20.8 | Documents that drifted from the code: the architecture, the feature checklist | Planned |
 | 20.9 | MySQL over TLS: the adapter chooses its TLS provider, so a server that offers TLS no longer crashes the app | Done |
+| 20.10 | `cargo deny`: a `deny.toml` that checks every dependency for known vulnerabilities, a permissive licence and its source | Done |
 
 ## 20.1 Project trust
 
@@ -225,7 +226,8 @@ These go to the backlog in [README.md](README.md):
 - ODBC connection strings: only `PWD`/`PASSWORD` are kept out of
   `connections.toml`; other secret keys (`Token=`, `AccessToken=`) are
   not.
-- CI on Windows; `cargo deny` for advisories and licences.
+- CI on Windows; `cargo deny check` as a CI step (20.10 adds the
+  configuration; it runs locally for now).
 - Headless (`-e`, `-f`) resolves a project connection's relative SQLite
   or DuckDB `path` against the working directory, not the repository as
   the TUI does.

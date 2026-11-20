@@ -62,7 +62,10 @@ These rules keep the project easy to follow. The full list is in
   CHANGELOG entry.
 
 Dependencies must have licences compatible with MIT and Apache-2.0, and
-earn their place: a few lines of code beat a new crate.
+earn their place: a few lines of code beat a new crate. `cargo deny check`
+([cargo-deny](https://embarkstudios.github.io/cargo-deny/), configured in
+`deny.toml`) checks the licences, known vulnerabilities and sources of
+every dependency: run it when you add or update one.
 
 ## License
 

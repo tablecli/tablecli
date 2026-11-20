@@ -1,0 +1,57 @@
+# cargo-deny: checks every dependency for known vulnerabilities, for a
+# licence compatible with MIT/Apache-2.0, and for where it comes from.
+#
+#   cargo install --locked cargo-deny   # or: brew install cargo-deny
+#   cargo deny check
+#
+# See https://embarkstudios.github.io/cargo-deny/.
+
+[graph]
+# Every adapter and plugin, on every platform we release for.
+all-features = true
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+
+[advisories]
+version = 2
+# A yanked crate is worth a look, not a failed build.
+yanked = "warn"
+
+[licenses]
+version = 2
+# Permissive licences only (CLAUDE.md: compatible with MIT/Apache-2.0).
+# A copyleft or unknown licence fails the check.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+]
+
+[bans]
+# Two versions of a crate cost build time and size, not correctness.
+multiple-versions = "allow"
+# The workspace's own crates depend on each other by path, without a
+# version, which this check counts as a wildcard. They get versions when
+# the crates are published (milestone 19.5); then this can be "deny".
+wildcards = "allow"
+
+[sources]
+# crates.io only: no git or alternative-registry dependencies.
+unknown-registry = "deny"
+unknown-git = "deny"

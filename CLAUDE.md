@@ -47,6 +47,7 @@ cargo run -- path/to/file.db                  # run against a SQLite file
 cargo test --workspace                        # unit + integration tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
+cargo deny check                              # dependencies: advisories, licences, sources (deny.toml)
 cargo build --release                         # size-optimised binary
 cargo build --no-default-features --features sqlite   # slim build
 scripts/bench.sh [--postgres]                 # benchmarks (docs/benchmarks.md)

@@ -205,4 +205,4 @@ and headless mode are in milestone 10).
   doesn't stop the query on MySQL and SQL Server, work left on the UI
   thread, `SIGTERM` handling, plugins run at every start, import's
   "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
-  keys in ODBC connection strings, CI on Windows, `cargo deny`.
+  keys in ODBC connection strings, CI on Windows, `cargo deny check` in CI.

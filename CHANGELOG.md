@@ -69,6 +69,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — `cargo deny` checks the dependencies (20.10)
+
+The workspace pulls in 556 crates, and the rule that every dependency's
+licence must be compatible with MIT/Apache-2.0 was checked by nobody. A
+`deny.toml` now lets `cargo deny check` do it: known vulnerabilities and
+unmaintained crates from the RustSec database, an allow-list of permissive
+licences (a copyleft or unknown one fails), and crates.io as the only
+source. It looks at every feature on the five release targets. Today it
+passes: no advisory, every licence on the list. Two versions of the same
+crate are allowed, since they cost size, not correctness. The wildcard
+check is off for now: the workspace's own crates depend on each other by
+path without a version, which the tool counts as a wildcard, and which
+also has to change before the crates can be published (19.5). It runs
+locally for now; a CI step is in the backlog with the rest of CI.
+
 ### 2026-11-20 — MySQL over TLS no longer crashes: the adapter chooses its TLS provider (20.9)
 
 Connecting to a MySQL server that offers TLS, which MySQL 8 does out of
