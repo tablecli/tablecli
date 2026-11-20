@@ -13,7 +13,7 @@ tablecli-core.workspace = true
 mysql_async.workspace = true
 # Only to choose the TLS provider (ring) for the process: see `connect`.
 rustls.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]
 tablecli-testdb.workspace = true

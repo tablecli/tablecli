@@ -69,6 +69,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — MySQL: the stored functions' names are read less often, and not for ever (23.3, found in review)
+
+Two things a reviewer found in 23.3. Any statement that wasn't a plain
+read or edit forgot the names of the stored functions, so a `SHOW` or an
+`EXPLAIN` between two reads cost a query on the next one; only what may
+change them forgets them now (`CREATE`, `ALTER`, `DROP`, `CALL`,
+`EXECUTE`, `GRANT`, `REVOKE`, an executable comment, anything that can't
+be told). And the names were read with no limit on the time, while the
+statement held its session: behind a catalog load on the side
+connection, or a slow connect, the statement waited, and a cancel then
+had nothing running to stop. The read gives up after three seconds and
+the statement runs uncapped (slower, never wrong); a failed read is
+tried again after ten seconds, where it was kept for a minute. For that
+the side connection is now taken out while in use and put back only
+after success, so giving up half-way through a query can't leave a
+connection in an unknown state for the catalog to use next. Three
+seconds, not less: on a slow link an uncapped read is the expensive
+outcome, so the names are worth a wait. The give-up path itself has no
+test. Plan: [milestone 23](docs/plans/milestone-23.md).
+
 ### 2026-11-20 — A killed external editor doesn't leave the terminal in its mode (23.1, found in review)
 
 On a signal the external editor gets `SIGTERM` and two seconds; one that

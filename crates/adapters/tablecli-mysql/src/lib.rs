@@ -271,9 +271,18 @@ struct Functions {
 /// How long the names are kept before they are read again. A function
 /// created in another session is unknown here for at most this long (its
 /// calls stop at the row limit meanwhile); one created in this session is
-/// seen at once, since a statement that is not a plain read or edit
-/// forgets the names.
+/// seen at once, since a statement that may create one forgets the names
+/// ([`REDEFINES`]).
 const FUNCTIONS_KEPT: Duration = Duration::from_secs(60);
+
+/// How long a statement waits for the names (the side connection may have
+/// to be opened, or be busy loading the catalog) before it runs uncapped
+/// without them: it holds the session meanwhile, and a cancel then finds
+/// nothing running to stop.
+const FUNCTIONS_WAIT: Duration = Duration::from_secs(3);
+
+/// How long "could not be read" is kept before another try.
+const FUNCTIONS_RETRY: Duration = Duration::from_secs(10);
 
 /// Stored functions of every schema, except those declared not to change
 /// anything (`NO SQL`, `READS SQL DATA`). One declared nothing is `CONTAINS
@@ -338,8 +347,10 @@ enum Capping {
     /// A statement the cap has no effect on, so the session's is left as
     /// it is and costs no round trip (an edit between two reads).
     Keep,
-    /// Anything else runs without a cap.
-    Lift,
+    /// Anything else runs without a cap. `forget` when it may be what
+    /// creates, changes or drops a stored function, or can't be told: the
+    /// names kept of them are then read again.
+    Lift { forget: bool },
 }
 
 /// First words of statements `sql_select_limit` has no effect on (checked
@@ -357,6 +368,13 @@ const UNCAPPED: &[&str] = &[
     "savepoint",
     "release",
     "use",
+];
+
+/// First words of statements after which the stored functions may be
+/// others than before, or others may be visible (`CALL` and `EXECUTE` for
+/// what they run).
+const REDEFINES: &[&str] = &[
+    "create", "alter", "drop", "call", "execute", "grant", "revoke",
 ];
 
 /// Built-in functions that change something each time they are called: a
@@ -396,8 +414,9 @@ fn capping(sql: &str) -> Capping {
             && (c.starts_with(b"/*!")
                 || c.get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"/*m!")))
     };
+    // (`mysqldump` writes `CREATE FUNCTION` in such comments.)
     if tokens.iter().any(executable) {
-        return Capping::Lift;
+        return Capping::Lift { forget: true };
     }
     // Bare words; the first thing in the statement must be one, after
     // parentheses only.
@@ -409,7 +428,7 @@ fn capping(sql: &str) -> Capping {
     let bare = |t: &Token| matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier);
     let first = match code.first() {
         Some(t) if bare(t) => text(t).to_ascii_lowercase(),
-        _ => return Capping::Lift,
+        _ => return Capping::Lift { forget: true },
     };
     if UNCAPPED.contains(&first.as_str()) {
         return Capping::Keep;
@@ -423,7 +442,9 @@ fn capping(sql: &str) -> Capping {
             )
     });
     if !reads || other {
-        return Capping::Lift;
+        return Capping::Lift {
+            forget: REDEFINES.contains(&first.as_str()),
+        };
     }
 
     // A name, quoted or not, in lower case.
@@ -448,7 +469,7 @@ fn capping(sql: &str) -> Capping {
             && (text(t).contains(":=")
                 || (text(t).ends_with(':') && next.is_some_and(|n| text(n).starts_with('='))))
         {
-            return Capping::Lift;
+            return Capping::Lift { forget: false };
         }
         let Some(name) = name(t) else { continue };
         // `NEXTVAL(s)`, `s.nextval`, `NEXT VALUE FOR s`, `SETVAL(s, n)`.
@@ -458,7 +479,7 @@ fn capping(sql: &str) -> Capping {
             || (t.kind != TokenKind::QuotedIdentifier
                 && matches!(name.as_str(), "nextval" | "setval"))
         {
-            return Capping::Lift;
+            return Capping::Lift { forget: false };
         }
         if !is(next, "(") {
             continue;
@@ -466,7 +487,7 @@ fn capping(sql: &str) -> Capping {
         if t.kind != TokenKind::QuotedIdentifier && CHANGING.contains(&name.as_str()) {
             let reads_only = name == "last_insert_id" && is(code.get(i + 2), ")");
             if !reads_only {
-                return Capping::Lift;
+                return Capping::Lift { forget: false };
             }
         }
         calls.push(name);
@@ -499,9 +520,10 @@ impl Exec {
             }
             Capping::Cap { .. } => SelectLimit::for_limit(limit),
             Capping::Keep => return Ok(()),
-            Capping::Lift => {
-                // It may be what creates, replaces or drops a function.
-                *owner.functions.lock().await = None;
+            Capping::Lift { forget } => {
+                if forget {
+                    *owner.functions.lock().await = None;
+                }
                 SelectLimit::Default
             }
         };
@@ -527,13 +549,16 @@ impl MyConnection {
         if guard.is_none() {
             *guard = Some(Conn::new(self.opts.clone()).await.map_err(connect_error)?);
         }
-        let Some(conn) = guard.as_mut() else {
+        // Taken out while in use, and put back only after success: an
+        // error, or this future dropped half-way through a query (a wait
+        // that gave up), leaves no possibly broken connection behind; the
+        // next call reconnects.
+        let Some(mut conn) = guard.take() else {
             return Err(Error::Closed);
         };
-        let result = f(conn).await;
-        if result.is_err() {
-            // Drop a possibly broken connection; the next call reconnects.
-            *guard = None;
+        let result = f(&mut conn).await;
+        if result.is_ok() {
+            *guard = Some(conn);
         }
         result
     }
@@ -546,20 +571,24 @@ impl MyConnection {
             return false;
         }
         let mut kept = self.functions.lock().await;
-        if kept
-            .as_ref()
-            .is_none_or(|f| f.read.elapsed() > FUNCTIONS_KEPT)
-        {
-            let names = self
-                .with_meta(async |conn| {
-                    let names: Vec<String> =
-                        conn.query(CHANGING_FUNCTIONS).await.map_err(query_error)?;
-                    Ok(names.into_iter().collect::<HashSet<_>>())
-                })
-                .await;
+        let stale = |f: &Functions| {
+            let keep = if f.names.is_some() {
+                FUNCTIONS_KEPT
+            } else {
+                FUNCTIONS_RETRY
+            };
+            f.read.elapsed() > keep
+        };
+        if kept.as_ref().is_none_or(stale) {
+            let read = self.with_meta(async |conn| {
+                let names: Vec<String> =
+                    conn.query(CHANGING_FUNCTIONS).await.map_err(query_error)?;
+                Ok(names.into_iter().collect::<HashSet<_>>())
+            });
+            let names = tokio::time::timeout(FUNCTIONS_WAIT, read).await;
             *kept = Some(Functions {
                 read: Instant::now(),
-                names: names.ok(),
+                names: names.ok().and_then(Result::ok),
             });
         }
         match kept.as_ref().and_then(|f| f.names.as_ref()) {
@@ -842,7 +871,7 @@ mod tests {
             "; select 1",
             "'select'",
         ] {
-            assert_eq!(capping(sql), Capping::Lift, "{sql}");
+            assert!(matches!(capping(sql), Capping::Lift { .. }), "{sql}");
         }
         for sql in [
             "insert into t2 select * from t",
@@ -875,7 +904,7 @@ mod tests {
             "select s.nextval from t",
             "select setval(s, 5)",
         ] {
-            assert_eq!(capping(sql), Capping::Lift, "{sql}");
+            assert_eq!(capping(sql), Capping::Lift { forget: false }, "{sql}");
         }
         for sql in [
             // Reads, or only looks like one of the above.
@@ -886,6 +915,36 @@ mod tests {
             "select is_free_lock('a'), found_rows(), row_count()",
         ] {
             assert!(matches!(capping(sql), Capping::Cap { .. }), "{sql}");
+        }
+    }
+
+    /// The names kept of the stored functions are forgotten by what may
+    /// change them, and not by the statements run between two reads.
+    #[test]
+    fn only_what_may_change_the_functions_forgets_them() {
+        for sql in [
+            "create function f() returns int deterministic return 1",
+            "CREATE OR REPLACE FUNCTION f() RETURNS INT RETURN 1",
+            "drop function f",
+            "alter function f comment 'x'",
+            "call p()",
+            "execute stmt",
+            "grant execute on function d.f to someone",
+            "/*!50003 CREATE*/ /*!50003 FUNCTION f() RETURNS INT RETURN 1 */",
+            "; select 1",
+            "",
+        ] {
+            assert_eq!(capping(sql), Capping::Lift { forget: true }, "{sql}");
+        }
+        for sql in [
+            "show tables",
+            "explain select f(a) from t",
+            "describe t",
+            "set @a = 1",
+            "select * from t for update",
+            "select a from t into @v",
+        ] {
+            assert_eq!(capping(sql), Capping::Lift { forget: false }, "{sql}");
         }
     }
 

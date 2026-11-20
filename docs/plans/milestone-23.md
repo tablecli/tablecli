@@ -172,3 +172,22 @@ assignment, the built-ins. Recorded in
 
 Not covered: a function inside a view, loadable functions (UDFs), and a
 function created in another session in the last minute.
+
+Found in review:
+
+- **Every statement that wasn't a plain read or edit forgot the names**,
+  so `SHOW`, `EXPLAIN` or `DESCRIBE` between two reads meant reading them
+  again each time. Only what may change the functions forgets them now:
+  `CREATE`, `ALTER`, `DROP`, `CALL`, `EXECUTE`, `GRANT`, `REVOKE`, a
+  statement with an executable comment (`mysqldump` writes `CREATE
+  FUNCTION` in those) and one that can't be told.
+- **Reading the names had no limit on its time**, while the statement
+  held the session: with the side connection busy (a catalog load) or
+  slow to open, the statement waited, and a cancel in that time found
+  nothing running to stop. The read now gives up after three seconds and
+  the statement runs uncapped; "could not be read" is tried again after
+  ten seconds, not a minute. The side connection is taken out while in
+  use and put back after success, so a read given up half-way leaves no
+  connection in an unknown state behind. The three-second path has no
+  test (it needs a side connection that hangs); the rest of it runs in
+  every catalog test.

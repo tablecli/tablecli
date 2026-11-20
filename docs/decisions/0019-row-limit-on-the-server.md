@@ -172,10 +172,12 @@ changes something for each row, it now runs with the cap lifted:
 The statement can't say which of the names it calls are stored functions,
 so the adapter asks: the names of the functions that may change something
 come from `information_schema.ROUTINES` on the side connection, all
-schemas together, and are kept for a minute. A statement that is neither
-a plain read nor a plain edit (DDL, `CALL`, anything unknown) forgets
-them, so a function created in the session is seen by the next read. If
-the names can't be read, a read that calls anything runs uncapped.
+schemas together, and are kept for a minute. A statement that may change
+them (`CREATE`, `ALTER`, `DROP`, `CALL`, `EXECUTE`, `GRANT`, `REVOKE`, one
+with an executable comment, anything that can't be told) forgets them, so
+a function created in the session is seen by the next read. If the names
+can't be read within three seconds, a read that calls anything runs
+uncapped, and they are tried again ten seconds later.
 
 Checked on MySQL 8.4 and MariaDB 11 with a 100-row table and a row limit
 of 5: a function that inserts a row per call has been called 100 times,
