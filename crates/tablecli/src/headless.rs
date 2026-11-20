@@ -4,7 +4,8 @@
 //! CSV, TSV and JSON Lines stream row batch by row batch, so output size is
 //! not bounded by memory; the table format needs every row first to size its
 //! columns, so it keeps the row limit. Errors go to stderr, and the exit
-//! code says whether everything ran.
+//! code says whether everything ran. A signal (`SIGTERM`, `SIGHUP`,
+//! `SIGINT`) cancels the running statement and ends the run.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -52,9 +53,37 @@ pub(crate) struct Target {
     pub(crate) password_command: Option<String>,
 }
 
+/// Why a run ended before its last statement.
+#[derive(Debug)]
+pub(crate) enum Stopped {
+    Error(String),
+    /// A signal, by number; the running statement was cancelled.
+    Signal(i32),
+}
+
+impl From<String> for Stopped {
+    fn from(e: String) -> Self {
+        Self::Error(e)
+    }
+}
+
+impl From<&str> for Stopped {
+    fn from(e: &str) -> Self {
+        Self::Error(e.to_owned())
+    }
+}
+
+/// How long cancelling a statement may take when a signal ends the run.
+const CANCEL_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Connects, runs every statement in order, and prints results to `out`.
-/// Stops at the first error.
-pub(crate) async fn run(target: Target, job: Job, out: &mut dyn Write) -> Result<(), String> {
+/// Stops at the first error, or at a signal from `signals`.
+pub(crate) async fn run(
+    target: Target,
+    job: Job,
+    out: &mut dyn Write,
+    signals: &mut crate::signals::Signals,
+) -> Result<(), Stopped> {
     let dialect = target.adapter.info().dialect;
     let statements: Vec<String> = tablecli_core::split_statements(&job.sql, dialect)
         .iter()
@@ -72,26 +101,31 @@ pub(crate) async fn run(target: Target, job: Job, out: &mut dyn Write) -> Result
             .iter()
             .find_map(|s| tablecli_core::read_only_violation(s, dialect))
         {
-            return Err(format!("not run: {why}"));
+            return Err(format!("not run: {why}").into());
         }
     }
     let store: Arc<dyn tablecli_store::SecretStore> =
         Arc::from(tablecli_store::default_secret_store());
-    let conn = crate::connections::open_connection(
+    let connect = crate::connections::open_connection(
         target.adapter,
         values,
         target.secrets,
         target.profile_id,
         target.password_command,
         store,
-    )
-    .await?;
+    );
+    // Nothing runs yet: a signal just ends it (a tunnel being opened is
+    // stopped with it).
+    let conn = tokio::select! {
+        conn = connect => conn?,
+        signal = signals.recv() => return Err(Stopped::Signal(signal)),
+    };
     let mut first = true;
     for sql in &statements {
-        let printed = run_one(conn.as_ref(), sql, &job, out, first).await?;
+        let printed = run_one(conn.as_ref(), sql, &job, out, first, signals).await?;
         first &= !printed;
     }
-    out.flush().map_err(|e| e.to_string())
+    out.flush().map_err(|e| e.to_string().into())
 }
 
 /// Runs one statement; returns whether it printed a result set.
@@ -101,7 +135,8 @@ async fn run_one(
     job: &Job,
     out: &mut dyn Write,
     first: bool,
-) -> Result<bool, String> {
+    signals: &mut crate::signals::Signals,
+) -> Result<bool, Stopped> {
     let limit = match job.format {
         OutputFormat::Table => Some(job.limit.unwrap_or(TABLE_LIMIT)),
         _ => job.limit,
@@ -127,6 +162,26 @@ async fn run_one(
     let result = loop {
         tokio::select! {
             biased;
+            signal = signals.recv() => {
+                // Stopped on the server, and its answer awaited (the
+                // statement ends with an error), before the tunnel the
+                // cancel went through is closed: a cancel request sent but
+                // not yet passed on would be lost with it.
+                if let Some(c) = conn.canceller() {
+                    let _ = tokio::time::timeout(CANCEL_TIMEOUT, async {
+                        let _ = c.cancel().await;
+                        let mut open = true;
+                        loop {
+                            tokio::select! {
+                                _ = &mut exec => break,
+                                event = rx.recv(), if open => open = event.is_some(),
+                            }
+                        }
+                    })
+                    .await;
+                }
+                return Err(Stopped::Signal(signal));
+            }
             Some(event) = rx.recv() => printer.event(event, out)?,
             result = &mut exec => break result,
         }
@@ -367,8 +422,12 @@ mod tests {
         let mut out = Vec::new();
         let mut j = job(sql, format);
         j.read_only = read_only;
-        run(target, j, &mut out).await?;
-        Ok(String::from_utf8(out).expect("utf-8"))
+        let mut signals = crate::signals::Signals::none();
+        match run(target, j, &mut out, &mut signals).await {
+            Ok(()) => Ok(String::from_utf8(out).expect("utf-8")),
+            Err(Stopped::Error(e)) => Err(e),
+            Err(Stopped::Signal(n)) => Err(format!("signal {n}")),
+        }
     }
 
     #[cfg(feature = "sqlite")]

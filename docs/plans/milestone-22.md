@@ -7,7 +7,7 @@ backlog are fixed, and Windows, which ships untested, gets a CI job.
 |---|---|---|
 | 22.1 | A row limit stops the query on MySQL, and on SQL Server if it can be done without changing any answer | Done (MySQL; SQL Server left as it is: `SET ROWCOUNT` changes answers, ADR 0019) |
 | 22.2 | The editor is tokenised when its text changes, not on every frame | Done |
-| 22.3 | `SIGTERM` and `SIGHUP` end tablecli like quitting does: tabs saved, terminal restored, SSH tunnels closed | Planned |
+| 22.3 | `SIGTERM` and `SIGHUP` end tablecli like quitting does: tabs saved, terminal restored, SSH tunnels closed | Done |
 | 22.4 | CI: a Windows job (build and tests without containers), and a way to start CI by hand | Done (the job has not run yet: CI is off until the repository is public) |
 
 ## 22.1 A row limit that stops the query
@@ -107,6 +107,13 @@ pseudo-terminal is needed for the TUI: the test may use `python3`'s `pty`
 as the plugin tests use `python3`, and skip without it); a tunnel's child
 process is gone after the signal.
 
+Built as described, and in addition: headless waits for the cancelled
+statement to end before closing its tunnel (a cancel sent through a tunnel
+closed at once was lost); every tunnel process still running is stopped at
+exit; a closed terminal ends with status 129 instead of aborting (ratatui's
+drop panicked writing to it); and a `SIGINT` that arrives while the
+external editor has the terminal doesn't end tablecli.
+
 ## 22.4 Windows in CI
 
 The release builds a Windows binary that no test has ever run on Windows.
@@ -115,3 +122,16 @@ no container (GitHub's Windows runners can't run the Linux images the
 server tests use, so `TABLECLI_TEST_CONTAINERS=0`). `workflow_dispatch`
 lets CI be started by hand, for one run while the repository is private.
 What the job finds is fixed as it comes.
+
+## Found while doing this
+
+- Headless output that can't be written (a full pipe nobody reads) blocks
+  the run where it prints, so a signal isn't seen until the write goes
+  through.
+- Other messages headless writes to stderr (`stopped at N rows`, `N rows
+  affected`) use `eprintln!`, which panics when stderr is gone.
+- Quitting the TUI (or a signal) while a statement runs doesn't cancel it
+  on the server; through a tunnel the server notices only when the
+  statement ends.
+- Stopping a `before_connect` command stops the shell that runs it, not
+  the programs it started without `exec`.

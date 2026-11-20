@@ -4,13 +4,15 @@
 //! and no SSH library ships in the binary.
 //!
 //! The tunnel lives as long as the connection: [`connect`] wraps the
-//! adapter's connection, and dropping it stops `ssh`.
+//! adapter's connection, and dropping it stops `ssh`. [`close_all`] stops
+//! every tunnel still running when tablecli exits, also those whose
+//! connection a task still holds (a running statement, a signal).
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use tablecli_core::secrecy::SecretString;
@@ -41,11 +43,48 @@ pub(crate) fn supports(adapter: &dyn Adapter) -> bool {
             .any(|o| o.key == "port" && matches!(o.kind, OptionKind::Port))
 }
 
-/// A running `ssh -N -L` process.
+/// A running `ssh -N -L` process (or a before-connect command), stopped
+/// when dropped.
 #[derive(Debug)]
 pub(crate) struct Tunnel {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     pub(crate) local_port: u16,
+}
+
+/// Every tunnel's process, for [`close_all`].
+static RUNNING: Mutex<Vec<Weak<Mutex<Child>>>> = Mutex::new(Vec::new());
+
+impl Tunnel {
+    /// Takes charge of `child`, which is stopped when the tunnel is dropped
+    /// or by [`close_all`].
+    fn new(child: Child, local_port: u16) -> Self {
+        let child = Arc::new(Mutex::new(child));
+        let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
+        running.retain(|c| c.strong_count() > 0);
+        running.push(Arc::downgrade(&child));
+        Self { child, local_port }
+    }
+
+    /// The process's exit status, if it has finished.
+    fn try_wait(&self) -> Option<std::process::ExitStatus> {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        child.try_wait().ok().flatten()
+    }
+}
+
+/// Stops every tunnel's process still running (on exit: a task may still
+/// hold a connection, and its drop wouldn't run before the process ends).
+pub(crate) fn close_all() {
+    let running = std::mem::take(&mut *RUNNING.lock().unwrap_or_else(PoisonError::into_inner));
+    for child in running.iter().filter_map(Weak::upgrade) {
+        stop(&child);
+    }
+}
+
+fn stop(child: &Mutex<Child>) {
+    let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Runs `cmd` through the shell and waits until `host:port` accepts
@@ -77,7 +116,10 @@ pub(crate) fn run_before(
     }
     .map_err(|e| format!("could not run “{cmd}”: {e}"))?;
     let stderr = Arc::new(Mutex::new(String::new()));
-    if let Some(mut pipe) = child.stderr.take() {
+    let pipe = child.stderr.take();
+    // In charge from here, so that it is stopped however this ends.
+    let tunnel = Tunnel::new(child, port);
+    if let Some(mut pipe) = pipe {
         let stderr = stderr.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 1024];
@@ -101,7 +143,7 @@ pub(crate) fn run_before(
     };
     let started = Instant::now();
     loop {
-        if let Ok(Some(status)) = child.try_wait() {
+        if let Some(status) = tunnel.try_wait() {
             if status.success() && reachable() {
                 return Ok((None, host, port));
             }
@@ -116,17 +158,10 @@ pub(crate) fn run_before(
         }
         if reachable() {
             tracing::info!(port, "before-connect command ready");
-            return Ok((
-                Some(Tunnel {
-                    child,
-                    local_port: port,
-                }),
-                host,
-                port,
-            ));
+            return Ok((Some(tunnel), host, port));
         }
         if started.elapsed() > OPEN_TIMEOUT {
-            let _ = child.kill();
+            // Dropping the tunnel stops the command.
             return Err(format!(
                 "“{cmd}”: {host}:{port} didn't open within {}s",
                 OPEN_TIMEOUT.as_secs()
@@ -151,8 +186,7 @@ impl SpawnQuiet for Command {
 
 impl Drop for Tunnel {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        stop(&self.child);
     }
 }
 
@@ -237,9 +271,9 @@ pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> 
     }
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, local_port));
     let started = Instant::now();
-    let mut tunnel = Tunnel { child, local_port };
+    let tunnel = Tunnel::new(child, local_port);
     loop {
-        if let Ok(Some(status)) = tunnel.child.try_wait() {
+        if let Some(status) = tunnel.try_wait() {
             // Give the reader a moment to collect the last words.
             std::thread::sleep(Duration::from_millis(50));
             let said = stderr.lock().map(|s| s.clone()).unwrap_or_default();

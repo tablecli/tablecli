@@ -69,6 +69,46 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — `SIGTERM`, `SIGHUP` and `SIGINT` end tablecli like quitting (22.3)
+
+`kill`, a closed terminal window or a lost SSH session ended tablecli
+with the signal's default action: the terminal stayed in raw mode on the
+alternate screen with mouse reporting on, tabs changed in the last two
+seconds were lost, and `ssh -N` tunnel children stayed behind (they are
+stopped in `Drop`, which didn't run). Now, on Unix, tokio's `signal`
+feature listens for `SIGTERM`, `SIGHUP` and `SIGINT` (which in raw mode
+only comes from outside: the keyboard's `Ctrl+C` is a key there).
+
+- The TUI leaves its event loop as quitting does: tabs saved (also when
+  the loop ends on a terminal error), terminal restored, connections and
+  tunnels dropped. When the terminal's input fails, a signal arriving
+  within 200 ms decides the outcome, since a closed window fails reads
+  and sends `SIGHUP` in either order. ratatui's `Terminal` is forgotten
+  rather than dropped at the end: its drop shows the cursor again and,
+  when that fails on a dead terminal, reports it with `eprintln!`, which
+  panics there (the process aborted with `SIGABRT` after a closed
+  window). The final error message is written without `eprintln!` for
+  the same reason.
+- Headless (`-e`, `-f`) cancels the running statement, waits (up to 5 s)
+  for the statement to end with the server's answer, and only then closes
+  the connection and its tunnel: a cancel request sent through a tunnel
+  that is closed at once can be lost before it is passed on, which the
+  test showed with Postgres.
+- Tunnel processes are kept in a list as well, and every one still
+  running is stopped when tablecli exits, also those whose connection a
+  task still holds.
+- A `SIGINT` that arrives while the external editor or the shell
+  (`Ctrl+Z`) has the terminal is forgotten: a `Ctrl+C` meant for an
+  editor that leaves it to the terminal reaches tablecli too.
+- The exit status is 128 plus the signal's number (129, 130, 143), as a
+  shell expects. Windows keeps its behaviour.
+
+Tests run the real binary: the TUI in a pseudo-terminal from `python3`'s
+`pty` (skipped without it) ended by `SIGTERM` and by closing the terminal,
+a headless SQLite statement and, with a stand-in for `ssh` in `PATH`, a
+Postgres statement through a tunnel (container), checked cancelled on the
+server, with the tunnel's process gone.
+
 ### 2026-11-20 — The editor is tokenised when its text changes, not on every frame (22.2)
 
 `Editor::highlight` joined the whole buffer into one string and tokenised

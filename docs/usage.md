@@ -53,6 +53,10 @@ echo "select count(*) from orders" | tablecli app.db -e -
   the editor. MySQL `DELIMITER` lines are not understood.
 - `--read-only`, `--timeout` and `--ssh` apply. The first error stops the
   run: the message goes to stderr and the exit code is 1.
+- `SIGTERM`, `SIGHUP` or `SIGINT` (`Ctrl+C`) cancels the running statement
+  on the server, closes SSH tunnels, and the exit code is 128 plus the
+  signal's number (143 for `SIGTERM`, 130 for `Ctrl+C`), as a shell
+  expects. (Unix; on Windows `Ctrl+C` ends the process as before.)
 - `--password-stdin` reads the password from the first line of stdin (for
   CI: `echo "$DB_PASSWORD" | tablecli postgres://app@db/app --password-stdin -f q.sql`).
 
@@ -229,7 +233,7 @@ tablecli --ssh prod-jump mysql://app@10.0.3.7/app   # a Host from ~/.ssh/config
 tablecli runs your system `ssh -N -L` to forward a local port to the
 database's host and port, so your `~/.ssh/config` (users, ports,
 `ProxyJump`), keys and agent all apply. The tunnel closes with the
-connection.
+connection, and when tablecli ends, also by a signal.
 
 - `ssh` can't ask questions while tablecli owns the terminal: use a key or
   the agent, and connect once with plain `ssh` first so the host key is
@@ -297,7 +301,10 @@ connection to **manual commit**: the first statement opens a transaction
 and later ones join it, until `:commit` or `:rollback`. The status bar shows
 `MANUAL COMMIT`, then `TRANSACTION OPEN`. A `BEGIN` typed by hand is
 tracked the same way in auto-commit mode. Quitting with a transaction open
-asks first; closing the connection rolls it back. Available for SQLite,
+asks first; closing the connection rolls it back. A signal (`kill`, a
+closed terminal window, a lost SSH session) can't ask: tablecli saves its
+tabs, restores the terminal and closes its connections, which rolls an open
+transaction back, and exits with 128 plus the signal's number. Available for SQLite,
 Postgres, MySQL, SQL Server and DuckDB (not ClickHouse, DynamoDB or ODBC).
 
 In Postgres a failed statement leaves the transaction unusable until

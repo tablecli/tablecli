@@ -29,6 +29,7 @@ mod references;
 mod registry;
 mod saved;
 mod search;
+mod signals;
 mod structure;
 mod tabs;
 mod terminal;
@@ -42,6 +43,7 @@ mod ui;
 mod view;
 mod vim;
 
+use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -482,15 +484,24 @@ fn main() -> ExitCode {
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
+        // `restore` showed the cursor already. ratatui's drop would show it
+        // again and, when that fails because the terminal is gone (a
+        // closed window), report it with `eprintln!`, which panics on a
+        // dead terminal. Nothing else is left to do with it.
+        std::mem::forget(tui);
         res
     });
     // Don't wait for blocked driver threads (e.g. a hung network read) on exit.
     runtime.shutdown_background();
+    // A task may still hold a connection whose tunnel would outlive us.
+    tunnel::close_all();
 
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(None) => ExitCode::SUCCESS,
+        Ok(Some(signal)) => signals::exit_code(signal),
         Err(e) => {
-            eprintln!("tablecli: {e}");
+            // Not `eprintln!`: it panics when the terminal is gone.
+            let _ = writeln!(std::io::stderr(), "tablecli: {e}");
             ExitCode::FAILURE
         }
     }
@@ -616,16 +627,28 @@ fn headless_main(
         }
     };
     let result = runtime.block_on(async {
+        let mut signals = signals::Signals::new()
+            .map_err(|e| headless::Stopped::Error(format!("could not listen for signals: {e}")))?;
         let stdout = std::io::stdout();
         let mut out = std::io::BufWriter::new(stdout.lock());
-        headless::run(target, job, &mut out).await
+        headless::run(target, job, &mut out, &mut signals).await
     });
     runtime.shutdown_background();
+    tunnel::close_all();
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
+        Err(headless::Stopped::Error(e)) => {
             eprintln!("tablecli: {e}");
             ExitCode::FAILURE
+        }
+        Err(headless::Stopped::Signal(signal)) => {
+            // Not `eprintln!`: after a `SIGHUP` the terminal may be gone.
+            let _ = writeln!(
+                std::io::stderr(),
+                "tablecli: stopped by {}",
+                signals::name(signal)
+            );
+            signals::exit_code(signal)
         }
     }
 }
@@ -650,7 +673,7 @@ async fn run(
     profiles: Option<tablecli_store::Profiles>,
     theme: ui::theme::Theme,
     notices: Vec<String>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Option<i32>> {
     // Where start-up time goes, for the debug log (microseconds since here).
     let boot = std::time::Instant::now();
     let since_boot = move || boot.elapsed().as_micros() as u64;
@@ -687,6 +710,25 @@ async fn run(
         app.status = Some(app::Outcome::Error(notice));
     }
 
+    // From here a signal ends the loop like quitting (`SIGINT` included:
+    // in raw mode the keyboard can't send it, so it comes from outside).
+    let mut signals = signals::Signals::new()?;
+    // Tabs are saved however the loop ends, also on an error (the terminal
+    // gone after a `SIGHUP`, for one).
+    let ended = event_loop(tui, &mut app, &mut rx, &mut signals, since_boot).await;
+    app.persist_tabs();
+    ended
+}
+
+/// Draws and handles events until the app quits, a signal arrives (its
+/// number is returned) or the terminal fails.
+async fn event_loop(
+    tui: &mut terminal::Tui,
+    app: &mut App,
+    rx: &mut mpsc::UnboundedReceiver<app::Msg>,
+    signals: &mut signals::Signals,
+    since_boot: impl Fn() -> u64,
+) -> std::io::Result<Option<i32>> {
     let mut events = EventStream::new();
     // Only ticks while something is running, to refresh the elapsed timer.
     let mut tick = tokio::time::interval(Duration::from_millis(100));
@@ -703,7 +745,7 @@ async fn run(
         let started = std::time::Instant::now();
         // A restored tab's view (a diagram…) is rebuilt once shown.
         app.rebuild_view_if_needed();
-        tui.draw(|frame| ui::draw(frame, &mut app))?;
+        tui.draw(|frame| ui::draw(frame, app))?;
         if std::mem::take(&mut first_frame) {
             tracing::debug!(us = since_boot(), "start: first frame drawn");
         }
@@ -714,8 +756,10 @@ async fn run(
         tokio::select! {
             event = events.next() => match event {
                 Some(Ok(event)) => app.on_event(event),
-                Some(Err(e)) => return Err(e),
-                None => break,
+                // A closed terminal fails reads and sends `SIGHUP`, in
+                // either order: let the signal say how it ended.
+                Some(Err(e)) => return after_input_ends(signals, Err(e)).await,
+                None => return after_input_ends(signals, Ok(None)).await,
             },
             Some(msg) = rx.recv() => {
                 app.on_msg(msg);
@@ -723,6 +767,10 @@ async fn run(
                 while let Ok(msg) = rx.try_recv() {
                     app.on_msg(msg);
                 }
+            }
+            signal = signals.recv() => {
+                tracing::info!(signal, "ended by a signal");
+                return Ok(Some(signal));
             }
             _ = tick.tick(), if app.is_busy() => {}
             _ = persist.tick() => app.persist_tabs(),
@@ -737,6 +785,7 @@ async fn run(
             terminal::resume()?;
             terminal::clear(tui)?;
             events = EventStream::new();
+            signals.forget_interrupts()?;
         }
         if std::mem::take(&mut app.external_edit) {
             // Hand the terminal to the editor: stop reading input (or the
@@ -748,9 +797,21 @@ async fn run(
             terminal::resume()?;
             terminal::clear(tui)?;
             events = EventStream::new();
+            signals.forget_interrupts()?;
             app.finish_external_edit(result);
         }
     }
-    app.persist_tabs();
-    Ok(())
+    Ok(None)
+}
+
+/// How the loop ends when the terminal's input does: by the signal that
+/// arrives with it (a closed terminal sends `SIGHUP`), else as `outcome`.
+async fn after_input_ends(
+    signals: &mut signals::Signals,
+    outcome: std::io::Result<Option<i32>>,
+) -> std::io::Result<Option<i32>> {
+    match tokio::time::timeout(Duration::from_millis(200), signals.recv()).await {
+        Ok(signal) => Ok(Some(signal)),
+        Err(_) => outcome,
+    }
 }

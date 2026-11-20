@@ -218,7 +218,7 @@ These go to the backlog in [README.md](README.md):
   tabs are saved to `state.db` synchronously, history is filtered with a
   query per key. (The tokenising is fixed in milestone 22.)
 - No `SIGTERM`/`SIGHUP` handling: the terminal stays in raw mode and SSH
-  tunnels can be left behind.
+  tunnels can be left behind. (Fixed in milestone 22.)
 - Plugins found next to the binary run at every start for their
   handshake; with the binary in `~/.cargo/bin`, any `tablecli-*` program
   there runs. It also costs time: about 11 ms of every start with the
