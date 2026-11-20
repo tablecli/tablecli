@@ -69,6 +69,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — MySQL over TLS no longer crashes: the adapter chooses its TLS provider (20.9)
+
+Connecting to a MySQL server that offers TLS, which MySQL 8 does out of
+the box, with the default `prefer` (or `require`) ended the app with a
+panic: "Could not automatically determine the process-level
+CryptoProvider". mysql_async builds its TLS setup from rustls's
+process-wide provider, and rustls only picks one by itself when exactly
+one is compiled in. The full binary has two: ring, used everywhere, and
+aws-lc-rs, which the SQL Server driver links (the backlog already wants
+it gone). The MySQL adapter now installs ring before it connects, the
+same line the SQL Server adapter has had since it was added. Checked
+against MySQL 8.4 in a container: `prefer` and `require` connect with
+`TLS_AES_256_GCM_SHA384`, `disable` in plain text, and a wrong password
+is still refused once. It went unseen because the MySQL tests connected
+with `tls=disable`, and a test run of the MySQL crate alone has only ring
+compiled in; the `prefer` test added with 20.3 runs in the whole-workspace
+build, where the fault shows.
+
 ### 2026-11-20 — Transport security: warn about remote connections that aren't encrypted or verified (20.3)
 
 Postgres and MySQL default to `prefer` (TLS if offered, certificate not

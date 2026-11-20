@@ -18,6 +18,7 @@ without it.
 | 20.6 | Private state files: the state directory, `state.db`, the log, crash reports and the `$EDITOR` temporary file are readable by the user only | Done |
 | 20.7 | README: adapters marked stable or experimental | Planned |
 | 20.8 | Documents that drifted from the code: the architecture, the feature checklist | Planned |
+| 20.9 | MySQL over TLS: the adapter chooses its TLS provider, so a server that offers TLS no longer crashes the app | Done |
 
 ## 20.1 Project trust
 
@@ -178,6 +179,18 @@ temporary file are created with the default mode.
 
 Done when: Unix tests check the modes of each file after it is written,
 and that an existing `0644` `state.db` is corrected on open.
+
+## 20.9 MySQL over TLS
+
+Found while checking 20.3 against a real server: connecting to a MySQL
+server that offers TLS (MySQL 8 does by default) with `prefer` or
+`require` stopped the app with a panic from the TLS library, in every
+build that also contains the SQL Server adapter. That adapter's driver
+links a second TLS provider, and with two present the library refuses to
+choose one by itself. The MySQL adapter now chooses ring before it
+connects, as the SQL Server adapter already did. The integration tests
+connected with `tls=disable` only, which is why this went unseen; the
+test added in 20.3 connects with `prefer`.
 
 ## 20.7 and 20.8 Documents
 

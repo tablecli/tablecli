@@ -4492,6 +4492,7 @@ name = "tablecli-mysql"
 version = "0.1.0-rc.3"
 dependencies = [
  "mysql_async",
+ "rustls",
  "tablecli-core",
  "tablecli-testdb",
  "tokio",

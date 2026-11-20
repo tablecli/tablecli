@@ -130,6 +130,12 @@ impl Adapter for MySqlAdapter {
     }
 
     async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
+        // mysql_async builds its TLS config with the process-wide rustls
+        // provider. In a binary that also links aws-lc-rs (SQL Server's
+        // driver does) rustls can't choose one by itself and panics on the
+        // first TLS handshake: use ring, like every other adapter. Fails
+        // harmlessly when one is installed already.
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let base = OptsBuilder::default()
             .ip_or_hostname(config.require(HOST)?)
             .tcp_port(config.parse::<u16>(PORT)?.unwrap_or(3306))
