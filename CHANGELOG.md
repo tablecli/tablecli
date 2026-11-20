@@ -69,6 +69,46 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — String literals follow the dialect; an unknown dialect refuses a backslash (21.1)
+
+`quote_literal` doubled backslashes for MySQL only. ClickHouse (declared
+`Dialect::Ansi`) and many databases reached through ODBC read a backslash
+in a string as an escape, so a cell or CSV value like `\' OR 1=1 -- `,
+written as `'\'' OR 1=1 -- '`, ended the string after the first quote
+there and left the rest to run as SQL: wrong rows in a filter, every row
+in an edit's `WHERE`. Found by the review before milestone 20 and left
+for this one.
+
+- **ClickHouse has its own dialect** (`Dialect::ClickHouse`): backslashes
+  doubled in strings, names in backticks with backslash escapes, and the
+  splitter and highlighter read both the same way. The adapter's catalog
+  code already escaped correctly; what the application generates (filters,
+  edits, imports, followed keys) now does too. The "contains" filter is
+  `toString(col) ILIKE …` there. Plugins can name the dialect
+  (`"clickhouse"`).
+- **Postgres writes an escape string** (`E'…'`) for a text with a
+  backslash. A plain string depends on `standard_conforming_strings`,
+  which old servers and some configurations turn off; an escape string
+  reads the same either way.
+- **`Dialect::Ansi` refuses.** For ODBC and for plugins that name no
+  dialect nobody knows how the server reads a backslash, and no way of
+  writing one is right for both readings. So `quote_literal` and
+  `sql_literal` now return a `Result`, and a text with a backslash is an
+  error there: the filter isn't applied, the edit or import doesn't run,
+  the followed key doesn't open, each with a message saying why. Making
+  the functions fallible rather than adding a check next to them means a
+  future caller can't forget it. Rows copied as `INSERT` statements are
+  text, not something tablecli runs, so they fall back to standard
+  quoting. Refusing is a loss for ODBC users with backslashes in their
+  data; the way out is a dialect per connection, now in the backlog.
+
+Tests: the hostile text for each dialect, checked with the splitter to be
+one string; the literals read back from a real ClickHouse (a name with a
+backtick and a backslash, five awkward texts, a `DELETE` that removes one
+row) and from Postgres with `standard_conforming_strings` on and off.
+Milestone 21 is planned with this entry: the review's follow-ups, and
+start-up and first-row speed.
+
 ### 2026-11-20 — A measured comparison with other terminal database tools (20.11)
 
 The README says tablecli is light and starts at once, and until now gave

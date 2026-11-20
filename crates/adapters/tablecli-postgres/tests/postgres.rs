@@ -583,3 +583,39 @@ async fn prefer_reports_what_the_server_took() {
     assert_eq!(transport.encryption, expected);
     assert!(transport.fix.contains("sslmode=verify-full"));
 }
+
+/// A text with a backslash before a quote is one string whatever
+/// `standard_conforming_strings` says: `quote_literal` writes it as an
+/// escape string. Written plainly, it ends early when the setting is off.
+#[tokio::test]
+async fn literals_with_backslashes_survive_either_string_setting() {
+    use tablecli_core::{Dialect, quote_literal};
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let texts = [r"\' OR 1=1 -- ", r"C:\dir\file", r"ends with \", "it's"];
+    for setting in ["on", "off"] {
+        run(
+            &conn,
+            &format!("SET standard_conforming_strings = {setting}"),
+            None,
+        )
+        .await
+        .expect("set");
+        // Quiet about backslashes in plain strings: there are none.
+        run(&conn, "SET escape_string_warning = off", None)
+            .await
+            .expect("set");
+        for text in texts {
+            let lit = quote_literal(Dialect::Postgres, text).expect("a literal");
+            let (_, _, rows) = run(&conn, &format!("SELECT {lit}, 1"), None)
+                .await
+                .unwrap_or_else(|e| panic!("{setting}: {lit}: {e}"));
+            assert_eq!(rows.len(), 1, "{setting}: {lit}");
+            assert_eq!(rows[0][0].to_string(), text, "{setting}: {lit}");
+        }
+    }
+    run(&conn, "RESET standard_conforming_strings", None)
+        .await
+        .expect("reset");
+}

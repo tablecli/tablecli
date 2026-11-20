@@ -137,17 +137,20 @@ impl App {
         let Some(name) = dialect.qualified_name(&target) else {
             return;
         };
-        let condition = values
+        let condition = match values
             .iter()
             .map(|(c, v)| {
-                format!(
-                    "{} = {}",
-                    dialect.quote_ident(c),
-                    tablecli_core::sql_literal(dialect, v)
-                )
+                tablecli_core::sql_literal(dialect, v)
+                    .map(|lit| format!("{} = {lit}", dialect.quote_ident(c)))
             })
-            .collect::<Vec<_>>()
-            .join(" AND ");
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(parts) => parts.join(" AND "),
+            Err(e) => {
+                self.status = Some(Outcome::Error(format!("Row not opened: {e}")));
+                return;
+            }
+        };
         let sql = format!("SELECT * FROM {name} WHERE {condition}");
         self.active = Some(src.session);
         self.new_tab(Some(fk.ref_table.clone()));

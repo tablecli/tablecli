@@ -232,7 +232,13 @@ impl App {
             self.status = Some(Outcome::Error(format!("{} doesn't exist", file.display())));
             return;
         }
-        let literal = tablecli_core::quote_literal(dialect, &file.display().to_string());
+        let literal = match tablecli_core::quote_literal(dialect, &file.display().to_string()) {
+            Ok(literal) => literal,
+            Err(e) => {
+                self.status = Some(Outcome::Error(e.to_string()));
+                return;
+            }
+        };
         self.run(vec![format!(
             "ATTACH DATABASE {literal} AS {}",
             dialect.quote_ident(name)

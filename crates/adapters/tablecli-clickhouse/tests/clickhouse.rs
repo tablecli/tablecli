@@ -182,3 +182,92 @@ async fn queries_types_catalog_ddl_cancel_and_read_only() {
         .await
         .expect("cleanup");
 }
+
+/// Literals and names written by `tablecli_core` for the ClickHouse dialect,
+/// read by a real server: a text with a backslash before a quote stays one
+/// string, so a statement built around it reaches one row and not all.
+#[tokio::test]
+async fn literals_with_backslashes_stay_inside_their_string() {
+    use tablecli_core::{Dialect, quote_literal};
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let conn = connect_url(&db.url, false).await;
+    let dialect = ClickHouseAdapter.info().dialect;
+    assert_eq!(dialect, Dialect::ClickHouse);
+    // A name with a backtick and a backslash in it.
+    let table = dialect.quote_ident(&format!(r"lit`\{}", std::process::id()));
+    // Read with backslash escapes, the plain-quoted form of this text ends
+    // the string after the first quote and leaves `OR 1=1` as SQL.
+    let hostile = r"\' OR 1=1 -- ";
+    let texts = [hostile, r"C:\dir\file", r"ends with \", "it's", r#"q"b`c"#];
+    let lit = |s: &str| quote_literal(dialect, s).expect("a literal");
+
+    run(&conn, &format!("DROP TABLE IF EXISTS {table}"), None)
+        .await
+        .expect("drop");
+    run(
+        &conn,
+        &format!("CREATE TABLE {table} (id UInt32, t String) ENGINE = MergeTree ORDER BY id"),
+        None,
+    )
+    .await
+    .expect("create");
+    let values: Vec<String> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("({i}, {})", lit(t)))
+        .collect();
+    run(
+        &conn,
+        &format!("INSERT INTO {table} VALUES {}", values.join(", ")),
+        None,
+    )
+    .await
+    .expect("insert");
+
+    // Each text comes back as it went in, and matches only its own row.
+    for (i, text) in texts.iter().enumerate() {
+        let (_, _, rows) = run(
+            &conn,
+            &format!("SELECT id, t FROM {table} WHERE t = {}", lit(text)),
+            None,
+        )
+        .await
+        .expect("select");
+        assert_eq!(rows.len(), 1, "{text:?}");
+        assert_eq!(rows[0][0].to_string(), i.to_string(), "{text:?}");
+        assert_eq!(rows[0][1].to_string(), *text);
+    }
+    // The grid's "contains" filter for this dialect.
+    let (_, _, rows) = run(
+        &conn,
+        &format!(
+            "SELECT id FROM {table} WHERE toString(t) ILIKE {}",
+            lit("%or 1=1%")
+        ),
+        None,
+    )
+    .await
+    .expect("contains");
+    assert_eq!(rows.len(), 1);
+
+    // What an edit sends: one row deleted, the others still there.
+    run(
+        &conn,
+        &format!(
+            "ALTER TABLE {table} DELETE WHERE t = {} SETTINGS mutations_sync = 1",
+            lit(hostile)
+        ),
+        None,
+    )
+    .await
+    .expect("delete");
+    let (_, _, rows) = run(&conn, &format!("SELECT count() FROM {table}"), None)
+        .await
+        .expect("count");
+    assert_eq!(rows[0][0].to_string(), (texts.len() - 1).to_string());
+    run(&conn, &format!("DROP TABLE {table}"), None)
+        .await
+        .expect("drop");
+}

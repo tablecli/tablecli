@@ -120,19 +120,20 @@ impl App {
             let Some(name) = dialect.qualified_name(&target) else {
                 continue;
             };
-            let condition = key
+            // A value that can't be written as a literal here: no entry.
+            let Ok(parts) = key
                 .columns
                 .iter()
                 .zip(&values)
                 .map(|(c, v)| {
-                    format!(
-                        "{} = {}",
-                        dialect.quote_ident(c),
-                        tablecli_core::sql_literal(dialect, v)
-                    )
+                    tablecli_core::sql_literal(dialect, v)
+                        .map(|lit| format!("{} = {lit}", dialect.quote_ident(c)))
                 })
-                .collect::<Vec<_>>()
-                .join(" AND ");
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                continue;
+            };
+            let condition = parts.join(" AND ");
             items.push(Reference {
                 label: format!("{}.{}", key.table, key.columns.join(", ")),
                 session,

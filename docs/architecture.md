@@ -155,7 +155,7 @@ the same answers on where strings, comments and statements end.
 ### Dialects and what core knows about SQL
 
 `Dialect` is a closed enum (`Ansi`, `Postgres`, `MySql`, `Sqlite`, `DuckDb`,
-`SqlServer`). Besides lexing and quoting, core holds what the application
+`SqlServer`, `ClickHouse`). Besides lexing and quoting, core holds what the application
 needs to ask a SQL database about itself, per dialect: the queries behind the
 table structure view (`structure.rs`), and the read-only and destructive
 statement checks (`guard.rs`). The binary branches on the dialect for

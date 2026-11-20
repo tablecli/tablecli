@@ -430,12 +430,12 @@ pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
                 TokenKind::QuotedIdentifier
             };
             (
-                crate::dialect::skip_quoted(bytes, i, b'"', dialect == Dialect::MySql),
+                crate::dialect::skip_quoted(bytes, i, b'"', dialect.backslash_escapes()),
                 kind,
             )
         } else if b == b'`' && dialect.backtick_idents() {
             (
-                crate::dialect::skip_quoted(bytes, i, b'`', false),
+                crate::dialect::skip_quoted(bytes, i, b'`', dialect == Dialect::ClickHouse),
                 TokenKind::QuotedIdentifier,
             )
         } else if b == b'[' && dialect.bracket_idents() {

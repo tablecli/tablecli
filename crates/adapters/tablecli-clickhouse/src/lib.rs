@@ -31,7 +31,7 @@ static INFO: AdapterInfo = AdapterInfo {
     id: "clickhouse",
     name: "ClickHouse",
     // Double-quoted identifiers and standard statements.
-    dialect: Dialect::Ansi,
+    dialect: Dialect::ClickHouse,
     capabilities: Capabilities {
         cancel: true,
         ddl: true,
@@ -422,8 +422,8 @@ impl Connection for ChConnection {
         }
         let sql = format!(
             "SHOW CREATE TABLE {}.{}",
-            Dialect::Ansi.quote_ident(&db.name),
-            Dialect::Ansi.quote_ident(&rel.name)
+            Dialect::ClickHouse.quote_ident(&db.name),
+            Dialect::ClickHouse.quote_ident(&rel.name)
         );
         let server = self.server.clone();
         let rows = blocking(move || server.rows(&sql)).await?;

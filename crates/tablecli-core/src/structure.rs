@@ -105,30 +105,63 @@ impl TableInfo {
     }
 }
 
-/// A string literal for `dialect`.
-pub fn quote_literal(dialect: Dialect, text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 3);
-    if dialect == Dialect::SqlServer {
-        // A Unicode literal: a plain '…' is converted to the column's code page.
-        out.push('N');
+/// A text that can't be written as a string literal: it contains a
+/// backslash, and the connection's dialect ([`Dialect::Ansi`]: ODBC sources,
+/// plugins that name no dialect) doesn't say whether a backslash is an
+/// escape. Written one way, a server that reads it the other way would end
+/// the string somewhere else and run the rest of the text as SQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "a text with a backslash can't be written into SQL safely on this connection: \
+     its dialect doesn't say whether a backslash is an escape"
+)]
+pub struct UnsafeLiteral;
+
+impl From<UnsafeLiteral> for crate::Error {
+    fn from(e: UnsafeLiteral) -> Self {
+        Self::query(e)
     }
+}
+
+/// A string literal for `dialect`: quotes doubled, and backslashes written
+/// the way the dialect reads them. Fails for a text with a backslash on a
+/// dialect that doesn't say how it reads one ([`UnsafeLiteral`]).
+pub fn quote_literal(dialect: Dialect, text: &str) -> Result<String, UnsafeLiteral> {
+    let backslash = text.contains('\\');
+    let mut out = String::with_capacity(text.len() + 4);
+    match dialect {
+        Dialect::Ansi if backslash => return Err(UnsafeLiteral),
+        // A Unicode literal: a plain '…' is converted to the column's code page.
+        Dialect::SqlServer => out.push('N'),
+        // An escape string reads a backslash as an escape whatever
+        // `standard_conforming_strings` is set to; a plain one depends on it.
+        Dialect::Postgres if backslash => out.push('E'),
+        _ => {}
+    }
+    // Backslash is an escape in MySQL and ClickHouse strings (and in the
+    // Postgres escape string chosen above).
+    let escapes = matches!(
+        dialect,
+        Dialect::MySql | Dialect::ClickHouse | Dialect::Postgres
+    ) && backslash;
     out.push('\'');
     for c in text.chars() {
         match c {
+            // ClickHouse takes both; its own catalog queries use this one.
+            '\'' if dialect == Dialect::ClickHouse => out.push_str("\\'"),
             '\'' => out.push_str("''"),
-            // MySQL treats backslash as an escape in strings by default.
-            '\\' if dialect == Dialect::MySql => out.push_str("\\\\"),
+            '\\' if escapes => out.push_str("\\\\"),
             c => out.push(c),
         }
     }
     out.push('\'');
-    out
+    Ok(out)
 }
 
 /// A value as an SQL literal for `dialect`: numbers as they are, text and
-/// everything else quoted, bytes as hex.
-pub fn sql_literal(dialect: Dialect, value: &Value) -> String {
-    match value {
+/// everything else quoted, bytes as hex. Fails like [`quote_literal`].
+pub fn sql_literal(dialect: Dialect, value: &Value) -> Result<String, UnsafeLiteral> {
+    Ok(match value {
         Value::Null => "NULL".into(),
         // T-SQL has no boolean literals; `bit` takes 1 and 0.
         Value::Bool(b) if dialect == Dialect::SqlServer => if *b { "1" } else { "0" }.into(),
@@ -145,8 +178,8 @@ pub fn sql_literal(dialect: Dialect, value: &Value) -> String {
                 _ => format!("X'{hex}'"),
             }
         }
-        other => quote_literal(dialect, &other.to_string()),
-    }
+        other => quote_literal(dialect, &other.to_string())?,
+    })
 }
 
 /// Runs `sql` and collects every row (for small catalog-style results).
@@ -370,8 +403,8 @@ async fn file_info(
 /// text)` rows), where the dialect has them.
 fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]> {
     let rel = path.relation()?;
-    let q = |s: &str| quote_literal(dialect, s);
-    let table = q(&rel.name);
+    let q = |s: &str| quote_literal(dialect, s).ok();
+    let table = q(&rel.name)?;
     Some(match dialect {
         Dialect::Postgres => {
             let schema = path.find(ObjectKind::Schema).unwrap_or("public");
@@ -379,7 +412,7 @@ fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]
                 "{}.{}",
                 dialect.quote_ident(schema),
                 dialect.quote_ident(&rel.name)
-            ));
+            ))?;
             let r = format!("to_regclass({rel_lit})");
             [
                 Some(format!(
@@ -399,7 +432,7 @@ fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]
         Dialect::MySql => {
             let schema = path
                 .find(ObjectKind::Database)
-                .map_or_else(|| "DATABASE()".to_owned(), q);
+                .map_or_else(|| Some("DATABASE()".to_owned()), q)?;
             [
                 Some(format!(
                     "SELECT COLUMN_NAME, COLUMN_COMMENT FROM information_schema.COLUMNS \
@@ -456,7 +489,7 @@ fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]
                 )),
             ]
         }
-        Dialect::DuckDb | Dialect::Ansi => return None,
+        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => return None,
     })
 }
 
@@ -470,7 +503,10 @@ fn sql_server_object(path: &ObjectPath) -> Option<(String, String)> {
         || "sys".to_owned(),
         |d| format!("{}.sys", dialect.quote_ident(d)),
     );
-    Some((sys, format!("OBJECT_ID({})", quote_literal(dialect, &name))))
+    Some((
+        sys,
+        format!("OBJECT_ID({})", quote_literal(dialect, &name).ok()?),
+    ))
 }
 
 /// SQL Server: a column's type as declared (`nvarchar(50)`,
@@ -495,10 +531,10 @@ async fn base_info(
         return Ok(None);
     };
     let q = |s: &str| quote_literal(dialect, s);
-    let table = q(&rel.name);
+    let table = q(&rel.name)?;
     match dialect {
         Dialect::Sqlite => {
-            let db = q(path.find(ObjectKind::Database).unwrap_or("main"));
+            let db = q(path.find(ObjectKind::Database).unwrap_or("main"))?;
             let columns = rows(
                 conn,
                 &format!(
@@ -585,7 +621,7 @@ async fn base_info(
                         conn,
                         &format!(
                             "SELECT name FROM pragma_table_info({}, {db}) WHERE pk > 0 ORDER BY pk",
-                            q(&fk.ref_table)
+                            q(&fk.ref_table)?
                         ),
                     )
                     .await?;
@@ -600,7 +636,7 @@ async fn base_info(
                 "{}.{}",
                 dialect.quote_ident(schema),
                 dialect.quote_ident(&rel.name)
-            ));
+            ))?;
             let rel = format!("to_regclass({rel_lit})");
             let columns = rows(
                 conn,
@@ -663,7 +699,7 @@ async fn base_info(
         }
         Dialect::MySql => {
             let db = path.find(ObjectKind::Database);
-            let schema = db.map_or_else(|| "DATABASE()".to_owned(), q);
+            let schema = db.map_or_else(|| Ok("DATABASE()".to_owned()), q)?;
             let columns = rows(
                 conn,
                 &format!(
@@ -716,9 +752,11 @@ async fn base_info(
                 rowid: false,
             }))
         }
-        Dialect::DuckDb | Dialect::Ansi => information_schema(conn, dialect, path, &rel.name)
-            .await
-            .map(Some),
+        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
+            information_schema(conn, dialect, path, &rel.name)
+                .await
+                .map(Some)
+        }
         Dialect::SqlServer => {
             let Some((sys, object)) = sql_server_object(path) else {
                 return Ok(None);
@@ -806,7 +844,7 @@ pub async fn referencing(
         return Ok(Vec::new());
     };
     let q = |s: &str| quote_literal(dialect, s);
-    let table = q(&rel.name);
+    let table = q(&rel.name)?;
     let sql = match dialect {
         Dialect::SqlServer => {
             let Some((sys, object)) = sql_server_object(path) else {
@@ -828,7 +866,7 @@ pub async fn referencing(
         }
         Dialect::Sqlite => {
             let db = dialect.quote_ident(path.find(ObjectKind::Database).unwrap_or("main"));
-            let db_lit = q(path.find(ObjectKind::Database).unwrap_or("main"));
+            let db_lit = q(path.find(ObjectKind::Database).unwrap_or("main"))?;
             format!(
                 "SELECT m.name || ':' || p.id, NULL, m.name, p.\"from\", p.\"to\" \
                  FROM {db}.sqlite_master m, pragma_foreign_key_list(m.name, {db_lit}) p \
@@ -842,7 +880,7 @@ pub async fn referencing(
                 "{}.{}",
                 dialect.quote_ident(schema),
                 dialect.quote_ident(&rel.name)
-            ));
+            ))?;
             format!(
                 "SELECT c.conname, n.nspname, cl.relname, a.attname, fa.attname \
                  FROM pg_constraint c \
@@ -858,7 +896,7 @@ pub async fn referencing(
         Dialect::MySql => {
             let schema = path
                 .find(ObjectKind::Database)
-                .map_or_else(|| "DATABASE()".to_owned(), q);
+                .map_or_else(|| Ok("DATABASE()".to_owned()), q)?;
             format!(
                 "SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME, \
                  REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE \
@@ -866,10 +904,10 @@ pub async fn referencing(
                  ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
             )
         }
-        Dialect::DuckDb | Dialect::Ansi => {
+        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
             let mut filter = format!("r.table_name = {table}");
             if let Some(s) = path.find(ObjectKind::Schema) {
-                filter.push_str(&format!(" AND r.table_schema = {}", q(s)));
+                filter.push_str(&format!(" AND r.table_schema = {}", q(s)?));
             }
             format!(
                 "SELECT tc.constraint_name, k.table_schema, k.table_name, k.column_name, r.column_name \
@@ -891,7 +929,7 @@ pub async fn referencing(
     };
     let rows = match dialect {
         // Databases without these catalogs answer with an error: no keys.
-        Dialect::Ansi => rows(conn, &sql).await.unwrap_or_default(),
+        Dialect::Ansi | Dialect::ClickHouse => rows(conn, &sql).await.unwrap_or_default(),
         _ => rows(conn, &sql).await?,
     };
     let mut out: Vec<(Option<String>, IncomingKey)> = Vec::new();
@@ -930,13 +968,13 @@ async fn information_schema(
     name: &str,
 ) -> Result<TableInfo> {
     let q = |s: &str| quote_literal(dialect, s);
-    let mut filter = format!("c.table_name = {}", q(name));
+    let mut filter = format!("c.table_name = {}", q(name)?);
     let schema = path.find(ObjectKind::Schema);
     if let Some(s) = schema {
-        filter.push_str(&format!(" AND c.table_schema = {}", q(s)));
+        filter.push_str(&format!(" AND c.table_schema = {}", q(s)?));
     }
     if let Some(db) = path.find(ObjectKind::Database) {
-        filter.push_str(&format!(" AND c.table_catalog = {}", q(db)));
+        filter.push_str(&format!(" AND c.table_catalog = {}", q(db)?));
     }
     let columns = rows(
         conn,
@@ -985,12 +1023,12 @@ async fn information_schema(
     let mut pk_index = group_indexes(&pk);
     if dialect == Dialect::DuckDb {
         // DuckDB lists an index's expressions as one string: `['"a"', b]`.
-        let mut where_ = format!("table_name = {}", q(name));
+        let mut where_ = format!("table_name = {}", q(name)?);
         if let Some(s) = schema {
-            where_.push_str(&format!(" AND schema_name = {}", q(s)));
+            where_.push_str(&format!(" AND schema_name = {}", q(s)?));
         }
         if let Some(db) = path.find(ObjectKind::Database) {
-            where_.push_str(&format!(" AND database_name = {}", q(db)));
+            where_.push_str(&format!(" AND database_name = {}", q(db)?));
         }
         let more = rows(
             conn,
@@ -1050,24 +1088,83 @@ mod tests {
 
     #[test]
     fn literals_escape_quotes() {
-        assert_eq!(quote_literal(Dialect::Postgres, "it's"), "'it''s'");
-        assert_eq!(quote_literal(Dialect::MySql, r"a\b'"), r"'a\\b'''");
-        assert_eq!(quote_literal(Dialect::Sqlite, r"a\b"), r"'a\b'");
+        let q = |d, s| quote_literal(d, s).expect("a literal");
+        assert_eq!(q(Dialect::Postgres, "it's"), "'it''s'");
+        assert_eq!(q(Dialect::MySql, r"a\b'"), r"'a\\b'''");
+        assert_eq!(q(Dialect::Sqlite, r"a\b"), r"'a\b'");
+        assert_eq!(q(Dialect::SqlServer, r"a\b'"), r"N'a\b'''");
+        assert_eq!(q(Dialect::Ansi, "it's"), "'it''s'");
+    }
+
+    /// The text that used to end the string early on a server that reads
+    /// a backslash as an escape: `\' OR 1=1 -- `.
+    #[test]
+    fn a_backslash_before_a_quote_cant_end_the_string() {
+        let hostile = r"\' OR 1=1 -- ";
+        // ClickHouse and MySQL: the backslash is doubled, so the quote
+        // after it is still inside the string.
+        assert_eq!(
+            quote_literal(Dialect::ClickHouse, hostile),
+            Ok(r"'\\\' OR 1=1 -- '".to_owned())
+        );
+        assert_eq!(
+            quote_literal(Dialect::MySql, hostile),
+            Ok(r"'\\'' OR 1=1 -- '".to_owned())
+        );
+        // Postgres: an escape string, read the same way whatever
+        // `standard_conforming_strings` says; a plain one without backslash.
+        assert_eq!(
+            quote_literal(Dialect::Postgres, hostile),
+            Ok(r"E'\\'' OR 1=1 -- '".to_owned())
+        );
+        assert_eq!(
+            quote_literal(Dialect::Postgres, r"a\"),
+            Ok(r"E'a\\'".to_owned())
+        );
+        // A dialect that doesn't say how it reads a backslash: refused,
+        // in a value as in a bare text; anything without one is fine.
+        assert_eq!(quote_literal(Dialect::Ansi, hostile), Err(UnsafeLiteral));
+        assert_eq!(quote_literal(Dialect::Ansi, r"C:\dir"), Err(UnsafeLiteral));
+        assert_eq!(
+            sql_literal(Dialect::Ansi, &Value::text(r"a\")),
+            Err(UnsafeLiteral)
+        );
+        assert_eq!(
+            sql_literal(Dialect::Ansi, &Value::Int(7)),
+            Ok("7".to_owned())
+        );
+        // Each literal, read back by the splitter for its own dialect, is
+        // one string that ends where the literal ends.
+        for dialect in [Dialect::ClickHouse, Dialect::MySql, Dialect::Postgres] {
+            let sql = format!(
+                "select {}; select 2",
+                quote_literal(dialect, hostile).expect("a literal")
+            );
+            assert_eq!(
+                crate::split_statements(&sql, dialect).len(),
+                2,
+                "{dialect:?}: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn clickhouse_names_escape_with_a_backslash() {
+        assert_eq!(Dialect::ClickHouse.quote_ident("plain"), "`plain`");
+        assert_eq!(Dialect::ClickHouse.quote_ident(r"a`b\c"), r"`a\`b\\c`");
     }
 
     #[test]
     fn values_become_literals() {
-        assert_eq!(sql_literal(Dialect::Sqlite, &Value::Int(-3)), "-3");
-        assert_eq!(sql_literal(Dialect::Sqlite, &Value::text("o'k")), "'o''k'");
-        assert_eq!(sql_literal(Dialect::Sqlite, &Value::Null), "NULL");
+        let l = |d, v: &Value| sql_literal(d, v).expect("a literal");
+        assert_eq!(l(Dialect::Sqlite, &Value::Int(-3)), "-3");
+        assert_eq!(l(Dialect::Sqlite, &Value::text("o'k")), "'o''k'");
+        assert_eq!(l(Dialect::Sqlite, &Value::Null), "NULL");
         assert_eq!(
-            sql_literal(Dialect::Postgres, &Value::Bytes(vec![1, 255].into())),
+            l(Dialect::Postgres, &Value::Bytes(vec![1, 255].into())),
             r"'\x01ff'::bytea"
         );
-        assert_eq!(
-            sql_literal(Dialect::MySql, &Value::Bytes(vec![1].into())),
-            "X'01'"
-        );
+        assert_eq!(l(Dialect::MySql, &Value::Bytes(vec![1].into())), "X'01'");
     }
 
     #[test]

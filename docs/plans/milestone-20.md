@@ -210,7 +210,7 @@ These go to the backlog in [README.md](README.md):
 
 - String literals for ClickHouse and ODBC don't escape backslashes
   (`quote_literal` does so only for MySQL); ClickHouse needs its own
-  dialect for strings and backtick names.
+  dialect for strings and backtick names. (Fixed in milestone 21.)
 - The row limit doesn't stop the query on MySQL and SQL Server: the rest
   of the result is still read from the server.
 - Work on the UI thread: the editor is tokenised whole on every frame,

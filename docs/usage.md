@@ -575,3 +575,9 @@ tablecli "odbc:Driver={ODBC Driver 18 for SQL Server};Server=db;Database=app;UID
 Put the password in the form's Password field (stored in the keychain) or
 type it when asked, never in the connection string: tablecli refuses
 connection strings that contain `PWD=`.
+
+tablecli can't know which database is behind an ODBC driver, and databases
+disagree on whether a backslash in a string is an escape. So a filter, an
+edit or an import whose text contains a backslash isn't run on an ODBC
+connection (the message says so): write the statement yourself in the
+editor, in your database's syntax.

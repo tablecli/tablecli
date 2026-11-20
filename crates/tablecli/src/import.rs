@@ -479,11 +479,14 @@ async fn load(
             let values = batch
                 .iter()
                 .map(|r| {
-                    let cells: Vec<String> =
-                        r.iter().map(|v| sql_literal(plan.dialect, v)).collect();
-                    format!("({})", cells.join(", "))
+                    let cells = r
+                        .iter()
+                        .map(|v| sql_literal(plan.dialect, v))
+                        .collect::<Result<Vec<String>, _>>()?;
+                    Ok(format!("({})", cells.join(", ")))
                 })
-                .collect::<Vec<_>>()
+                .collect::<Result<Vec<_>, tablecli_core::UnsafeLiteral>>()
+                .map_err(|e| e.to_string())?
                 .join(", ");
             exec(conn.as_ref(), &format!("{insert}{values}")).await?;
             done += batch.len() as u64;

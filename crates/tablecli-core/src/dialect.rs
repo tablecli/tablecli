@@ -27,6 +27,9 @@ pub enum Dialect {
     /// SQL Server (T-SQL): `[ident]` (and `"ident"`), nested block comments,
     /// `TOP n` instead of `LIMIT n`.
     SqlServer,
+    /// ClickHouse: `` `ident` `` and `"ident"`, backslash escapes in strings
+    /// and in quoted names.
+    ClickHouse,
 }
 
 impl Dialect {
@@ -34,6 +37,10 @@ impl Dialect {
     pub fn quote_ident(self, name: &str) -> String {
         if self == Self::SqlServer {
             return format!("[{}]", name.replace(']', "]]"));
+        }
+        if self == Self::ClickHouse {
+            // A quoted name follows the rules of a string: backslash escapes.
+            return format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"));
         }
         let q = match self {
             Self::MySql => '`',
@@ -63,7 +70,7 @@ impl Dialect {
         let relation = path.relation()?;
         // A data file: its location as a string literal, which DuckDB reads.
         if relation.kind == ObjectKind::File {
-            return Some(crate::structure::quote_literal(self, &relation.name));
+            return crate::structure::quote_literal(self, &relation.name).ok();
         }
         let mut parts = Vec::with_capacity(3);
         if self.qualifies_database()
@@ -108,11 +115,11 @@ impl Dialect {
     }
 
     pub(crate) fn backslash_escapes(self) -> bool {
-        matches!(self, Self::MySql)
+        matches!(self, Self::MySql | Self::ClickHouse)
     }
 
     pub(crate) fn backtick_idents(self) -> bool {
-        matches!(self, Self::MySql | Self::Sqlite)
+        matches!(self, Self::MySql | Self::Sqlite | Self::ClickHouse)
     }
 
     pub(crate) fn bracket_idents(self) -> bool {
@@ -242,8 +249,10 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
                 skip_quoted(bytes, i, b'\'', escapes)
             }
             // MySQL double-quoted strings take backslash escapes.
-            b'"' => skip_quoted(bytes, i, b'"', dialect == Dialect::MySql),
-            b'`' if dialect.backtick_idents() => skip_quoted(bytes, i, b'`', false),
+            b'"' => skip_quoted(bytes, i, b'"', dialect.backslash_escapes()),
+            b'`' if dialect.backtick_idents() => {
+                skip_quoted(bytes, i, b'`', dialect == Dialect::ClickHouse)
+            }
             b'[' if dialect.bracket_idents() => skip_until(bytes, i + 1, b']'),
             b'$' if dialect.dollar_quotes() => skip_dollar_quoted(bytes, i),
             // A whole name, so a `$` inside or after it (`a$b$`) is part of

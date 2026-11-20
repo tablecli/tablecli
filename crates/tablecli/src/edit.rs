@@ -219,9 +219,7 @@ impl App {
             .map(|row| {
                 let values = keep
                     .iter()
-                    .map(|&i| {
-                        tablecli_core::sql_literal(dialect, row.get(i).unwrap_or(&Value::Null))
-                    })
+                    .map(|&i| copied_literal(dialect, row.get(i).unwrap_or(&Value::Null)))
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("INSERT INTO {table} ({names}) VALUES ({values});")
@@ -345,12 +343,22 @@ fn typed(r: &Results, text: &str) -> Value {
     Value::text(text)
 }
 
+/// A value in text that is copied, not run (rows as `INSERT`s): where the
+/// dialect can't write it (see [`tablecli_core::UnsafeLiteral`]), in
+/// standard SQL quoting, for the reader to adapt.
+fn copied_literal(dialect: Dialect, value: &Value) -> String {
+    sql_literal(dialect, value)
+        .or_else(|_| sql_literal(Dialect::Sqlite, value))
+        .unwrap_or_default()
+}
+
 /// The `INSERT`, `UPDATE` and `DELETE` statements for the pending edits.
+/// Fails when a value can't be written as a literal for the connection.
 pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, String> {
     let p = r.pending();
     let columns = r.columns();
     let ident = |i: usize| t.dialect.quote_ident(&columns[i].name);
-    let lit = |v: &Value| sql_literal(t.dialect, v);
+    let lit = |v: &Value| sql_literal(t.dialect, v).map_err(|e| e.to_string());
     let key_of = |raw: usize| -> Result<String, String> {
         let row = r.original(raw).ok_or("row not found")?;
         t.key
@@ -360,7 +368,7 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
                 if v.is_null() {
                     return Err(format!("A row has no value for its key {name}"));
                 }
-                Ok(format!("{} = {}", t.dialect.quote_ident(name), lit(v)))
+                Ok(format!("{} = {}", t.dialect.quote_ident(name), lit(v)?))
             })
             .collect::<Result<Vec<_>, _>>()
             .map(|parts| parts.join(" AND "))
@@ -388,8 +396,8 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
         cols.sort_unstable();
         let set = cols
             .iter()
-            .map(|&c| format!("{} = {}", ident(c), lit(r.cell(raw, c))))
-            .collect::<Vec<_>>()
+            .map(|&c| Ok(format!("{} = {}", ident(c), lit(r.cell(raw, c))?)))
+            .collect::<Result<Vec<_>, String>>()?
             .join(", ");
         out.push(format!(
             "UPDATE {} SET {set} WHERE {}",
@@ -420,7 +428,7 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
         let values = cols
             .iter()
             .map(|&c| lit(r.cell(raw, c)))
-            .collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, String>>()?
             .join(", ");
         out.push(format!(
             "INSERT INTO {} ({names}) VALUES ({values})",

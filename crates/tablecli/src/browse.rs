@@ -9,7 +9,7 @@
 //! the editor so it is visible and editable; results of hand-written
 //! queries keep the in-memory sort and filter.
 
-use tablecli_core::{Column, Dialect, ObjectKind, ObjectPath, quote_literal};
+use tablecli_core::{Column, Dialect, ObjectKind, ObjectPath, UnsafeLiteral, quote_literal};
 
 use crate::app::{App, Msg, Outcome};
 use crate::ui::rowview::{Filter, Op};
@@ -71,9 +71,9 @@ pub(crate) fn short(n: u64) -> String {
 }
 
 /// `col` contains `needle` (lower case), ignoring case.
-fn contains(dialect: Dialect, col: &str, needle: &str) -> String {
-    let pattern = quote_literal(dialect, &format!("%{needle}%"));
-    match dialect {
+fn contains(dialect: Dialect, col: &str, needle: &str) -> Result<String, UnsafeLiteral> {
+    let pattern = quote_literal(dialect, &format!("%{needle}%"))?;
+    Ok(match dialect {
         Dialect::Postgres => format!("{col}::text ILIKE {pattern}"),
         Dialect::DuckDb => format!("CAST({col} AS VARCHAR) ILIKE {pattern}"),
         // Case-insensitive with the default collations.
@@ -81,31 +81,43 @@ fn contains(dialect: Dialect, col: &str, needle: &str) -> String {
         Dialect::Sqlite => format!("CAST({col} AS TEXT) LIKE {pattern}"),
         // Case-insensitive with the default (`_CI_`) collations.
         Dialect::SqlServer => format!("CAST({col} AS NVARCHAR(MAX)) LIKE {pattern}"),
+        Dialect::ClickHouse => format!("toString({col}) ILIKE {pattern}"),
         Dialect::Ansi => format!("LOWER(CAST({col} AS VARCHAR)) LIKE {pattern}"),
-    }
+    })
 }
 
-/// The `WHERE` condition for `filter`.
-fn condition(dialect: Dialect, filter: &Filter, columns: &[Column]) -> Option<String> {
+/// The `WHERE` condition for `filter` (`None`: it names a column that
+/// isn't there). Fails when a text of the filter can't be written as a
+/// literal for the dialect.
+fn condition(
+    dialect: Dialect,
+    filter: &Filter,
+    columns: &[Column],
+) -> Result<Option<String>, UnsafeLiteral> {
     let col = |i: usize| columns.get(i).map(|c| dialect.quote_ident(&c.name));
-    Some(match filter {
+    Ok(Some(match filter {
         Filter::Text(needle) => {
-            let parts: Vec<String> = columns
+            let parts = columns
                 .iter()
                 .map(|c| contains(dialect, &dialect.quote_ident(&c.name), needle))
-                .collect();
+                .collect::<Result<Vec<String>, _>>()?;
             if parts.is_empty() {
-                return None;
+                return Ok(None);
             }
             format!("({})", parts.join(" OR "))
         }
         Filter::Null { col: i, negate } => {
-            format!("{} IS {}NULL", col(*i)?, if *negate { "NOT " } else { "" })
+            let Some(name) = col(*i) else {
+                return Ok(None);
+            };
+            format!("{name} IS {}NULL", if *negate { "NOT " } else { "" })
         }
         Filter::Compare { col: i, op, value } => {
-            let name = col(*i)?;
+            let Some(name) = col(*i) else {
+                return Ok(None);
+            };
             if *op == Op::Contains {
-                return Some(contains(dialect, &name, &value.to_lowercase()));
+                return contains(dialect, &name, &value.to_lowercase()).map(Some);
             }
             let numeric = columns
                 .get(*i)
@@ -113,7 +125,7 @@ fn condition(dialect: Dialect, filter: &Filter, columns: &[Column]) -> Option<St
             let literal = if numeric && value.parse::<f64>().is_ok() {
                 value.clone()
             } else {
-                quote_literal(dialect, value)
+                quote_literal(dialect, value)?
             };
             let op = match op {
                 Op::Eq => "=",
@@ -126,7 +138,7 @@ fn condition(dialect: Dialect, filter: &Filter, columns: &[Column]) -> Option<St
             };
             format!("{name} {op} {literal}")
         }
-    })
+    }))
 }
 
 /// `FROM … [WHERE …]` for `browse`.
@@ -138,10 +150,12 @@ fn from_where(
 ) -> Option<String> {
     let table = dialect.qualified_name(path)?;
     let mut sql = format!("FROM {table}");
-    if let Some(cond) =
-        Filter::parse(&browse.filter, columns).and_then(|f| condition(dialect, &f, columns))
-    {
-        sql.push_str(&format!(" WHERE {cond}"));
+    if let Some(filter) = Filter::parse(&browse.filter, columns) {
+        // A filter that can't be written safely gives no query at all:
+        // showing every row as if they matched would be worse.
+        if let Some(cond) = condition(dialect, &filter, columns).ok()? {
+            sql.push_str(&format!(" WHERE {cond}"));
+        }
     }
     Some(sql)
 }
@@ -198,17 +212,18 @@ fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
             let qualified = dialect.qualified_name(path)?;
             Some(format!(
                 "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass({})",
-                quote_literal(dialect, &qualified)
+                quote_literal(dialect, &qualified).ok()?
             ))
         }
         Dialect::MySql => {
-            let db = path
-                .find(ObjectKind::Database)
-                .map_or_else(|| "DATABASE()".to_owned(), |d| quote_literal(dialect, d));
+            let db = path.find(ObjectKind::Database).map_or_else(
+                || Some("DATABASE()".to_owned()),
+                |d| quote_literal(dialect, d).ok(),
+            )?;
             Some(format!(
                 "SELECT TABLE_ROWS FROM information_schema.TABLES \
                  WHERE TABLE_SCHEMA = {db} AND TABLE_NAME = {}",
-                quote_literal(dialect, &table.name)
+                quote_literal(dialect, &table.name).ok()?
             ))
         }
         Dialect::SqlServer => {
@@ -221,7 +236,7 @@ fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
             Some(format!(
                 "SELECT CAST(SUM(rows) AS bigint) FROM {sys}.partitions \
                  WHERE object_id = OBJECT_ID({}) AND index_id IN (0, 1)",
-                quote_literal(dialect, &qualified)
+                quote_literal(dialect, &qualified).ok()?
             ))
         }
         _ => None,
@@ -312,6 +327,11 @@ impl App {
         let dialect = session.adapter.info().dialect;
         let columns = self.tabs[self.tab].results().columns().to_vec();
         let Some(sql) = browse_sql(dialect, &src.path, &browse, &columns) else {
+            // The table was browsed a moment ago, so it is the filter.
+            self.status = Some(Outcome::Error(format!(
+                "Filter not applied: {}",
+                UnsafeLiteral
+            )));
             return;
         };
         let tab = &mut self.tabs[self.tab];

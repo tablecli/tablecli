@@ -135,6 +135,12 @@ aren't encrypted or verified, a failed edit that loses nothing, trigger
 and procedure bodies in the splitter, private state files: see
 [milestone-20.md](milestone-20.md).
 
+## Milestone 21
+
+Review follow-ups and speed: string literals that follow the dialect, a
+name clash with an untrusted project, and a faster start and first rows:
+see [milestone-21.md](milestone-21.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -171,9 +177,13 @@ is still missing is listed at the end of
 - **ER diagram:** labels or cardinality on the lines, a DOT export
   (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
+- **A dialect per connection:** ODBC is `Ansi` whatever database is behind
+  it, so a text with a backslash can't be written there (milestone 21) and
+  SQL Server over ODBC gets no bracket names. A connection should be able
+  to name its dialect, from the driver's DBMS name or a setting.
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.
 - **Review follow-ups** (listed in [milestone-20.md](milestone-20.md)):
-  backslashes in ClickHouse and ODBC string literals, the row limit that
+  the row limit that
   doesn't stop the query on MySQL and SQL Server, work left on the UI
   thread, `SIGTERM` handling, plugins run at every start (about 11 ms
   each time with DuckDB installed), import's

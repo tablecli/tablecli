@@ -197,10 +197,10 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<Stri
         (Dialect::Sqlite, false) => format!("EXPLAIN QUERY PLAN {sql}"),
         (Dialect::Sqlite, true) => return Err("SQLite has no EXPLAIN ANALYZE".into()),
         (Dialect::MySql, false) => format!("EXPLAIN FORMAT=TREE {sql}"),
-        (Dialect::MySql | Dialect::DuckDb | Dialect::Ansi, true) => {
+        (Dialect::MySql | Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse, true) => {
             format!("EXPLAIN ANALYZE {sql}")
         }
-        (Dialect::DuckDb | Dialect::Ansi, false) => format!("EXPLAIN {sql}"),
+        (Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse, false) => format!("EXPLAIN {sql}"),
         // `SET SHOWPLAN_XML ON` (or `STATISTICS XML`) must be a batch of
         // its own around the statement: the adapter does that.
         (Dialect::SqlServer, _) => return Ok(None),
