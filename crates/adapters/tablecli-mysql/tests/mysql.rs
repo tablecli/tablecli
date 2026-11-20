@@ -118,6 +118,147 @@ async fn types_dml_and_limits() {
         .expect("cleanup");
 }
 
+/// Bytes the server has sent on the session that runs statements.
+async fn bytes_sent(conn: &Arc<dyn Connection>) -> u64 {
+    let (_, _, rows) = run(conn, "SHOW SESSION STATUS LIKE 'Bytes_sent'", None)
+        .await
+        .expect("status");
+    match &rows[0][1] {
+        Value::Text(v) => v.parse().expect("a number"),
+        other => panic!("Bytes_sent: {other:?}"),
+    }
+}
+
+/// The number in a one-row, one-column result.
+async fn number(conn: &Arc<dyn Connection>, sql: &str, limit: Option<u64>) -> i64 {
+    let (_, _, rows) = run(conn, sql, limit).await.expect(sql);
+    match &rows[0][0] {
+        Value::Int(n) => *n,
+        Value::UInt(n) => i64::try_from(*n).expect("small"),
+        Value::Decimal(n) | Value::Text(n) => n.parse().expect("a number"),
+        other => panic!("{sql}: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_row_limit_stops_the_server_and_changes_no_answer() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let db = fresh_db(&conn, "limit").await;
+    for sql in [
+        format!("CREATE TABLE {db}.d (n INT)"),
+        format!("INSERT INTO {db}.d VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)"),
+        format!("CREATE TABLE {db}.big (id INT PRIMARY KEY, pad CHAR(50) NOT NULL)"),
+        format!(
+            "INSERT INTO {db}.big SELECT a.n + 10*b.n + 100*c.n + 1000*e.n + 10000*f.n, 'x' \
+             FROM {db}.d a, {db}.d b, {db}.d c, {db}.d e, {db}.d f"
+        ),
+        format!("CREATE TABLE {db}.t (id INT PRIMARY KEY)"),
+        format!("INSERT INTO {db}.t SELECT id + 1 FROM {db}.big WHERE id < 100"),
+        format!("CREATE TABLE {db}.t2 (id INT)"),
+        format!("CREATE PROCEDURE {db}.p() SELECT id FROM {db}.t"),
+        format!(
+            "CREATE PROCEDURE {db}.counted() BEGIN \
+               DECLARE done INT DEFAULT 0; DECLARE n INT DEFAULT 0; DECLARE x INT; \
+               DECLARE c CURSOR FOR SELECT id FROM {db}.t; \
+               DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1; \
+               OPEN c; l: LOOP FETCH c INTO x; IF done THEN LEAVE l; END IF; \
+               SET n = n + 1; END LOOP; CLOSE c; SELECT n; END"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+
+    // A limited read of 100,000 rows: the server sends the limit plus one,
+    // not the table (about 1.2 MB).
+    let before = bytes_sent(&conn).await;
+    let (s, _, rows) = run(&conn, &format!("SELECT * FROM {db}.big"), Some(100))
+        .await
+        .expect("limited");
+    let sent = bytes_sent(&conn).await - before;
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 100);
+    assert!(sent < 100_000, "{sent} bytes sent for 100 rows");
+    // Without a limit, everything (the session's cap is set back).
+    let (s, _, rows) = run(&conn, &format!("SELECT * FROM {db}.big"), None)
+        .await
+        .expect("unlimited");
+    assert!(!s.truncated);
+    assert_eq!(rows.len(), 100_000);
+
+    // The probe: exactly the limit isn't truncated, one fewer is.
+    let all = format!("SELECT id FROM {db}.t");
+    let (s, _, rows) = run(&conn, &all, Some(100)).await.expect("exact");
+    assert!(!s.truncated);
+    assert_eq!(rows.len(), 100);
+    let (s, _, rows) = run(&conn, &all, Some(99)).await.expect("one fewer");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 99);
+    let (s, _, rows) = run(&conn, &format!("{all} UNION ALL {all}"), Some(5))
+        .await
+        .expect("union");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+    // A LIMIT of the statement's own, below and above the row limit.
+    let (s, _, rows) = run(&conn, &format!("{all} LIMIT 3"), Some(5))
+        .await
+        .expect("limit below");
+    assert!(!s.truncated);
+    assert_eq!(rows.len(), 3);
+    let (s, _, rows) = run(&conn, &format!("{all} LIMIT 50"), Some(5))
+        .await
+        .expect("limit above");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+
+    // Answers don't change: subqueries, aggregates, procedures.
+    let count = format!("SELECT COUNT(*) FROM (SELECT id FROM {db}.t) q");
+    assert_eq!(number(&conn, &count, Some(5)).await, 100);
+    let scalar = format!("SELECT (SELECT COUNT(*) FROM (SELECT id FROM {db}.t) a)");
+    assert_eq!(number(&conn, &scalar, Some(5)).await, 100);
+    let call = format!("CALL {db}.counted()");
+    assert_eq!(number(&conn, &call, Some(5)).await, 100);
+    let (s, _, rows) = run(&conn, &format!("CALL {db}.p()"), Some(5))
+        .await
+        .expect("call limited");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+    let (_, _, rows) = run(&conn, &format!("CALL {db}.p()"), None)
+        .await
+        .expect("call");
+    assert_eq!(rows.len(), 100);
+
+    // DML is never limited.
+    for (sql, affected) in [
+        (format!("INSERT INTO {db}.t2 SELECT id FROM {db}.t"), 100),
+        (format!("UPDATE {db}.t2 SET id = id + 1000"), 100),
+        (format!("DELETE FROM {db}.t2 WHERE id > 1000"), 100),
+        (
+            format!("CREATE TABLE {db}.t3 AS SELECT id FROM {db}.t"),
+            100,
+        ),
+    ] {
+        let (s, _, _) = run(&conn, &sql, Some(5)).await.expect(&sql);
+        assert_eq!(s.rows_affected, Some(affected), "{sql}");
+    }
+    assert_eq!(
+        number(&conn, &format!("SELECT COUNT(*) FROM {db}.t3"), Some(5)).await,
+        100
+    );
+
+    // The variable is the user's once a statement names it.
+    run(&conn, "SET SESSION sql_select_limit = 3", Some(5))
+        .await
+        .expect("user's own");
+    let (s, _, rows) = run(&conn, &all, Some(5)).await.expect("user's cap");
+    assert!(!s.truncated);
+    assert_eq!(rows.len(), 3);
+    run(&conn, &format!("DROP DATABASE {db}"), None)
+        .await
+        .expect("cleanup");
+}
+
 #[tokio::test]
 async fn catalog_and_ddl() {
     let Some((_db, conn)) = connect().await else {
@@ -214,6 +355,11 @@ async fn read_only_option_refuses_writes() {
     })
     .await;
     run(&conn, "SELECT 1", None).await.expect("reads work");
+    // The row limit is a session setting, which a read-only session takes.
+    let (s, _, _) = run(&conn, "SELECT 1 UNION ALL SELECT 2", Some(1))
+        .await
+        .expect("limited reads work");
+    assert!(s.truncated);
     let err = run(&conn, "CREATE DATABASE tablecli_ro_check", None)
         .await
         .expect_err("read-only");

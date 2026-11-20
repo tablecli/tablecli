@@ -5,7 +5,7 @@ backlog are fixed, and Windows, which ships untested, gets a CI job.
 
 | # | Task | Status |
 |---|---|---|
-| 22.1 | A row limit stops the query on MySQL, and on SQL Server if it can be done without changing any answer | Planned |
+| 22.1 | A row limit stops the query on MySQL, and on SQL Server if it can be done without changing any answer | Done (MySQL; SQL Server left as it is: `SET ROWCOUNT` changes answers, ADR 0019) |
 | 22.2 | The editor is tokenised when its text changes, not on every frame | Planned |
 | 22.3 | `SIGTERM` and `SIGHUP` end tablecli like quitting does: tabs saved, terminal restored, SSH tunnels closed | Planned |
 | 22.4 | CI: a Windows job (build and tests without containers), and a way to start CI by hand | Done (the job has not run yet: CI is off until the repository is public) |
@@ -44,6 +44,14 @@ whole table has crossed the network.
   session (the reply still has to be read to its end; cancelling with an
   attention costs the session, see ADR 0012) or leave SQL Server as it is
   and record what was tried in a new decision record that amends 0012.
+
+Built: MySQL as described, and in addition a statement that names
+`sql_select_limit` hands the variable to the user for the rest of the
+session (the adapter stops managing it). SQL Server is left as it is:
+`ROWCOUNT` changes the count over a multi-statement table-valued function
+and in scalar functions, and an API server cursor can run a slower plan
+([ADR 0019](../decisions/0019-row-limit-on-the-server.md)). Its test
+checks instead that a limited read of such functions counts everything.
 
 Done when: an integration test per adapter shows a limited `SELECT` over
 a large table returning in a time that doesn't grow with the table (or

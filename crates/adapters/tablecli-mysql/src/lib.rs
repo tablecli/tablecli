@@ -4,6 +4,10 @@
 //! `SET`, transactions, temporary tables) behaves as in the `mysql` client.
 //! Catalog queries and cancellation (`KILL QUERY`) use a separate, lazily
 //! opened connection so browsing never waits behind a long query.
+//!
+//! A statement run with a row limit gets `sql_select_limit` set to the limit
+//! plus one on its session, so the server stops a plain `SELECT` there
+//! instead of sending the rest of the result (ADR 0019).
 
 mod catalog;
 
@@ -182,7 +186,10 @@ impl Adapter for MySqlAdapter {
         };
         let exec_id = exec.id();
         Ok(Arc::new(MyConnection {
-            exec: Mutex::new(exec),
+            exec: Mutex::new(Exec {
+                conn: exec,
+                select_limit: SelectLimit::Default,
+            }),
             meta: Mutex::new(None),
             opts,
             exec_id,
@@ -236,13 +243,90 @@ fn tls_unavailable(e: &mysql_async::Error) -> bool {
 
 struct MyConnection {
     /// Connection running user statements.
-    exec: Mutex<Conn>,
+    exec: Mutex<Exec>,
     /// Side connection for catalog queries and `KILL QUERY`, opened lazily.
     meta: Mutex<Option<Conn>>,
     opts: Opts,
     exec_id: u32,
     /// How the session is protected (with `prefer`, whether TLS was taken).
     encryption: Encryption,
+}
+
+/// The session running user statements, and what the adapter knows of it.
+struct Exec {
+    conn: Conn,
+    /// The session's `sql_select_limit`, as the adapter last set it, so an
+    /// unchanged limit costs no round trip.
+    select_limit: SelectLimit,
+}
+
+/// The session's `sql_select_limit`, which caps the rows a top-level
+/// `SELECT` sends (not a `SELECT` in a stored program, a subquery,
+/// `INSERT … SELECT`, or one with its own `LIMIT`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectLimit {
+    /// The server's default, no cap: a new session, or set back to it.
+    Default,
+    /// Capped at this many rows.
+    Rows(u64),
+    /// A statement of the user's named the variable: from then on it is
+    /// theirs, and the adapter leaves it alone.
+    User,
+}
+
+impl SelectLimit {
+    /// What the session should have for a statement run with `limit`: the
+    /// limit plus one, the row that tells "exactly the limit" from "more".
+    fn for_limit(limit: Option<u64>) -> Self {
+        limit.map_or(Self::Default, |n| Self::Rows(n.saturating_add(1)))
+    }
+
+    /// The statement that sets it, if this is one the adapter sets.
+    fn statement(self) -> Option<String> {
+        match self {
+            Self::Default => Some("SET SESSION sql_select_limit = DEFAULT".to_owned()),
+            Self::Rows(n) => Some(format!("SET SESSION sql_select_limit = {n}")),
+            Self::User => None,
+        }
+    }
+}
+
+/// Whether `sql` names `sql_select_limit` (sets it, reads it, or anything
+/// else): such a statement hands the variable over to the user.
+fn names_select_limit(sql: &str) -> bool {
+    sql.to_ascii_lowercase().contains("sql_select_limit")
+}
+
+impl Exec {
+    /// Brings the session's `sql_select_limit` in line with `limit` before
+    /// `sql` runs, unless the user has taken it over.
+    async fn prepare(&mut self, sql: &str, limit: Option<u64>) -> Result<()> {
+        if self.select_limit == SelectLimit::User {
+            return Ok(());
+        }
+        if names_select_limit(sql) {
+            // Leave theirs alone, but don't leave ours behind either: a
+            // `SELECT @@sql_select_limit` shows the server's default.
+            if self.select_limit != SelectLimit::Default {
+                self.set(SelectLimit::Default).await?;
+            }
+            self.select_limit = SelectLimit::User;
+            return Ok(());
+        }
+        let want = SelectLimit::for_limit(limit);
+        if self.select_limit != want {
+            self.set(want).await?;
+        }
+        Ok(())
+    }
+
+    async fn set(&mut self, want: SelectLimit) -> Result<()> {
+        if let Some(stmt) = want.statement() {
+            self.conn.query_drop(stmt).await.map_err(query_error)?;
+            self.select_limit = want;
+        }
+        Ok(())
+    }
 }
 
 impl MyConnection {
@@ -267,8 +351,9 @@ impl MyConnection {
 #[async_trait]
 impl Connection for MyConnection {
     async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
-        let mut conn = self.exec.lock().await;
-        let mut result = conn.query_iter(sql).await.map_err(query_error)?;
+        let mut exec = self.exec.lock().await;
+        exec.prepare(sql, sink.limit()).await?;
+        let mut result = exec.conn.query_iter(sql).await.map_err(query_error)?;
         let columns = result.columns_ref().to_vec();
         if columns.is_empty() {
             let affected = result.affected_rows();
@@ -295,6 +380,9 @@ impl Connection for MyConnection {
             }
         }
         // Drains remaining rows and any further result sets (CALL ...).
+        // With `sql_select_limit` set, a plain `SELECT` has at most one row
+        // more than the limit, so there is nothing left to read; the rest
+        // of what a procedure or a `SELECT … LIMIT` sends is still read.
         result.drop_result().await.map_err(query_error)?;
         Ok(sink.finish(None).await)
     }

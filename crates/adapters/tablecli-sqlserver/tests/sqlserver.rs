@@ -157,6 +157,39 @@ async fn limits_and_result_sets(conn: &Arc<dyn Connection>) {
     let (_, _, rows) = ok(conn, "SELECT 42").await;
     assert_eq!(rows, vec![vec![Value::Int(42)]]);
 
+    // The row limit never changes an answer. `SET ROWCOUNT` would stop
+    // the inserts in these functions' bodies at the limit and count 2
+    // (ADR 0019).
+    ok(conn, "CREATE TABLE dbo.hundred (id INT)").await;
+    ok(
+        conn,
+        "INSERT INTO dbo.hundred SELECT TOP 100 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) \
+         FROM sys.all_columns",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE FUNCTION dbo.mstvf() RETURNS @r TABLE (id INT) AS \
+         BEGIN INSERT INTO @r SELECT id FROM dbo.hundred; RETURN; END",
+    )
+    .await;
+    ok(
+        conn,
+        "CREATE FUNCTION dbo.counted() RETURNS INT AS BEGIN DECLARE @n INT = 0; \
+         SELECT @n = @n + 1 FROM dbo.hundred; RETURN @n; END",
+    )
+    .await;
+    for sql in [
+        "SELECT COUNT(*) FROM dbo.mstvf()",
+        "SELECT dbo.counted()",
+        "SELECT COUNT(*) FROM dbo.hundred",
+    ] {
+        let (_, _, rows) = run(conn, sql, Some(1))
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        assert_eq!(rows, vec![vec![Value::Int(100)]], "{sql}");
+    }
+
     // A procedure with two result sets shows the first.
     ok(
         conn,

@@ -69,6 +69,36 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A row limit stops the query on MySQL; SQL Server stays as it is (22.1)
+
+On MySQL and MariaDB the grid stopped at the row limit but the adapter
+read the rest of the result off the wire before the session could take
+the next statement. Now a statement run with a limit gets the session's
+`sql_select_limit` set to the limit plus one (the probe for "more than
+the limit"), and one without a limit gets it set back to `DEFAULT`; the
+adapter remembers what it set, so an unchanged limit costs nothing. The
+variable caps only what a top-level `SELECT` sends: checked on MySQL 8.4
+and MariaDB 11, aggregates, subqueries, functions, `SELECT`s inside
+procedures, `INSERT … SELECT`, `CREATE TABLE … AS SELECT`, `UPDATE` and
+`DELETE` give the same answers, and a statement's own `LIMIT` wins. A
+statement that names the variable hands it to the user for the rest of
+the session. `select * from big` over 1,000,000 rows with `--limit
+10000`, debug build, local containers: 1.55 s and 45.2 MB sent before,
+80 ms and 0.43 MB after, on both servers.
+
+SQL Server is unchanged. `SET ROWCOUNT` around plain reads was tried on
+SQL Server 2022 first, as the plan asked, and it changes answers: it
+applies inside function bodies, so `COUNT(*)` over a multi-statement
+table-valued function, and a scalar function that fills a table variable
+or adds up rows into a variable, count to the limit instead of the
+table. A wrong count is worse than a slow query. An API server cursor
+counts right and stops early on a plain scan, but can run a slower plan
+(a sort took 22.5 s through it against 12.1 s plain), so it wasn't taken
+either. The SQL Server test now checks that a limited read of such
+functions counts everything. Both experiments are in
+[ADR 0019](docs/decisions/0019-row-limit-on-the-server.md), which amends
+0012.
+
 ### 2026-11-20 — CI: a Windows job, and a button to start CI by hand (22.4)
 
 Windows is a release target that no test has run on: its paths, the

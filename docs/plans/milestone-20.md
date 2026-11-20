@@ -212,7 +212,8 @@ These go to the backlog in [README.md](README.md):
   (`quote_literal` does so only for MySQL); ClickHouse needs its own
   dialect for strings and backtick names. (Fixed in milestone 21.)
 - The row limit doesn't stop the query on MySQL and SQL Server: the rest
-  of the result is still read from the server.
+  of the result is still read from the server. (Fixed for MySQL in
+  milestone 22; SQL Server has no safe way, ADR 0019.)
 - Work on the UI thread: the editor is tokenised whole on every frame,
   tabs are saved to `state.db` synchronously, history is filtered with a
   query per key.

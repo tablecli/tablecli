@@ -21,10 +21,11 @@ a reversed decision gets a new record that supersedes the old one.
 | [0009](0009-plugins-as-processes.md) | External adapters are processes speaking JSON lines; DuckDB ships as a plugin | Accepted |
 | [0010](0010-integration-tests-in-containers.md) | Integration tests get real servers from testcontainers; CI is one Linux job | Accepted |
 | [0011](0011-clickhouse-over-http.md) | ClickHouse over the HTTP interface, no session | Accepted |
-| [0012](0012-sqlserver-driver.md) | SQL Server over TDS with tiberius and rustls; read-only by guard + ApplicationIntent; cancel reopens the session | Accepted |
+| [0012](0012-sqlserver-driver.md) | SQL Server over TDS with tiberius and rustls; read-only by guard + ApplicationIntent; cancel reopens the session | Accepted; amended by [0019](0019-row-limit-on-the-server.md) |
 | [0013](0013-postgres-server-side-cursors.md) | Postgres reads results with a row limit through a server-side cursor | Accepted |
 | [0014](0014-erd-layout-engine.md) | The ER diagram is laid out by ascii-dag; MSRV 1.92 | Accepted |
 | [0015](0015-results-pane-views.md) | The results pane is one container of views (`View` + `PaneView`), pages in a shared `TabStrip`, tab state in a `view` column | Accepted |
 | [0016](0016-files-and-s3-sources.md) | Folders and S3 buckets as sources: listed in the plugin (AWS SDK for S3), read by DuckDB; one credential chain; `httpfs` fetched ahead | Accepted |
 | [0017](0017-project-trust.md) | A project's connections are used only once the user trusts that folder with that exact `connections.toml`; recorded in `state.db` | Accepted |
 | [0018](0018-transport-security-defaults.md) | Encryption follows each database's own default; connections report their transport and remote ones that aren't encrypted or verified get a warning; MySQL `prefer` falls back only when TLS fails | Accepted |
+| [0019](0019-row-limit-on-the-server.md) | A row limit stops the query on MySQL (`sql_select_limit`); SQL Server keeps reading the rest, because `SET ROWCOUNT` changes answers (amends 0012) | Accepted |

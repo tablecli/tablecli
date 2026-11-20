@@ -191,8 +191,10 @@ server but also closes the session; the next statement opens a new one, so
 temporary tables, `SET` options, `USE` and an open transaction (rolled
 back) are gone, as the error message says. A query that returns far more
 rows than the row limit transfers all of them before the next statement
-runs (opening a table adds `TOP`, so browsing isn't affected). See
-[ADR 0012](decisions/0012-sqlserver-driver.md).
+runs (opening a table adds `TOP`, so browsing isn't affected; `SET
+ROWCOUNT` would stop it but changes the answers of some reads). See
+[ADR 0012](decisions/0012-sqlserver-driver.md) and
+[ADR 0019](decisions/0019-row-limit-on-the-server.md).
 
 ### Production connections
 

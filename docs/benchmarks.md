@@ -48,7 +48,11 @@ with milestone 21 (2026-11-20); Postgres 17 in Docker on the same machine.
   the first 10,000 rows of a 100-million-row join arrive in 92 ms, and the
   server never produces the rest. (A set-returning function in `FROM`,
   such as `generate_series`, is computed in full by Postgres before the
-  first row, cursor or not.)
+  first row, cursor or not.) On MySQL and MariaDB the session's
+  `sql_select_limit` stops a plain `SELECT` at the limit
+  ([ADR 0019](decisions/0019-row-limit-on-the-server.md)): 10,000 rows of
+  a million-row table in 80 ms instead of 1.55 s. SQL Server still reads
+  the rest of the result.
 - **Starting is instant.** One static binary, no runtime to load: about
   5 ms to start and exit, or to open a SQLite file and print a row. The
   TUI has
