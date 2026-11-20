@@ -69,6 +69,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Tests: a signal in the TUI stops the SSH tunnel (23.2)
+
+22.3 tested that a signal closes the tunnel in headless mode only; the
+TUI leaves by another path. Two tests now run the real TUI in a
+pseudo-terminal with a stand-in for `ssh`. One has a statement asleep
+on Postgres through the tunnel when `SIGTERM` comes: exit status 143,
+the stand-in gone. It passes even with the clean-up at exit removed,
+because the runtime drops the task holding the connection and the drop
+stops `ssh`; nothing promises that happens before the process ends, so
+the clean-up stays, and this test holds the behaviour. The other is the
+case only the clean-up covers: `ssh` still opening the forward, held by
+a thread that isn't waited for. It needs no server and fails without the
+clean-up ("ssh is still running"). The stand-in ignores `SIGHUP`,
+since in the tests' pseudo-terminal tablecli leads the session and its
+end would hang up the stand-in by itself, which doesn't happen from a
+shell. No change to tablecli itself. Plan:
+[milestone 23](docs/plans/milestone-23.md).
+
 ### 2026-11-20 — A signal is acted on while the editor or the shell has the terminal (23.1)
 
 The TUI sees a signal in its event loop, which doesn't run while tablecli

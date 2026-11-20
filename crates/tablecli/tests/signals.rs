@@ -83,8 +83,11 @@ fn alive(pid: &str) -> bool {
 /// types `argv[2]` once the editor is on screen, then right after either
 /// sends `SIGTERM` (`argv[1]` is `term`) or closes the terminal (`close`,
 /// as closing its window does); `editor` opens the external editor first
-/// (`Esc`, `v`) and sends `SIGTERM` a moment after. Prints the exit status
-/// on the first line, then what the command wrote after the signal.
+/// (`Esc`, `v`) and sends `SIGTERM` a moment after; `run` waits until the
+/// status bar shows a connection, runs what was typed (`F5`), and sends
+/// `SIGTERM`. With `PTY_GO` set, the signal waits until the file it names
+/// exists. Prints the exit status on the first line, then what the command
+/// wrote after the signal.
 const PTY_DRIVER: &str = r#"
 import fcntl, os, pty, select, signal, struct, sys, termios, time
 action, typed = sys.argv[1], sys.argv[2].encode()
@@ -95,6 +98,8 @@ if pid == 0:
 out = b""
 def pump(seconds, until=None):
     global out
+    if until is not None and until in out:
+        return True
     end = time.time() + seconds
     while time.time() < end:
         r, _, _ = select.select([fd], [], [], 0.05)
@@ -118,14 +123,25 @@ if pump(60, b"Editor") is not True:
     sys.stdout.buffer.write(b"not drawn\n" + out)
     os.kill(pid, signal.SIGKILL)
     sys.exit(0)
+# The mark the status bar shows before the name of a connection in use.
+if action == "run" and pump(60, "\u25cf".encode()) is not True:
+    sys.stdout.buffer.write(b"not connected\n" + out)
+    os.kill(pid, signal.SIGKILL)
+    sys.exit(0)
 pump(1)
 os.write(fd, typed)
 pump(0.3)
+if action == "run":
+    os.write(fd, b"\x1b[15~")
 if action == "editor":
     os.write(fd, b"\x1b")
     pump(0.5)
     os.write(fd, b"v")
     pump(3)
+if "PTY_GO" in os.environ:
+    end = time.time() + 90
+    while not os.path.exists(os.environ["PTY_GO"]) and time.time() < end:
+        pump(0.1)
 start = len(out)
 if action != "close":
     os.kill(pid, signal.SIGTERM)
@@ -147,6 +163,26 @@ while True:
 sys.stdout.buffer.write(b"%d\n" % os.waitstatus_to_exitcode(status) + out[start:])
 "#;
 
+/// The TUI in a pseudo-terminal (see [`PTY_DRIVER`]), its configuration and
+/// state under `home`; what it opens is still to be added.
+fn tui(action: &str, typed: &str, home: &Path) -> Command {
+    let mut cmd = Command::new("python3");
+    cmd.args([
+        "-c",
+        PTY_DRIVER,
+        action,
+        typed,
+        env!("CARGO_BIN_EXE_tablecli"),
+    ])
+    .args(["--theme", "dark"])
+    .env("TABLECLI_CONFIG_DIR", home.join("config"))
+    .env("TABLECLI_STATE_DIR", home.join("state"))
+    .env("TERM", "xterm-256color")
+    .env_remove("TABLECLI_LOG")
+    .env_remove("RUST_LOG");
+    cmd
+}
+
 /// Runs the TUI on a SQLite file in a pseudo-terminal (see [`PTY_DRIVER`]);
 /// returns the exit status, what it wrote at the end, and the tabs saved.
 fn tui_ended_by(
@@ -163,21 +199,8 @@ fn tui_ended_by(
     // An empty file is an empty SQLite database.
     let db = home.join("app.db");
     std::fs::write(&db, b"").expect("database file");
-    let mut cmd = Command::new("python3");
-    cmd.args([
-        "-c",
-        PTY_DRIVER,
-        action,
-        typed,
-        env!("CARGO_BIN_EXE_tablecli"),
-    ])
-    .args(["--theme", "dark"])
-    .arg(&db)
-    .env("TABLECLI_CONFIG_DIR", home.join("config"))
-    .env("TABLECLI_STATE_DIR", home.join("state"))
-    .env("TERM", "xterm-256color")
-    .env_remove("TABLECLI_LOG")
-    .env_remove("RUST_LOG");
+    let mut cmd = tui(action, typed, &home);
+    cmd.arg(&db);
     for (key, value) in env {
         cmd.env(key, value);
     }
@@ -293,9 +316,13 @@ fn sigterm_cancels_a_headless_statement() {
 
 /// A stand-in for `ssh -N -L 127.0.0.1:LOCAL:HOST:PORT … dest`: forwards
 /// the port itself, and writes its process id and each connection to the
-/// file in `FAKE_SSH_LOG`.
+/// file in `FAKE_SSH_LOG`. With `FAKE_SSH_NEVER_OPENS` set it writes its
+/// process id and forwards nothing, like an `ssh` still logging in.
 const FAKE_SSH: &str = r#"#!/usr/bin/env python3
-import os, socket, sys, threading
+import os, signal, socket, sys, threading, time
+# In the tests' pseudo-terminal tablecli leads the session, and the end of a
+# session's leader hangs up everything in it. From a shell it does not.
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
 args = sys.argv[1:]
 bind, local, rest = args[args.index("-L") + 1].split(":", 2)
 host, port = rest.rsplit(":", 1)
@@ -303,6 +330,10 @@ log = os.environ["FAKE_SSH_LOG"]
 def note(line):
     with open(log, "a") as f:
         f.write(line + "\n")
+if os.environ.get("FAKE_SSH_NEVER_OPENS"):
+    note("pid %d" % os.getpid())
+    time.sleep(300)
+    sys.exit(1)
 srv = socket.socket()
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind((bind, int(local)))
@@ -329,6 +360,48 @@ while True:
     threading.Thread(target=pipe, args=(c, u), daemon=True).start()
     threading.Thread(target=pipe, args=(u, c), daemon=True).start()
 "#;
+
+/// Puts the stand-in for `ssh` under `home`; returns a `PATH` that finds it
+/// first, and the file it logs to (to be passed in `FAKE_SSH_LOG`).
+fn fake_ssh(home: &Path) -> (String, PathBuf) {
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    let ssh = bin.join("ssh");
+    std::fs::write(&ssh, FAKE_SSH).expect("fake ssh");
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    (path, home.join("ssh.log"))
+}
+
+/// Waits until the server at `url` answers: a container can take a moment
+/// to accept connections.
+async fn accepts_connections(home: &Path, url: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ok = output(tablecli(home).arg(url).args(["-e", "select 1"]));
+        if ok.status.success() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{}", stderr(&ok));
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// The first value a statement returns, asked of the server directly.
+fn value(home: &Path, url: &str, sql: &str) -> String {
+    let o = output(tablecli(home).arg(url).args(["--format", "csv", "-e", sql]));
+    assert!(o.status.success(), "{}", stderr(&o));
+    stdout(&o)
+        .lines()
+        .nth(1)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
 
 /// A signal while the external editor has the terminal ends the editor and
 /// then tablecli, at once; it used to wait until the editor was closed.
@@ -529,28 +602,9 @@ async fn sigterm_cancels_the_statement_and_closes_the_tunnel() {
         return;
     };
     let home = temp_dir("signal-tunnel");
-    let bin = home.join("bin");
-    std::fs::create_dir_all(&bin).expect("bin dir");
-    let ssh = bin.join("ssh");
-    std::fs::write(&ssh, FAKE_SSH).expect("fake ssh");
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let log = home.join("ssh.log");
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    // The container can take a moment to accept connections.
+    let (path, log) = fake_ssh(&home);
     let url = pg.url.clone();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let ok = output(tablecli(&home).arg(&url).args(["-e", "select 1"]));
-        if ok.status.success() {
-            break;
-        }
-        assert!(Instant::now() < deadline, "{}", stderr(&ok));
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    accepts_connections(&home, &url).await;
 
     let sleep = "select pg_sleep(120)";
     let mut child = tablecli(&home)
@@ -574,20 +628,7 @@ async fn sigterm_cancels_the_statement_and_closes_the_tunnel() {
     let running = format!(
         "select count(*) from pg_stat_activity where query = '{sleep}' and state = 'active'"
     );
-    let count = || {
-        let o = output(
-            tablecli(&home)
-                .arg(&url)
-                .args(["--format", "csv", "-e", &running]),
-        );
-        assert!(o.status.success(), "{}", stderr(&o));
-        stdout(&o)
-            .lines()
-            .nth(1)
-            .unwrap_or_default()
-            .trim()
-            .to_owned()
-    };
+    let count = || value(&home, &url, &running);
     let deadline = Instant::now() + Duration::from_secs(30);
     while count() != "1" {
         assert!(Instant::now() < deadline, "the statement never ran");
@@ -620,4 +661,129 @@ async fn sigterm_cancels_the_statement_and_closes_the_tunnel() {
         assert!(Instant::now() < deadline, "the statement still runs");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// The TUI ended by a signal while a statement still runs on a session
+/// that goes through a tunnel: the tunnel's process is stopped. The session
+/// holds the tunnel and nothing waits for the statement, so the process
+/// would otherwise be left behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn sigterm_in_the_tui_closes_the_tunnel_of_a_running_statement() {
+    if !has_python() {
+        eprintln!("python3 not found: skipping");
+        return;
+    }
+    let Some(pg) = tablecli_testdb::postgres().await else {
+        return;
+    };
+    let home = temp_dir("signal-tui-tunnel");
+    let (path, log) = fake_ssh(&home);
+    let url = pg.url.clone();
+    accepts_connections(&home, &url).await;
+
+    // Not the text of the other test's statement: both may run on one server.
+    let sleep = "select pg_sleep(61)";
+    let go = home.join("go");
+    let child = tui("run", sleep, &home)
+        .args(["--ssh", "someone@bastion", &url])
+        .env("PATH", &path)
+        .env("FAKE_SSH_LOG", &log)
+        .env("PTY_GO", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("python3 runs");
+    // The statement is running on the server. It runs inside a cursor, for
+    // the row limit, so what the server shows is the fetch, asleep.
+    let running = "select count(*) from pg_stat_activity where query like 'FETCH%' \
+                   and wait_event = 'PgSleep' and state = 'active'";
+    let deadline = Instant::now() + Duration::from_secs(80);
+    while value(&home, &url, running) != "1" && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let ran = value(&home, &url, running) == "1";
+    let ssh_pid = std::fs::read_to_string(&log)
+        .unwrap_or_default()
+        .lines()
+        .find_map(|l| l.strip_prefix("pid ").map(str::to_owned));
+    let tunnel_up = ssh_pid.as_deref().is_some_and(alive);
+
+    // Now the signal: the driver sends it when this file is there.
+    std::fs::write(&go, b"").expect("go file");
+    let out = child.wait_with_output().expect("the driver ends");
+    let text = stdout(&out);
+    let (status, written) = text.split_once('\n').unwrap_or((&text, ""));
+    assert!(ran, "the statement never ran: {text:?}");
+    assert!(tunnel_up, "no tunnel while the statement ran");
+    assert_eq!(status, "143", "{written:?}");
+    assert!(
+        ended(&ssh_pid.expect("checked above")),
+        "the tunnel's process is still running"
+    );
+}
+
+/// The TUI ended by a signal while `ssh` is still opening the tunnel. The
+/// thread that waits for the forward holds the process and is not waited
+/// for at exit, so only stopping every tunnel on the way out ends it.
+#[test]
+fn sigterm_in_the_tui_stops_a_tunnel_that_is_still_opening() {
+    if !has_python() {
+        eprintln!("python3 not found: skipping");
+        return;
+    }
+    let home = temp_dir("signal-tui-opening");
+    let (path, log) = fake_ssh(&home);
+    let go = home.join("go");
+    // No server is needed: the tunnel never opens, so nothing connects.
+    let child = tui("term", "select 1", &home)
+        .args(["--ssh", "someone@bastion"])
+        .arg("postgres://someone@db.invalid:5432/app")
+        .env("PATH", &path)
+        .env("FAKE_SSH_LOG", &log)
+        .env("FAKE_SSH_NEVER_OPENS", "1")
+        .env("PTY_GO", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("python3 runs");
+    let pid = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .find_map(|l| l.strip_prefix("pid ").map(str::to_owned))
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while pid().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let ssh_pid = pid();
+    let started = Instant::now();
+    std::fs::write(&go, b"").expect("go file");
+    let out = child.wait_with_output().expect("the driver ends");
+    let text = stdout(&out);
+    let (status, written) = text.split_once('\n').unwrap_or((&text, ""));
+    let ssh_pid = ssh_pid.unwrap_or_else(|| panic!("ssh was never started: {text:?}"));
+    let gone = ended(&ssh_pid);
+    assert_eq!(status, "143", "{written:?}");
+    // At once, not when the wait for the forward gives up.
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "waited for the tunnel: {:?}",
+        started.elapsed()
+    );
+    assert!(gone, "ssh is still running");
+}
+
+/// Whether the process is gone within ten seconds; it is killed if not, so
+/// that a failing test leaves nothing behind.
+fn ended(pid: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while alive(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let gone = !alive(pid);
+    if !gone {
+        let _ = Command::new("kill").args(["-KILL", pid]).status();
+    }
+    gone
 }

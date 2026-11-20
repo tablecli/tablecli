@@ -8,7 +8,7 @@ a read that visibly does something for each row.
 | # | Task | Status |
 |---|---|---|
 | 23.1 | A signal is acted on while the external editor, or the shell after `Ctrl+Z`, has the terminal | Done |
-| 23.2 | Test: a signal in the TUI with a statement running through an SSH tunnel closes the tunnel | Planned |
+| 23.2 | Test: a signal in the TUI with a statement running through an SSH tunnel closes the tunnel | Done (and one for a tunnel still opening) |
 | 23.3 | MySQL: a read that visibly has side effects is not capped by the row limit | Planned |
 
 ## 23.1 A signal while another program has the terminal
@@ -78,6 +78,29 @@ that holds the tunnel.
 - Type a statement that sleeps, run it, wait until the server shows it
   running, send `SIGTERM`.
 - Check: exit status 143, and the stand-in's process is gone.
+
+Built: two tests, because the first turned out not to depend on the
+call it was written for.
+
+- **A statement running through the tunnel** (Postgres in a container):
+  as planned. The server shows the statement as a fetch from the cursor
+  the row limit puts it in, so the test looks for a fetch that is asleep.
+  It passes with `tunnel::close_all()` taken out of the TUI's way out:
+  the runtime drops the task that holds the connection, and the drop
+  stops `ssh`. Nothing promises that drop happens before the process
+  ends, which is why the call is there; the test holds the behaviour,
+  not the call.
+- **A tunnel still opening** (no server needed): the stand-in writes its
+  process id and never opens the forward, like an `ssh` still logging
+  in. The thread waiting for the forward holds the process and is not
+  waited for at exit. Exit status 143 at once (not after the twenty
+  seconds the wait would take) and the stand-in gone. This one fails
+  without the call: "ssh is still running".
+
+The stand-in ignores `SIGHUP`: in the tests' pseudo-terminal tablecli
+leads the session, and the end of a session's leader hangs up every
+process in it, which would stop the stand-in whatever tablecli did. Run
+from a shell, tablecli leads no session and `ssh` gets no such signal.
 
 ## 23.3 MySQL: side effects under the row limit
 
