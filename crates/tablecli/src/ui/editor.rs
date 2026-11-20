@@ -20,8 +20,9 @@ pub(crate) struct Editor {
     highlight: Highlight,
 }
 
-/// The syntax colours of the buffer's first lines, kept with the revision
-/// and dialect they were made for.
+/// The tokens of the buffer's first lines, kept with the revision and
+/// dialect they were made for. Their colours are the theme's at each frame,
+/// so a change of theme needs no new tokens.
 #[derive(Debug, Default)]
 struct Highlight {
     revision: u64,
@@ -33,7 +34,7 @@ struct Highlight {
     line_start: Vec<usize>,
     /// The tokens that get a colour (identifiers, punctuation and
     /// whitespace don't), in order.
-    tokens: Vec<(std::ops::Range<usize>, Style)>,
+    tokens: Vec<(std::ops::Range<usize>, TokenKind)>,
     /// How many times the buffer was tokenised.
     passes: u64,
 }
@@ -453,7 +454,7 @@ impl Editor {
             // it a few times, not once per line.
             let ahead = if current { h.rows * 2 } else { 0 };
             let rows = (bottom.max(ahead) + inner.height as usize).min(lines.len());
-            h.tokenise(lines, rows, dialect, syntax);
+            h.tokenise(lines, rows, dialect);
             h.revision = self.revision;
             h.dialect = Some(dialect);
         }
@@ -483,9 +484,10 @@ impl Editor {
                 if col >= left + width {
                     break;
                 }
-                if let Some((range, style)) = h.tokens.get(tok)
+                if let Some((range, kind)) = h.tokens.get(tok)
                     && range.start <= pos
                     && col >= left
+                    && let Some(style) = style_for(*kind, syntax)
                 {
                     for dx in 0..w.max(1) {
                         let x = x0 as usize + col - left + dx;
@@ -550,7 +552,7 @@ pub(crate) fn sql_text(
 impl Highlight {
     /// Tokenises `lines[..rows]`, and as much after them as tells the last
     /// word's colour (whether a `(` follows it, perhaps on a later line).
-    fn tokenise(&mut self, lines: &[String], rows: usize, dialect: Dialect, syntax: &Syntax) {
+    fn tokenise(&mut self, lines: &[String], rows: usize, dialect: Dialect) {
         self.line_start.clear();
         let mut text = String::new();
         for line in &lines[..rows] {
@@ -573,11 +575,20 @@ impl Highlight {
         }
         self.tokens = tokenize(&text, dialect)
             .into_iter()
-            .filter_map(|t| Some((t.range, style_for(t.kind, syntax)?)))
+            .filter(|t| coloured(t.kind))
+            .map(|t| (t.range, t.kind))
             .collect();
         self.rows = rows;
         self.passes += 1;
     }
+}
+
+/// Whether a token of this kind gets a colour, in any theme.
+fn coloured(kind: TokenKind) -> bool {
+    !matches!(
+        kind,
+        TokenKind::Identifier | TokenKind::Punctuation | TokenKind::Whitespace
+    )
 }
 
 fn style_for(kind: TokenKind, s: &Syntax) -> Option<Style> {
@@ -795,6 +806,30 @@ mod tests {
         });
         frame(&mut e, area, Dialect::MySql);
         assert_eq!(e.highlight_passes(), 4);
+    }
+
+    #[test]
+    fn highlight_follows_a_change_of_theme_without_tokenising() {
+        use ratatui::style::Color;
+        use ratatui::widgets::Widget;
+        let theme = Theme::default();
+        let mut e = Editor::new(&theme);
+        e.set_text("select 1");
+        let area = Rect::new(0, 0, 30, 2);
+        let gutter = e.textarea.line_number_width();
+        let paint = |e: &mut Editor, syntax: &Syntax| {
+            let mut buf = Buffer::empty(area);
+            (&e.textarea).render(area, &mut buf);
+            e.highlight(area, &mut buf, Dialect::Ansi, syntax);
+            buf[(gutter, 0)].fg
+        };
+        assert_eq!(paint(&mut e, &theme.syntax), Color::Magenta);
+        // Another theme's colours are on the next frame, from the same
+        // tokens.
+        let mut other = theme.syntax.clone();
+        other.keyword = Style::default().fg(Color::Red);
+        assert_eq!(paint(&mut e, &other), Color::Red);
+        assert_eq!(e.highlight_passes(), 1);
     }
 
     #[test]

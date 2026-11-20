@@ -82,6 +82,10 @@ tokenises once, and that an edit is picked up on the next frame; a
 measurement (in the changelog entry) of the per-frame cost before and
 after with a buffer of some megabytes, at the top and at the end of it.
 
+Built as described. Found in review before merging: the kept tokens held
+the theme's styles, so a change of theme didn't show until the next edit;
+they hold token kinds now, coloured at each frame.
+
 ## 22.3 Signals
 
 `kill`, closing the terminal window or losing an SSH session end tablecli

@@ -69,6 +69,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — The editor's kept tokens hold kinds, not colours (22.2, found in review)
+
+The tokens kept between frames (22.2) carried the style the theme gave
+them when they were made, so after a change of theme the editor kept the
+old theme's syntax colours until the text was next edited. They now hold
+the token's kind, and the colour is the current theme's at each frame: a
+change of theme shows on the next frame and needs no new tokens. Found
+by reading the change again before merging; a test that draws the same
+text with two themes failed before. A comparison of 15,000 random frames
+(texts, dialects, scroll positions, edits) between the highlighting as it
+was before 22.2 and as it is now found no differing cell.
+
 ### 2026-11-20 — `SIGTERM`, `SIGHUP` and `SIGINT` end tablecli like quitting (22.3)
 
 `kill`, a closed terminal window or a lost SSH session ended tablecli
