@@ -141,6 +141,13 @@ Review follow-ups and speed: string literals that follow the dialect, a
 name clash with an untrusted project, and a faster start and first rows:
 see [milestone-21.md](milestone-21.md).
 
+## Milestone 22
+
+The rest of the review: a row limit that stops the query on MySQL and SQL
+Server, an editor tokenised only when its text changes, signals that end
+tablecli cleanly, and Windows in CI: see
+[milestone-22.md](milestone-22.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete

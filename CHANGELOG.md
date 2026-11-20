@@ -69,6 +69,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Milestone 22 planned: the rest of the review
+
+Three faults from the review before milestone 20 were still in the
+backlog and are worth fixing before strangers meet them: on MySQL and SQL
+Server a row limit stops the grid but not the query, which goes on
+reading the whole result; the editor tokenises its whole buffer on every
+frame; and `kill` or a closed terminal window leaves the terminal in raw
+mode and SSH tunnels running. The plan is in
+[docs/plans/milestone-22.md](docs/plans/milestone-22.md). For SQL Server
+it says to find out first whether `SET ROWCOUNT` changes the answer of
+any read, and to leave things as they are if it does. Windows gets a CI
+job with the same milestone: it ships as a release target and nothing has
+ever run its tests.
+
 ### 2026-11-20 — The comparison measured properly, and re-run (21.4, 21.5)
 
 The table published with milestone 20 was wrong about times, for every
