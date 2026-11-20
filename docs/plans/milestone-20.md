@@ -14,7 +14,7 @@ without it.
 | 20.2 | Read-only guard: no statement passes because its first word is followed by `(`; functions and comments that lift the mode are refused | Planned |
 | 20.3 | Transport security: a warning when a connection to another machine is not encrypted or its certificate not checked; MySQL falls back to plain text only when the server has no TLS; the README claims what is true (ADR 0018) | Planned |
 | 20.4 | A failed edit apply rolls back and keeps the edits | Done |
-| 20.5 | The statement splitter keeps trigger, procedure and function bodies whole, and agrees with the highlighter on MySQL strings and `$` in names | Planned |
+| 20.5 | The statement splitter keeps trigger, procedure and function bodies whole, and agrees with the highlighter on MySQL strings and `$` in names | Done |
 | 20.6 | Private state files: the state directory, `state.db`, the log, crash reports and the `$EDITOR` temporary file are readable by the user only | Done |
 | 20.7 | README: adapters marked stable or experimental | Planned |
 | 20.8 | Documents that drifted from the code: the architecture, the feature checklist | Planned |

@@ -47,6 +47,10 @@ echo "select count(*) from orders" | tablecli app.db -e -
 - CSV, TSV, JSON and JSON Lines stream with no row limit unless `--limit`
   is given; the table format keeps the first 10000 rows (it needs them all to
   size its columns) and says so on stderr when it stops.
+- Statements are split on `;`, except inside strings, comments and the
+  `BEGIN … END` body of a `CREATE TRIGGER`, `PROCEDURE`, `FUNCTION` or
+  `EVENT` (and Postgres `BEGIN ATOMIC`), which runs as one statement, as in
+  the editor. MySQL `DELIMITER` lines are not understood.
 - `--read-only`, `--timeout` and `--ssh` apply. The first error stops the
   run: the message goes to stderr and the exit code is 1.
 - `--password-stdin` reads the password from the first line of stdin (for

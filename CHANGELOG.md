@@ -69,6 +69,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Trigger and procedure bodies stay whole (20.5)
+
+The statement splitter cut at every top-level `;`, so `CREATE TRIGGER …
+BEGIN …; …; END` reached the database in pieces ("incomplete input" on
+SQLite), in the editor and with `-f`. In a statement that starts with
+`CREATE` (through `OR REPLACE`, `TEMP`, `CONSTRAINT` and `DEFINER = …`)
+followed by `TRIGGER`, `PROCEDURE`, `FUNCTION` or `EVENT`, a `;` inside the
+`BEGIN … END` body no longer ends it. Depth counts `BEGIN` and `CASE` up
+and `END` down; `END IF`, `END LOOP`, `END WHILE` and `END REPEAT` close
+blocks that never opened a level, `END CASE` closes the `CASE`, and `BEGIN
+TRANSACTION` inside a body opens none. Postgres `BEGIN ATOMIC` bodies work
+the same way; `$$` bodies already did. A plain `BEGIN;` is untouched: the
+rule only applies once the statement is known to create a routine. Two
+places where the splitter disagreed with the highlighter are fixed too:
+MySQL double-quoted strings honour backslash escapes, and a name is read
+whole, so a `$` inside or after it (`a$b$`) no longer opens a dollar
+quote. A test runs a list of awkward statements through both and checks
+they agree on where strings, comments and statements end. MySQL
+`DELIMITER` stays unsupported (backlog).
+
 ### 2026-11-20 — A failed edit apply rolls back and keeps the edits (20.4)
 
 Applying grid edits ran `BEGIN`, the edits, `COMMIT` and the re-read as an

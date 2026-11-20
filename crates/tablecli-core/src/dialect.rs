@@ -145,6 +145,14 @@ const GO_MAX_COUNT: usize = 9999;
 /// Splits `sql` into statements on top-level `;`, skipping chunks that contain
 /// only whitespace and comments.
 ///
+/// In a statement that creates a trigger, procedure, function or event
+/// (`CREATE [OR REPLACE] [TEMP] [DEFINER = …] TRIGGER …`), a `;` inside its
+/// `BEGIN … END` body does not end the statement: `BEGIN` and `CASE` open a
+/// level, `END` closes one (`END IF`, `END LOOP`, `END WHILE` and `END
+/// REPEAT` close blocks that never opened one). Postgres `BEGIN ATOMIC`
+/// bodies follow the same rule. A plain `BEGIN;` (a transaction) is
+/// ordinary.
+///
 /// SQL Server scripts may instead be cut into batches by `GO` lines, as in
 /// its own tools: a line holding only `GO` (any case), optionally followed by
 /// a repeat count (`GO 3`, at most 9999) and a `--` comment, with
@@ -169,6 +177,8 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
     let mut saw_go = false;
     // Only whitespace since the last line break (or the start).
     let mut line_blank = true;
+    // The words of the current statement, for `BEGIN … END` bodies.
+    let mut body = Body::default();
     let mut i = 0;
 
     while i < bytes.len() {
@@ -209,7 +219,8 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
             i = skip_block_comment(bytes, i, dialect.nested_comments());
             continue;
         }
-        if b == b';' {
+        if b == b';' && !body.inside() {
+            body = Body::default();
             if let Some(cs) = code_start.take() {
                 out.push(Statement {
                     range: cs..code_end,
@@ -230,10 +241,18 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
                 let escapes = dialect.backslash_escapes() || is_escape_string_prefix(bytes, i);
                 skip_quoted(bytes, i, b'\'', escapes)
             }
-            b'"' => skip_quoted(bytes, i, b'"', false),
+            // MySQL double-quoted strings take backslash escapes.
+            b'"' => skip_quoted(bytes, i, b'"', dialect == Dialect::MySql),
             b'`' if dialect.backtick_idents() => skip_quoted(bytes, i, b'`', false),
             b'[' if dialect.bracket_idents() => skip_until(bytes, i + 1, b']'),
             b'$' if dialect.dollar_quotes() => skip_dollar_quoted(bytes, i),
+            // A whole name, so a `$` inside or after it (`a$b$`) is part of
+            // it, as in the tokenizer, and never opens a dollar quote.
+            b if b.is_ascii_alphabetic() || b == b'_' || b >= 0x80 => {
+                let end = word_end(bytes, i);
+                body.word(&bytes[i..end], next_word(bytes, end));
+                end
+            }
             _ => i + 1,
         };
         code_end = token_end;
@@ -334,6 +353,96 @@ fn is_ident_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80
 }
 
+/// The end of the name starting at `i`, `$` included (as the tokenizer).
+fn word_end(bytes: &[u8], i: usize) -> usize {
+    bytes[i..]
+        .iter()
+        .position(|&b| !(is_ident_byte(b) || b == b'$'))
+        .map_or(bytes.len(), |p| i + p)
+}
+
+/// The word after `from`, past whitespace (empty if something else follows).
+fn next_word(bytes: &[u8], from: usize) -> &[u8] {
+    let start = bytes[from..]
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map_or(bytes.len(), |p| from + p);
+    if bytes
+        .get(start)
+        .is_some_and(|&b| is_ident_byte(b) && !b.is_ascii_digit())
+    {
+        &bytes[start..word_end(bytes, start)]
+    } else {
+        &[]
+    }
+}
+
+/// What the splitter knows of the statement it is in: whether it creates a
+/// routine with a `BEGIN … END` body, and how deep in that body it is.
+#[derive(Debug, Default)]
+struct Body {
+    /// Words seen so far in the statement.
+    words: usize,
+    /// `None` until the statement's kind is known.
+    routine: Option<bool>,
+    /// A `DEFINER = …` clause: the words of its value don't decide.
+    definer: bool,
+    depth: usize,
+    /// The previous word was an `END` that closed `CASE`: this `CASE`
+    /// doesn't open a level.
+    skip_case: bool,
+}
+
+impl Body {
+    /// Inside a body: `;` doesn't end the statement.
+    fn inside(&self) -> bool {
+        self.routine == Some(true) && self.depth > 0
+    }
+
+    fn word(&mut self, word: &[u8], next: &[u8]) {
+        let is = |w: &[u8], k: &str| w.eq_ignore_ascii_case(k.as_bytes());
+        self.words += 1;
+        if self.routine.is_none() {
+            self.routine = if self.words == 1 {
+                (!is(word, "create")).then_some(false)
+            } else if ["trigger", "procedure", "function", "event"]
+                .iter()
+                .any(|k| is(word, k))
+            {
+                Some(true)
+            } else if ["or", "replace", "temp", "temporary", "constraint"]
+                .iter()
+                .any(|k| is(word, k))
+            {
+                None
+            } else if is(word, "definer") {
+                self.definer = true;
+                None
+            } else if self.definer && self.words < 8 && !is(word, "view") && !is(word, "table") {
+                // `DEFINER = user@host`, `SQL SECURITY INVOKER`, …
+                None
+            } else {
+                Some(false)
+            };
+            return;
+        }
+        if self.routine == Some(false) {
+            return;
+        }
+        let skip_case = std::mem::take(&mut self.skip_case);
+        let next_is = |words: &[&str]| words.iter().any(|k| is(next, k));
+        // `BEGIN TRANSACTION` inside a body opens no block.
+        let opens = is(word, "begin") && !next_is(&["tran", "transaction", "distributed", "work"])
+            || is(word, "case") && !skip_case;
+        if opens {
+            self.depth += 1;
+        } else if is(word, "end") && !next_is(&["if", "loop", "while", "repeat"]) {
+            self.depth = self.depth.saturating_sub(1);
+            self.skip_case = is(next, "case");
+        }
+    }
+}
+
 fn skip_line(bytes: &[u8], i: usize) -> usize {
     bytes[i..]
         .iter()
@@ -421,6 +530,171 @@ mod tests {
             .iter()
             .map(|s| s.text(sql))
             .collect()
+    }
+
+    #[test]
+    fn routine_bodies_stay_whole() {
+        let trigger = "create trigger tr after insert on a begin insert into log values \
+                       (new.id); insert into log values (2); end";
+        assert_eq!(
+            texts(&format!("{trigger}; select 1;"), Dialect::Sqlite),
+            vec![trigger, "select 1"]
+        );
+        let temp = "CREATE TEMP TRIGGER IF NOT EXISTS t2 BEFORE DELETE ON a BEGIN \
+                    SELECT CASE WHEN old.id = 1 THEN RAISE(ABORT, 'no;') END; END";
+        assert_eq!(
+            texts(&format!("{temp};select 2"), Dialect::Sqlite),
+            vec![temp, "select 2"]
+        );
+        let procedure = "CREATE DEFINER = `root`@`%` PROCEDURE p(IN n INT)\n\
+                         BEGIN\n\
+                         \x20 DECLARE x INT DEFAULT 0;\n\
+                         \x20 IF n > 0 THEN SET x = 1; ELSEIF n < 0 THEN SET x = -1; END IF;\n\
+                         \x20 CASE x WHEN 1 THEN SELECT 'pos;'; ELSE BEGIN SELECT 'other'; END; END CASE;\n\
+                         \x20 lbl: LOOP SET x = x + 1; IF x > 3 THEN LEAVE lbl; END IF; END LOOP;\n\
+                         \x20 WHILE x > 0 DO SET x = x - 1; END WHILE;\n\
+                         \x20 REPEAT SET x = x + 1; UNTIL x > 2 END REPEAT;\n\
+                         \x20 SELECT CASE WHEN x = 3 THEN 'three' END;\n\
+                         END";
+        assert_eq!(
+            texts(&format!("{procedure};\ncall p(1);"), Dialect::MySql),
+            vec![procedure, "call p(1)"]
+        );
+        let atomic = "create or replace function f(a int) returns int language sql \
+                      begin atomic select a + 1; select a + 2; end";
+        assert_eq!(
+            texts(&format!("{atomic}; select f(1)"), Dialect::Postgres),
+            vec![atomic, "select f(1)"]
+        );
+        // Dollar-quoted bodies, and statements without a body, as before.
+        let dollar =
+            "create function g() returns int as $$ begin return 1; end $$ language plpgsql";
+        assert_eq!(
+            texts(&format!("{dollar}; select g()"), Dialect::Postgres),
+            vec![dollar, "select g()"]
+        );
+        assert_eq!(
+            texts(
+                "create function h() returns int language sql return 1; select h()",
+                Dialect::Postgres
+            ),
+            vec![
+                "create function h() returns int language sql return 1",
+                "select h()"
+            ]
+        );
+        // A table named `event`, and a transaction, are ordinary.
+        assert_eq!(
+            texts("create table event (begin int); select 1", Dialect::Sqlite),
+            vec!["create table event (begin int)", "select 1"]
+        );
+        assert_eq!(
+            texts("BEGIN; update t set a = 1; COMMIT;", Dialect::Sqlite),
+            vec!["BEGIN", "update t set a = 1", "COMMIT"]
+        );
+        assert_eq!(
+            texts("begin transaction; select 1; end;", Dialect::Sqlite),
+            vec!["begin transaction", "select 1", "end"]
+        );
+    }
+
+    #[test]
+    fn mysql_double_quotes_take_backslashes() {
+        assert_eq!(
+            texts(r#"select "a\"; b"; select 2"#, Dialect::MySql),
+            vec![r#"select "a\"; b""#, "select 2"]
+        );
+        // Elsewhere a backslash is an ordinary byte in a quoted name.
+        assert_eq!(
+            texts(r#"select "a\"; select 2"#, Dialect::Postgres),
+            vec![r#"select "a\""#, "select 2"]
+        );
+    }
+
+    #[test]
+    fn dollar_in_a_name_opens_no_quote() {
+        assert_eq!(
+            texts("select a$b$ from t; select $b$ x; $b$", Dialect::Postgres),
+            vec!["select a$b$ from t", "select $b$ x; $b$"]
+        );
+        assert_eq!(
+            texts("select x$ from t; select $1; select 2", Dialect::Postgres),
+            vec!["select x$ from t", "select $1", "select 2"]
+        );
+    }
+
+    /// The splitter and the tokenizer agree on where strings, comments and
+    /// statements end: no statement starts or ends inside a string, quoted
+    /// name or comment, and every `;` that ends a statement is a lone
+    /// punctuation token.
+    #[test]
+    fn splitter_agrees_with_tokenizer() {
+        use crate::tokens::{TokenKind, tokenize};
+        let cases: &[(&str, Dialect, usize)] = &[
+            (r#"select "a\"; b", 'c\'; d'; select 2"#, Dialect::MySql, 2),
+            (
+                "select 'it''s;' -- x;\n; select /* ; */ 2",
+                Dialect::Ansi,
+                2,
+            ),
+            (
+                "select a$b$, $q$ ; $q$ from t; select $1",
+                Dialect::Postgres,
+                2,
+            ),
+            (
+                "select E'a\\'; b'; select 'c\\'; select 3",
+                Dialect::Postgres,
+                3,
+            ),
+            (
+                "select /* a /* b; */ c; */ 1; select 2",
+                Dialect::Postgres,
+                2,
+            ),
+            ("select `a;b`, [c;d] from t; select 2", Dialect::Sqlite, 2),
+            ("select 1 # x; y\n; select 2", Dialect::MySql, 2),
+            ("select [a;b]; select 2", Dialect::SqlServer, 2),
+            (
+                "create trigger t after insert on a begin select ';'; select 1; end; select 2",
+                Dialect::Sqlite,
+                2,
+            ),
+            (
+                "create procedure p() begin if 1 then select \"x;\"; end if; end; call p()",
+                Dialect::MySql,
+                2,
+            ),
+        ];
+        for &(sql, dialect, count) in cases {
+            let statements = split_statements(sql, dialect);
+            assert_eq!(statements.len(), count, "{sql}: {statements:?}");
+            let tokens = tokenize(sql, dialect);
+            let opaque = |at: usize| {
+                tokens.iter().any(|t| {
+                    matches!(
+                        t.kind,
+                        TokenKind::String | TokenKind::QuotedIdentifier | TokenKind::Comment
+                    ) && t.range.start < at
+                        && at < t.range.end
+                })
+            };
+            for s in &statements {
+                assert!(
+                    !opaque(s.range.start) && !opaque(s.range.end),
+                    "{sql}: {s:?}"
+                );
+                if s.end < sql.len() || sql.ends_with(';') {
+                    let semi = s.end - 1;
+                    assert!(
+                        tokens.iter().any(
+                            |t| t.range == (semi..semi + 1) && t.kind == TokenKind::Punctuation
+                        ),
+                        "{sql}: `;` at {semi} is not a token of its own"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

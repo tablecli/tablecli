@@ -436,6 +436,20 @@ mod tests {
         );
     }
 
+    /// A trigger body's `;` don't cut it (`-f` on a script with a trigger).
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn trigger_bodies_run_whole() {
+        let script = "create table a(id integer); create table log(id integer);\n\
+                      create trigger tr after insert on a begin insert into log values (new.id); \
+                      insert into log values (2); end;\n\
+                      insert into a values (1); select count(*) as n from log;";
+        let out = output(script, OutputFormat::Csv, false)
+            .await
+            .expect("runs");
+        assert_eq!(out, "n\n2\n");
+    }
+
     #[test]
     fn long_cells_are_cut() {
         let long = Value::text("x".repeat(100));
