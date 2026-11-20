@@ -306,6 +306,90 @@ async fn a_row_limit_stops_the_server_and_changes_no_answer() {
         .expect("cleanup");
 }
 
+/// A read that changes something for each row runs to its end under a row
+/// limit, as it did before the limit was enforced on the server. One that
+/// calls a function declared not to change anything is still stopped.
+#[tokio::test]
+async fn a_row_limit_does_not_cut_short_a_read_that_changes_something() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let db = fresh_db(&conn, "effects").await;
+    for sql in [
+        format!("CREATE TABLE {db}.d (n INT)"),
+        format!("INSERT INTO {db}.d VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)"),
+        format!("CREATE TABLE {db}.t (id INT PRIMARY KEY)"),
+        format!("INSERT INTO {db}.t SELECT a.n + 10*b.n + 1 FROM {db}.d a, {db}.d b"),
+        format!("CREATE TABLE {db}.big (id INT PRIMARY KEY, pad CHAR(50) NOT NULL)"),
+        format!(
+            "INSERT INTO {db}.big SELECT a.n + 10*b.n + 100*c.n + 1000*e.n, 'x' \
+             FROM {db}.d a, {db}.d b, {db}.d c, {db}.d e"
+        ),
+        format!("CREATE TABLE {db}.seen (id INT)"),
+        format!("CREATE FUNCTION {db}.twice(x INT) RETURNS INT DETERMINISTIC NO SQL RETURN x * 2"),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+
+    // A function declared not to change anything: stopped at the limit
+    // (10,000 rows would be about 600 kB).
+    let pure = format!("SELECT {db}.twice(id), pad FROM {db}.big");
+    let before = bytes_sent(&conn).await;
+    let (s, _, rows) = run(&conn, &pure, Some(5)).await.expect("pure function");
+    let sent = bytes_sent(&conn).await - before;
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+    assert!(sent < 50_000, "{sent} bytes sent for 5 rows");
+
+    // A function that writes, created after the names were read just above:
+    // called for every row, though five are kept. (`DETERMINISTIC` is what
+    // a server with a binary log asks for; it says nothing about writing.)
+    let noted = format!(
+        "CREATE FUNCTION {db}.noted(x INT) RETURNS INT DETERMINISTIC \
+         BEGIN INSERT INTO {db}.seen VALUES (x); RETURN x; END"
+    );
+    run(&conn, &noted, None)
+        .await
+        .expect("a function that writes");
+    let calls = format!("SELECT {db}.noted(id) FROM {db}.t");
+    let (s, _, rows) = run(&conn, &calls, Some(5)).await.expect("stored function");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+    let count = format!("SELECT COUNT(*) FROM {db}.seen");
+    assert_eq!(number(&conn, &count, Some(5)).await, 100, "calls recorded");
+
+    // A user variable assigned for each row.
+    run(&conn, "SET @n = 0", Some(5)).await.expect("variable");
+    let counting = format!("SELECT @n := @n + 1 FROM {db}.t");
+    let (_, _, rows) = run(&conn, &counting, Some(5)).await.expect("assignment");
+    assert_eq!(rows.len(), 5);
+    assert_eq!(
+        number(&conn, "SELECT @n", Some(5)).await,
+        100,
+        "assignments"
+    );
+
+    // A lock taken for each row.
+    let locking = format!("SELECT GET_LOCK(CONCAT('tablecli_test_', id), 0) FROM {db}.t");
+    let (_, _, rows) = run(&conn, &locking, Some(5)).await.expect("locks");
+    assert_eq!(rows.len(), 5);
+    let released = number(&conn, "SELECT RELEASE_ALL_LOCKS()", Some(5)).await;
+    assert_eq!(released, 100, "locks taken");
+
+    // And a plain read afterwards is stopped again.
+    let before = bytes_sent(&conn).await;
+    let plain = format!("SELECT * FROM {db}.big");
+    let (s, _, rows) = run(&conn, &plain, Some(5)).await.expect("plain read");
+    let sent = bytes_sent(&conn).await - before;
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+    assert!(sent < 50_000, "{sent} bytes sent for 5 rows");
+
+    run(&conn, &format!("DROP DATABASE {db}"), None)
+        .await
+        .expect("cleanup");
+}
+
 #[tokio::test]
 async fn catalog_and_ddl() {
     let Some((_db, conn)) = connect().await else {

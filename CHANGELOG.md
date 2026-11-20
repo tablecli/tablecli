@@ -69,6 +69,36 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — MySQL: a read that changes something for each row is not capped (23.3)
+
+22.1 left one thing changed for statements written before it: under a
+row limit, `SELECT f(id) FROM t` with `f` a function that writes ran `f`
+for the rows up to the limit and no further, where it used to run for
+every row. A write cut short without a word. A read now runs with the
+cap lifted when the statement shows that it changes something per row:
+it assigns a user variable (`:=`), takes a sequence's next value, calls
+`GET_LOCK`, `RELEASE_LOCK`, `RELEASE_ALL_LOCKS` or `LAST_INSERT_ID` with
+an argument, or calls a stored function not declared `NO SQL` or `READS
+SQL DATA`. Which names are stored functions is read from
+`information_schema.ROUTINES` on the side connection and kept for a
+minute; DDL, `CALL` and anything unknown forget the names, so a function
+created in the session is seen by the next read. If they can't be read,
+a read that calls anything runs uncapped.
+
+Why not leave it, as the other adapters do: Postgres, SQLite and DuckDB
+never computed the rows past the limit, MySQL did until 22.1, so only
+here would an existing statement do less than before. Why trust the
+declaration: without it every stored function lifts the cap, and a
+schema with pure helpers loses the fast reads 22.1 gave it. The price is
+that such a read over a large table is as slow as before 22.1. Not seen:
+a function inside a view, a loadable function, one created in another
+session within the minute. Tested on MySQL 8.4 and MariaDB 11 (a
+function that inserts per call, a counter in a variable, locks: 100
+each for 100 rows under a limit of 5, 6 without the change), and by
+taking each part out in turn. Decision:
+[ADR 0019](docs/decisions/0019-row-limit-on-the-server.md), amended;
+plan: [milestone 23](docs/plans/milestone-23.md).
+
 ### 2026-11-20 — Tests: a signal in the TUI stops the SSH tunnel (23.2)
 
 22.3 tested that a signal closes the tunnel in headless mode only; the

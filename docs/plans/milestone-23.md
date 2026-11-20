@@ -9,7 +9,7 @@ a read that visibly does something for each row.
 |---|---|---|
 | 23.1 | A signal is acted on while the external editor, or the shell after `Ctrl+Z`, has the terminal | Done |
 | 23.2 | Test: a signal in the TUI with a statement running through an SSH tunnel closes the tunnel | Done (and one for a tunnel still opening) |
-| 23.3 | MySQL: a read that visibly has side effects is not capped by the row limit | Planned |
+| 23.3 | MySQL: a read that visibly has side effects is not capped by the row limit | Done |
 
 ## 23.1 A signal while another program has the terminal
 
@@ -131,3 +131,24 @@ that changes nothing for a statement written before 22.1.
 Tests: unit tests for what is and is not seen as a side effect; on a
 server (MySQL 8.4 and MariaDB 11), a function that inserts a row per
 call, run under a limit, has been called for every row.
+
+Built as planned, with two differences found on the way:
+
+- A stored function declared `NO SQL` or `READS SQL DATA` does not lift
+  the cap: its author has said it changes nothing, and a schema with pure
+  helper functions keeps its fast reads. One declared nothing does lift
+  it (`CONTAINS SQL` is the default and says nothing). On a server with a
+  binary log a function can't be created without `DETERMINISTIC`, `NO
+  SQL` or `READS SQL DATA`; the test's writing function is declared
+  `DETERMINISTIC` only, the least that gets past that.
+- The names are forgotten by any statement that is neither a plain read
+  nor a plain edit, not only by one that names a routine: simpler, and it
+  covers a `CALL` that creates one.
+
+Each part was taken out in turn to see the server test fail (6 where 100
+is expected): the lookup, forgetting the names after a `CREATE`, the
+assignment, the built-ins. Recorded in
+[ADR 0019](../decisions/0019-row-limit-on-the-server.md).
+
+Not covered: a function inside a view, loadable functions (UDFs), and a
+function created in another session in the last minute.

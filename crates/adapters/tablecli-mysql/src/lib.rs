@@ -7,11 +7,15 @@
 //!
 //! A plain read run with a row limit gets `sql_select_limit` set to the
 //! limit plus one on its session, so the server stops there instead of
-//! sending the rest of the result (ADR 0019).
+//! sending the rest of the result (ADR 0019). A read that shows it changes
+//! something for each row (a variable, a lock, a sequence, a stored
+//! function) is not such a read, and runs to its end.
 
 mod catalog;
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use mysql_async::consts::{ColumnFlags, ColumnType};
 use mysql_async::prelude::Queryable;
@@ -191,6 +195,7 @@ impl Adapter for MySqlAdapter {
                 select_limit: SelectLimit::Default,
             }),
             meta: Mutex::new(None),
+            functions: Mutex::new(None),
             opts,
             exec_id,
             encryption,
@@ -246,11 +251,37 @@ struct MyConnection {
     exec: Mutex<Exec>,
     /// Side connection for catalog queries and `KILL QUERY`, opened lazily.
     meta: Mutex<Option<Conn>>,
+    /// The stored functions that may change something, as last read.
+    functions: Mutex<Option<Functions>>,
     opts: Opts,
     exec_id: u32,
     /// How the session is protected (with `prefer`, whether TLS was taken).
     encryption: Encryption,
 }
+
+/// The names (in lower case) of the server's stored functions that may
+/// change something, kept for [`FUNCTIONS_KEPT`]: a read that calls one is
+/// not capped.
+struct Functions {
+    read: Instant,
+    /// `None` when they could not be read: any function may be one then.
+    names: Option<HashSet<String>>,
+}
+
+/// How long the names are kept before they are read again. A function
+/// created in another session is unknown here for at most this long (its
+/// calls stop at the row limit meanwhile); one created in this session is
+/// seen at once, since a statement that is not a plain read or edit
+/// forgets the names.
+const FUNCTIONS_KEPT: Duration = Duration::from_secs(60);
+
+/// Stored functions of every schema, except those declared not to change
+/// anything (`NO SQL`, `READS SQL DATA`). One declared nothing is `CONTAINS
+/// SQL`, which says nothing either way.
+const CHANGING_FUNCTIONS: &str = "SELECT DISTINCT LOWER(ROUTINE_NAME) \
+     FROM information_schema.ROUTINES \
+     WHERE ROUTINE_TYPE = 'FUNCTION' \
+       AND SQL_DATA_ACCESS NOT IN ('NO SQL', 'READS SQL DATA')";
 
 /// The session running user statements, and what the adapter knows of it.
 struct Exec {
@@ -298,11 +329,12 @@ fn names_select_limit(sql: &str) -> bool {
 }
 
 /// What `sql_select_limit` may be while a statement runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Capping {
     /// A read whose rows only go to the client: the cap stops it early and
-    /// changes nothing else.
-    Cap,
+    /// changes nothing else, unless one of `calls` (the names it calls, in
+    /// lower case) is a stored function that changes something.
+    Cap { calls: Vec<String> },
     /// A statement the cap has no effect on, so the session's is left as
     /// it is and costs no round trip (an edit between two reads).
     Keep,
@@ -327,6 +359,18 @@ const UNCAPPED: &[&str] = &[
     "use",
 ];
 
+/// Built-in functions that change something each time they are called: a
+/// read calling one for each row is cut short by the cap, like a write.
+/// (`LAST_INSERT_ID` only with an argument; without one it reads.)
+const CHANGING: &[&str] = &[
+    "get_lock",
+    "release_lock",
+    "release_all_locks",
+    "last_insert_id",
+    "nextval",
+    "setval",
+];
+
 /// How `sql` runs with a row limit. The cap is not only about the rows
 /// sent: it also cuts the file of a `SELECT … INTO OUTFILE`, puts a
 /// `Limit` into the plan an `EXPLAIN` shows, and stops a locking read
@@ -337,6 +381,12 @@ const UNCAPPED: &[&str] = &[
 /// is slower and never wrong (`DELETE` is on the list for `WITH … DELETE`).
 /// Executable comments (`/*! … */`) are code the tokenizer doesn't read, so
 /// a statement with one isn't capped either.
+///
+/// Nor is a read that changes something for each row, where the statement
+/// shows it: it assigns a user variable (`@n := …`), takes a sequence's
+/// next value, or calls one of [`CHANGING`]. Before the cap such a
+/// statement ran for every row, and still does. Whether a name it calls is
+/// a stored function is the server's to say: see `Capping::Cap`.
 fn capping(sql: &str) -> Capping {
     let tokens = tokenize(sql, Dialect::MySql);
     let text = |t: &Token| &sql[t.range.clone()];
@@ -351,38 +401,86 @@ fn capping(sql: &str) -> Capping {
     }
     // Bare words; the first thing in the statement must be one, after
     // parentheses only.
-    let mut code = tokens
+    let code: Vec<&Token> = tokens
         .iter()
         .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
-        .skip_while(|t| text(t) == "(");
-    let first = match code.next() {
-        Some(t) if matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier) => {
-            text(t).to_ascii_lowercase()
-        }
+        .skip_while(|t| text(t) == "(")
+        .collect();
+    let bare = |t: &Token| matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier);
+    let first = match code.first() {
+        Some(t) if bare(t) => text(t).to_ascii_lowercase(),
         _ => return Capping::Lift,
     };
     if UNCAPPED.contains(&first.as_str()) {
         return Capping::Keep;
     }
     let reads = matches!(first.as_str(), "select" | "with" | "table" | "values");
-    let other = code.any(|t| {
-        matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier)
+    let other = code.iter().skip(1).any(|t| {
+        bare(t)
             && matches!(
                 text(t).to_ascii_lowercase().as_str(),
                 "into" | "update" | "share" | "delete"
             )
     });
-    if reads && !other {
-        Capping::Cap
-    } else {
-        Capping::Lift
+    if !reads || other {
+        return Capping::Lift;
     }
+
+    // A name, quoted or not, in lower case.
+    let name = |t: &Token| match t.kind {
+        TokenKind::Keyword | TokenKind::Type | TokenKind::Function | TokenKind::Identifier => {
+            Some(text(t).to_lowercase())
+        }
+        TokenKind::QuotedIdentifier => {
+            let quoted = text(t);
+            let inner = quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or("");
+            Some(inner.replace("``", "`").to_lowercase())
+        }
+        _ => None,
+    };
+    let is = |t: Option<&&Token>, what: &str| t.is_some_and(|t| text(t) == what);
+    let mut calls = Vec::new();
+    for (i, t) in code.iter().enumerate() {
+        let next = code.get(i + 1);
+        // `@n := …`, however the two characters are split up.
+        if t.kind != TokenKind::String
+            && t.kind != TokenKind::QuotedIdentifier
+            && (text(t).contains(":=")
+                || (text(t).ends_with(':') && next.is_some_and(|n| text(n).starts_with('='))))
+        {
+            return Capping::Lift;
+        }
+        let Some(name) = name(t) else { continue };
+        // `NEXTVAL(s)`, `s.nextval`, `NEXT VALUE FOR s`, `SETVAL(s, n)`.
+        let next_value =
+            name == "next" && next.is_some_and(|n| text(n).eq_ignore_ascii_case("value"));
+        if next_value
+            || (t.kind != TokenKind::QuotedIdentifier
+                && matches!(name.as_str(), "nextval" | "setval"))
+        {
+            return Capping::Lift;
+        }
+        if !is(next, "(") {
+            continue;
+        }
+        if t.kind != TokenKind::QuotedIdentifier && CHANGING.contains(&name.as_str()) {
+            let reads_only = name == "last_insert_id" && is(code.get(i + 2), ")");
+            if !reads_only {
+                return Capping::Lift;
+            }
+        }
+        calls.push(name);
+    }
+    calls.sort_unstable();
+    calls.dedup();
+    Capping::Cap { calls }
 }
 
 impl Exec {
     /// Brings the session's `sql_select_limit` in line with `limit` before
-    /// `sql` runs, unless the user has taken it over.
-    async fn prepare(&mut self, sql: &str, limit: Option<u64>) -> Result<()> {
+    /// `sql` runs, unless the user has taken it over. `owner` knows the
+    /// server's stored functions.
+    async fn prepare(&mut self, sql: &str, limit: Option<u64>, owner: &MyConnection) -> Result<()> {
         if self.select_limit == SelectLimit::User {
             return Ok(());
         }
@@ -396,9 +494,16 @@ impl Exec {
             return Ok(());
         }
         let want = match capping(sql) {
-            Capping::Cap => SelectLimit::for_limit(limit),
+            Capping::Cap { calls } if limit.is_some() && owner.changes_something(&calls).await => {
+                SelectLimit::Default
+            }
+            Capping::Cap { .. } => SelectLimit::for_limit(limit),
             Capping::Keep => return Ok(()),
-            Capping::Lift => SelectLimit::Default,
+            Capping::Lift => {
+                // It may be what creates, replaces or drops a function.
+                *owner.functions.lock().await = None;
+                SelectLimit::Default
+            }
         };
         if self.select_limit != want {
             self.set(want).await?;
@@ -432,13 +537,43 @@ impl MyConnection {
         }
         result
     }
+
+    /// Whether one of `calls` is a stored function that may change
+    /// something. The names are read on the side connection and kept for a
+    /// while; when they can't be read, any call may be one.
+    async fn changes_something(&self, calls: &[String]) -> bool {
+        if calls.is_empty() {
+            return false;
+        }
+        let mut kept = self.functions.lock().await;
+        if kept
+            .as_ref()
+            .is_none_or(|f| f.read.elapsed() > FUNCTIONS_KEPT)
+        {
+            let names = self
+                .with_meta(async |conn| {
+                    let names: Vec<String> =
+                        conn.query(CHANGING_FUNCTIONS).await.map_err(query_error)?;
+                    Ok(names.into_iter().collect::<HashSet<_>>())
+                })
+                .await;
+            *kept = Some(Functions {
+                read: Instant::now(),
+                names: names.ok(),
+            });
+        }
+        match kept.as_ref().and_then(|f| f.names.as_ref()) {
+            Some(names) => calls.iter().any(|c| names.contains(c)),
+            None => true,
+        }
+    }
 }
 
 #[async_trait]
 impl Connection for MyConnection {
     async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
         let mut exec = self.exec.lock().await;
-        exec.prepare(sql, sink.limit()).await?;
+        exec.prepare(sql, sink.limit(), self).await?;
         let mut result = exec.conn.query_iter(sql).await.map_err(query_error)?;
         let columns = result.columns_ref().to_vec();
         if columns.is_empty() {
@@ -679,7 +814,7 @@ mod tests {
             "select `into`, `update` from t",
             "select insert(a, 1, 2, 'x') from t",
         ] {
-            assert_eq!(capping(sql), Capping::Cap, "{sql}");
+            assert!(matches!(capping(sql), Capping::Cap { .. }), "{sql}");
         }
         for sql in [
             // The cap would change what these do.
@@ -722,6 +857,58 @@ mod tests {
         ] {
             assert_eq!(capping(sql), Capping::Keep, "{sql}");
         }
+    }
+
+    #[test]
+    fn a_read_that_changes_something_is_not_capped() {
+        for sql in [
+            "select @n := @n + 1 from t",
+            "select @n:=id from t",
+            "select id, @prev := id from t order by id",
+            "select get_lock(concat('l', id), 0) from t",
+            "SELECT RELEASE_LOCK('a') FROM t",
+            "select release_all_locks()",
+            "select last_insert_id(id) from t",
+            "select LAST_INSERT_ID (id + 1) from t",
+            "select nextval(s) from t",
+            "select NEXT VALUE FOR s from t",
+            "select s.nextval from t",
+            "select setval(s, 5)",
+        ] {
+            assert_eq!(capping(sql), Capping::Lift, "{sql}");
+        }
+        for sql in [
+            // Reads, or only looks like one of the above.
+            "select last_insert_id()",
+            "select 'a := b', \"get_lock('x', 0)\" from t",
+            "select a /* @n := 1 */ from t",
+            "select `nextval`, `get_lock`(1) from t",
+            "select is_free_lock('a'), found_rows(), row_count()",
+        ] {
+            assert!(matches!(capping(sql), Capping::Cap { .. }), "{sql}");
+        }
+    }
+
+    /// The names a capped read calls, for the server to say whether one is
+    /// a stored function.
+    #[test]
+    fn a_capped_read_lists_what_it_calls() {
+        let calls = |sql| match capping(sql) {
+            Capping::Cap { calls } => calls,
+            other => panic!("{sql}: {other:?}"),
+        };
+        assert_eq!(calls("select a, b from t where c = 'f(x)'"), [""; 0]);
+        let found = calls(
+            "select Noted(a), `Log It`(b), app.audit (c), count(*), noted(d) \
+             from t where x in (select max(y) from u)",
+        );
+        for name in ["noted", "log it", "audit", "count", "max"] {
+            assert!(found.iter().any(|f| f == name), "{name} in {found:?}");
+        }
+        assert_eq!(found.iter().filter(|f| *f == "noted").count(), 1);
+        assert!(!found.iter().any(|f| f == "app"), "{found:?}");
+        // Lower case as the server makes it, not only for ASCII.
+        assert_eq!(calls("select Élan(a) from t"), ["élan"]);
     }
 
     /// `prefer` retries in plain text only when TLS itself failed.

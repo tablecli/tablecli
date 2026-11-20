@@ -151,3 +151,61 @@ it for the rows up to the limit only, and `FOUND_ROWS()` after a capped
 read counts those rows; a cursor on Postgres does the same (0013). The
 "`SELECT … FOR UPDATE` may lock only the rows up to the limit" under
 Consequences no longer holds: a locking read is read to its end.
+
+## Amended 2026-11-20: a read that changes something is not capped
+
+"What stays" above left one thing changed for a statement written before
+the cap: `SELECT f(id) FROM t`, with `f` a function that writes, ran `f`
+for every row and then ran it for the rows up to the limit. That is a
+write cut short, and nothing said so. Where the statement shows that it
+changes something for each row, it now runs with the cap lifted:
+
+- it assigns a user variable (`@n := …`);
+- it takes a sequence's next value (`NEXTVAL(s)`, `NEXT VALUE FOR s`,
+  `s.nextval`, `SETVAL`) or calls `GET_LOCK`, `RELEASE_LOCK`,
+  `RELEASE_ALL_LOCKS`, or `LAST_INSERT_ID` with an argument;
+- it calls a stored function, unless the function is declared `NO SQL` or
+  `READS SQL DATA`. A function declared nothing is `CONTAINS SQL`, which
+  says nothing either way, so it counts. (`DETERMINISTIC`, which a server
+  with a binary log asks for, says nothing about writing.)
+
+The statement can't say which of the names it calls are stored functions,
+so the adapter asks: the names of the functions that may change something
+come from `information_schema.ROUTINES` on the side connection, all
+schemas together, and are kept for a minute. A statement that is neither
+a plain read nor a plain edit (DDL, `CALL`, anything unknown) forgets
+them, so a function created in the session is seen by the next read. If
+the names can't be read, a read that calls anything runs uncapped.
+
+Checked on MySQL 8.4 and MariaDB 11 with a 100-row table and a row limit
+of 5: a function that inserts a row per call has been called 100 times,
+a counter in a user variable is at 100, 100 locks are held; each was 6
+before. A read calling a function declared `NO SQL` still stops at the
+limit.
+
+Alternatives:
+
+- **Leave it**, as Postgres, SQLite and DuckDB do: there the rows past
+  the limit are never computed either (a cursor, or rows made on demand),
+  and never were. On MySQL they were computed until 22.1, so leaving
+  it changes what existing statements do. This makes MySQL the adapter
+  that runs such a read to its end.
+- **Lift the cap for any function the adapter doesn't know as built in:**
+  no query, but a list of several hundred names that differs by server
+  and version, and wrong the day one is missing.
+- **Trust nothing declared:** every stored function lifts the cap. Then
+  a schema with pure helper functions loses the cap on most of its reads.
+
+Consequences:
+
+- A read that calls such a function over a large table is as slow as
+  before 22.1: the whole result crosses the network and is dropped past
+  the limit.
+- One small query a minute on the side connection while reads that call
+  functions are being run with a limit.
+- Not seen: a function called inside a view the statement reads, a
+  function created in another session less than a minute ago, a function
+  that writes though declared `READS SQL DATA` or `NO SQL`, and loadable
+  functions (UDFs). Those stop at the limit, as in 22.1.
+- `FOUND_ROWS()` after a capped read still counts the rows up to the
+  limit.
