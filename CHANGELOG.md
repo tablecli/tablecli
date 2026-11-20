@@ -69,6 +69,29 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — The editor is tokenised when its text changes, not on every frame (22.2)
+
+`Editor::highlight` joined the whole buffer into one string and tokenised
+it on every frame, and every key, mouse move and message is a frame: with
+a file of some megabytes open, moving the mouse over the window kept a
+core busy. Now the coloured tokens are kept with the revision and dialect
+they were made for. The revision is a counter that edits move, so knowing
+nothing changed costs nothing: the widget is private to `Editor`, which
+counts a change in its editing methods, in `input` when the widget says
+the text changed, and in `textarea_mut` (any access that may edit);
+moving the cursor, selecting, scrolling and setting the border don't. When
+the tokens are made again it is only down to the last visible line (and
+as far past it as tells whether a `(` follows the last word), and
+scrolling past them takes twice as many lines each time. A frame finds
+its first token by binary search instead of walking from the start.
+
+Measured with a 4 MB buffer in a 120×40 editor, debug build, render and
+highlight together: a frame took 338 ms at the top of the buffer and 345 ms
+at its end; it now takes 2.3 ms at both (2.2 ms of it is the widget's own
+rendering). The first frame after an edit takes 3.0 ms at the top and
+375 ms at the end, where everything before the visible lines is
+tokenised once, as is the first frame after jumping there.
+
 ### 2026-11-20 — A row limit stops the query on MySQL; SQL Server stays as it is (22.1)
 
 On MySQL and MariaDB the grid stopped at the row limit but the adapter

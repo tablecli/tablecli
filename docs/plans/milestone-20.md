@@ -216,7 +216,7 @@ These go to the backlog in [README.md](README.md):
   milestone 22; SQL Server has no safe way, ADR 0019.)
 - Work on the UI thread: the editor is tokenised whole on every frame,
   tabs are saved to `state.db` synchronously, history is filtered with a
-  query per key.
+  query per key. (The tokenising is fixed in milestone 22.)
 - No `SIGTERM`/`SIGHUP` handling: the terminal stays in raw mode and SSH
   tunnels can be left behind.
 - Plugins found next to the binary run at every start for their

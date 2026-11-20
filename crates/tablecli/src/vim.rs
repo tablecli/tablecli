@@ -118,10 +118,10 @@ impl App {
             self.vim.reset();
             if KeyCode::Char(op) == code {
                 // dd, cc, yy: whole lines.
-                let row = self.tabs[self.tab].editor.textarea.cursor().0;
+                let row = self.tabs[self.tab].editor.textarea().cursor().0;
                 let last = self.tabs[self.tab]
                     .editor
-                    .textarea
+                    .textarea()
                     .lines()
                     .len()
                     .saturating_sub(1);
@@ -132,38 +132,40 @@ impl App {
             // Anything else cancels the operator.
             return true;
         }
-        let t = &mut self.tabs[self.tab].editor.textarea;
+        let e = &mut self.tabs[self.tab].editor;
         match code {
             KeyCode::Char(op @ ('d' | 'y')) => {
                 self.vim.op = Some((op, count));
                 true
             }
             KeyCode::Char('x') => {
+                let t = e.textarea_mut();
                 for _ in 0..count {
                     t.delete_next_char();
                 }
                 true
             }
             KeyCode::Char('D') => {
-                t.delete_line_by_end();
+                e.textarea_mut().delete_line_by_end();
                 true
             }
             KeyCode::Char('C') => {
-                t.delete_line_by_end();
+                e.textarea_mut().delete_line_by_end();
                 self.insert = true;
                 true
             }
             KeyCode::Char('A') => {
-                t.move_cursor(CursorMove::End);
+                e.move_cursor(CursorMove::End);
                 self.insert = true;
                 true
             }
             KeyCode::Char('I') => {
-                t.move_cursor(CursorMove::Head);
+                e.move_cursor(CursorMove::Head);
                 self.insert = true;
                 true
             }
             KeyCode::Char('O') => {
+                let t = e.textarea_mut();
                 t.move_cursor(CursorMove::Head);
                 t.insert_newline();
                 t.move_cursor(CursorMove::Up);
@@ -171,6 +173,7 @@ impl App {
                 true
             }
             KeyCode::Char(p @ ('p' | 'P')) => {
+                let t = e.textarea_mut();
                 let text = t.yank_text();
                 for _ in 0..count {
                     if self.vim.linewise {
@@ -195,7 +198,7 @@ impl App {
                 true
             }
             KeyCode::Char('V') => {
-                let row = t.cursor().0;
+                let row = e.textarea().cursor().0;
                 self.vim.visual = Some((row, row));
                 self.select_visual();
                 true
@@ -204,14 +207,14 @@ impl App {
             other if count > 1 => match motion(other) {
                 Some((mv, _)) => {
                     for _ in 0..count {
-                        t.move_cursor(mv);
+                        e.move_cursor(mv);
                     }
                     true
                 }
                 None => false,
             },
             KeyCode::Char('e') => {
-                t.move_cursor(CursorMove::WordEnd);
+                e.move_cursor(CursorMove::WordEnd);
                 true
             }
             _ => false,
@@ -226,7 +229,7 @@ impl App {
 
     /// `op` over lines `r0..=r1`.
     fn line_op(&mut self, op: char, r0: usize, r1: usize) {
-        let t = &mut self.tabs[self.tab].editor.textarea;
+        let t = self.tabs[self.tab].editor.textarea_mut();
         if op == 'c' {
             // Keep one empty line to type on.
             t.cancel_selection();
@@ -261,7 +264,7 @@ impl App {
 
     /// `op` from the cursor to where `mv` (×`count`) goes.
     fn motion_op(&mut self, op: char, mv: CursorMove, linewise: bool, count: usize) {
-        let t = &mut self.tabs[self.tab].editor.textarea;
+        let t = self.tabs[self.tab].editor.textarea_mut();
         let start = t.cursor();
         if linewise {
             let mut probe = t.clone();
@@ -307,12 +310,12 @@ impl App {
         let Some((anchor, row)) = self.vim.visual else {
             return;
         };
-        let t = &mut self.tabs[self.tab].editor.textarea;
-        t.cancel_selection();
+        let e = &mut self.tabs[self.tab].editor;
+        e.cancel_selection();
         let (r0, r1) = (anchor.min(row), anchor.max(row));
-        jump(t, r0, 0);
-        t.start_selection();
-        jump(t, r1, line_len(t, r1));
+        e.jump_to(r0, 0);
+        e.start_selection();
+        e.jump_to(r1, line_len(e.textarea(), r1));
     }
 
     fn visual_key(&mut self, code: KeyCode, count: usize) -> bool {
@@ -321,7 +324,7 @@ impl App {
         };
         let last = self.tabs[self.tab]
             .editor
-            .textarea
+            .textarea()
             .lines()
             .len()
             .saturating_sub(1);
@@ -350,7 +353,7 @@ impl App {
             KeyCode::Char(c @ ('>' | '<')) => {
                 self.vim.visual = None;
                 self.tabs[self.tab].editor.indent_lines(c == '<');
-                self.tabs[self.tab].editor.textarea.cancel_selection();
+                self.tabs[self.tab].editor.cancel_selection();
             }
             // Run the selected lines; the selection stays.
             KeyCode::Char('r') => {
@@ -359,7 +362,7 @@ impl App {
             }
             KeyCode::Esc | KeyCode::Char('V') => {
                 self.vim.visual = None;
-                self.tabs[self.tab].editor.textarea.cancel_selection();
+                self.tabs[self.tab].editor.cancel_selection();
             }
             _ => {}
         }
@@ -386,7 +389,6 @@ mod tests {
         app.on_event(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         app.tabs[0]
             .editor
-            .textarea
             .move_cursor(ratatui_textarea::CursorMove::Top);
         app
     }

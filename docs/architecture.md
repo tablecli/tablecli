@@ -219,7 +219,10 @@ those places.
   stable id and a catalog root; it connects on first expand. Connection
   management lives in `connections.rs`, the form in `ui/form.rs`.
 - **Editor highlighting** is an overlay: `ratatui-textarea` renders, then the
-  visible cells' foreground colours are patched from `tokenize`.
+  visible cells' foreground colours are patched from `tokenize`. The tokens
+  are kept and made again only when the text or the dialect changes (the
+  widget is private to `Editor`; `textarea_mut` counts as a change, moving
+  the cursor doesn't), and then only down to the last visible line.
 - **Results grid** renders only the visible window and computes column widths from
   a sample, capped, so a million-row result costs the same per frame as ten rows.
 - **Results views** (`view.rs`, [ADR 0015](decisions/0015-results-pane-views.md)).

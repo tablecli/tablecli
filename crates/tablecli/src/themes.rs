@@ -139,6 +139,10 @@ mod tests {
         );
         app.set_tab_width(2);
         app.new_tab(None);
-        assert!(app.tabs.iter().all(|t| t.editor.textarea.tab_length() == 2));
+        assert!(
+            app.tabs
+                .iter()
+                .all(|t| t.editor.textarea().tab_length() == 2)
+        );
     }
 }

@@ -11,7 +11,31 @@ use super::theme::{Syntax, Theme};
 
 #[derive(Debug)]
 pub(crate) struct Editor {
-    pub(crate) textarea: TextArea<'static>,
+    /// Private, so that every change to the text goes through
+    /// [`Editor::textarea_mut`] or a method here, which count it.
+    textarea: TextArea<'static>,
+    /// Counts changes that may have touched the text: the highlighting is
+    /// made again when it moves, and only then.
+    revision: u64,
+    highlight: Highlight,
+}
+
+/// The syntax colours of the buffer's first lines, kept with the revision
+/// and dialect they were made for.
+#[derive(Debug, Default)]
+struct Highlight {
+    revision: u64,
+    dialect: Option<Dialect>,
+    /// Lines `0..rows` are covered.
+    rows: usize,
+    /// Byte offset where each covered line starts in the lines joined by
+    /// `\n`.
+    line_start: Vec<usize>,
+    /// The tokens that get a colour (identifiers, punctuation and
+    /// whitespace don't), in order.
+    tokens: Vec<(std::ops::Range<usize>, Style)>,
+    /// How many times the buffer was tokenised.
+    passes: u64,
 }
 
 impl Editor {
@@ -24,7 +48,11 @@ impl Editor {
         textarea.set_cursor_line_style(Style::default());
         textarea.set_tab_length(4);
         textarea.set_hard_tab_indent(false);
-        let mut editor = Self { textarea };
+        let mut editor = Self {
+            textarea,
+            revision: 0,
+            highlight: Highlight::default(),
+        };
         editor.apply_theme(theme);
         editor
     }
@@ -37,7 +65,65 @@ impl Editor {
     }
 
     pub(crate) fn input(&mut self, input: impl Into<Input>) -> bool {
-        self.textarea.input(input)
+        let changed = self.textarea.input(input);
+        if changed {
+            self.revision += 1;
+        }
+        changed
+    }
+
+    /// The widget, to read.
+    pub(crate) fn textarea(&self) -> &TextArea<'static> {
+        &self.textarea
+    }
+
+    /// The widget, to change: counts as a change of the text, so the
+    /// highlighting is made again on the next frame. What leaves the text
+    /// alone has its own method ([`Editor::move_cursor`] and the ones after
+    /// it), so moving about a big buffer costs nothing.
+    pub(crate) fn textarea_mut(&mut self) -> &mut TextArea<'static> {
+        self.revision += 1;
+        &mut self.textarea
+    }
+
+    pub(crate) fn move_cursor(&mut self, m: ratatui_textarea::CursorMove) {
+        self.textarea.move_cursor(m);
+    }
+
+    pub(crate) fn start_selection(&mut self) {
+        self.textarea.start_selection();
+    }
+
+    pub(crate) fn cancel_selection(&mut self) {
+        self.textarea.cancel_selection();
+    }
+
+    pub(crate) fn scroll(&mut self, rows: i16) {
+        self.textarea.scroll((rows, 0));
+    }
+
+    /// Runs `f` on the widget; when it returns `true` (it handled a key)
+    /// that counts as a change of the text.
+    pub(crate) fn edit_if(&mut self, f: impl FnOnce(&mut TextArea<'static>) -> bool) -> bool {
+        let handled = f(&mut self.textarea);
+        if handled {
+            self.revision += 1;
+        }
+        handled
+    }
+
+    pub(crate) fn set_tab_length(&mut self, len: u8) {
+        self.textarea.set_tab_length(len);
+    }
+
+    /// The border and cursor style, set before each frame.
+    pub(crate) fn set_frame(
+        &mut self,
+        block: ratatui::widgets::Block<'static>,
+        cursor_style: Style,
+    ) {
+        self.textarea.set_block(block);
+        self.textarea.set_cursor_style(cursor_style);
     }
 
     pub(crate) fn text(&self) -> String {
@@ -48,6 +134,7 @@ impl Editor {
     #[cfg_attr(not(test), allow(dead_code))] // used by query history (plan 09) Done as an edit (select all + insert) so the
     /// widget keeps its configuration and the change can be undone.
     pub(crate) fn set_text(&mut self, text: &str) {
+        self.revision += 1;
         self.textarea.select_all();
         self.textarea.cut();
         self.textarea.insert_str(text);
@@ -147,6 +234,7 @@ impl Editor {
         let cursor = self.textarea.cursor();
         let last_len = old[old.len() - 1].chars().count();
         self.select(r0, 0, r1, last_len);
+        self.revision += 1;
         self.textarea.insert_str(new.join("\n"));
         if reselect {
             let end = new[new.len() - 1].chars().count();
@@ -176,6 +264,7 @@ impl Editor {
         }
         let last_len = self.textarea.lines()[r1].chars().count();
         self.select(r0, 0, r1, last_len);
+        self.revision += 1;
         self.textarea.insert_str(&new);
         self.jump(r0, 0);
         true
@@ -247,6 +336,7 @@ impl Editor {
 
     /// Inserts text at the cursor.
     pub(crate) fn insert(&mut self, text: &str) {
+        self.revision += 1;
         self.textarea.insert_str(text);
     }
 
@@ -336,42 +426,53 @@ impl Editor {
     /// border, already rendered) with SQL syntax colours. Only foreground
     /// colours and modifiers are patched, so the cursor, cursor line and
     /// selection styling drawn by the textarea stay intact.
+    ///
+    /// The buffer is tokenised again only when its text or the dialect has
+    /// changed, or when it scrolls past what was tokenised, and then only
+    /// down to the last visible line (the lexer needs what comes before a
+    /// line, not what comes after).
     pub(crate) fn highlight(
-        &self,
+        &mut self,
         inner: Rect,
         buf: &mut Buffer,
         dialect: Dialect,
         syntax: &Syntax,
     ) {
-        let lines = self.textarea.lines();
         if inner.width == 0 || inner.height == 0 || self.textarea.is_empty() {
             return;
         }
-        let text = lines.join("\n");
-        let tokens = tokenize(&text, dialect);
         let (top, left) = self.textarea.scroll_offset();
         let (top, left) = (top as usize, left as usize);
+        let lines = self.textarea.lines();
+        let bottom = (top + inner.height as usize).min(lines.len());
+        let h = &mut self.highlight;
+        let current = h.revision == self.revision && h.dialect == Some(dialect);
+        if !current || h.rows < bottom {
+            // Scrolling on past what was tokenised takes twice as many
+            // lines each time, so scrolling through the buffer tokenises
+            // it a few times, not once per line.
+            let ahead = if current { h.rows * 2 } else { 0 };
+            let rows = (bottom.max(ahead) + inner.height as usize).min(lines.len());
+            h.tokenise(lines, rows, dialect, syntax);
+            h.revision = self.revision;
+            h.dialect = Some(dialect);
+        }
         let gutter = self.textarea.line_number_width();
         let x0 = inner.x + gutter;
         let width = inner.width.saturating_sub(gutter) as usize;
         let tab = usize::from(self.textarea.tab_length()).max(1);
-
-        // Byte offset where each line starts in `text`.
-        let mut line_start = Vec::with_capacity(lines.len());
-        let mut offset = 0;
-        for line in lines {
-            line_start.push(offset);
-            offset += line.len() + 1;
-        }
-
-        let mut tok = 0;
-        for (screen_row, row) in (top..lines.len()).take(inner.height as usize).enumerate() {
+        let Some(&first) = h.line_start.get(top) else {
+            return;
+        };
+        // The first token that ends past the first visible byte.
+        let mut tok = h.tokens.partition_point(|(range, _)| range.end <= first);
+        for (screen_row, row) in (top..bottom).enumerate() {
             let y = inner.y + screen_row as u16;
-            let base = line_start[row];
+            let base = h.line_start[row];
             let mut col = 0usize;
             for (byte, ch) in lines[row].char_indices() {
                 let pos = base + byte;
-                while tok < tokens.len() && tokens[tok].range.end <= pos {
+                while tok < h.tokens.len() && h.tokens[tok].0.end <= pos {
                     tok += 1;
                 }
                 let w = if ch == '\t' {
@@ -382,7 +483,8 @@ impl Editor {
                 if col >= left + width {
                     break;
                 }
-                if let Some(style) = tokens.get(tok).and_then(|t| style_for(t.kind, syntax))
+                if let Some((range, style)) = h.tokens.get(tok)
+                    && range.start <= pos
                     && col >= left
                 {
                     for dx in 0..w.max(1) {
@@ -400,6 +502,12 @@ impl Editor {
                 col += w;
             }
         }
+    }
+
+    /// How many times the buffer has been tokenised for highlighting.
+    #[cfg(test)]
+    pub(crate) fn highlight_passes(&self) -> u64 {
+        self.highlight.passes
     }
 
     /// All statements in the buffer.
@@ -437,6 +545,39 @@ pub(crate) fn sql_text(
         }
     }
     ratatui::text::Text::from(lines)
+}
+
+impl Highlight {
+    /// Tokenises `lines[..rows]`, and as much after them as tells the last
+    /// word's colour (whether a `(` follows it, perhaps on a later line).
+    fn tokenise(&mut self, lines: &[String], rows: usize, dialect: Dialect, syntax: &Syntax) {
+        self.line_start.clear();
+        let mut text = String::new();
+        for line in &lines[..rows] {
+            if !self.line_start.is_empty() {
+                text.push('\n');
+            }
+            self.line_start.push(text.len());
+            text.push_str(line);
+        }
+        for line in &lines[rows..] {
+            text.push('\n');
+            match line.find(|c: char| !c.is_ascii_whitespace()) {
+                Some(at) => {
+                    let next = line[at..].chars().next().map_or(0, char::len_utf8);
+                    text.push_str(&line[..at + next]);
+                    break;
+                }
+                None => text.push_str(line),
+            }
+        }
+        self.tokens = tokenize(&text, dialect)
+            .into_iter()
+            .filter_map(|t| Some((t.range, style_for(t.kind, syntax)?)))
+            .collect();
+        self.rows = rows;
+        self.passes += 1;
+    }
 }
 
 fn style_for(kind: TokenKind, s: &Syntax) -> Option<Style> {
@@ -592,6 +733,112 @@ mod tests {
         let gutter = e.textarea.line_number_width();
         assert_eq!(buf[(gutter, 2)].symbol(), "s", "last row shows `select 1`");
         assert_eq!(buf[(gutter, 2)].fg, Color::Magenta);
+    }
+
+    /// Renders `e` into a fresh buffer of `area` and highlights it.
+    fn frame(e: &mut Editor, area: Rect, dialect: Dialect) -> Buffer {
+        use ratatui::widgets::Widget;
+        let mut buf = Buffer::empty(area);
+        (&e.textarea).render(area, &mut buf);
+        let syntax = Theme::default().syntax;
+        e.highlight(area, &mut buf, dialect, &syntax);
+        buf
+    }
+
+    #[test]
+    fn highlight_tokenises_when_the_text_changes_not_every_frame() {
+        use ratatui::style::Color;
+        let theme = Theme::default();
+        let mut e = Editor::new(&theme);
+        e.set_text("select 1\nfrom t");
+        let area = Rect::new(0, 0, 30, 4);
+        let gutter = e.textarea.line_number_width();
+        for _ in 0..100 {
+            frame(&mut e, area, Dialect::Ansi);
+        }
+        assert_eq!(e.highlight_passes(), 1, "unchanged frames reuse the tokens");
+        // Moving about changes nothing.
+        e.move_cursor(CursorMove::Bottom);
+        e.start_selection();
+        e.move_cursor(CursorMove::Top);
+        e.cancel_selection();
+        e.scroll(1);
+        e.scroll(-1);
+        frame(&mut e, area, Dialect::Ansi);
+        assert_eq!(e.highlight_passes(), 1);
+        // An edit is picked up on the next frame: `1` becomes `'1'`.
+        e.move_cursor(CursorMove::Jump(0, 7));
+        e.input(Input {
+            key: ratatui_textarea::Key::Char('\''),
+            ..Input::default()
+        });
+        e.move_cursor(CursorMove::End);
+        e.input(Input {
+            key: ratatui_textarea::Key::Char('\''),
+            ..Input::default()
+        });
+        let buf = frame(&mut e, area, Dialect::Ansi);
+        assert_eq!(e.highlight_passes(), 2);
+        assert_eq!(buf[(gutter + 8, 0)].fg, Color::Green, "'1' is a string now");
+        // So is one through the widget, and a change of dialect.
+        e.textarea_mut().undo();
+        e.textarea_mut().undo();
+        let buf = frame(&mut e, area, Dialect::Ansi);
+        assert_eq!(e.highlight_passes(), 3);
+        assert_eq!(buf[(gutter + 8, 0)].fg, Color::Reset, "undone: `1` again");
+        frame(&mut e, area, Dialect::MySql);
+        assert_eq!(e.highlight_passes(), 4);
+        // A key that changes nothing (a move) doesn't count.
+        e.input(Input {
+            key: ratatui_textarea::Key::Left,
+            ..Input::default()
+        });
+        frame(&mut e, area, Dialect::MySql);
+        assert_eq!(e.highlight_passes(), 4);
+    }
+
+    #[test]
+    fn highlight_tokenises_only_down_to_what_is_visible() {
+        use ratatui::style::Color;
+        let theme = Theme::default();
+        let mut e = Editor::new(&theme);
+        // A comment opened above the view, and a function whose `(` is on a
+        // line below it.
+        let mut text = String::from("/* a\nb\nc */ select\n");
+        text.push_str(&"x\n".repeat(10_000));
+        text.push_str("count");
+        text.push_str(&"\n".repeat(10));
+        text.push_str("  (1)");
+        e.set_text(&text);
+        e.move_cursor(CursorMove::Top);
+        let area = Rect::new(0, 0, 30, 3);
+        frame(&mut e, area, Dialect::Ansi);
+        assert!(e.highlight.rows <= 6, "{} rows tokenised", e.highlight.rows);
+        assert!(e.highlight.line_start.len() <= 6);
+
+        // Scrolled so that `c */ select` is the top line.
+        e.move_cursor(CursorMove::Jump(2, 0));
+        e.scroll(2);
+        let buf = frame(&mut e, area, Dialect::Ansi);
+        let gutter = e.textarea.line_number_width();
+        assert_eq!(e.textarea.scroll_offset().0, 2);
+        assert_eq!(buf[(gutter, 0)].symbol(), "c");
+        assert_eq!(buf[(gutter, 0)].fg, Color::DarkGray, "inside the comment");
+        assert_eq!(buf[(gutter + 5, 0)].fg, Color::Magenta, "select");
+
+        // `count` on the last visible line, its `(` ten lines further.
+        let count_row = 10_003;
+        e.move_cursor(CursorMove::Jump(count_row as u16, 0));
+        let buf = frame(&mut e, area, Dialect::Ansi);
+        let (top, _) = e.textarea.scroll_offset();
+        let y = (count_row - top as usize) as u16;
+        assert_eq!(buf[(gutter, y)].symbol(), "c");
+        assert_eq!(
+            buf[(gutter, y)].fg,
+            theme.syntax.function.fg.unwrap_or(Color::Reset),
+            "a function, though the `(` isn't visible"
+        );
+        assert!(e.highlight_passes() <= 3, "{}", e.highlight_passes());
     }
 
     #[test]

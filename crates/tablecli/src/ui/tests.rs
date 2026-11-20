@@ -943,11 +943,11 @@ fn clicking_in_the_editor_moves_the_cursor() {
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), x + 2, y);
     mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x + 2, y);
     assert_eq!(h.app.focus, Focus::Editor);
-    let cursor = h.app.tabs[0].editor.textarea.cursor();
+    let cursor = h.app.tabs[0].editor.textarea().cursor();
     assert_eq!((cursor.0, cursor.1), (1, 7), "on the `s` of customers");
     // Past the end of a line: its end. Below the text: the last line.
     mouse(&mut h, MouseEventKind::Down(MouseButton::Left), x + 40, y);
-    let cursor = h.app.tabs[0].editor.textarea.cursor();
+    let cursor = h.app.tabs[0].editor.textarea().cursor();
     assert_eq!((cursor.0, cursor.1), (1, 14));
     mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x + 40, y);
     // A drag from `from` to the end of `customers` selects it.
@@ -956,7 +956,7 @@ fn clicking_in_the_editor_moves_the_cursor() {
     mouse(&mut h, MouseEventKind::Drag(MouseButton::Left), x + 9, y);
     mouse(&mut h, MouseEventKind::Up(MouseButton::Left), x + 9, y);
     assert_eq!(
-        h.app.tabs[0].editor.textarea.selection_range(),
+        h.app.tabs[0].editor.textarea().selection_range(),
         Some(((1, 0), (1, 14)))
     );
     // A plain click clears it.
@@ -1110,6 +1110,46 @@ fn dragging_selects_and_a_click_clears() {
 // ----- editor basics --------------------------------------------------------------------
 
 #[test]
+fn the_editor_is_tokenised_when_its_text_changes_not_on_every_frame() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    h.app.focus = Focus::Editor;
+    h.app.insert = true;
+    h.app.tabs[0]
+        .editor
+        .set_text(&"select id from users;\n".repeat(2000));
+    h.draw();
+    let passes = |h: &Harness| h.app.tabs[0].editor.highlight_passes();
+    let before = passes(&h);
+    // Mouse moves, wheel scrolls and arrow keys draw frames but change no
+    // text.
+    for i in 0..50 {
+        h.app.on_event(Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 40 + i % 20,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        }));
+        h.draw();
+    }
+    h.key(KeyCode::Down);
+    h.key(KeyCode::Up);
+    h.key(KeyCode::Right);
+    assert_eq!(passes(&h), before, "no text changed");
+    // A typed character, and an undo, are picked up by the next frame.
+    h.key(KeyCode::Char('x'));
+    assert_eq!(passes(&h), before + 1);
+    assert!(h.app.tabs[0].editor.text().contains('x'));
+    h.key_mod(KeyCode::Char('z'), KeyModifiers::CONTROL);
+    assert_eq!(passes(&h), before + 2);
+    // And an edit in NORMAL mode (vim `x`).
+    h.key(KeyCode::Esc);
+    h.app.insert = false;
+    h.keys("x");
+    assert_eq!(passes(&h), before + 3);
+}
+
+#[test]
 fn find_go_to_line_comment_and_indent() {
     let mut h = Harness::new(110, 30);
     h.app.dismiss_overlays();
@@ -1119,7 +1159,7 @@ fn find_go_to_line_comment_and_indent() {
         .set_text("select id\nfrom users\nwhere id = 1");
     h.app.insert = false;
     h.draw();
-    let cursor_row = |h: &Harness| h.app.tabs[0].editor.textarea.cursor().0;
+    let cursor_row = |h: &Harness| h.app.tabs[0].editor.textarea().cursor().0;
 
     // `/` finds; `n` repeats; Esc ends the search, then `n` is "new connection" again.
     h.keys(":");
@@ -1159,7 +1199,7 @@ fn find_go_to_line_comment_and_indent() {
     );
 
     // Tab and Shift+Tab indent and dedent a selection.
-    h.app.tabs[0].editor.textarea.select_all();
+    h.app.tabs[0].editor.textarea_mut().select_all();
     h.key(KeyCode::Tab);
     assert_eq!(
         h.app.tabs[0].editor.text(),

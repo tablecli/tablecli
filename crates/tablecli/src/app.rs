@@ -666,7 +666,7 @@ impl App {
     pub(crate) fn set_tab_width(&mut self, width: u8) {
         self.tab_width = width.clamp(1, 16);
         for tab in &mut self.tabs {
-            tab.editor.textarea.set_tab_length(self.tab_width);
+            tab.editor.set_tab_length(self.tab_width);
         }
     }
 
@@ -1238,7 +1238,7 @@ impl App {
                 ) {
                     if !editor.has_selection() && (r, c) != (ar, ac) {
                         editor.jump_to(ar, ac);
-                        editor.textarea.start_selection();
+                        editor.start_selection();
                     }
                     editor.jump_to(r, c);
                 }
@@ -1422,7 +1422,7 @@ impl App {
                     if let Some((r, c)) =
                         editor.position_at(self.areas.editor_inner, mouse.column, mouse.row)
                     {
-                        editor.textarea.cancel_selection();
+                        editor.cancel_selection();
                         editor.jump_to(r, c);
                         self.completion = None;
                         self.editor_anchor = Some((r, c));
@@ -1542,16 +1542,10 @@ impl App {
                 .move_by(-(WHEEL_STEP as isize), 0),
             // The editor's view scrolls (the cursor follows when it must).
             MouseEventKind::ScrollDown if hit == Some(Focus::Editor) => {
-                self.tabs[self.tab]
-                    .editor
-                    .textarea
-                    .scroll((WHEEL_STEP as i16, 0));
+                self.tabs[self.tab].editor.scroll(WHEEL_STEP as i16);
             }
             MouseEventKind::ScrollUp if hit == Some(Focus::Editor) => {
-                self.tabs[self.tab]
-                    .editor
-                    .textarea
-                    .scroll((-(WHEEL_STEP as i16), 0));
+                self.tabs[self.tab].editor.scroll(-(WHEEL_STEP as i16));
             }
             _ => {}
         }
@@ -1726,9 +1720,11 @@ impl App {
                 if self.tabs[self.tab].session.is_none() {
                     self.tabs[self.tab].session = self.active;
                 }
-                let t = &mut self.tabs[self.tab].editor.textarea;
-                if !crate::keys::mac_edit(t, &key) && !crate::keys::readline_edit(t, &key) {
-                    self.tabs[self.tab].editor.input(key);
+                let editor = &mut self.tabs[self.tab].editor;
+                if !editor.edit_if(|t| {
+                    crate::keys::mac_edit(t, &key) || crate::keys::readline_edit(t, &key)
+                }) {
+                    editor.input(key);
                 }
                 let typed = matches!(key.code, KeyCode::Char(_) | KeyCode::Backspace) && !ctrl;
                 if typed {
@@ -1807,11 +1803,7 @@ impl App {
                 }
             }
             ScrollTarget::Editor => {
-                let t = &mut self.tabs[self.tab].editor.textarea;
-                t.move_cursor(ratatui_textarea::CursorMove::Jump(
-                    u16::try_from(index).unwrap_or(u16::MAX),
-                    0,
-                ));
+                self.tabs[self.tab].editor.jump_to(index, 0);
             }
         }
     }
@@ -1965,7 +1957,7 @@ impl App {
         let Some(candidate) = c.selected().cloned() else {
             return;
         };
-        let t = &mut self.tabs[self.tab].editor.textarea;
+        let t = self.tabs[self.tab].editor.textarea_mut();
         for _ in 0..c.prefix_chars {
             t.delete_char();
         }
@@ -1994,43 +1986,44 @@ impl App {
             self.cancel();
             return true;
         }
-        let t = &mut self.tabs[self.tab].editor.textarea;
+        let e = &mut self.tabs[self.tab].editor;
         let mut clip = None;
         match key.code {
-            KeyCode::Esc => t.cancel_selection(),
+            KeyCode::Esc => e.cancel_selection(),
             KeyCode::Char('z') if ctrl && !shift => {
-                t.undo();
+                e.textarea_mut().undo();
             }
             KeyCode::Char('y' | 'Z') if ctrl => {
-                t.redo();
+                e.textarea_mut().redo();
             }
             KeyCode::Char('z') if ctrl => {
-                t.redo();
+                e.textarea_mut().redo();
             }
-            KeyCode::Char('a') if ctrl => t.select_all(),
+            KeyCode::Char('a') if ctrl => e.textarea_mut().select_all(),
             KeyCode::Char('c') if ctrl => {
-                t.copy();
+                e.textarea_mut().copy();
                 clip = Some("selection");
             }
             KeyCode::Char('x') if ctrl => {
-                t.cut();
+                e.textarea_mut().cut();
                 clip = Some("selection");
             }
             // The system clipboard when it can be read (macOS), else what
             // the editor last copied.
             KeyCode::Char('v') if ctrl => match crate::terminal::read_clipboard() {
                 Some(text) if !text.is_empty() => {
-                    t.insert_str(text.replace("\r\n", "\n"));
+                    e.textarea_mut().insert_str(text.replace("\r\n", "\n"));
                 }
                 _ => {
-                    t.paste();
+                    e.textarea_mut().paste();
                 }
             },
             KeyCode::Insert if shift => {
-                t.paste();
+                e.textarea_mut().paste();
             }
             KeyCode::Delete if shift => {
                 // Cut the whole line.
+                let t = e.textarea_mut();
                 t.cancel_selection();
                 t.move_cursor(CursorMove::Head);
                 t.start_selection();
@@ -2046,25 +2039,25 @@ impl App {
             }
             KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End if ctrl => {
                 if shift {
-                    if t.selection_range().is_none() {
-                        t.start_selection();
+                    if e.textarea().selection_range().is_none() {
+                        e.start_selection();
                     }
                 } else {
-                    t.cancel_selection();
+                    e.cancel_selection();
                 }
-                t.move_cursor(match key.code {
+                e.move_cursor(match key.code {
                     KeyCode::Left => CursorMove::WordBack,
                     KeyCode::Right => CursorMove::WordForward,
                     KeyCode::Home => CursorMove::Top,
                     _ => CursorMove::Bottom,
                 });
             }
-            KeyCode::Up if ctrl => t.scroll((-1, 0)),
-            KeyCode::Down if ctrl => t.scroll((1, 0)),
+            KeyCode::Up if ctrl => e.scroll(-1),
+            KeyCode::Down if ctrl => e.scroll(1),
             _ => return false,
         }
         if let Some(what) = clip {
-            let text = t.yank_text();
+            let text = e.textarea().yank_text();
             if !text.is_empty() {
                 self.copy(&text, what);
             }
@@ -2403,14 +2396,15 @@ impl App {
         if vim_first && self.vim_key(key) {
             return true;
         }
-        let t = &mut self.tabs[self.tab].editor.textarea;
+        let e = &mut self.tabs[self.tab].editor;
         match key.code {
             KeyCode::Char('i') | KeyCode::Enter => self.insert = true,
             KeyCode::Char('a') => {
-                t.move_cursor(CursorMove::Forward);
+                e.move_cursor(CursorMove::Forward);
                 self.insert = true;
             }
             KeyCode::Char('o') => {
+                let t = e.textarea_mut();
                 t.move_cursor(CursorMove::End);
                 t.insert_newline();
                 self.insert = true;
@@ -2422,7 +2416,7 @@ impl App {
             KeyCode::Char('N') if self.last_search.is_some() => self.find_next(false),
             KeyCode::Esc if self.last_search.is_some() => {
                 self.last_search = None;
-                self.tabs[self.tab].editor.textarea.cancel_selection();
+                self.tabs[self.tab].editor.cancel_selection();
             }
             KeyCode::Char(':') => self.open_palette(),
             KeyCode::Char('v') => self.request_external_edit(),
@@ -2430,18 +2424,18 @@ impl App {
             KeyCode::Char('F') => self.format_sql(),
             KeyCode::Char('X') => self.explain(false),
             KeyCode::Char('u') => {
-                t.undo();
+                e.textarea_mut().undo();
             }
-            KeyCode::Left | KeyCode::Char('h') => t.move_cursor(CursorMove::Back),
-            KeyCode::Right | KeyCode::Char('l') => t.move_cursor(CursorMove::Forward),
-            KeyCode::Up | KeyCode::Char('k') => t.move_cursor(CursorMove::Up),
-            KeyCode::Down | KeyCode::Char('j') => t.move_cursor(CursorMove::Down),
-            KeyCode::Char('w') => t.move_cursor(CursorMove::WordForward),
-            KeyCode::Char('b') => t.move_cursor(CursorMove::WordBack),
-            KeyCode::Home | KeyCode::Char('0') => t.move_cursor(CursorMove::Head),
-            KeyCode::End | KeyCode::Char('$') => t.move_cursor(CursorMove::End),
-            KeyCode::Char('g') => t.move_cursor(CursorMove::Top),
-            KeyCode::Char('G') => t.move_cursor(CursorMove::Bottom),
+            KeyCode::Left | KeyCode::Char('h') => e.move_cursor(CursorMove::Back),
+            KeyCode::Right | KeyCode::Char('l') => e.move_cursor(CursorMove::Forward),
+            KeyCode::Up | KeyCode::Char('k') => e.move_cursor(CursorMove::Up),
+            KeyCode::Down | KeyCode::Char('j') => e.move_cursor(CursorMove::Down),
+            KeyCode::Char('w') => e.move_cursor(CursorMove::WordForward),
+            KeyCode::Char('b') => e.move_cursor(CursorMove::WordBack),
+            KeyCode::Home | KeyCode::Char('0') => e.move_cursor(CursorMove::Head),
+            KeyCode::End | KeyCode::Char('$') => e.move_cursor(CursorMove::End),
+            KeyCode::Char('g') => e.move_cursor(CursorMove::Top),
+            KeyCode::Char('G') => e.move_cursor(CursorMove::Bottom),
             _ => return false,
         }
         true
@@ -2519,8 +2513,8 @@ impl App {
                 self.dismiss_overlays();
                 if let Some(sql) = sql {
                     // Insert rather than replace: the buffer may hold work.
-                    let at_line_start = self.tabs[self.tab].editor.textarea.cursor().1 == 0;
-                    let empty = self.tabs[self.tab].editor.textarea.is_empty();
+                    let at_line_start = self.tabs[self.tab].editor.textarea().cursor().1 == 0;
+                    let empty = self.tabs[self.tab].editor.textarea().is_empty();
                     let prefix = if empty || at_line_start { "" } else { "\n" };
                     self.tabs[self.tab]
                         .editor

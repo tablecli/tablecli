@@ -6,7 +6,7 @@ backlog are fixed, and Windows, which ships untested, gets a CI job.
 | # | Task | Status |
 |---|---|---|
 | 22.1 | A row limit stops the query on MySQL, and on SQL Server if it can be done without changing any answer | Done (MySQL; SQL Server left as it is: `SET ROWCOUNT` changes answers, ADR 0019) |
-| 22.2 | The editor is tokenised when its text changes, not on every frame | Planned |
+| 22.2 | The editor is tokenised when its text changes, not on every frame | Done |
 | 22.3 | `SIGTERM` and `SIGHUP` end tablecli like quitting does: tabs saved, terminal restored, SSH tunnels closed | Planned |
 | 22.4 | CI: a Windows job (build and tests without containers), and a way to start CI by hand | Done (the job has not run yet: CI is off until the repository is public) |
 

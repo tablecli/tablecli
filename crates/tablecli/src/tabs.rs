@@ -277,7 +277,7 @@ impl Tab {
     }
 
     pub(crate) fn snapshot(&self, active: bool) -> SavedTab {
-        let cursor = self.editor.textarea.cursor();
+        let cursor = self.editor.textarea().cursor();
         // Not rebuilt yet: as it was saved; else the view's own; else what
         // a newer build saved, untouched.
         let view = self
@@ -345,14 +345,9 @@ impl App {
         for (i, st) in saved.iter().enumerate() {
             self.next_tab_id += 1;
             let mut tab = Tab::new(self.next_tab_id, st.name.clone(), Some(id), &self.theme);
-            tab.editor.textarea.set_tab_length(self.tab_width);
+            tab.editor.set_tab_length(self.tab_width);
             tab.apply_saved(st);
-            tab.editor
-                .textarea
-                .move_cursor(ratatui_textarea::CursorMove::Jump(
-                    u16::try_from(st.cursor.0).unwrap_or(u16::MAX),
-                    u16::try_from(st.cursor.1).unwrap_or(u16::MAX),
-                ));
+            tab.editor.jump_to(st.cursor.0, st.cursor.1);
             if st.active {
                 active = start + i;
             }
@@ -417,7 +412,7 @@ impl App {
         let id = self.next_tab_id;
         let name = name.unwrap_or_else(|| format!("Query {id}"));
         let mut tab = Tab::new(id, name, self.active, &self.theme);
-        tab.editor.textarea.set_tab_length(self.tab_width);
+        tab.editor.set_tab_length(self.tab_width);
         self.tabs.push(tab);
         self.select_tab(self.tabs.len() - 1);
         // A new tab is for writing a query: start typing in it.

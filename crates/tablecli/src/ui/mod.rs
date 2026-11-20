@@ -189,15 +189,15 @@ fn draw_catalog(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let block = pane(app, " [2] Editor ", Focus::Editor);
     let focused = app.focus == Focus::Editor && app.overlay.is_none();
-    let textarea = &mut app.tabs[app.tab].editor.textarea;
-    textarea.set_block(block);
     // Hide the cursor when the editor is not focused.
-    textarea.set_cursor_style(if focused {
+    let cursor = if focused {
         Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
     } else {
         Style::default()
-    });
-    frame.render_widget(&*textarea, area);
+    };
+    let editor = &mut app.tabs[app.tab].editor;
+    editor.set_frame(block, cursor);
+    frame.render_widget(editor.textarea(), area);
     let dialect = app
         .session()
         .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
@@ -206,7 +206,7 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .editor
         .highlight(inner, frame.buffer_mut(), dialect, &app.theme.syntax);
     app.areas.editor_inner = inner;
-    let t = &app.tabs[app.tab].editor.textarea;
+    let t = app.tabs[app.tab].editor.textarea();
     let scroll = (
         t.lines().len(),
         t.scroll_offset().0 as usize,
