@@ -88,3 +88,17 @@ saved queries through git.
 - A project connection with the same name as one of the user's own no
   longer shadows it while untrusted; once trusted, the project's is found
   first, as before.
+
+## Amended 2026-11-20 (milestone 21.2)
+
+One point above is reversed. A name that an untrusted project defines is
+now an error on the command line even when the user's own file defines it
+too, instead of resolving to the user's connection. The project's
+connection is found first once it is trusted, so with the first rule the
+same `tablecli prod -e …` in the same folder reached the project's
+database while the project was trusted and the user's own, silently, as
+soon as a `git pull` changed the project's file. Refusing costs one
+message; the other can run a statement against the wrong database. The
+error says that the user's own connection of that name isn't used inside
+the project. In the connections list both are shown, each under its
+heading, so nothing changes there.

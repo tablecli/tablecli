@@ -69,6 +69,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A name an untrusted project defines is an error, also when the user has one of that name (21.2)
+
+Milestone 20 left this open: with a project connection `prod` and a
+connection `prod` of the user's own, `tablecli prod` used the project's
+while the project was trusted and fell back to the user's own, without a
+word, whenever it wasn't. Trust lapses each time the project's file
+changes, so after a `git pull` the same command in the same folder would
+reach a different database, which is the kind of surprise that ends with
+a statement run against the wrong one. Now the name is an error as long
+as the project that defines it is untrusted, with a second line saying
+that the user's own connection of that name isn't used inside the
+project. Outside the project the name is the user's, as always. ADR 0017
+has an amendment for it; the command-line test covers both sides.
+
 ### 2026-11-20 — String literals follow the dialect; an unknown dialect refuses a backslash (21.1)
 
 `quote_literal` doubled backslashes for MySQL only. ClickHouse (declared

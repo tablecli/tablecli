@@ -305,13 +305,25 @@ fn main() -> ExitCode {
             .or_else(|| profiles.as_ref().and_then(|p| p.find_by_name(name)))
             .cloned()
     };
+    // A name an untrusted project defines is an error even when the user
+    // has a connection of that name: inside a project a name must not mean
+    // one database before the project is trusted (or after its file
+    // changed) and another once it is.
     if let Some(t) = cli.target.as_deref()
-        && find_profile(t).is_none()
         && let Some(p) = project
             .as_ref()
-            .filter(|p| p.profiles.find_by_name(t).is_some())
+            .filter(|p| !p.trusted && p.profiles.find_by_name(t).is_some())
     {
         eprintln!("tablecli: {}", p.untrusted_error(t));
+        if profiles
+            .as_ref()
+            .is_some_and(|own| own.find_by_name(t).is_some())
+        {
+            eprintln!(
+                "tablecli: your own connection \"{t}\" isn't used inside this project: \
+                 here the name is the project's"
+            );
+        }
         return ExitCode::FAILURE;
     }
     let target = match cli.target.as_deref() {

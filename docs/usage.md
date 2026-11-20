@@ -450,8 +450,10 @@ shares through git:
   command its file would run and every environment variable it reads, and
   asks; nothing connects or runs before you press `y`. `tablecli "name"`
   and `-e`/`-f` refuse an untrusted project's connection with an error
-  that names the project; `--trust-project` trusts the project found from
-  the current directory as it is, for scripts and CI. Trust is kept in
+  that names the project, also when you have a connection of that name
+  yourself (inside a project, a name is the project's); `--trust-project`
+  trusts the project found from the current directory as it is, for
+  scripts and CI. Trust is kept in
   `state.db`, per folder and file content. When tablecli itself saves a
   connection to a trusted project's file, it stays trusted. Saved queries
   are only text for the editor and need no trust.

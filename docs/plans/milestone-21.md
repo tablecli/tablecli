@@ -9,7 +9,7 @@ in 47 ms and shows rows in 62 ms against tablecli's 86 and 119.
 | # | Task | Status |
 |---|---|---|
 | 21.1 | String literals follow the dialect: ClickHouse has its own, Postgres writes escape strings, an unknown dialect refuses a text with a backslash | Done |
-| 21.2 | A name that an untrusted project defines is an error, also when the user has a connection of that name | Planned |
+| 21.2 | A name that an untrusted project defines is an error, also when the user has a connection of that name | Done |
 | 21.3 | Start-up: where the time goes, and what can wait until it is needed | Planned |
 | 21.4 | First rows: where the time goes between the key that runs a query and the first row drawn | Planned |
 | 21.5 | Benchmarks and the comparison re-run | Planned |

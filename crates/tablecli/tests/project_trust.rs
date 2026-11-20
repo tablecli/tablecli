@@ -91,6 +91,32 @@ fn an_untrusted_project_runs_nothing_until_trusted() {
     assert!(stderr(&out).contains("isn't trusted"), "{}", stderr(&out));
     assert!(!marker.exists(), "the changed file's command ran");
 
+    // The user's own connection of the same name doesn't step in for the
+    // untrusted one: the name would mean another database than it did a
+    // moment ago, when the project was trusted.
+    let own = root.join("own.db");
+    std::fs::create_dir_all(home.join("config")).expect("config dir");
+    std::fs::write(
+        home.join("config").join("connections.toml"),
+        format!(
+            "version = 1\n[[connection]]\nid = \"u1\"\nname = \"prod\"\nadapter = \"sqlite\"\n\
+             [connection.options]\npath = \"{}\"\ncreate = \"true\"\n",
+            own.display()
+        ),
+    )
+    .expect("own connections");
+    let out = tablecli(&home, &cwd, &["prod", "-e", "select 1"]);
+    assert!(!out.status.success(), "the user's own prod was used");
+    let err = stderr(&out);
+    assert!(
+        err.contains("isn't trusted") && err.contains("your own connection"),
+        "{err}"
+    );
+    assert!(!own.exists(), "the user's own database was opened");
+    // Outside the project the name is the user's again.
+    let out = tablecli(&home, &root, &["prod", "-e", "select 1"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+
     // `--trust-project` with no project is an error.
     let out = tablecli(
         &home,
