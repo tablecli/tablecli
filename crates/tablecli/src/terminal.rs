@@ -16,7 +16,15 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-pub(crate) type Tui = Terminal<CrosstermBackend<Stderr>>;
+/// The terminal, drawn to through a buffer: stderr itself is unbuffered,
+/// and the backend writes each run of cells on its own (move, colours,
+/// text), so without one a full frame is thousands of `write` calls (the
+/// first frame took 6 ms to send and 0.5 ms to render). ratatui flushes at
+/// the end of every draw, so nothing waits in the buffer between frames.
+pub(crate) type Tui = Terminal<CrosstermBackend<io::BufWriter<Stderr>>>;
+
+/// Enough for a whole frame of a large terminal in one write.
+const FRAME_BUFFER: usize = 64 * 1024;
 
 /// Whether keyboard enhancement flags were pushed (and must be popped).
 static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
@@ -55,7 +63,10 @@ pub(crate) fn init() -> io::Result<Tui> {
             PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
         )?;
     }
-    let mut terminal = Terminal::new(CrosstermBackend::new(io::stderr()))?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::BufWriter::with_capacity(
+        FRAME_BUFFER,
+        io::stderr(),
+    )))?;
     clear(&mut terminal)?;
     Ok(terminal)
 }

@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A frame is one write to the terminal (21.3)
+
+tablecli draws to stderr, which Rust doesn't buffer, and ratatui's
+crossterm backend sends each run of cells as its own small writes (move
+the cursor, set the colours, print). So a full frame was thousands of
+`write` system calls: the first frame took 0.5 ms to render and 6 ms to
+send. The backend now writes into a 64 KiB buffer that ratatui flushes at
+the end of every draw; the first frame takes 2 ms in all. Anything that
+repaints much of the screen gains the same way: a page of results, a
+resize, opening the diagram. Nothing waits in the buffer between frames,
+and the few places that write to the terminal directly (entering and
+leaving TUI mode, clearing) do so between draws, when it is empty.
+
 ### 2026-11-20 — Plugins aren't started at every launch: their description is kept (21.3)
 
 Every start ran each plugin once to ask which adapters it serves
