@@ -123,6 +123,16 @@ pub(crate) fn interpolate(
     Ok(out)
 }
 
+/// The environment variables `${env:NAME}` in `text` would read.
+pub(crate) fn env_names(text: &str) -> Vec<String> {
+    let names = std::cell::RefCell::new(Vec::new());
+    let _ = interpolate(text, |n| {
+        names.borrow_mut().push(n.to_owned());
+        Some(String::new())
+    });
+    names.into_inner()
+}
+
 /// [`interpolate`] over every value and secret, with the process
 /// environment.
 pub(crate) fn interpolate_all(
@@ -202,10 +212,7 @@ impl App {
             .as_ref()
             .map(|p| p.profiles.list().to_vec())
             .unwrap_or_default();
-        let root = self
-            .project
-            .as_ref()
-            .and_then(|p| p.dir.parent().map(std::path::Path::to_path_buf));
+        let root = self.project.as_ref().map(|p| p.root().to_path_buf());
         let profiles: Vec<Profile> = project
             .into_iter()
             .map(|mut p| {
@@ -363,8 +370,75 @@ impl App {
         id
     }
 
-    /// Starts connecting a session (no-op if connected or connecting).
+    /// Whether session `id` is a connection of a project the user hasn't
+    /// trusted: it can't connect (or be edited) until they do.
+    pub(crate) fn untrusted(&self, id: SessionId) -> bool {
+        let Some(pid) = self.sessions.get(id).and_then(|s| s.profile_id.as_deref()) else {
+            return false;
+        };
+        self.project.as_ref().is_some_and(|p| p.blocks(pid))
+    }
+
+    /// Asks whether to trust the project (listing what its file would run),
+    /// then does `then` with session `id`.
+    pub(crate) fn ask_trust(&mut self, id: SessionId, then: TrustThen) {
+        let Some(project) = &self.project else {
+            return;
+        };
+        let message = project.review();
+        if matches!(
+            self.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::TrustProject { .. },
+                ..
+            })
+        ) {
+            return;
+        }
+        self.push_overlay(Overlay::Confirm {
+            message,
+            action: ConfirmAction::TrustProject { session: id, then },
+        });
+    }
+
+    /// The user trusts the project: recorded, then `then` goes ahead.
+    pub(crate) fn trust_project(&mut self, id: SessionId, then: TrustThen) {
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
+        if let Err(e) = project.trust(self.state.as_ref()) {
+            self.status = Some(Outcome::Error(format!(
+                "Trusted for this run only: couldn't record it ({e})"
+            )));
+        }
+        match then {
+            TrustThen::Open => self.open_session(id),
+            TrustThen::Edit => self.open_edit_form_for(id),
+            TrustThen::Duplicate => self.duplicate_session(id),
+        }
+    }
+
+    /// tablecli wrote the project's file itself: a trusted project stays
+    /// trusted with what was written.
+    fn project_wrote(&mut self) {
+        let Some(project) = self.project.as_mut() else {
+            return;
+        };
+        if let Err(e) = project.wrote(self.state.as_ref()) {
+            self.status = Some(Outcome::Error(format!(
+                "Saved, but couldn't record the project as trusted: {e}"
+            )));
+        }
+    }
+
+    /// Starts connecting a session (no-op if connected or connecting). A
+    /// connection of an untrusted project asks for trust instead: nothing
+    /// of its file runs before.
     pub(crate) fn ensure_connected(&mut self, id: SessionId) {
+        if self.untrusted(id) {
+            self.ask_trust(id, TrustThen::Open);
+            return;
+        }
         let store = self.secrets.clone();
         let tx = self.tx.clone();
         let Some(s) = self.sessions.get_mut(id).filter(|s| !s.removed) else {
@@ -560,6 +634,9 @@ impl App {
     }
 
     pub(crate) fn open_edit_form_for(&mut self, id: SessionId) {
+        if self.untrusted(id) {
+            return self.ask_trust(id, TrustThen::Edit);
+        }
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -596,6 +673,14 @@ impl App {
             self.status = Some(Outcome::Info("Duplicate a saved connection".into()));
             return;
         };
+        self.duplicate_session(id);
+    }
+
+    /// A new connection form with session `id`'s settings.
+    fn duplicate_session(&mut self, id: SessionId) {
+        if self.untrusted(id) {
+            return self.ask_trust(id, TrustThen::Duplicate);
+        }
         let Some(s) = self.sessions.get(id) else {
             return;
         };
@@ -762,6 +847,8 @@ impl App {
                 self.project.as_mut().map(|p| &mut p.profiles),
             )
         };
+        // Whether the project's file is written (moved to or from it).
+        let mut wrote_project = to_project;
         if let Some(other) = other
             && other.get(&profile_id).is_some()
         {
@@ -772,6 +859,7 @@ impl App {
                 return;
             }
             *other = updated;
+            wrote_project = true;
         }
         let Some(profiles) = target else {
             form.message = Some((
@@ -798,6 +886,9 @@ impl App {
             return;
         }
         *profiles = updated;
+        if wrote_project {
+            self.project_wrote();
+        }
 
         if !secrets.is_empty() {
             let store: Arc<dyn SecretStore> = self.secrets.clone();
@@ -922,6 +1013,7 @@ impl App {
         let Some(s) = self.sessions.get_mut(id) else {
             return;
         };
+        let mut wrote_project = false;
         if let Some(pid) = s.profile_id.clone() {
             // From whichever file holds it: the project's or the user's.
             let in_project = self
@@ -944,6 +1036,7 @@ impl App {
                 return;
             }
             *profiles = updated;
+            wrote_project = in_project;
             let keys = secret_keys(s.adapter);
             let store = self.secrets.clone();
             tokio::task::spawn_blocking(move || {
@@ -966,6 +1059,9 @@ impl App {
             self.active = None;
         }
         self.status = Some(Outcome::Info(format!("Removed \"{label}\"")));
+        if wrote_project {
+            self.project_wrote();
+        }
     }
 }
 
@@ -993,6 +1089,8 @@ pub(crate) struct ConnRow {
     pub(crate) connected: bool,
     /// Saved connections: the folder they're filed under.
     pub(crate) folder: Option<String>,
+    /// A connection of a project that isn't trusted.
+    pub(crate) untrusted: bool,
 }
 
 impl App {
@@ -1079,6 +1177,7 @@ impl App {
                 detail: s.adapter.describe(&s.values),
                 opened_at: s.profile_id.as_deref().and_then(opened),
                 connected: s.conn.is_some(),
+                untrusted: self.untrusted(id),
             })
             .collect();
         // By folder (none first), then most recently opened.
@@ -1103,6 +1202,7 @@ impl App {
                     opened_at: Some(r.opened_at),
                     connected,
                     folder: None,
+                    untrusted: false,
                     item: ConnItem::Recent(r),
                 })
             });
@@ -1122,6 +1222,7 @@ impl App {
                 opened_at: None,
                 connected,
                 folder: None,
+                untrusted: false,
                 item: ConnItem::Docker(Box::new(f.clone())),
             })
         });
@@ -1346,6 +1447,12 @@ impl App {
         let Some(row) = row else {
             return;
         };
+        if let ConnItem::Saved(id) = row.item
+            && self.untrusted(id)
+        {
+            // Over the list: cancelling goes back to it.
+            return self.ask_trust(id, TrustThen::Open);
+        }
         self.dismiss_overlays();
         let id = match row.item {
             ConnItem::Saved(id) => id,
@@ -1360,6 +1467,13 @@ impl App {
                 None => return,
             },
         };
+        self.open_session(id);
+    }
+
+    /// Selects session `id` in the catalog, expands it (connecting) and
+    /// makes it the editor's connection.
+    fn open_session(&mut self, id: SessionId) {
+        self.dismiss_overlays();
         self.catalog.select_session(id);
         if let Some(request) = self.catalog.expand() {
             self.spawn_load(request);
@@ -1367,6 +1481,17 @@ impl App {
         self.active = Some(id);
         self.set_focus(crate::app::Focus::Editor);
     }
+}
+
+/// What to do once the user trusts a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TrustThen {
+    /// Open (connect) the connection.
+    Open,
+    /// Open its edit form.
+    Edit,
+    /// Open a new form with its settings.
+    Duplicate,
 }
 
 #[cfg(all(test, unix))]

@@ -112,6 +112,15 @@ const MIGRATIONS: &[&str] = &[
     -- application defines; NULL for a plain query tab.
     ALTER TABLE tabs ADD COLUMN view TEXT;
 ",
+    "
+    -- Project folders the user trusted, with the exact connections.toml
+    -- they trusted: a changed file is untrusted again.
+    CREATE TABLE trusted_projects (
+        dir        TEXT PRIMARY KEY,        -- canonical path of the .tablecli folder
+        content    TEXT NOT NULL,           -- its connections.toml, as trusted
+        trusted_at INTEGER NOT NULL
+    );
+",
 ];
 
 /// A query saved by name.
@@ -684,6 +693,38 @@ impl StateDb {
         Ok(())
     }
 
+    /// Whether the user trusted the project folder `dir` (a canonical path)
+    /// with exactly this `content` of its `connections.toml`.
+    pub fn project_trusted(&self, dir: &str, content: &str) -> Result<bool> {
+        let trusted: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT content FROM trusted_projects WHERE dir = ?1",
+                [dir],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db_error)?;
+        Ok(trusted.as_deref() == Some(content))
+    }
+
+    /// Records that the user trusts the project folder `dir` with this
+    /// `content` of its `connections.toml` (replacing an earlier one).
+    pub fn trust_project(&self, dir: &str, content: &str) -> Result<()> {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.conn
+            .execute(
+                "INSERT INTO trusted_projects (dir, content, trusted_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (dir) DO UPDATE SET content = excluded.content, \
+                 trusted_at = excluded.trusted_at",
+                params![dir, content, i64::try_from(at).unwrap_or(i64::MAX)],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     /// Forgets a saved connection's recency (when it is deleted).
     pub fn forget_profile(&self, profile_id: &str) -> Result<()> {
         self.conn
@@ -976,6 +1017,25 @@ mod tests {
         assert_eq!(mode(&dir), 0o700);
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn projects_are_trusted_for_one_content() {
+        let db = StateDb::in_memory().expect("open");
+        assert!(!db.project_trusted("/p/.tablecli", "a").expect("read"));
+        db.trust_project("/p/.tablecli", "a").expect("trust");
+        assert!(db.project_trusted("/p/.tablecli", "a").expect("read"));
+        assert!(
+            !db.project_trusted("/p/.tablecli", "a ").expect("read"),
+            "changed"
+        );
+        assert!(
+            !db.project_trusted("/q/.tablecli", "a").expect("read"),
+            "another folder"
+        );
+        db.trust_project("/p/.tablecli", "b").expect("trust again");
+        assert!(!db.project_trusted("/p/.tablecli", "a").expect("read"));
+        assert!(db.project_trusted("/p/.tablecli", "b").expect("read"));
     }
 
     #[test]

@@ -1319,6 +1319,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         ConfirmAction::CloseTab(_) => "close",
         ConfirmAction::DeleteSession(_) => "delete",
         ConfirmAction::ForgetRecent(_) => "remove",
+        ConfirmAction::TrustProject { .. } => "trust",
         ConfirmAction::RunSql { verb, .. } => verb,
         ConfirmAction::ApplyEdits { .. } => "apply",
         ConfirmAction::Import(_) => "import",
@@ -1542,6 +1543,10 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     for (i, row) in rows.iter().enumerate() {
         let (key, title) = match &row.item {
             crate::connections::ConnItem::Saved(_) => match &row.folder {
+                Some(f) if row.untrusted => (
+                    format!("0{f}"),
+                    format!("Saved › {f} (not trusted: choose one to review it)"),
+                ),
                 Some(f) => (format!("0{f}"), format!("Saved › {f}")),
                 None => ("0".to_owned(), "Saved".to_owned()),
             },
@@ -1578,8 +1583,12 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         };
         let row = &rows[i];
         let rect = Rect::new(inner.x, y, inner.width.saturating_sub(1), 1);
-        let dot = if row.connected { "● " } else { "  " };
-        buf.set_stringn(inner.x + 1, y, dot, 2, theme.success);
+        if row.untrusted {
+            buf.set_stringn(inner.x + 1, y, "! ", 2, theme.error);
+        } else {
+            let dot = if row.connected { "● " } else { "  " };
+            buf.set_stringn(inner.x + 1, y, dot, 2, theme.success);
+        }
         buf.set_stringn(
             inner.x + 3,
             y,

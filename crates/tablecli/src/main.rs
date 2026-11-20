@@ -144,6 +144,13 @@ struct Cli {
     #[arg(long, value_name = "PRESET")]
     keys: Option<tablecli_store::KeyPreset>,
 
+    /// Trust the project in the current directory (its
+    /// `.tablecli/connections.toml` as it is now), so its connections may
+    /// run their commands and be opened by name, also with -e/-f. Asked
+    /// again when the file changes.
+    #[arg(long)]
+    trust_project: bool,
+
     /// Panic right after the UI starts (tests the crash report and the
     /// terminal restore).
     #[arg(long, hide = true)]
@@ -251,25 +258,61 @@ fn main() -> ExitCode {
     // A target is a saved connection name, a URL or a file path. A data
     // file (CSV, Parquet, JSON) opens in DuckDB with `startup` SQL.
     let mut startup: Option<(String, String)> = None;
-    // A project's `.tablecli/` (connections and queries shared in git).
+    // A project's `.tablecli/` (connections and queries shared in git). Its
+    // connections are used only once trusted (ADR 0017), which `state.db`
+    // records.
     let mut project_error = None;
-    let project = std::env::current_dir()
+    let project_dir = std::env::current_dir()
         .ok()
-        .and_then(|cwd| project::find(&cwd))
-        .and_then(|dir| match project::open(dir) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                project_error = Some(format!("Project connections ignored: {e}"));
-                None
-            }
-        });
+        .and_then(|cwd| project::find(&cwd));
+    let trust_state = project_dir.as_ref().and_then(|_| {
+        tablecli_store::state_dir().and_then(|d| tablecli_store::StateDb::open(&d).ok())
+    });
+    let mut project = project_dir.and_then(|dir| match project::open(dir, trust_state.as_ref()) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            project_error = Some(format!("Project connections ignored: {e}"));
+            None
+        }
+    });
+    if cli.trust_project {
+        let Some(p) = project.as_mut() else {
+            eprintln!(
+                "tablecli: --trust-project: no readable .tablecli folder here or above{}",
+                project_error
+                    .as_deref()
+                    .map(|e| format!(" ({e})"))
+                    .unwrap_or_default()
+            );
+            return ExitCode::FAILURE;
+        };
+        if trust_state.is_none() {
+            eprintln!("tablecli: no state directory: the project is trusted for this run only");
+        }
+        if let Err(e) = p.trust(trust_state.as_ref()) {
+            eprintln!("tablecli: couldn't record the project as trusted: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    drop(trust_state);
+    // An untrusted project's connections aren't found by name.
     let find_profile = |name: &str| {
         project
             .as_ref()
+            .filter(|p| p.trusted)
             .and_then(|p| p.profiles.find_by_name(name))
             .or_else(|| profiles.as_ref().and_then(|p| p.find_by_name(name)))
             .cloned()
     };
+    if let Some(t) = cli.target.as_deref()
+        && find_profile(t).is_none()
+        && let Some(p) = project
+            .as_ref()
+            .filter(|p| p.profiles.find_by_name(t).is_some())
+    {
+        eprintln!("tablecli: {}", p.untrusted_error(t));
+        return ExitCode::FAILURE;
+    }
     let target = match cli.target.as_deref() {
         None => None,
         Some(t) => match find_profile(t) {
@@ -345,6 +388,7 @@ fn main() -> ExitCode {
     if cli.execute.is_some() || cli.file.is_some() {
         let all = project
             .as_ref()
+            .filter(|p| p.trusted)
             .map(|p| p.profiles.list().to_vec())
             .into_iter()
             .flatten()

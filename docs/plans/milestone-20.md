@@ -10,7 +10,7 @@ without it.
 
 | # | Task | Status |
 |---|---|---|
-| 20.1 | Project trust: a project's `.tablecli/connections.toml` is used only after the user trusts it, and again after it changes (ADR 0017) | Planned |
+| 20.1 | Project trust: a project's `.tablecli/connections.toml` is used only after the user trusts it, and again after it changes (ADR 0017) | Done |
 | 20.2 | Read-only guard: no statement passes because its first word is followed by `(`; functions and comments that lift the mode are refused | Done |
 | 20.3 | Transport security: a warning when a connection to another machine is not encrypted or its certificate not checked; MySQL falls back to plain text only when the server has no TLS; the README claims what is true (ADR 0018) | Planned |
 | 20.4 | A failed edit apply rolls back and keeps the edits | Done |
@@ -45,6 +45,9 @@ repository runs them at once.
     the current directory explicitly (for scripts and CI).
 - When tablecli itself writes the project's file (the form saving a
   project connection), the new content is trusted without asking.
+  *Built:* only when the project was trusted before the write (or had no
+  connections); an untrusted project stays untrusted, since writing one
+  connection into it doesn't vouch for the others.
 - The walk up stops at the home directory on every platform (today it
   reads only `HOME`, which Windows doesn't set).
 - Saved queries in `.tablecli/queries/*.sql` are text put in the editor;
@@ -210,3 +213,9 @@ These go to the backlog in [README.md](README.md):
   `connections.toml`; other secret keys (`Token=`, `AccessToken=`) are
   not.
 - CI on Windows; `cargo deny` for advisories and licences.
+- Headless (`-e`, `-f`) resolves a project connection's relative SQLite
+  or DuckDB `path` against the working directory, not the repository as
+  the TUI does.
+- The DuckDB plugin test `the_files_adapter_lists_a_folder_and_reads_its_files`
+  fails on a loaded machine: a debug plugin can take over a second to
+  start, past the 500 ms `DESCRIBE_TIMEOUT`, and the label falls back.

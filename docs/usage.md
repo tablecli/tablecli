@@ -413,13 +413,28 @@ shares through git:
 
 - `.tablecli/connections.toml`: connections, in the same format as your
   own `connections.toml`. They're listed under **Saved › this project**,
-  and `tablecli "name"` finds them. The form's **Folder** field decides
+  and `tablecli "name"` finds them once the project is trusted (below). The form's **Folder** field decides
   where a connection is saved: `this project` writes the project's file
   (new ones too), anything else your own; editing a project connection
   saves it back to the project's file. Passwords never go there: each
   person's keychain (asked on first connect), a `password_command`, or
   `${env:NAME}`. A relative SQLite or DuckDB `path`
   is relative to the repository.
+- **Trust.** A project's connections can run commands on your machine (a
+  `password_command`, **Run before connecting**) and read environment
+  variables, and a repository you cloned isn't your own file. So they're
+  used only once you trust the project, and again whenever its
+  `connections.toml` changes (a `git pull` that edits it asks again).
+  Until then they're listed as *not trusted*: choosing one (or editing,
+  or expanding it in the catalog) shows the project's folder, every
+  command its file would run and every environment variable it reads, and
+  asks; nothing connects or runs before you press `y`. `tablecli "name"`
+  and `-e`/`-f` refuse an untrusted project's connection with an error
+  that names the project; `--trust-project` trusts the project found from
+  the current directory as it is, for scripts and CI. Trust is kept in
+  `state.db`, per folder and file content. When tablecli itself saves a
+  connection to a trusted project's file, it stays trusted. Saved queries
+  are only text for the editor and need no trust.
 - `.tablecli/queries/*.sql`: saved queries, one file per query. In a
   project, `:save name` writes `queries/name.sql`, and `L` lists the
   project's queries first.

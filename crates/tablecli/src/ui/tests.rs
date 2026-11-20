@@ -607,6 +607,102 @@ async fn auth_failure_asks_for_a_password_and_retries() {
     assert!(h.app.overlay.is_none());
 }
 
+/// A project's connections file that isn't trusted: listed as such, and
+/// choosing, connecting or editing one shows what the file would run and
+/// asks; nothing runs until `y` (ADR 0017).
+#[tokio::test]
+async fn an_untrusted_project_asks_before_anything_runs() {
+    let root = std::env::temp_dir().join(format!(
+        "tablecli-ui-trust-{}-{}",
+        std::process::id(),
+        tablecli_store::new_profile_id()
+    ));
+    let dir = root.join(crate::project::DIR);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let marker = root.join("ran");
+    std::fs::write(
+        dir.join("connections.toml"),
+        format!(
+            "version = 1\n[[connection]]\nid = \"p1\"\nname = \"team db\"\nadapter = \"sqlite\"\n\
+             password_command = \"touch '{}'; echo pw\"\n[connection.options]\npath = \":memory:\"\n\
+             note = \"${{env:TEAM_TOKEN}}\"\n",
+            marker.display()
+        ),
+    )
+    .expect("toml");
+    let mut h = Harness::new(120, 40);
+    h.app.state = Some(tablecli_store::StateDb::in_memory().expect("db"));
+    h.app.project = Some(crate::project::open(dir.clone(), h.app.state.as_ref()).expect("project"));
+    h.app.init_connections(None);
+    h.draw();
+    assert!(
+        h.contains("Saved › this project (not trusted"),
+        "{}",
+        h.screen()
+    );
+    let id = h
+        .app
+        .sessions
+        .iter()
+        .position(|s| s.label == "team db")
+        .expect("session");
+    assert!(h.app.connection_rows(None)[0].untrusted);
+
+    // Enter on it: the dialog, over the list.
+    h.key(KeyCode::Enter);
+    assert!(
+        matches!(
+            h.app.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::TrustProject { .. },
+                ..
+            })
+        ),
+        "{}",
+        h.screen()
+    );
+    for want in [
+        "Trust the project in",
+        "team db, password command: touch",
+        "TEAM_TOKEN",
+        "y trust",
+    ] {
+        assert!(h.contains(want), "{want}:\n{}", h.screen());
+    }
+    h.key(KeyCode::Esc);
+    assert!(matches!(h.app.overlay, Some(Overlay::Connections { .. })));
+    assert!(!h.app.sessions[id].connecting);
+
+    // Connecting (catalog, tabs) and editing ask too.
+    h.app.dismiss_overlays();
+    h.app.ensure_connected(id);
+    assert!(!h.app.sessions[id].connecting, "never connects untrusted");
+    assert!(matches!(h.app.overlay, Some(Overlay::Confirm { .. })));
+    h.key(KeyCode::Esc);
+    h.app.open_edit_form_for(id);
+    assert!(h.app.form.is_none(), "no form before trust");
+    assert!(matches!(h.app.overlay, Some(Overlay::Confirm { .. })));
+    h.key(KeyCode::Esc);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!marker.exists(), "the password command ran");
+
+    // `y` trusts it (recorded) and connects: now the command runs.
+    h.app.ensure_connected(id);
+    h.keys("y");
+    assert!(h.app.project.as_ref().is_some_and(|p| p.trusted));
+    assert!(h.app.sessions[id].connecting);
+    let reopened = crate::project::open(dir.clone(), h.app.state.as_ref()).expect("reopen");
+    assert!(reopened.trusted, "trust is recorded");
+    let started = std::time::Instant::now();
+    while !marker.exists() && started.elapsed() < std::time::Duration::from_secs(10) {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(marker.exists(), "trusted: the password command runs");
+    h.draw();
+    assert!(!h.contains("not trusted"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn json_cells_are_coloured() {
     let mut h = Harness::new(110, 30);

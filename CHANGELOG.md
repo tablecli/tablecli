@@ -69,6 +69,31 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Project trust: a project file runs nothing until trusted (20.1)
+
+A `.tablecli/connections.toml` found above the working directory was
+loaded without asking, and its connections can run shell commands
+(`password_command`, `before_connect`) and read any environment variable
+through `${env:NAME}`: in a cloned repository, `tablecli prod -e "select
+1"` ran the project's password command at once. Now a project's
+connections are used only once the user trusted that folder with that
+exact file, recorded in `state.db` (the canonical folder path and the
+file's text); a changed file is untrusted again. Untrusted, they are
+listed as such but never resolved by name, connected to, edited or
+duplicated, so none of their commands run and nothing is expanded.
+Choosing one in the TUI (or expanding it in the catalog, or editing it)
+shows the project's path, every command its file would run and every
+environment variable it reads, and asks. `tablecli name`, `-e` and `-f`
+exit with an error naming the project; `--trust-project` trusts the
+project found from the current directory, for scripts and CI. When
+tablecli saves a connection into a trusted project's file, it stays
+trusted; an untrusted one stays untrusted, unlike the plan's wording,
+because writing one connection into a file doesn't vouch for the rest. The
+walk up now stops at the home directory on Windows too (`USERPROFILE`),
+compared canonically. The text is stored rather than a hash so no new
+direct dependency is needed. Decision record:
+[ADR 0017](docs/decisions/0017-project-trust.md).
+
 ### 2026-11-20 — Read-only guard: the first word counts whatever follows it (20.2)
 
 `read_only_violation` dropped every word followed by `(` before looking at

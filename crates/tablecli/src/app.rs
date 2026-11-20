@@ -357,6 +357,12 @@ pub(crate) enum ConfirmAction {
     },
     /// Remove an entry from the recent connections list.
     ForgetRecent(Box<tablecli_store::RecentConnection>),
+    /// Trust the project (its `.tablecli/connections.toml` as it is), then
+    /// go on with one of its connections.
+    TrustProject {
+        session: SessionId,
+        then: crate::connections::TrustThen,
+    },
     CloseTab(u64),
     Quit,
 }
@@ -2839,6 +2845,9 @@ impl App {
                 match action {
                     ConfirmAction::DeleteSession(id) => self.delete_session(id),
                     ConfirmAction::ForgetRecent(r) => self.forget_recent(&r),
+                    ConfirmAction::TrustProject { session, then } => {
+                        self.trust_project(session, then);
+                    }
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
                     ConfirmAction::Import(plan) => self.run_import(*plan),

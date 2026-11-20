@@ -54,6 +54,9 @@ struct File {
     connections: Vec<Profile>,
 }
 
+const HEADER: &str =
+    "# tablecli saved connections. Secrets are stored in the OS keychain, not here.\n\n";
+
 /// The saved profiles and the file they belong to.
 #[derive(Debug, Clone)]
 pub struct Profiles {
@@ -69,6 +72,18 @@ impl Profiles {
             Ok(text) => parse(&path, &text)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(source) => return Err(StoreError::Io { path, source }),
+        };
+        Ok(Self { path, items })
+    }
+
+    /// Profiles of `connections.toml` in `dir`, parsed from `text` (the
+    /// file's content read by the caller, so what it checks is what is
+    /// used); `None` means no file.
+    pub fn from_text(dir: &Path, text: Option<&str>) -> Result<Self> {
+        let path = dir.join(FILE_NAME);
+        let items = match text {
+            Some(text) => parse(&path, text)?,
+            None => Vec::new(),
         };
         Ok(Self { path, items })
     }
@@ -116,6 +131,19 @@ impl Profiles {
         Some(self.items.remove(pos))
     }
 
+    /// The file's content as [`Self::save`] writes it.
+    pub fn text(&self) -> Result<String> {
+        let body = toml::to_string_pretty(&File {
+            version: VERSION,
+            connections: self.items.clone(),
+        })
+        .map_err(|e| StoreError::Parse {
+            path: self.path.clone(),
+            message: e.to_string(),
+        })?;
+        Ok(format!("{HEADER}{body}"))
+    }
+
     /// Writes the file atomically: a temporary file in the same directory
     /// (mode `0600` on Unix), flushed and synced, then renamed over the old
     /// one. A crash never leaves a half-written file.
@@ -126,20 +154,10 @@ impl Profiles {
         };
         let dir = self.path.parent().ok_or(StoreError::NoConfigDir)?;
         fs::create_dir_all(dir).map_err(io)?;
-        let text = toml::to_string_pretty(&File {
-            version: VERSION,
-            connections: self.items.clone(),
-        })
-        .map_err(|e| StoreError::Parse {
-            path: self.path.clone(),
-            message: e.to_string(),
-        })?;
-        let header = "# tablecli saved connections. Secrets are stored in the OS keychain, \
-                      not here.\n\n";
+        let text = self.text()?;
         let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
         let result = (|| {
             let mut file = open_private(&tmp)?;
-            file.write_all(header.as_bytes())?;
             file.write_all(text.as_bytes())?;
             file.sync_all()?;
             fs::rename(&tmp, &self.path)

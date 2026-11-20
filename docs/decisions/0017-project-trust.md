@@ -1,0 +1,90 @@
+# 17. A project's connections are used only once trusted
+
+## Context
+
+A `.tablecli/connections.toml` found by walking up from the working
+directory was loaded without asking. Its connections can carry a
+`password_command` and a `before_connect` command, both run through the
+shell, an SSH destination, and `${env:NAME}` in any option. A repository
+cloned from anyone could therefore run commands as soon as someone typed
+`tablecli prod -e "select 1"` inside it: the project file was found two
+directories up, its `prod` shadowed the user's own, and its password
+command ran with no prompt. The same file could read any environment
+variable into a connection setting and send it to a server of its choice.
+
+Project files are still worth having: a team shares its connections (with
+passwords left to each person's keychain or a password command) and its
+saved queries through git.
+
+## Decision
+
+- A project is **trusted** when the user said so for that folder and that
+  exact file content. `state.db` records the canonical path of the
+  `.tablecli` folder and the full text of `connections.toml` (schema version 11,
+  `trusted_projects`). The file is read once; the text checked is the text
+  parsed, so it can't change in between.
+- An **untrusted** project (new, or changed since it was trusted) is loaded
+  and listed, but its connections are not resolved by name, never
+  connected to, edited or duplicated; their commands never run and their
+  `${env:…}` is never expanded. The one choke point is
+  `App::ensure_connected`, plus the edit and duplicate forms (whose Test
+  button would connect).
+- **TUI:** the connections list shows them under "Saved › this project
+  (not trusted …)" with a `!` mark. Choosing one, expanding it in the
+  catalog or editing it opens a dialog with the project's path, every
+  command its file would run (password commands, commands run before
+  connecting, SSH destinations) and every environment variable it reads,
+  with control characters escaped and long lines wrapped so nothing is
+  hidden. `y` trusts and goes on; anything else cancels. Nothing asks at
+  start-up.
+- **Command line:** `tablecli name` and `-e`/`-f` with a name that only an
+  untrusted project defines exit with an error naming the project and the
+  file to review. `--trust-project` trusts the project found from the
+  current directory as it is, for scripts and CI. A name the user's own
+  file also defines resolves to the user's connection, since an
+  untrusted project doesn't take part in name resolution.
+- When tablecli writes the project's file itself (the form saving or
+  deleting a project connection), a trusted project stays trusted with the
+  new text. An untrusted one stays untrusted: writing one connection into
+  it doesn't vouch for the others.
+- A project without connections (no file, or an empty list) has nothing to
+  trust and counts as trusted.
+- The walk up stops at the home directory on every platform (`HOME`, else
+  `USERPROFILE`), compared canonically.
+- Saved queries (`.tablecli/queries/*.sql`) are text put in the editor and
+  run only when the user runs them; they need no trust.
+
+## Alternatives
+
+- **A SHA-256 of the file instead of its text.** Equally exact, smaller,
+  and `sha2` is in the dependency tree through other crates. Keeping the
+  text needs no new direct dependency, the file is small and holds no
+  secrets, and the text would let a later version show what changed since
+  it was trusted.
+- **Trusting a folder once, whatever its file later says.** What some
+  editors do for workspaces. Rejected: the risk here is precisely a `git
+  pull` that adds a password command to a file trusted long ago.
+- **Never running commands from project files**, only from the user's own.
+  Safe, but a team could no longer share a `pass show team/db` password
+  command or a port-forward, which are the main reasons to share
+  connections at all.
+- **Asking at start-up whenever an untrusted project is found.** Interrupts
+  every start in a repository the user only reads, and trains people to
+  press `y` without reading. Asking when a project connection is actually
+  used keeps the question next to the action it guards.
+- **Per-connection trust.** More precise, but a project file is reviewed
+  as one unit in code review, and per-connection records would make "the
+  file changed" harder to explain.
+
+## Consequences
+
+- Cloning a repository and running tablecli in it can't run anything from
+  its project file without the user seeing the commands first.
+- After every change to a project's `connections.toml`, each user is asked
+  once more (or CI passes `--trust-project`).
+- Trust lives in `state.db`: deleting the state directory forgets it, and
+  without a state directory `--trust-project` and the dialog trust for the
+  current run only.
+- A project connection with the same name as one of the user's own no
+  longer shadows it while untrusted; once trusted, the project's is found
+  first, as before.
