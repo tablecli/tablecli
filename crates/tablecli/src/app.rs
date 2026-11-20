@@ -190,6 +190,9 @@ pub(crate) enum QueryMsg {
     },
     /// Manual mode: the transaction opened before the first statement.
     TransactionBegun,
+    /// A statement failed inside the transaction the run opened, and
+    /// `ROLLBACK` ran (with its outcome) before anything else.
+    RolledBack(Result<(), String>),
     Finished,
 }
 
@@ -375,6 +378,19 @@ pub(crate) struct Running {
     connection_label: String,
     profile_id: Option<String>,
     adapter_id: &'static str,
+    /// Applying grid edits: the tab's results (and pending edits) stay as
+    /// they are until the statement at this index (the re-read) starts.
+    pub(crate) keep_results_until: Option<usize>,
+    /// Why an apply failed, completed when its rollback is reported.
+    apply_error: Option<String>,
+}
+
+impl Running {
+    /// Still running the statements of an apply, before the re-read.
+    fn keeping_results(&self) -> bool {
+        self.keep_results_until
+            .is_some_and(|until| self.current < until)
+    }
 }
 
 /// Outcome line shown in the results pane when there is no grid to show.
@@ -807,6 +823,29 @@ impl App {
         result: Result<ExecSummary, Error>,
         elapsed: Duration,
     ) {
+        if let Some(r) = self.tabs[ti]
+            .running
+            .as_mut()
+            .filter(|r| r.keeping_results())
+        {
+            // Applying edits: the grid and its pending edits stay; a failure
+            // is reported in the status line (completed by the rollback).
+            match result {
+                Ok(summary) => {
+                    if !summary.has_result_set {
+                        r.schema_changed = true;
+                    }
+                }
+                Err(e) => {
+                    let why = format!("statement {}/{} failed: {e}", index + 1, r.total);
+                    self.status = Some(Outcome::Error(format!(
+                        "Not applied: {why}. The edits are kept"
+                    )));
+                    r.apply_error = Some(why);
+                }
+            }
+            return;
+        }
         match result {
             Ok(summary) => {
                 if !summary.has_result_set
@@ -922,8 +961,18 @@ impl App {
             QueryMsg::Started { index } => {
                 if let Some(r) = &mut self.tabs[ti].running {
                     r.current = index;
+                    // The edits are in: the re-read replaces the grid.
+                    if r.keep_results_until == Some(index) {
+                        self.tabs[ti].clear_results();
+                    }
                 }
             }
+            // An apply's own statements never touch the grid.
+            QueryMsg::Event(_)
+                if self.tabs[ti]
+                    .running
+                    .as_ref()
+                    .is_some_and(Running::keeping_results) => {}
             QueryMsg::Event(ResultEvent::Columns(cols)) => {
                 self.tabs[ti].view = crate::view::View::Grid;
                 let (statement, sql) =
@@ -977,6 +1026,23 @@ impl App {
                 if let Some(session) = self.tabs[ti].running.as_ref().map(|r| r.session) {
                     self.transaction_begun(session);
                 }
+            }
+            QueryMsg::RolledBack(result) => {
+                let Some(r) = self.tabs[ti].running.as_mut() else {
+                    return;
+                };
+                let why = r.apply_error.take().unwrap_or_default();
+                let session = r.session;
+                self.status = Some(Outcome::Error(match result {
+                    Ok(()) => {
+                        self.transactions.entry(session).or_default().open = false;
+                        format!(
+                            "Not applied, nothing was changed: {why}. The edits are kept: \
+                             correct them and apply again"
+                        )
+                    }
+                    Err(e) => format!("Not applied: {why}. ROLLBACK failed too: {e}"),
+                }));
             }
             QueryMsg::Finished => {
                 if let Some(r) = self.tabs[ti].running.take()
@@ -3243,6 +3309,18 @@ impl App {
 
     /// Runs `statements` in the current tab, replacing its results.
     pub(crate) fn run_now(&mut self, statements: Vec<String>) {
+        self.run_with(statements, None, false);
+    }
+
+    /// [`Self::run_now`], for applying edits: the results stay until the
+    /// statement at `keep_results_until` starts, and with `rollback_on_error`
+    /// a failure runs `ROLLBACK` at once (the run opened the transaction).
+    pub(crate) fn run_with(
+        &mut self,
+        statements: Vec<String>,
+        keep_results_until: Option<usize>,
+        rollback_on_error: bool,
+    ) {
         if self.tabs[self.tab].running.is_some() {
             self.status = Some(Outcome::Error(
                 "A query is already running (Esc cancels)".into(),
@@ -3296,7 +3374,9 @@ impl App {
         let tab_id = self.tabs[self.tab].id;
         self.tabs[self.tab].run_id = run_id;
         self.tabs[self.tab].session = Some(session_id);
-        self.tabs[self.tab].clear_results();
+        if keep_results_until.is_none() {
+            self.tabs[self.tab].clear_results();
+        }
         self.status = None;
         // A browse page: not in history, and its SQL has its own LIMIT.
         let history = !std::mem::take(&mut self.tabs[self.tab].quiet);
@@ -3312,9 +3392,12 @@ impl App {
             connection_label,
             profile_id,
             adapter_id,
+            keep_results_until,
+            apply_error: None,
         });
         let spec = RunSpec {
             begin: self.needs_begin(session_id, &statements),
+            rollback_on_error,
             statements,
             limit: if history { self.limit } else { None },
             max_bytes: self.max_result_bytes,
@@ -3364,6 +3447,8 @@ struct RunSpec {
     timeout: Option<Duration>,
     /// Open a transaction first (Manual mode).
     begin: bool,
+    /// The statements open their own transaction: `ROLLBACK` after a failure.
+    rollback_on_error: bool,
 }
 
 /// Background task: executes statements one by one, forwarding result events.
@@ -3379,6 +3464,7 @@ async fn run_statements(
         max_bytes,
         timeout,
         begin,
+        rollback_on_error,
     } = spec;
     let send = |msg: QueryMsg| tx.send(Msg::Query { tab, run, msg }).is_ok();
     if begin {
@@ -3452,6 +3538,17 @@ async fn run_statements(
             elapsed: started.elapsed(),
         });
         if failed {
+            // Before anything else can run on the connection, so the
+            // session isn't left inside a failed transaction.
+            if rollback_on_error {
+                let (sink, _rx) = RowSink::channel(Some(0));
+                let result = conn
+                    .execute("ROLLBACK", sink)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string());
+                send(QueryMsg::RolledBack(result));
+            }
             break;
         }
     }
@@ -3637,6 +3734,8 @@ mod tests {
             connection_label: String::new(),
             profile_id: None,
             adapter_id: "sqlite",
+            keep_results_until: None,
+            apply_error: None,
         });
         let send = |a: &mut App, msg: QueryMsg| a.on_msg(Msg::Query { tab, run: 3, msg });
         let ok = |rows: u64, has_result_set: bool| QueryMsg::StatementDone {
@@ -3773,6 +3872,8 @@ mod tests {
             connection_label: String::new(),
             profile_id: None,
             adapter_id: "sqlite",
+            keep_results_until: None,
+            apply_error: None,
         });
         a.on_statement_done(0, 0, Err(Error::Query("boom".into())), Duration::ZERO);
         assert_eq!(a.tabs[0].error_page(), None, "nothing to page through");
@@ -4224,6 +4325,7 @@ mod timeout_tests {
             max_bytes: None,
             timeout: Some(Duration::from_millis(200)),
             begin: false,
+            rollback_on_error: false,
         };
         tokio::spawn(run_statements(conn, spec, tx, (1, 1)));
         let mut error = None;
@@ -4261,6 +4363,7 @@ mod pg_timeout_tests {
             max_bytes: None,
             timeout: Some(Duration::from_millis(300)),
             begin: false,
+            rollback_on_error: false,
         };
         tokio::spawn(run_statements(conn.clone(), spec, tx, (1, 1)));
         let mut error = None;

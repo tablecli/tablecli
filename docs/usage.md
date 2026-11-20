@@ -342,7 +342,11 @@ table's whole primary key among the columns, the grid can change data:
 
 Changes stay in the grid, coloured, until you review them; nothing is sent
 before. Applying runs them in one transaction (or in the open one, in manual
-commit mode) and reads the rows again. Running another query in the tab,
+commit mode) and reads the rows again. If a statement fails (a constraint,
+a type), the transaction tablecli opened is rolled back at once, nothing is
+changed, and the grid keeps your changes with the error in the status line:
+correct them and press `w` again. In a transaction you opened yourself, the
+failure is left to you (`:rollback`). Running another query in the tab,
 closing it or quitting asks first when changes are not yet applied. Copying
 and exporting take the grid as shown: edited values, added rows, and no rows
 marked for deletion. Read-only connections, views and tables without a

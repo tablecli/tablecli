@@ -69,6 +69,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A failed edit apply rolls back and keeps the edits (20.4)
+
+Applying grid edits ran `BEGIN`, the edits, `COMMIT` and the re-read as an
+ordinary run, which cleared the tab's results (and the pending edits)
+before starting and stopped at the first error without rolling back: one
+bad value lost every edit and left the session inside a transaction
+(aborted, on Postgres). Now the grid and its pending edits stay until the
+re-read starts, so a failure leaves them in place with the error in the
+status line, ready to be corrected and applied again. When the failing
+statement is inside the transaction the apply opened, the run sends
+`ROLLBACK` before anything else and the transaction indicator shows none
+open. A transaction the user opened (or manual commit) is left to them, as
+before. Import already rolled back its own transaction; the apply now does
+the same from inside the run, so nothing else can reach the connection in
+between.
+
 ### 2026-11-20 — Private state files (20.6)
 
 `state.db` holds every query run and the text of every tab, yet it, the

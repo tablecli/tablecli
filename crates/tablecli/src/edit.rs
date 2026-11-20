@@ -299,7 +299,11 @@ impl App {
     }
 
     /// Runs reviewed statements: in a transaction of their own unless one is
-    /// open (or manual commit opens one), then reads the rows again.
+    /// open (or manual commit opens one), then reads the rows again. The
+    /// grid and its pending edits stay until the re-read starts; if a
+    /// statement fails in the transaction opened here, it is rolled back at
+    /// once and the edits stay to be corrected. A transaction the user
+    /// opened is left to them.
     pub(crate) fn apply_edits(&mut self, session: SessionId, statements: Vec<String>) {
         let Some(source) = self.tabs[self.tab].source.clone() else {
             return;
@@ -316,8 +320,9 @@ impl App {
             run.push("COMMIT".to_owned());
         }
         // Reading the rows again refreshes the grid (and drops the edits).
+        let reread = run.len();
         run.push(source.sql.clone());
-        self.run_now(run);
+        self.run_with(run, Some(reread), wrap);
     }
 }
 
@@ -653,6 +658,116 @@ mod tests {
             format!("\"{c}\"")
         })
         .await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An apply whose second edit breaks a constraint: rolled back at once,
+    /// nothing changed, no transaction left open, the edits still pending;
+    /// corrected, it applies.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn a_failed_apply_rolls_back_and_keeps_the_edits() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-edit-fail-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("e.db");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&path.display().to_string())
+            .expect("target");
+        let mut values = parsed.values.clone();
+        values.insert("create".into(), "true".into());
+        let config =
+            ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+        let other = adapter.connect(config).await.expect("connect");
+        exec(
+            other.as_ref(),
+            "create table t(id integer primary key, name text, n integer check (n < 10))",
+        )
+        .await;
+        exec(
+            other.as_ref(),
+            "insert into t values (1, 'a', 1), (2, 'b', 2)",
+        )
+        .await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        }
+        let typing = |app: &mut App, text: &str| {
+            for c in text.chars() {
+                let code = match c {
+                    '\n' => KeyCode::Enter,
+                    '\x08' => KeyCode::Backspace,
+                    c => KeyCode::Char(c),
+                };
+                app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+            }
+        };
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        let session = app.active.expect("connected");
+        let t = ObjectPath::root()
+            .child(ObjectKind::Database, "main")
+            .child(ObjectKind::Table, "t");
+        app.open_path_in_tab(session, t, "t".into());
+        pump(&mut app, &mut rx).await;
+        assert_eq!(app.tabs[app.tab].results().row_count(), 2);
+
+        // Row 1: n → 5 (fine); row 2: n → 50 (breaks the check).
+        typing(&mut app, "lle\x08\x08\x085\n");
+        typing(&mut app, "je\x08\x08\x0850\n");
+        assert_eq!(app.tabs[app.tab].results().pending().count(), 2);
+        typing(&mut app, "w");
+        assert!(matches!(app.overlay, Some(Overlay::Confirm { .. })));
+        typing(&mut app, "y");
+        pump(&mut app, &mut rx).await;
+
+        let status = format!("{:?}", app.status);
+        assert!(
+            status.contains("Not applied, nothing was changed") && status.contains("CHECK"),
+            "{status}"
+        );
+        assert!(!app.tx_state(session).open, "no transaction open");
+        assert_eq!(
+            dump(other.as_ref(), "t").await,
+            ["1|a|1", "2|b|2"],
+            "no row changed"
+        );
+        // Another connection can write: no lock is left behind.
+        exec(other.as_ref(), "update t set name = 'b' where id = 2").await;
+        assert_eq!(app.tabs[app.tab].results().row_count(), 2);
+        assert_eq!(
+            app.tabs[app.tab].results().pending().count(),
+            2,
+            "the edits are kept"
+        );
+
+        // Corrected, the same edits apply.
+        typing(&mut app, "e\x08\x08\x08\x086\n");
+        typing(&mut app, "w");
+        typing(&mut app, "y");
+        pump(&mut app, &mut rx).await;
+        assert_eq!(dump(other.as_ref(), "t").await, ["1|a|5", "2|b|6"]);
+        assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+        assert!(!app.tx_state(session).open);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
