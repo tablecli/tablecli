@@ -403,41 +403,121 @@ fn write_temp(path: &Path, contents: &str) -> std::io::Result<()> {
     tablecli_store::private::create_new_private_file(path)?.write_all(contents.as_bytes())
 }
 
+/// The external editor running on a temporary copy of a text. The file
+/// is removed when this is dropped.
+pub(crate) struct ExternalEdit {
+    editor: String,
+    path: std::path::PathBuf,
+    child: std::process::Child,
+}
+
+impl ExternalEdit {
+    /// Starts `editor` on a temporary copy of `text`. The terminal must be
+    /// out of TUI mode.
+    pub(crate) fn start(editor: &str, text: &str) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!(
+            "tablecli-{}-{}.sql",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        // End with a newline, as editors expect; it is stripped on the way
+        // back.
+        let mut contents = text.to_owned();
+        if !contents.ends_with('\n') {
+            contents.push('\n');
+        }
+        write_temp(&path, &contents)
+            .map_err(|e| format!("Couldn't write a temporary file: {e}"))?;
+        // Through the shell, so `code --wait` and similar values work.
+        #[cfg(unix)]
+        let child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{editor} \"$1\""))
+            .arg("tablecli")
+            .arg(&path)
+            .spawn();
+        #[cfg(windows)]
+        let child = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg(format!("{editor} \"{}\"", path.display()))
+            .spawn();
+        match child {
+            Ok(child) => Ok(Self {
+                editor: editor.to_owned(),
+                path,
+                child,
+            }),
+            Err(e) => {
+                let _ = std::fs::remove_file(&path);
+                Err(format!("Couldn't start {editor}: {e}"))
+            }
+        }
+    }
+
+    /// The edited text once the editor has exited, `None` while it runs.
+    pub(crate) fn poll(&mut self) -> Option<Result<String, String>> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(self.read(status)),
+            Err(e) => Some(Err(format!("Couldn't wait for {}: {e}", self.editor))),
+        }
+    }
+
+    /// Waits for the editor to exit and returns the edited text.
+    #[cfg(test)]
+    pub(crate) fn wait(mut self) -> Result<String, String> {
+        match self.child.wait() {
+            Ok(status) => self.read(status),
+            Err(e) => Err(format!("Couldn't wait for {}: {e}", self.editor)),
+        }
+    }
+
+    fn read(&self, status: std::process::ExitStatus) -> Result<String, String> {
+        if status.success() {
+            std::fs::read_to_string(&self.path)
+                .map_err(|e| format!("Couldn't read the edited file: {e}"))
+        } else {
+            Err(format!(
+                "{} exited with {status}; the buffer is unchanged",
+                self.editor
+            ))
+        }
+    }
+
+    /// Ends the editor because tablecli is ending: asks first (`SIGTERM`,
+    /// so that it can put the terminal back), and kills it if it is still
+    /// there two seconds later. What a wrapper script started without
+    /// `exec` isn't reached.
+    pub(crate) fn stop(mut self) {
+        #[cfg(unix)]
+        {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &self.child.id().to_string()])
+                .status();
+            let asked = std::time::Instant::now();
+            while asked.elapsed() < std::time::Duration::from_secs(2) {
+                if !matches!(self.child.try_wait(), Ok(None)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for ExternalEdit {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// Runs `editor` on a temporary copy of `text` and returns the edited text.
 /// The terminal must be out of TUI mode.
+#[cfg(test)]
 pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, String> {
-    let path = std::env::temp_dir().join(format!(
-        "tablecli-{}-{}.sql",
-        std::process::id(),
-        tablecli_store::new_profile_id()
-    ));
-    // End with a newline, as editors expect; it is stripped on the way back.
-    let mut contents = text.to_owned();
-    if !contents.ends_with('\n') {
-        contents.push('\n');
-    }
-    write_temp(&path, &contents).map_err(|e| format!("Couldn't write a temporary file: {e}"))?;
-    // Through the shell, so `code --wait` and similar values work.
-    #[cfg(unix)]
-    let status = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("{editor} \"$1\""))
-        .arg("tablecli")
-        .arg(&path)
-        .status();
-    #[cfg(windows)]
-    let status = std::process::Command::new("cmd")
-        .arg("/C")
-        .arg(format!("{editor} \"{}\"", path.display()))
-        .status();
-    let result = match status {
-        Ok(s) if s.success() => std::fs::read_to_string(&path)
-            .map_err(|e| format!("Couldn't read the edited file: {e}")),
-        Ok(s) => Err(format!("{editor} exited with {s}; the buffer is unchanged")),
-        Err(e) => Err(format!("Couldn't start {editor}: {e}")),
-    };
-    let _ = std::fs::remove_file(&path);
-    result
+    ExternalEdit::start(editor, text)?.wait()
 }
 
 #[cfg(test)]

@@ -306,7 +306,9 @@ tracked the same way in auto-commit mode. Quitting with a transaction open
 asks first; closing the connection rolls it back. A signal (`kill`, a
 closed terminal window, a lost SSH session) can't ask: tablecli saves its
 tabs, restores the terminal and closes its connections, which rolls an open
-transaction back, and exits with 128 plus the signal's number. Available for SQLite,
+transaction back, and exits with 128 plus the signal's number. This holds
+while the external editor is open (the editor is ended first) and after
+`Ctrl+Z` (`kill %1` ends the stopped job). Available for SQLite,
 Postgres, MySQL, SQL Server and DuckDB (not ClickHouse, DynamoDB or ODBC).
 
 In Postgres a failed statement leaves the transaction unusable until

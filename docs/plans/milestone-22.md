@@ -143,7 +143,9 @@ What the job finds is fixed as it comes.
   through. (Fixed before merging: with signals caught, `kill` no longer
   ended such a run at all. It is now ended six seconds after the signal.)
 - While the external editor or the shell (`Ctrl+Z`) has the terminal, the
-  TUI acts on a signal only when it gets the terminal back.
+  TUI acts on a signal only when it gets the terminal back. (Fixed in
+  [milestone 23](milestone-23.md), which also found that `kill %1` after
+  `Ctrl+Z` no longer ended tablecli at all.)
 - Other messages headless writes to stderr (`stopped at N rows`, `N rows
   affected`) use `eprintln!`, which panics when stderr is gone.
 - Quitting the TUI (or a signal) while a statement runs doesn't cancel it

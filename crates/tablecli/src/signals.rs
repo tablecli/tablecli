@@ -68,6 +68,26 @@ impl Signals {
         Ok(())
     }
 
+    /// Waits for a signal that ends tablecli while another program has the
+    /// terminal (the external editor, the shell after `Ctrl+Z`): `SIGTERM`
+    /// or `SIGHUP`. A `SIGINT` then is a `Ctrl+C` meant for that program.
+    pub(crate) async fn recv_away(&mut self) -> i32 {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::SignalKind;
+            let Some(l) = &mut self.listeners else {
+                return std::future::pending().await;
+            };
+            let kind = tokio::select! {
+                _ = l.term.recv() => SignalKind::terminate(),
+                _ = l.hup.recv() => SignalKind::hangup(),
+            };
+            kind.as_raw_value()
+        }
+        #[cfg(not(unix))]
+        std::future::pending().await
+    }
+
     /// Waits for one of the signals and returns its number.
     pub(crate) async fn recv(&mut self) -> i32 {
         #[cfg(unix)]

@@ -132,7 +132,18 @@ if action != "close":
     pump(20)
 else:
     os.close(fd)
-_, status = os.waitpid(pid, 0)
+# Still there half a minute later: killed, so that the test fails on the
+# exit status and does not wait for ever.
+end = time.time() + 30
+while True:
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done:
+        break
+    if time.time() > end:
+        os.kill(pid, signal.SIGKILL)
+        _, status = os.waitpid(pid, 0)
+        break
+    time.sleep(0.05)
 sys.stdout.buffer.write(b"%d\n" % os.waitstatus_to_exitcode(status) + out[start:])
 "#;
 
@@ -318,6 +329,153 @@ while True:
     threading.Thread(target=pipe, args=(c, u), daemon=True).start()
     threading.Thread(target=pipe, args=(u, c), daemon=True).start()
 "#;
+
+/// A signal while the external editor has the terminal ends the editor and
+/// then tablecli, at once; it used to wait until the editor was closed.
+#[test]
+fn sigterm_in_the_external_editor_ends_both() {
+    // An editor that stays open: it says which process it is and which
+    // file it was given, then waits.
+    let dir = temp_dir("signal-in-editor-bin");
+    let editor = dir.join("editor");
+    let said = dir.join("said");
+    let script = format!(
+        "#!/bin/sh\necho \"$$ $1\" > '{}'\nexec sleep 120\n",
+        said.display()
+    );
+    std::fs::write(&editor, script).expect("editor");
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let env = [("VISUAL", editor.as_path()), ("EDITOR", editor.as_path())];
+    let typed = "select 'typed before the editor'";
+    let started = Instant::now();
+    let Some((status, written, saved)) = tui_ended_by("editor", "signal-in-editor", typed, &env)
+    else {
+        return;
+    };
+    let said = std::fs::read_to_string(&said).expect("the editor ran");
+    let (pid, file) = said.trim().split_once(' ').expect("pid and file");
+    let editor_gone = !alive(pid);
+    if !editor_gone {
+        let _ = Command::new("kill").args(["-KILL", pid]).status();
+    }
+    assert_eq!(status, "143", "{written:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(60),
+        "waited for the editor: {:?}",
+        started.elapsed()
+    );
+    assert!(editor_gone, "the editor is still running");
+    assert!(!Path::new(file).exists(), "the temporary file is left");
+    assert!(saved.contains(typed), "{saved}");
+}
+
+/// A shell with job control in a pseudo-terminal: runs the command, sends
+/// it to the background the way a user does (`Esc`, `Ctrl+Z`), then `kill
+/// %1`, which signals the stopped job and continues it. Prints the job's
+/// process id, then what the shell said after the `kill`.
+const JOB_DRIVER: &str = r#"
+import fcntl, os, pty, re, select, struct, sys, termios, time
+pid, fd = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+    os.environ["PS1"] = "ready> "
+    os.execvp("bash", ["bash", "--norc", "--noprofile", "-i"])
+out = b""
+def pump(seconds, until=None):
+    global out
+    end = time.time() + seconds
+    while time.time() < end:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if not r:
+            continue
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            return False
+        out += chunk
+        if b"\x1b[6n" in chunk:
+            os.write(fd, b"\x1b[1;1R")
+        if b"\x1b[c" in chunk or b"\x1b[0c" in chunk:
+            os.write(fd, b"\x1b[?62c")
+        if until is not None and until in out:
+            return True
+    return None
+pump(60, b"ready> ")
+os.write(fd, (" ".join("'%s'" % a for a in sys.argv[1:]) + "\r").encode())
+if pump(60, b"Editor") is not True:
+    sys.stdout.buffer.write(b"not drawn\n" + out)
+    sys.exit(0)
+pump(1)
+os.write(fd, b"select 'typed before Ctrl+Z'")
+pump(0.5)
+os.write(fd, b"\x1b")
+pump(0.7)
+os.write(fd, b"\x1a")
+pump(2)
+start = len(out)
+os.write(fd, b"jobs -l\r")
+pump(1.5)
+job = re.search(rb"\[1\]\+?\s+(\d+)", out[start:])
+start = len(out)
+os.write(fd, b"kill %1\r")
+pump(3)
+os.write(fd, b"jobs -l\r")
+pump(1.5)
+sys.stdout.buffer.write((job.group(1) if job else b"?") + b"\n" + out[start:])
+os.write(fd, b"exit\r")
+"#;
+
+/// After `Ctrl+Z` the job is stopped; `kill %1` must end it. Taking the
+/// terminal back first, from the background, stopped it again for good.
+#[test]
+fn a_kill_after_ctrl_z_ends_the_stopped_job() {
+    let has_bash = Command::new("bash")
+        .args(["--norc", "-c", "exit 0"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !has_python() || !has_bash {
+        eprintln!("python3 or bash not found: skipping");
+        return;
+    }
+    let home = temp_dir("signal-stopped");
+    let db = home.join("app.db");
+    std::fs::write(&db, b"").expect("database file");
+    let mut cmd = Command::new("python3");
+    cmd.args(["-c", JOB_DRIVER, env!("CARGO_BIN_EXE_tablecli")])
+        .args(["--theme", "dark"])
+        .arg(&db)
+        .env("TABLECLI_CONFIG_DIR", home.join("config"))
+        .env("TABLECLI_STATE_DIR", home.join("state"))
+        .env("TERM", "xterm-256color")
+        .env_remove("TABLECLI_LOG")
+        .env_remove("RUST_LOG");
+    let out = output(&mut cmd);
+    let text = stdout(&out);
+    let (pid, said) = text.split_once('\n').unwrap_or((&text, ""));
+    assert!(
+        pid.chars().all(|c| c.is_ascii_digit()) && !pid.is_empty(),
+        "the job never stopped: {text:?}"
+    );
+    let gone = !alive(pid);
+    if !gone {
+        let _ = Command::new("kill").args(["-KILL", pid]).status();
+    }
+    assert!(gone, "still there after `kill %1`: {said:?}");
+    assert!(said.contains("Exit 143"), "{said:?}");
+    // The tab typed before `Ctrl+Z` is saved.
+    let state = home.join("state").join("state.db");
+    let saved =
+        output(
+            tablecli(&home)
+                .arg(&state)
+                .args(["--format", "csv", "-e", "select sql from tabs"]),
+        );
+    assert!(
+        stdout(&saved).contains("typed before Ctrl+Z"),
+        "{}",
+        stdout(&saved)
+    );
+}
 
 /// A run whose output nobody reads waits in a write and never gets to the
 /// signal itself: it is ended all the same, a little later.

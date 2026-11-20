@@ -69,6 +69,35 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — A signal is acted on while the editor or the shell has the terminal (23.1)
+
+The TUI sees a signal in its event loop, which doesn't run while tablecli
+waits for the external editor or is stopped after `Ctrl+Z`. Trying both
+after 22.3 showed one known gap and one fault it had brought in. With the
+editor open, a `kill` waited until the editor was closed. After `Ctrl+Z`,
+`kill %1` no longer ended tablecli at all: the shell sends the signal and
+continues the job in the background, tablecli took the terminal back
+before looking for a signal, and a background job that changes the
+terminal's settings is stopped again by the kernel (`SIGTTOU`), so it
+stayed as "suspended (tty output)". Before 22.3 the signal simply killed
+it.
+
+Now, once continued, tablecli waits 50 ms for a signal that came with the
+continue before it touches the terminal, and ends on it (tabs saved,
+tunnels closed, 128 plus the signal); restoring the terminal does nothing
+when tablecli hasn't put it in its own mode, since it is the shell's. The
+external editor is started and then looked at every 20 ms, with the
+signals watched in between, in place of one blocking wait; on a signal
+the editor gets `SIGTERM`, two seconds, then a kill, and its temporary
+file is removed. `SIGINT` is still left to the editor. 50 ms is long
+enough for a signal delivered together with the continue and too short
+to notice on `fg`. Two tests in a pseudo-terminal (an editor that stays
+open; `bash` with job control, `Ctrl+Z`, `kill %1`) fail without the
+change, and the driver they share now ends a process that outlives its
+signal, so a regression fails and doesn't hang. An editor behind a
+wrapper that doesn't pass signals on is not reached. Plan:
+[milestone 23](docs/plans/milestone-23.md).
+
 ### 2026-11-20 — A signal ends a headless run that waits on a full pipe (22.3, found in review)
 
 22.3 made headless mode catch `SIGTERM`, `SIGHUP` and `SIGINT` so it can

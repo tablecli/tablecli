@@ -148,6 +148,13 @@ Server, an editor tokenised only when its text changes, signals that end
 tablecli cleanly, and Windows in CI: see
 [milestone-22.md](milestone-22.md).
 
+## Milestone 23
+
+What milestone 22 left open: a signal acted on while the external editor
+or the shell has the terminal, a test for the tunnel closed when the TUI
+ends, and a MySQL row limit that leaves reads with side effects alone:
+see [milestone-23.md](milestone-23.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete

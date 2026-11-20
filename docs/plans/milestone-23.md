@@ -1,0 +1,110 @@
+# Milestone 23 — what milestone 22 left open
+
+Goal: three things milestone 22 found and did not finish. A signal is
+acted on even when another program has the terminal, the tunnel closed at
+exit has a test in the TUI, and a row limit on MySQL no longer cuts short
+a read that visibly does something for each row.
+
+| # | Task | Status |
+|---|---|---|
+| 23.1 | A signal is acted on while the external editor, or the shell after `Ctrl+Z`, has the terminal | Done |
+| 23.2 | Test: a signal in the TUI with a statement running through an SSH tunnel closes the tunnel | Planned |
+| 23.3 | MySQL: a read that visibly has side effects is not capped by the row limit | Planned |
+
+## 23.1 A signal while another program has the terminal
+
+22.3 made `SIGTERM` and `SIGHUP` end the TUI like quitting does. The
+event loop is where the signal is seen, and the loop doesn't run while
+tablecli waits for the external editor or is stopped after `Ctrl+Z`. Two
+faults follow:
+
+- **After `Ctrl+Z`, `kill %1` did not end tablecli** (it did before 22.3).
+  The shell sends `SIGTERM` and then continues the job in the background.
+  tablecli took the terminal back first (raw mode, alternate screen), and
+  a background job that changes the terminal's settings is stopped by the
+  kernel (`SIGTTOU`): the shell showed it as "suspended (tty output)" and
+  it stayed, signal pending, until brought to the foreground.
+- **With the external editor open, a signal waited for the editor to be
+  closed.** A closed terminal window ended the editor, so that case
+  resolved itself; a `kill` did not.
+
+Changes:
+
+- After being continued, tablecli waits a moment (50 ms) for a signal
+  that came with the continue before it touches the terminal. If one is
+  there it ends as for any signal: tabs saved, tunnels closed, exit
+  status 128 plus the signal. The terminal is the shell's and is left
+  alone: `terminal::restore` does nothing when tablecli has not put the
+  terminal in its own mode.
+- The external editor is no longer waited for in one blocking call: it is
+  started, and the loop looks every 20 ms whether it has ended, and for a
+  signal in between. On a signal the editor is sent `SIGTERM`, given two
+  seconds, then killed; its temporary file is removed; tablecli ends as
+  above. The terminal is the editor's until it ends, so it is put back by
+  the editor, not by tablecli.
+- `SIGINT` is still not acted on in either state: `Ctrl+C` in the editor
+  goes to the whole foreground process group and belongs to the editor.
+
+Tests (`crates/tablecli/tests/signals.rs`, in a pseudo-terminal):
+
+- an editor that stays open (it sleeps), `SIGTERM` to tablecli: exit
+  status 143 within the minute, the editor's process gone, its temporary
+  file gone, the tab typed before saved;
+- a shell with job control (`bash`) running tablecli: `Esc`, `Ctrl+Z`,
+  `kill %1`: the shell reports `Exit 143`, the process is gone, the tab
+  is saved.
+
+Both fail with the check for a signal taken out. The driver the tests
+share now ends a process that outlives its signal by half a minute, so a
+regression fails the test and does not hang it.
+
+Not covered: an editor started through a shell that does not `exec` it
+is not the process that gets the `SIGTERM`. `sh -c` with a single command
+execs it in the shells checked (bash, dash), so `vim` or `nvim` given by
+name is reached; a wrapper script that starts the editor as a child and
+does not pass signals on is not.
+
+## 23.2 The tunnel at exit, in the TUI
+
+22.3 has a test that a signal cancels the statement and closes the tunnel
+in headless mode. The TUI takes another path out (the event loop returns,
+the runtime is shut down without waiting, then the tunnels are stopped),
+and that path has no test with a statement still running on a session
+that holds the tunnel.
+
+- The real TUI in a pseudo-terminal, connected to Postgres through
+  `--ssh` with a stand-in for `ssh` first on `PATH` (the one the headless
+  test uses: it forwards the port and logs its process id).
+- Type a statement that sleeps, run it, wait until the server shows it
+  running, send `SIGTERM`.
+- Check: exit status 143, and the stand-in's process is gone.
+
+## 23.3 MySQL: side effects under the row limit
+
+Since 22.1 a plain read on MySQL runs with `sql_select_limit` set, so the
+server stops at the limit. A function in the select list is then called
+only for the rows produced: `select log_visit(id) from t` over a million
+rows ran the function a million times before 22.1 and runs it 10,001
+times now. Recorded in ADR 0019 as what stays.
+
+Where the statement itself shows that it does something per row, it is
+run without the cap, as before 22.1:
+
+- it calls a stored function (the names come from
+  `information_schema.ROUTINES`, read on the catalog connection and kept
+  for a short while; a statement that creates, alters or drops a routine
+  forgets them);
+- it assigns a user variable (`:=`);
+- it calls a built-in that changes state: `GET_LOCK`, `RELEASE_LOCK`,
+  `RELEASE_ALL_LOCKS`, `LAST_INSERT_ID` with an argument, `NEXTVAL`,
+  `SETVAL`.
+
+What can't be seen stays capped: a function called inside a view the
+statement reads. Postgres, SQLite and DuckDB already stop computing rows
+at the limit (a cursor, or rows produced on demand), so this makes MySQL
+the one adapter that runs such a statement to the end; it is the choice
+that changes nothing for a statement written before 22.1.
+
+Tests: unit tests for what is and is not seen as a side effect; on a
+server (MySQL 8.4 and MariaDB 11), a function that inserts a row per
+call, run under a limit, has been called for every row.

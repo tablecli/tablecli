@@ -29,6 +29,10 @@ const FRAME_BUFFER: usize = 64 * 1024;
 /// Whether keyboard enhancement flags were pushed (and must be popped).
 static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// The terminal is in TUI mode (between [`init`] or [`resume`] and
+/// [`restore`]).
+static TUI_MODE: AtomicBool = AtomicBool::new(false);
+
 /// The terminal reports keys with the kitty protocol, so Ctrl+Enter is
 /// told apart from Enter (and ⌘ arrives, unless the terminal keeps it).
 pub(crate) fn keyboard_enhanced() -> bool {
@@ -38,6 +42,7 @@ pub(crate) fn keyboard_enhanced() -> bool {
 /// Puts the terminal into TUI mode. Pair with [`restore`].
 pub(crate) fn init() -> io::Result<Tui> {
     install_panic_hook();
+    TUI_MODE.store(true, Ordering::SeqCst);
     enable_raw_mode()?;
     let mut err = io::stderr();
     execute!(
@@ -91,6 +96,7 @@ pub(crate) fn clear(tui: &mut Tui) -> io::Result<()> {
 /// Re-enters TUI mode after [`restore`] (e.g. when the external editor
 /// exits), with the same settings as [`init`].
 pub(crate) fn resume() -> io::Result<()> {
+    TUI_MODE.store(true, Ordering::SeqCst);
     enable_raw_mode()?;
     let mut err = io::stderr();
     execute!(
@@ -109,8 +115,13 @@ pub(crate) fn resume() -> io::Result<()> {
     Ok(())
 }
 
-/// Restores the terminal. Safe to call more than once.
+/// Restores the terminal. Safe to call more than once: when the terminal
+/// isn't in TUI mode it writes nothing (after `Ctrl+Z` the terminal is the
+/// shell's, and tablecli may be ending in the background).
 pub(crate) fn restore() {
+    if !TUI_MODE.swap(false, Ordering::SeqCst) {
+        return;
+    }
     let mut err = io::stderr();
     if KEYBOARD_ENHANCED.swap(false, Ordering::SeqCst) {
         let _ = execute!(err, PopKeyboardEnhancementFlags);

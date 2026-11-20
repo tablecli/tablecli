@@ -725,6 +725,13 @@ async fn run(
     ended
 }
 
+/// How long after `fg` a signal that came while tablecli was stopped has
+/// to show up before the terminal is taken back.
+const AWAY_GRACE: Duration = Duration::from_millis(50);
+
+/// How often the loop looks whether the external editor has exited.
+const EDITOR_POLL: Duration = Duration::from_millis(20);
+
 /// Draws and handles events until the app quits, a signal arrives (its
 /// number is returned) or the terminal fails.
 async fn event_loop(
@@ -787,6 +794,14 @@ async fn event_loop(
             let _ = std::process::Command::new("kill")
                 .args(["-TSTP", &std::process::id().to_string()])
                 .status();
+            // Running again. If that is because the stopped job was
+            // killed (the shell continues it so that the signal arrives)
+            // or the shell exited, end here, before taking the terminal
+            // back: from the background that would stop tablecli again.
+            if let Ok(signal) = tokio::time::timeout(AWAY_GRACE, signals.recv_away()).await {
+                tracing::info!(signal, "ended by a signal while suspended");
+                return Ok(Some(signal));
+            }
             terminal::resume()?;
             terminal::clear(tui)?;
             events = EventStream::new();
@@ -798,7 +813,24 @@ async fn event_loop(
             drop(events);
             terminal::restore();
             let text = app.external_text();
-            let result = files::run_external_editor(&files::editor_command(), &text);
+            // Watched while it runs: a signal ends the editor, then
+            // tablecli, where it used to wait for the editor to be closed.
+            let result = match files::ExternalEdit::start(&files::editor_command(), &text) {
+                Err(e) => Err(e),
+                Ok(mut edit) => loop {
+                    if let Some(result) = edit.poll() {
+                        break result;
+                    }
+                    tokio::select! {
+                        signal = signals.recv_away() => {
+                            tracing::info!(signal, "ended by a signal in the external editor");
+                            edit.stop();
+                            return Ok(Some(signal));
+                        }
+                        () = tokio::time::sleep(EDITOR_POLL) => {}
+                    }
+                },
+            };
             terminal::resume()?;
             terminal::clear(tui)?;
             events = EventStream::new();
