@@ -19,55 +19,65 @@ does, and the one that showed how good a SQL IDE in the terminal can be),
 Apple M3 Pro (12 cores, 36 GB), macOS 15.7, 2026-11-20. A SQLite table of
 one million rows (an integer key, a text, a real, a timestamp and a small
 JSON document). Every tool with its default settings, in a terminal of
-160 × 50; each figure is the median of five runs after one warm-up run.
+160 × 50; each figure is the median of five rounds after one warm-up
+round.
 
 | Measure | tablecli | Harlequin | lazysql | rainfrog | sqlit |
 |---|---|---|---|---|---|
-| Version | 0.1.0-rc.3 with milestone 20 | 2.17.0 | 0.7.0 | 0.4.7 | 1.6.5 |
+| Version | 0.1.0-rc.3 with milestone 21 | 2.17.0 | 0.7.0 | 0.4.7 | 1.6.5 |
 | Written in | Rust | Python | Go | Rust | Python |
 | Install size | 15 MiB | 227 MiB | 29 MiB | 72 MiB | 174 MiB |
-| Start until the database is on screen | 86 ms | 2.54 s | 47 ms | 90 ms | 534 ms |
-| Memory, idle | 10 MiB | 128 MiB | 24 MiB | 27 MiB | 156 MiB |
+| Start until the database is on screen | 19 ms | 491 ms | 55 ms | 105 ms | 530 ms |
+| Memory, idle | 10 MiB | 130 MiB | 24 MiB | 27 MiB | 156 MiB |
 | Rows a `select *` over the table loads by default | 10,000 | 100,000 shown of 1,000,000 | 1,000 | 1,000,000 | 10,000 |
-| That query: first rows on screen | 119 ms | 5.01 s | 62 ms | 4.59 s | 332 ms |
-| Memory with that result on screen | 15 MiB | 427 MiB | 33 MiB | 2,533 MiB | 278 MiB |
+| That query: first rows on screen | 4 ms | 1.21 s | 38 ms | 4.62 s | 269 ms |
+| Memory with that result on screen | 15 MiB | 386 MiB | 33 MiB | 2,533 MiB | 279 MiB |
+
+The five rounds agreed closely: tablecli started in 18 to 20 ms, lazysql
+in 54 to 65, Harlequin in 484 to 500.
 
 ## Reading the numbers
 
 - **Install size is not like for like.** Harlequin's 227 MiB includes
   DuckDB, which it is built around. tablecli's 15 MiB does not: DuckDB is
-  the optional `tablecli-duckdb` plugin, another 45 MiB, so 60 MiB with
-  it. For the two Python tools the figure is their virtual environment
-  (installed with `uv tool install` on CPython 3.12) and leaves out the
-  Python interpreter itself, which they need and the others don't.
-  lazysql was built with `go install`; rainfrog is Homebrew's build.
+  the `tablecli-duckdb` plugin that ships in the same download, another
+  45 MiB, so 60 MiB with it. For the two Python tools the figure is their
+  virtual environment (installed with `uv tool install` on CPython 3.12)
+  and leaves out the Python interpreter itself, which they need and the
+  others don't. lazysql was built with `go install`; rainfrog is
+  Homebrew's build.
 - **The tools load different amounts by default**, which is why the row
-  above the query timings is there. The like-for-like pairs are tablecli
+  above the query timings is there. The like-for-like pair is tablecli
   and sqlit (both stop at 10,000 rows). When a query returns more than
   that, tablecli, sqlit and lazysql show a capped number of rows,
   Harlequin reports all 1,000,000 and shows the first 100,000, and
-  rainfrog loads every row.
-- **lazysql starts faster than tablecli** and shows its first rows sooner
-  (it loads a tenth of the rows). About 11 ms of tablecli's start is the
-  DuckDB plugin answering a handshake, which is on the list to defer.
-- **rainfrog's query time varied a lot between sessions** on this machine,
-  from 4.6 s to 23 s for the same query: it shows nothing until the last
-  row has arrived, so it depends on how fast two and a half gigabytes can
-  be allocated at that moment.
-- **Start-up and idle memory are where the runtime shows.** The two Python
-  tools take half a second to two and a half seconds to draw the database
-  and hold 130 to 160 MiB before any query; the three compiled ones are up
-  in under a tenth of a second with 10 to 27 MiB.
+  rainfrog loads every row, which is where its 4.6 s and 2.5 GiB come
+  from: it shows nothing until the last row has arrived.
+- **tablecli shows rows as they arrive**, which is why its first rows are
+  on screen after 4 ms while the query is still running: the 10,000 rows
+  take about 10 ms in all.
+- **Start-up and idle memory are where the runtime shows.** The two
+  Python tools take half a second to draw the database and hold 130 to
+  160 MiB before any query; the three compiled ones are up in about a
+  tenth of a second or less with 10 to 27 MiB.
 
 ## Method
 
-- Each tool runs in a pseudo-terminal with an empty home directory, so no
-  settings, history or saved tabs get in the way. The script answers the
-  queries a terminal would (cursor position, device attributes, background
-  colour).
+- Each tool runs in a pseudo-terminal, in a home directory of its own, so
+  no settings or history of yours get in the way. The script answers the
+  queries a terminal would (background colour, cursor position, device
+  attributes).
+- **Every measured launch is the second one in its home directory.** The
+  first only opens the database and quits. What a tool writes the first
+  time it runs (settings, caches, tablecli's list of plugins) is then
+  there, as it is on every day after the first.
+- **One launch of each tool per round**, not all launches of one tool and
+  then the next: a machine speeds up and slows down while it is measured,
+  and this way every tool gets its share of both.
 - **Start until the database is on screen:** from launching the program
   until its catalog pane shows the opened database (a text that only
   appears once the connection is made; the patterns are in the script).
+  Output is read as it arrives, so the time is the program's.
 - **Memory:** the resident memory of the program and its child processes,
   from `ps`, read once it has stopped growing.
 - **First rows on screen:** the script types `select * from events` into
@@ -78,6 +88,12 @@ JSON document). Every tool with its default settings, in a terminal of
 - Commands: `tablecli bench.db`, `harlequin -a sqlite bench.db`,
   `lazysql bench.db`, `rainfrog --url sqlite://…/bench.db`,
   `sqlit connect sqlite --file-path bench.db`.
+
+An earlier version of this page had different timings (tablecli 86 ms to
+start, Harlequin 2.5 s). The script then looked at the screen only every
+20 ms, ran each tool's launches in a block, and timed first-ever launches
+in an empty home directory; all three are fixed, and the old numbers were
+wrong for every tool, in both directions.
 
 Only SQLite, one machine, default settings, these versions: rerun it on
 yours before quoting it, and with other settings if you use them. If a

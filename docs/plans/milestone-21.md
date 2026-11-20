@@ -3,16 +3,19 @@
 Goal: the two questions milestone 20 left open are closed (string literals
 on ClickHouse and ODBC, a name defined both in an untrusted project and by
 the user), and tablecli starts and shows its first rows faster than any
-tool in [the comparison](../comparison.md), where the fastest one starts
-in 47 ms and shows rows in 62 ms against tablecli's 86 and 119.
+tool in [the comparison](../comparison.md). That comparison first said the
+fastest tool started in 47 ms and showed rows in 62 ms against tablecli's
+86 and 119; half of that gap was the measurement (21.4), the rest is
+21.3. Measured properly and with 21.3 in, tablecli starts in 19 ms and
+shows its first rows in 4 ms; the next fastest takes 55 and 38.
 
 | # | Task | Status |
 |---|---|---|
 | 21.1 | String literals follow the dialect: ClickHouse has its own, Postgres writes escape strings, an unknown dialect refuses a text with a backslash | Done |
 | 21.2 | A name that an untrusted project defines is an error, also when the user has a connection of that name | Done |
 | 21.3 | Start-up: plugins aren't started at every launch (their description is kept), and a frame is one write to the terminal | Done |
-| 21.4 | The comparison measured properly: millisecond timing, tools interleaved, every launch the second in its home | Planned |
-| 21.5 | Benchmarks and the comparison re-run; two tests that failed on a busy machine made robust | Planned |
+| 21.4 | The comparison measured properly: millisecond timing, tools interleaved, every launch the second in its home | Done |
+| 21.5 | Benchmarks and the comparison re-run; two tests that failed on a busy machine made robust | Done |
 
 ## 21.1 String literals
 

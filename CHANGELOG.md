@@ -69,6 +69,36 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — The comparison measured properly, and re-run (21.4, 21.5)
+
+The table published with milestone 20 was wrong about times, for every
+tool and in both directions. Three faults of `scripts/bench-compare.py`:
+
+- It looked at the screen every 20 ms, so times came out in 20 ms steps.
+  tablecli's first rows, on screen after 3 to 4 ms, read as 21 ms, and as
+  119 on a slower moment. It now reads output as it arrives.
+- It ran all launches of one tool, then all of the next. The machine
+  changed speed during the run (it does, with other programs open), so
+  one tool was timed in the fast minutes and another in the slow ones.
+  It now makes one launch of each tool per round.
+- Each launch had a new, empty home directory, so every launch was a
+  tool's first ever: Harlequin's 2.5 s was mostly what it sets up on a
+  first run, and tablecli asked its plugins every time. Each measured
+  launch is now the second one in its home.
+
+It also answered the terminal's queries in the wrong order (the device
+attributes before the background colour), which told tablecli the
+terminal has no colour answer and delivered that answer later as keys.
+
+Re-run with these and with 21.3: tablecli has the database on screen in
+19 ms (Harlequin 491 ms, lazysql 55, rainfrog 105, sqlit 530) and the
+first rows of a `select *` in 4 ms (1.21 s, 38 ms, 4.62 s, 269 ms). The
+five rounds agree within a few milliseconds. `docs/comparison.md` has the
+new table, says what was wrong with the old one, and keeps the caveats
+(install size with and without DuckDB, how many rows each tool loads).
+`docs/benchmarks.md` is re-run too: opening a SQLite file and printing a
+row takes 4 ms, where it took 17 with the plugin asked at every start.
+
 ### 2026-11-20 — Two tests no longer fail on a busy machine (21.5)
 
 `a_huge_message_draws_fast` asked 50 frames of a 100,000-line message to

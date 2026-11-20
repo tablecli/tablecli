@@ -7,8 +7,10 @@ and time and memory to show the result of a query over a large table.
     scripts/bench-compare.py --only tablecli,harlequin --runs 3 --rows 100000
 
 Each tool runs with its default settings in a pseudo-terminal of 160 x 50
-with an empty home directory, so no settings, history or saved tabs get in
-the way. The script answers the queries a terminal would (cursor position,
+in a home directory of its own, so no settings or history of yours get in
+the way. Every measured launch is the second one in its home (the first
+only opens the database and quits), and one launch of each tool is made
+per round, so a machine that speeds up or slows down treats them alike. The script answers the queries a terminal would (cursor position,
 device attributes, background colour), waits for a text that shows the
 tool is ready, types the query the way a user would, and reads the memory
 of the tool and its child processes. It prints a Markdown table; each
@@ -131,8 +133,9 @@ class Tui:
         self.text = ""
         self.held = b""
 
-    def pump(self, seconds):
-        """Reads output for up to `seconds`; False once the program is gone."""
+    def pump(self, seconds, until_output=False):
+        """Reads output for up to `seconds` (or, with `until_output`, until
+        some arrives); False once the program is gone."""
         end = time.monotonic() + seconds
         while True:
             left = end - time.monotonic()
@@ -150,12 +153,16 @@ class Tui:
             self.feed(chunk)
             # What a terminal answers: cursor position, device attributes,
             # background colour.
+            # The colour first: a program that asks for it sends the device
+            # attributes query after it and takes that answer as "no colour".
+            if b"\x1b]11;?" in chunk:
+                os.write(self.fd, b"\x1b]11;rgb:0000/0000/0000\x1b\\")
             if b"\x1b[6n" in chunk:
                 os.write(self.fd, b"\x1b[1;1R")
             if b"\x1b[c" in chunk or b"\x1b[0c" in chunk:
                 os.write(self.fd, b"\x1b[?62c")
-            if b"\x1b]11;?" in chunk:
-                os.write(self.fd, b"\x1b]11;rgb:0000/0000/0000\x1b\\")
+            if until_output:
+                return True
 
     def feed(self, chunk):
         data = self.held + chunk
@@ -174,7 +181,8 @@ class Tui:
         end = time.monotonic() + timeout
         seen = since
         while time.monotonic() < end:
-            alive = self.pump(0.02)
+            # Looked at as soon as it arrives, so the time is the program's.
+            alive = self.pump(0.02, until_output=True)
             # Only what is new, with some overlap for a text cut in two.
             if pattern.search(self.text, max(since, seen - 200)):
                 return time.monotonic() - self.start
@@ -221,6 +229,16 @@ def one_run(argv, ready, keys, tmp):
     """One launch: (seconds to ready, idle KiB, seconds to first row, KiB
     with the result on screen); None for what didn't happen."""
     home = tempfile.mkdtemp(prefix="home-", dir=tmp)
+    # A first launch in this home, not timed: what a tool writes the first
+    # time it runs (settings, caches, the list of its plugins) is there for
+    # the launch that counts, as it is every day after the first.
+    first = Tui(argv, home)
+    try:
+        if first.wait_for(re.compile(ready), 60) is None:
+            return None, None, None, None
+        first.pump(0.5)
+    finally:
+        first.kill()
     tui = Tui(argv, home)
     try:
         t_ready = tui.wait_for(re.compile(ready), 60)
@@ -316,6 +334,7 @@ def main():
         make_db(db, args.rows)
         wanted = args.only.split(",") if args.only else None
         results = {}
+        found = {}
         for name, (argv, ready, keys) in tools(db, args.tablecli).items():
             if wanted and name not in wanted:
                 continue
@@ -323,18 +342,24 @@ def main():
             if exe is None:
                 print(f"{name}: not found, left out", file=sys.stderr)
                 continue
-            runs = []
-            for i in range(args.runs + 1):
+            found[name] = (exe, argv, ready, keys)
+        # One launch of each tool per round, not all launches of one tool
+        # and then the next: when the machine speeds up or slows down
+        # during the measurement, every tool gets its share of both.
+        runs = {name: [] for name in found}
+        for i in range(args.runs + 1):
+            for name, (_, argv, ready, keys) in found.items():
                 run = one_run(argv, ready, keys, tmp)
                 print(f"{name} run {i}: {run}", file=sys.stderr)
                 # The first launch warms the disk cache (and writes Python's
                 # bytecode); it isn't counted.
                 if i > 0:
-                    runs.append(run)
+                    runs[name].append(run)
+        for name, (exe, *_) in found.items():
             results[name] = (
                 version(name, exe),
                 install_size(exe),
-                *(median([r[k] for r in runs]) for k in range(4)),
+                *(median([r[k] for r in runs[name]]) for k in range(4)),
             )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
