@@ -127,6 +127,14 @@ data files opened like tables, through the DuckDB plugin: see
 Going public: a history audit, a README for strangers, project files, CI
 back on, and version 0.1.0: see [milestone-19.md](milestone-19.md).
 
+## Milestone 20
+
+Hardening before going public: project files need trust before they can
+run anything, a tighter read-only guard, warnings for connections that
+aren't encrypted or verified, a failed edit that loses nothing, trigger
+and procedure bodies in the splitter, private state files: see
+[milestone-20.md](milestone-20.md).
+
 ## Roadmap: feature parity and beyond
 
 The aim is to match the most complete terminal SQL tools feature for
@@ -192,3 +200,9 @@ and headless mode are in milestone 10).
   (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
 - **Distribution:** Homebrew tap token, crates.io, Scoop/AUR once public.
+- **Review follow-ups** (listed in [milestone-20.md](milestone-20.md)):
+  backslashes in ClickHouse and ODBC string literals, the row limit that
+  doesn't stop the query on MySQL and SQL Server, work left on the UI
+  thread, `SIGTERM` handling, plugins run at every start, import's
+  "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
+  keys in ODBC connection strings, CI on Windows, `cargo deny`.

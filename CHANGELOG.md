@@ -69,6 +69,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — Milestone 20 planned: hardening before going public
+
+A review of the whole tree before the repository goes public found six
+faults worth fixing first, so milestone 20 goes ahead of 19.4 and 19.5. A
+project's `.tablecli/connections.toml` could run shell commands
+(`password_command`, `before_connect`) without the user agreeing to it;
+read-only mode let through statements whose first word is followed by
+`(`; connections that aren't encrypted or verified said nothing; a failed
+edit apply lost the edits and left a transaction open; the statement
+splitter cut trigger and procedure bodies in pieces; and `state.db`, the
+log and crash reports were created readable by other users. The plan is
+in [docs/plans/milestone-20.md](docs/plans/milestone-20.md), with a test
+per fix. What the review found and this milestone leaves out is in the
+backlog. The README will also mark each adapter stable or experimental:
+four are used daily, the others are newer and less exercised.
+
 ### 2026-11-17 — Contributor and security files (19.3)
 
 CONTRIBUTING (build, tests, the house rules in short, pull requests),
