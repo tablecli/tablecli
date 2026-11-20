@@ -5,9 +5,9 @@
 //! Catalog queries and cancellation (`KILL QUERY`) use a separate, lazily
 //! opened connection so browsing never waits behind a long query.
 //!
-//! A statement run with a row limit gets `sql_select_limit` set to the limit
-//! plus one on its session, so the server stops a plain `SELECT` there
-//! instead of sending the rest of the result (ADR 0019).
+//! A plain read run with a row limit gets `sql_select_limit` set to the
+//! limit plus one on its session, so the server stops there instead of
+//! sending the rest of the result (ADR 0019).
 
 mod catalog;
 
@@ -19,8 +19,8 @@ use mysql_async::{Conn, Opts, OptsBuilder, SslOpts, Value as MyValue};
 use tablecli_core::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
     Connection, Dialect, Encryption, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec,
-    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Transport, Value, async_trait,
-    secrecy::SecretString,
+    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Token, TokenKind, Transport, Value,
+    async_trait, secrecy::SecretString, tokenize,
 };
 use tokio::sync::Mutex;
 
@@ -261,7 +261,7 @@ struct Exec {
 }
 
 /// The session's `sql_select_limit`, which caps the rows a top-level
-/// `SELECT` sends (not a `SELECT` in a stored program, a subquery,
+/// `SELECT` produces (not a `SELECT` in a stored program, a subquery,
 /// `INSERT … SELECT`, or one with its own `LIMIT`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectLimit {
@@ -297,6 +297,88 @@ fn names_select_limit(sql: &str) -> bool {
     sql.to_ascii_lowercase().contains("sql_select_limit")
 }
 
+/// What `sql_select_limit` may be while a statement runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capping {
+    /// A read whose rows only go to the client: the cap stops it early and
+    /// changes nothing else.
+    Cap,
+    /// A statement the cap has no effect on, so the session's is left as
+    /// it is and costs no round trip (an edit between two reads).
+    Keep,
+    /// Anything else runs without a cap.
+    Lift,
+}
+
+/// First words of statements `sql_select_limit` has no effect on (checked
+/// on MySQL 8.4 and MariaDB 11, `INSERT … SELECT` and `REPLACE … SELECT`
+/// included).
+const UNCAPPED: &[&str] = &[
+    "insert",
+    "update",
+    "delete",
+    "replace",
+    "begin",
+    "start",
+    "commit",
+    "rollback",
+    "savepoint",
+    "release",
+    "use",
+];
+
+/// How `sql` runs with a row limit. The cap is not only about the rows
+/// sent: it also cuts the file of a `SELECT … INTO OUTFILE`, puts a
+/// `Limit` into the plan an `EXPLAIN` shows, and stops a locking read
+/// (`FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE`) from locking the rows
+/// past it. So only a statement that starts with `SELECT`, `WITH`, `TABLE`
+/// or `VALUES` and has none of the words `INTO`, `UPDATE`, `SHARE` and
+/// `DELETE` in it is capped; one that only uses such a word as a name runs uncapped, which
+/// is slower and never wrong (`DELETE` is on the list for `WITH … DELETE`).
+/// Executable comments (`/*! … */`) are code the tokenizer doesn't read, so
+/// a statement with one isn't capped either.
+fn capping(sql: &str) -> Capping {
+    let tokens = tokenize(sql, Dialect::MySql);
+    let text = |t: &Token| &sql[t.range.clone()];
+    let executable = |t: &Token| {
+        let c = text(t).as_bytes();
+        t.kind == TokenKind::Comment
+            && (c.starts_with(b"/*!")
+                || c.get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"/*m!")))
+    };
+    if tokens.iter().any(executable) {
+        return Capping::Lift;
+    }
+    // Bare words; the first thing in the statement must be one, after
+    // parentheses only.
+    let mut code = tokens
+        .iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
+        .skip_while(|t| text(t) == "(");
+    let first = match code.next() {
+        Some(t) if matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier) => {
+            text(t).to_ascii_lowercase()
+        }
+        _ => return Capping::Lift,
+    };
+    if UNCAPPED.contains(&first.as_str()) {
+        return Capping::Keep;
+    }
+    let reads = matches!(first.as_str(), "select" | "with" | "table" | "values");
+    let other = code.any(|t| {
+        matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier)
+            && matches!(
+                text(t).to_ascii_lowercase().as_str(),
+                "into" | "update" | "share" | "delete"
+            )
+    });
+    if reads && !other {
+        Capping::Cap
+    } else {
+        Capping::Lift
+    }
+}
+
 impl Exec {
     /// Brings the session's `sql_select_limit` in line with `limit` before
     /// `sql` runs, unless the user has taken it over.
@@ -313,7 +395,11 @@ impl Exec {
             self.select_limit = SelectLimit::User;
             return Ok(());
         }
-        let want = SelectLimit::for_limit(limit);
+        let want = match capping(sql) {
+            Capping::Cap => SelectLimit::for_limit(limit),
+            Capping::Keep => return Ok(()),
+            Capping::Lift => SelectLimit::Default,
+        };
         if self.select_limit != want {
             self.set(want).await?;
         }
@@ -380,9 +466,10 @@ impl Connection for MyConnection {
             }
         }
         // Drains remaining rows and any further result sets (CALL ...).
-        // With `sql_select_limit` set, a plain `SELECT` has at most one row
+        // With `sql_select_limit` set, a plain read has at most one row
         // more than the limit, so there is nothing left to read; the rest
-        // of what a procedure or a `SELECT … LIMIT` sends is still read.
+        // of what a procedure, a locking read or a `SELECT … LIMIT` sends
+        // is still read.
         result.drop_result().await.map_err(query_error)?;
         Ok(sink.finish(None).await)
     }
@@ -578,6 +665,64 @@ pub(crate) fn query_error(e: mysql_async::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_reads_are_capped() {
+        for sql in [
+            "select * from t",
+            "SELECT a, replace(b, 'x', 'y') FROM t WHERE c = 'into'",
+            "  -- note\n  /* c */ select 1",
+            "(select 1) union all (select 2)",
+            "with q as (select 1) select * from q",
+            "table t",
+            "values row(1), row(2)",
+            "select `into`, `update` from t",
+            "select insert(a, 1, 2, 'x') from t",
+        ] {
+            assert_eq!(capping(sql), Capping::Cap, "{sql}");
+        }
+        for sql in [
+            // The cap would change what these do.
+            "select * from t into outfile '/tmp/x'",
+            "SELECT a FROM t INTO @v",
+            "select * from t into dumpfile '/tmp/x'",
+            "select * from t for update",
+            "select * from t FOR SHARE",
+            "select * from t lock in share mode",
+            "with q as (select 1) delete from t where id in (select * from q)",
+            "with q as (select 1) update t set a = 1",
+            "explain select * from t",
+            "EXPLAIN ANALYZE select * from t",
+            "describe select * from t",
+            "execute stmt",
+            "call p()",
+            "select /*! sql_no_cache */ * from t",
+            "select * from t /*M! into outfile 'x' */",
+            // Not known to be untouched by it.
+            "show tables",
+            "set @a = 1",
+            "create table x as select * from t",
+            "handler t read first",
+            "",
+            "; select 1",
+            "'select'",
+        ] {
+            assert_eq!(capping(sql), Capping::Lift, "{sql}");
+        }
+        for sql in [
+            "insert into t2 select * from t",
+            "UPDATE t SET a = 1",
+            "delete from t",
+            "replace into t2 select * from t",
+            "begin",
+            "start transaction",
+            "commit",
+            "rollback",
+            "use other",
+        ] {
+            assert_eq!(capping(sql), Capping::Keep, "{sql}");
+        }
+    }
 
     /// `prefer` retries in plain text only when TLS itself failed.
     #[test]

@@ -111,3 +111,43 @@ decided; opening a table still adds `TOP`, so browsing isn't affected.
   by the adapter's.
 - On SQL Server a hand-written query far past the row limit still
   transfers its whole result before the next statement runs.
+
+## Amended 2026-11-20: only plain reads are capped
+
+Found when the change was checked again before merging. The list above
+is about the rows a statement returns; the variable does more than that.
+With `sql_select_limit` at 6 and the same 100-row table, on MySQL 8.4:
+
+| Statement | With the cap |
+|---|---|
+| `SELECT * FROM t INTO OUTFILE '…'` | the file has **6** rows |
+| `EXPLAIN FORMAT=TREE SELECT …`, `EXPLAIN ANALYZE SELECT …` | the plan starts with **`Limit: 6 row(s)`**, and the sort under it is a top-6 sort |
+| `SELECT id FROM t FOR UPDATE` | **6** row locks, not one for every row |
+| `SELECT f(id) FROM t`, `f` a function that writes | `f` runs **6** times |
+| `SELECT … ; SELECT FOUND_ROWS()` | **6** |
+
+A file cut short without a word is the kind of wrong answer this record
+refused for SQL Server, and a plan with a `Limit` the statement doesn't
+have misleads whoever reads it. So the adapter now sorts statements three
+ways before it runs them with a row limit:
+
+- **Capped:** a statement that starts with `SELECT`, `WITH`, `TABLE` or
+  `VALUES` (after parentheses) and has none of the bare words `INTO`,
+  `UPDATE`, `SHARE` and `DELETE` anywhere in it: no `SELECT … INTO`, no
+  locking read, no `WITH … UPDATE` or `WITH … DELETE`. One that uses such
+  a word as an unquoted name isn't capped: slower, never wrong. Nor is
+  one with an executable comment (`/*! … */`), which is code the
+  tokenizer doesn't read.
+- **Left as the session is:** `INSERT`, `UPDATE`, `DELETE`, `REPLACE`,
+  the transaction statements and `USE`. The cap has no effect on them
+  (the integration test runs each kind of DML right after a capped read), so an edit
+  between two reads costs no round trip.
+- **Everything else runs with the cap lifted:** `EXPLAIN`, `CALL`,
+  `EXECUTE`, `SHOW`, `SET`, DDL and whatever isn't known. This replaces
+  "a prepared statement run with `EXECUTE`" in the capped list above.
+
+What stays: a capped read that calls a function with side effects calls
+it for the rows up to the limit only, and `FOUND_ROWS()` after a capped
+read counts those rows; a cursor on Postgres does the same (0013). The
+"`SELECT … FOR UPDATE` may lock only the rows up to the limit" under
+Consequences no longer holds: a locking read is read to its end.

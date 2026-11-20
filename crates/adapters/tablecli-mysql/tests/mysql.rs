@@ -229,16 +229,22 @@ async fn a_row_limit_stops_the_server_and_changes_no_answer() {
         .expect("call");
     assert_eq!(rows.len(), 100);
 
-    // DML is never limited.
+    // DML is never limited, also right after a capped read: the session
+    // keeps its cap while an `INSERT`, `UPDATE`, `DELETE` or `REPLACE`
+    // runs, which it has no effect on.
     for (sql, affected) in [
         (format!("INSERT INTO {db}.t2 SELECT id FROM {db}.t"), 100),
         (format!("UPDATE {db}.t2 SET id = id + 1000"), 100),
         (format!("DELETE FROM {db}.t2 WHERE id > 1000"), 100),
+        (format!("REPLACE INTO {db}.t2 SELECT id FROM {db}.t"), 100),
         (
             format!("CREATE TABLE {db}.t3 AS SELECT id FROM {db}.t"),
             100,
         ),
     ] {
+        let (s, _, rows) = run(&conn, &all, Some(5)).await.expect("capped");
+        assert!(s.truncated);
+        assert_eq!(rows.len(), 5);
         let (s, _, _) = run(&conn, &sql, Some(5)).await.expect(&sql);
         assert_eq!(s.rows_affected, Some(affected), "{sql}");
     }
@@ -246,6 +252,47 @@ async fn a_row_limit_stops_the_server_and_changes_no_answer() {
         number(&conn, &format!("SELECT COUNT(*) FROM {db}.t3"), Some(5)).await,
         100
     );
+
+    // The cap is for rows sent to the client. A file the server writes
+    // gets every row (with the cap it got the limit plus one), where the
+    // server may write files at all.
+    let dir = match run(&conn, "SELECT @@secure_file_priv", None).await {
+        Ok((_, _, rows)) => match rows.first().and_then(|r| r.first()) {
+            Some(Value::Text(d)) if !d.is_empty() => format!("{}/", d.trim_end_matches('/')),
+            _ => "/tmp/".to_owned(),
+        },
+        Err(_) => "/tmp/".to_owned(),
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let file = format!("{dir}{db}_{stamp}.txt");
+    run(&conn, &all, Some(5)).await.expect("capped");
+    match run(&conn, &format!("{all} INTO OUTFILE '{file}'"), Some(5)).await {
+        Ok(_) => {
+            run(&conn, &format!("CREATE TABLE {db}.loaded (id INT)"), None)
+                .await
+                .expect("table");
+            let load = format!("LOAD DATA INFILE '{file}' INTO TABLE {db}.loaded");
+            let (s, _, _) = run(&conn, &load, None).await.expect("load");
+            assert_eq!(s.rows_affected, Some(100), "rows in the server's file");
+        }
+        Err(e) => eprintln!("the server writes no files here ({e}): not checked"),
+    }
+    // A plan is the statement's own, without a `Limit` from the row limit
+    // (`FORMAT=TREE` is MySQL's; MariaDB doesn't have it).
+    run(&conn, &all, Some(5)).await.expect("capped");
+    let plan = format!("EXPLAIN FORMAT=TREE {all} ORDER BY id");
+    if let Ok((_, _, rows)) = run(&conn, &plan, Some(5)).await {
+        let plan = format!("{rows:?}");
+        assert!(!plan.contains("Limit"), "{plan}");
+    }
+    // A locking read is read to its end, so it locks what it says.
+    let (s, _, rows) = run(&conn, &format!("{all} FOR UPDATE"), Some(5))
+        .await
+        .expect("locking read");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
 
     // The variable is the user's once a statement names it.
     run(&conn, "SET SESSION sql_select_limit = 3", Some(5))

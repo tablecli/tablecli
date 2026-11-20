@@ -69,6 +69,32 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — MySQL: the row limit caps plain reads only (22.1, found in review)
+
+22.1 set `sql_select_limit` before every statement run with a row limit,
+after checking that it doesn't change what aggregates, subqueries,
+procedures and DML return. Checked again before merging, with statements
+that list didn't have, it does more than cap the rows sent: `SELECT …
+INTO OUTFILE` wrote a file of the limit plus one rows, `EXPLAIN` and
+`EXPLAIN ANALYZE` showed a plan with a `Limit` the statement doesn't
+have, and a locking read locked only the rows up to the limit. A file
+cut short without a word is a wrong answer of the kind 22.1 refused for
+SQL Server.
+
+The adapter now looks at the statement first. A read that starts with
+`SELECT`, `WITH`, `TABLE` or `VALUES` and has none of the words `INTO`,
+`UPDATE`, `SHARE` and `DELETE` is capped. `INSERT`, `UPDATE`, `DELETE`,
+`REPLACE`, the transaction statements and `USE` run with the session as
+it is, since the cap has no effect on them: an edit between two reads
+costs no round trip. Everything else, `EXPLAIN`, `CALL` and `EXECUTE`
+included, runs with the cap lifted. A statement that merely uses one of
+the words as a name is read in full, as before 22.1: slower, never
+wrong. The integration test writes a file on the server with a row limit
+set and loads it back (100 rows; 6 before this), checks the plan and
+runs each kind of DML right after a capped read, on MySQL 8.4 and
+MariaDB 11. [ADR 0019](docs/decisions/0019-row-limit-on-the-server.md)
+has the table of what the cap changed, as an amendment.
+
 ### 2026-11-20 — The editor's kept tokens hold kinds, not colours (22.2, found in review)
 
 The tokens kept between frames (22.2) carried the style the theme gave

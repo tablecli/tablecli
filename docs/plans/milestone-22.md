@@ -53,6 +53,12 @@ and in scalar functions, and an API server cursor can run a slower plan
 ([ADR 0019](../decisions/0019-row-limit-on-the-server.md)). Its test
 checks instead that a limited read of such functions counts everything.
 
+Found in review before merging: the cap also cut the file of a `SELECT …
+INTO OUTFILE`, put a `Limit` into `EXPLAIN`'s plan and made a locking
+read lock fewer rows. Only plain reads are capped now; DML keeps the
+session as it is and everything else runs with the cap lifted (the
+amendment in ADR 0019).
+
 Done when: an integration test per adapter shows a limited `SELECT` over
 a large table returning in a time that doesn't grow with the table (or
 counts rows read off the wire), that the limit plus one probe still
