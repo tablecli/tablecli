@@ -69,6 +69,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-20 — After `Ctrl+Z` the terminal is taken back in the foreground only (23.1, found in review)
+
+23.1 waited 50 ms for a signal after being continued, then took the
+terminal back. A reviewer pointed out that this bets on the signal
+showing up in time; when it doesn't, tablecli changes the terminal's
+settings from the background, is stopped by the kernel, and no later
+`kill` gets through, which is the fault 23.1 was for. Trying `bg` after
+`Ctrl+Z` showed the same end without any timing: continued in the
+background with no signal, it took the terminal and stopped for good.
+tablecli now asks whether it is the terminal's foreground job before
+taking it back, and until it is, waits for a signal and asks again every
+50 ms. So `fg` resumes at once, `bg` leaves it idle in the background,
+and a `kill` ends it however late the signal arrives. The question is
+`tcgetpgrp`, asked through `rustix` (already in the tree with crossterm,
+so nothing new is built; `unsafe` stays denied). When the terminal can't
+say, it goes on as before. Tests under `bash` with job control: `bg`
+then `kill %1` (fails with the check removed), and `fg` (fails if the
+check never says foreground). Plan:
+[milestone 23](docs/plans/milestone-23.md).
+
 ### 2026-11-20 — MySQL: a read that changes something for each row is not capped (23.3)
 
 22.1 left one thing changed for statements written before it: under a

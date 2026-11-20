@@ -725,8 +725,9 @@ async fn run(
     ended
 }
 
-/// How long after `fg` a signal that came while tablecli was stopped has
-/// to show up before the terminal is taken back.
+/// How long a signal that came while tablecli was stopped has to show up
+/// before tablecli looks whether the terminal is its own again, and how
+/// often it looks while it is not.
 const AWAY_GRACE: Duration = Duration::from_millis(50);
 
 /// How often the loop looks whether the external editor has exited.
@@ -797,10 +798,18 @@ async fn event_loop(
             // Running again. If that is because the stopped job was
             // killed (the shell continues it so that the signal arrives)
             // or the shell exited, end here, before taking the terminal
-            // back: from the background that would stop tablecli again.
-            if let Ok(signal) = tokio::time::timeout(AWAY_GRACE, signals.recv_away()).await {
-                tracing::info!(signal, "ended by a signal while suspended");
-                return Ok(Some(signal));
+            // back: from the background that would stop tablecli again,
+            // for good. So the terminal is taken back in the foreground
+            // only (`fg`); after `bg`, or a `kill` whose signal is slow to
+            // show up, tablecli waits for one or the other.
+            loop {
+                if let Ok(signal) = tokio::time::timeout(AWAY_GRACE, signals.recv_away()).await {
+                    tracing::info!(signal, "ended by a signal while suspended");
+                    return Ok(Some(signal));
+                }
+                if terminal::in_foreground() != Some(false) {
+                    break;
+                }
             }
             terminal::resume()?;
             terminal::clear(tui)?;

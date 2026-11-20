@@ -64,6 +64,19 @@ execs it in the shells checked (bash, dash), so `vim` or `nvim` given by
 name is reached; a wrapper script that starts the editor as a child and
 does not pass signals on is not.
 
+Found in review (a second reader went over the branch before merging):
+
+- **The 50 ms were a bet.** If the signal of a `kill %1` showed up later
+  than that (a loaded machine), tablecli took the terminal back from the
+  background and was stopped for good, the fault this task set out to
+  fix. `bg` after `Ctrl+Z` got there every time, without any timing. The
+  terminal is now taken back only when tablecli is its foreground job
+  (`tcgetpgrp`, through `rustix`, which crossterm already brings in);
+  until then it waits for a signal and looks again every 50 ms. Tests:
+  `Ctrl+Z`, `bg`, `kill %1` ends the job (fails with the check out); `fg`
+  draws the screen again and a signal then ends it (fails if tablecli
+  never thinks itself in the foreground).
+
 ## 23.2 The tunnel at exit, in the TUI
 
 22.3 has a test that a signal cancels the statement and closes the tunnel

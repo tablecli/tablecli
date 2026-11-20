@@ -93,6 +93,22 @@ pub(crate) fn clear(tui: &mut Tui) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether tablecli is the terminal's foreground job; `None` when the
+/// terminal can't say (it is gone, or this isn't Unix). A background job
+/// that changes the terminal's settings is stopped by the kernel
+/// (`SIGTTOU`), so [`resume`] is for the foreground only.
+pub(crate) fn in_foreground() -> Option<bool> {
+    #[cfg(unix)]
+    {
+        let foreground = rustix::termios::tcgetpgrp(io::stdin())
+            .or_else(|_| rustix::termios::tcgetpgrp(io::stderr()))
+            .ok()?;
+        Some(foreground == rustix::process::getpgrp())
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// Re-enters TUI mode after [`restore`] (e.g. when the external editor
 /// exits), with the same settings as [`init`].
 pub(crate) fn resume() -> io::Result<()> {

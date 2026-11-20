@@ -4420,6 +4420,7 @@ dependencies = [
  "memory-stats",
  "ratatui",
  "ratatui-textarea",
+ "rustix",
  "serde",
  "serde_json",
  "tablecli-clickhouse",

@@ -444,10 +444,13 @@ fn sigterm_in_the_external_editor_ends_both() {
 
 /// A shell with job control in a pseudo-terminal: runs the command, sends
 /// it to the background the way a user does (`Esc`, `Ctrl+Z`), then `kill
-/// %1`, which signals the stopped job and continues it. Prints the job's
-/// process id, then what the shell said after the `kill`.
+/// %1`, which signals the stopped job and continues it. With `JOB_BG` set
+/// the job is continued in the background first (`bg`). With `JOB_FG` set
+/// it is brought back (`fg`) and sent `SIGTERM` directly, and what follows
+/// the process id starts with `drawn again` if the screen was. Prints the
+/// job's process id, then what the shell said after the `kill`.
 const JOB_DRIVER: &str = r#"
-import fcntl, os, pty, re, select, struct, sys, termios, time
+import fcntl, os, pty, re, select, signal, struct, sys, termios, time
 pid, fd = pty.fork()
 if pid == 0:
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
@@ -489,6 +492,24 @@ start = len(out)
 os.write(fd, b"jobs -l\r")
 pump(1.5)
 job = re.search(rb"\[1\]\+?\s+(\d+)", out[start:])
+if os.environ.get("JOB_FG"):
+    # Back to the foreground: the screen is drawn again, and the job is
+    # ended by a signal sent to it directly, the shell being behind it.
+    start = len(out)
+    os.write(fd, b"fg\r")
+    pump(3)
+    drawn = b"\x1b[?1049h" in out[start:]
+    start = len(out)
+    if job:
+        os.kill(int(job.group(1)), signal.SIGTERM)
+    pump(3)
+    sys.stdout.buffer.write((job.group(1) if job else b"?") + b"\n")
+    sys.stdout.buffer.write((b"drawn again " if drawn else b"") + out[start:])
+    os.write(fd, b"exit\r")
+    sys.exit(0)
+if os.environ.get("JOB_BG"):
+    os.write(fd, b"bg\r")
+    pump(1.5)
 start = len(out)
 os.write(fd, b"kill %1\r")
 pump(3)
@@ -502,15 +523,58 @@ os.write(fd, b"exit\r")
 /// terminal back first, from the background, stopped it again for good.
 #[test]
 fn a_kill_after_ctrl_z_ends_the_stopped_job() {
+    killed_after_ctrl_z("signal-stopped", false);
+}
+
+/// The same with the job continued in the background first: it must not
+/// touch the terminal there (that stops it, and no later `kill` gets
+/// through), and the `kill` ends it.
+#[test]
+fn a_kill_after_ctrl_z_and_bg_ends_the_job() {
+    killed_after_ctrl_z("signal-background", true);
+}
+
+/// `fg` after `Ctrl+Z` takes the terminal back and draws again; the tab
+/// is still there, and a signal then ends tablecli as it does anywhere.
+#[test]
+fn fg_after_ctrl_z_takes_the_terminal_back() {
+    let Some((pid, said, saved)) = after_ctrl_z("signal-foreground", "JOB_FG") else {
+        return;
+    };
+    assert!(said.starts_with("drawn again"), "{said:?}");
+    assert!(!alive(&pid), "still there after SIGTERM: {said:?}");
+    assert!(said.contains("\x1b[?1049l"), "{said:?}");
+    assert!(saved.contains("typed before Ctrl+Z"), "{saved}");
+}
+
+fn killed_after_ctrl_z(name: &str, bg: bool) {
+    let Some((pid, said, saved)) = after_ctrl_z(name, if bg { "JOB_BG" } else { "JOB_PLAIN" })
+    else {
+        return;
+    };
+    let gone = !alive(&pid);
+    if !gone {
+        let _ = Command::new("kill").args(["-KILL", &pid]).status();
+    }
+    assert!(gone, "still there after `kill %1`: {said:?}");
+    assert!(said.contains("Exit 143"), "{said:?}");
+    // The tab typed before `Ctrl+Z` is saved.
+    assert!(saved.contains("typed before Ctrl+Z"), "{saved}");
+}
+
+/// Runs tablecli under a shell with job control (see [`JOB_DRIVER`]) with
+/// `step` set; returns the job's process id, what was written at the end,
+/// and the tabs saved. `None` without `python3` or `bash`.
+fn after_ctrl_z(name: &str, step: &str) -> Option<(String, String, String)> {
     let has_bash = Command::new("bash")
         .args(["--norc", "-c", "exit 0"])
         .output()
         .is_ok_and(|o| o.status.success());
     if !has_python() || !has_bash {
         eprintln!("python3 or bash not found: skipping");
-        return;
+        return None;
     }
-    let home = temp_dir("signal-stopped");
+    let home = temp_dir(name);
     let db = home.join("app.db");
     std::fs::write(&db, b"").expect("database file");
     let mut cmd = Command::new("python3");
@@ -520,6 +584,7 @@ fn a_kill_after_ctrl_z_ends_the_stopped_job() {
         .env("TABLECLI_CONFIG_DIR", home.join("config"))
         .env("TABLECLI_STATE_DIR", home.join("state"))
         .env("TERM", "xterm-256color")
+        .env(step, "1")
         .env_remove("TABLECLI_LOG")
         .env_remove("RUST_LOG");
     let out = output(&mut cmd);
@@ -529,13 +594,6 @@ fn a_kill_after_ctrl_z_ends_the_stopped_job() {
         pid.chars().all(|c| c.is_ascii_digit()) && !pid.is_empty(),
         "the job never stopped: {text:?}"
     );
-    let gone = !alive(pid);
-    if !gone {
-        let _ = Command::new("kill").args(["-KILL", pid]).status();
-    }
-    assert!(gone, "still there after `kill %1`: {said:?}");
-    assert!(said.contains("Exit 143"), "{said:?}");
-    // The tab typed before `Ctrl+Z` is saved.
     let state = home.join("state").join("state.db");
     let saved =
         output(
@@ -543,11 +601,7 @@ fn a_kill_after_ctrl_z_ends_the_stopped_job() {
                 .arg(&state)
                 .args(["--format", "csv", "-e", "select sql from tabs"]),
         );
-    assert!(
-        stdout(&saved).contains("typed before Ctrl+Z"),
-        "{}",
-        stdout(&saved)
-    );
+    Some((pid.to_owned(), said.to_owned(), stdout(&saved)))
 }
 
 /// A run whose output nobody reads waits in a write and never gets to the
