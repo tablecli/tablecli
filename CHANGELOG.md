@@ -69,6 +69,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Benchmarks measured again, on a quiet machine
+
+The figures in [benchmarks.md](docs/benchmarks.md) and
+[comparison.md](docs/comparison.md) were taken on 2026-11-20 while the
+machine was busy with something else. Both scripts were run again with
+nothing but a browser open, on the code as of milestone 23, and the
+pages now carry those figures. Nothing moved by more than the rounds
+differ among themselves: tablecli is on screen in 21 ms (19 before; 19
+to 27 over the five rounds), a million rows from SQLite take 0.56 s
+(0.55), from Postgres 1.31 s (1.35), the first 10,000 rows of a
+100-million-row join 84 ms (92). The other tools' start times came out
+a little lower than before (432 ms for 491, 449 for 530), the order and
+the ratios are the same. So the earlier numbers were fair, and the
+changes since milestone 21 cost nothing that shows here.
+
 ### 2026-11-22 — Tests: containers are reached on 127.0.0.1, not `localhost`
 
 A full test run stood still for hours: three Postgres tests, each waiting

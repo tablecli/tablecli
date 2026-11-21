@@ -16,7 +16,7 @@ does, and the one that showed how good a SQL IDE in the terminal can be),
 
 ## Results
 
-Apple M3 Pro (12 cores, 36 GB), macOS 15.7, 2026-11-20. A SQLite table of
+Apple M3 Pro (12 cores, 36 GB), macOS 15.7, 2026-11-22. A SQLite table of
 one million rows (an integer key, a text, a real, a timestamp and a small
 JSON document). Every tool with its default settings, in a terminal of
 160 × 50; each figure is the median of five rounds after one warm-up
@@ -24,17 +24,17 @@ round.
 
 | Measure | tablecli | Harlequin | lazysql | rainfrog | sqlit |
 |---|---|---|---|---|---|
-| Version | 0.1.0-rc.3 with milestone 21 | 2.17.0 | 0.7.0 | 0.4.7 | 1.6.5 |
+| Version | 0.1.0-rc.3 with milestone 23 | 2.17.0 | 0.7.0 | 0.4.7 | 1.6.5 |
 | Written in | Rust | Python | Go | Rust | Python |
 | Install size | 15 MiB | 227 MiB | 29 MiB | 72 MiB | 174 MiB |
-| Start until the database is on screen | 19 ms | 491 ms | 55 ms | 105 ms | 530 ms |
-| Memory, idle | 10 MiB | 130 MiB | 24 MiB | 27 MiB | 156 MiB |
+| Start until the database is on screen | 21 ms | 432 ms | 53 ms | 106 ms | 449 ms |
+| Memory, idle | 10 MiB | 128 MiB | 24 MiB | 26 MiB | 154 MiB |
 | Rows a `select *` over the table loads by default | 10,000 | 100,000 shown of 1,000,000 | 1,000 | 1,000,000 | 10,000 |
-| That query: first rows on screen | 4 ms | 1.21 s | 38 ms | 4.62 s | 269 ms |
-| Memory with that result on screen | 15 MiB | 386 MiB | 33 MiB | 2,533 MiB | 279 MiB |
+| That query: first rows on screen | 5 ms | 1.11 s | 38 ms | 4.46 s | 246 ms |
+| Memory with that result on screen | 15 MiB | 375 MiB | 33 MiB | 2,532 MiB | 274 MiB |
 
-The five rounds agreed closely: tablecli started in 18 to 20 ms, lazysql
-in 54 to 65, Harlequin in 484 to 500.
+Over the five rounds tablecli started in 19 to 27 ms, lazysql in 44 to
+67, Harlequin in 424 to 476.
 
 ## Reading the numbers
 
@@ -51,15 +51,15 @@ in 54 to 65, Harlequin in 484 to 500.
   and sqlit (both stop at 10,000 rows). When a query returns more than
   that, tablecli, sqlit and lazysql show a capped number of rows,
   Harlequin reports all 1,000,000 and shows the first 100,000, and
-  rainfrog loads every row, which is where its 4.6 s and 2.5 GiB come
+  rainfrog loads every row, which is where its 4.5 s and 2.5 GiB come
   from: it shows nothing until the last row has arrived.
 - **tablecli shows rows as they arrive**, which is why its first rows are
-  on screen after 4 ms while the query is still running: the 10,000 rows
+  on screen after 5 ms while the query is still running: the 10,000 rows
   take about 10 ms in all.
 - **Start-up and idle memory are where the runtime shows.** The two
-  Python tools take half a second to draw the database and hold 130 to
-  160 MiB before any query; the three compiled ones are up in about a
-  tenth of a second or less with 10 to 27 MiB.
+  Python tools take a little under half a second to draw the database
+  and hold 130 to 155 MiB before any query; the three compiled ones are up in about a
+  tenth of a second or less with 10 to 26 MiB.
 
 ## Method
 
