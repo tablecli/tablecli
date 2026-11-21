@@ -17,7 +17,7 @@ tokio = { workspace = true, features = ["sync", "time"] }
 
 [dev-dependencies]
 tablecli-testdb.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "macros", "time", "net", "io-util", "sync"] }
 
 [lints]
 workspace = true

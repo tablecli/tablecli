@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-21 — Test: MySQL function names that don't come (23.3)
+
+The three-second limit on reading the stored functions' names had no
+test: it takes a side connection that stops answering. The test now puts
+a small forwarder between the adapter and the server, which holds back
+what the server says on every connection but the one that runs
+statements. It holds the three things the limit is made of: the
+statement runs uncapped after three seconds, the next one doesn't wait
+again, and once the side connection answers the names are read again on
+a new connection. Taking each out makes it fail, the last in a way worth
+knowing: a side connection kept after a read given up half-way gives the
+next query the old query's answer. Test only, no change to the adapter.
+
 ### 2026-11-20 — MySQL: the stored functions' names are read less often, and not for ever (23.3, found in review)
 
 Two things a reviewer found in 23.3. Any statement that wasn't a plain

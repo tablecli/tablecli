@@ -4,7 +4,8 @@
 //! skipped otherwise. See `tablecli-testdb`. Each test uses its own database.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use tablecli_core::{
     Adapter, Column, ConnectConfig, Connection, Error, ExecSummary, ObjectKind, ObjectPath,
@@ -12,6 +13,10 @@ use tablecli_core::{
 };
 use tablecli_mysql::MySqlAdapter;
 use tablecli_testdb::TestDb;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 
 async fn connect() -> Option<(TestDb, Arc<dyn Connection>)> {
     let db = tablecli_testdb::mysql().await?;
@@ -384,6 +389,179 @@ async fn a_row_limit_does_not_cut_short_a_read_that_changes_something() {
     assert!(s.truncated);
     assert_eq!(rows.len(), 5);
     assert!(sent < 50_000, "{sent} bytes sent for 5 rows");
+
+    run(&conn, &format!("DROP DATABASE {db}"), None)
+        .await
+        .expect("cleanup");
+}
+
+/// Stands between the adapter and the server, and can hold back what the
+/// server says on the connections opened after [`Forwarder::rest_is_side`]:
+/// the adapter's side connection, whether it is open already or still to
+/// be opened. The connection that runs statements is left alone.
+struct Forwarder {
+    port: u16,
+    side: Arc<AtomicBool>,
+    held: watch::Sender<bool>,
+}
+
+impl Forwarder {
+    async fn start(host: String, port: u16) -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+        let local = listener.local_addr().expect("address").port();
+        let side = Arc::new(AtomicBool::new(false));
+        let (held, holding) = watch::channel(false);
+        let later = side.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let Ok(server) = TcpStream::connect((host.as_str(), port)).await else {
+                    continue;
+                };
+                let holding = later.load(Ordering::SeqCst).then(|| holding.clone());
+                let (from_client, to_client) = client.into_split();
+                let (from_server, to_server) = server.into_split();
+                tokio::spawn(pump(from_client, to_server, None));
+                tokio::spawn(pump(from_server, to_client, holding));
+            }
+        });
+        Forwarder {
+            port: local,
+            side,
+            held,
+        }
+    }
+
+    /// Connections accepted from now on are side connections.
+    fn rest_is_side(&self) {
+        self.side.store(true, Ordering::SeqCst);
+    }
+
+    fn hold(&self, hold: bool) {
+        self.held.send_replace(hold);
+    }
+}
+
+/// Copies one direction of a forwarded connection, waiting while `holding`
+/// says so. Ends, closing its side, when either end is gone.
+async fn pump(
+    mut from: OwnedReadHalf,
+    mut to: OwnedWriteHalf,
+    mut holding: Option<watch::Receiver<bool>>,
+) {
+    let mut buf = vec![0; 16 * 1024];
+    loop {
+        let n = match from.read(&mut buf).await {
+            Ok(n) if n > 0 => n,
+            _ => return,
+        };
+        if let Some(holding) = holding.as_mut()
+            && holding.wait_for(|held| !held).await.is_err()
+        {
+            return;
+        }
+        if to.write_all(&buf[..n]).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// When the stored functions' names don't come (the side connection is
+/// stuck), a read that calls something doesn't wait for them: after three
+/// seconds it runs without a cap, as if any call could change something.
+/// The next one doesn't wait again, and once the side connection answers
+/// the names are read again, on a new connection, and reads are capped.
+#[tokio::test]
+async fn a_read_does_not_wait_for_function_names_that_do_not_come() {
+    let Some(server) = tablecli_testdb::mysql().await else {
+        return;
+    };
+    let target = MySqlAdapter
+        .parse_target(&server.url)
+        .expect("valid test URL");
+    let host = target.values.get("host").expect("a host").clone();
+    let port = target
+        .values
+        .get("port")
+        .map_or(3306, |p| p.parse().expect("a port"));
+    let forwarder = Forwarder::start(host, port).await;
+    let conn = tablecli_testdb::eventually(|| async {
+        let mut parsed = MySqlAdapter
+            .parse_target(&server.url)
+            .expect("valid test URL");
+        parsed.values.insert("host".into(), "127.0.0.1".into());
+        parsed
+            .values
+            .insert("port".into(), forwarder.port.to_string());
+        let config = ConnectConfig::new(MySqlAdapter.options(), parsed.values, parsed.secrets)
+            .expect("config");
+        MySqlAdapter.connect(config).await
+    })
+    .await;
+    forwarder.rest_is_side();
+
+    let db = fresh_db(&conn, "names").await;
+    for sql in [
+        format!("CREATE TABLE {db}.d (n INT)"),
+        format!("INSERT INTO {db}.d VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9)"),
+        format!("CREATE TABLE {db}.t (id INT PRIMARY KEY)"),
+        format!("INSERT INTO {db}.t SELECT a.n + 10*b.n + 1 FROM {db}.d a, {db}.d b"),
+        format!("CREATE TABLE {db}.seen (id INT)"),
+        // Declared to change nothing, so a read that calls it is capped
+        // when the names are known. The server doesn't hold a function to
+        // what it declares: this one counts its calls.
+        format!(
+            "CREATE FUNCTION {db}.quiet(x INT) RETURNS INT DETERMINISTIC NO SQL \
+             BEGIN INSERT INTO {db}.seen VALUES (x); RETURN x; END"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let calls = format!("SELECT {db}.quiet(id) FROM {db}.t");
+    let count = format!("SELECT COUNT(*) FROM {db}.seen");
+
+    // The names are read (this opens the side connection): capped.
+    run(&conn, &calls, Some(5)).await.expect("names known");
+    let known = number(&conn, &count, None).await;
+    assert!(known < 20, "{known} calls with the names known");
+
+    // The names are forgotten, and the side connection stops answering.
+    let forget = format!("DROP FUNCTION IF EXISTS {db}.nothing");
+    run(&conn, &forget, None).await.expect("forget");
+    forwarder.hold(true);
+    let started = Instant::now();
+    let ran = tokio::time::timeout(Duration::from_secs(20), run(&conn, &calls, Some(5))).await;
+    let waited = started.elapsed();
+    let (s, _, rows) = ran
+        .expect("the statement waited for names that don't come")
+        .expect("names unknown");
+    assert!(s.truncated);
+    assert_eq!(rows.len(), 5);
+    assert!(waited >= Duration::from_secs(3), "ran after {waited:?}");
+    let unknown = number(&conn, &count, None).await - known;
+    assert_eq!(unknown, 100, "calls with the names unknown");
+
+    // Not asked for again right away.
+    let started = Instant::now();
+    run(&conn, &calls, Some(5)).await.expect("still unknown");
+    let waited = started.elapsed();
+    assert!(waited < Duration::from_secs(2), "waited again: {waited:?}");
+    let again = number(&conn, &count, None).await - known - unknown;
+    assert_eq!(again, 100, "calls with the names still unknown");
+
+    // The side connection answers again; ten seconds after the try that
+    // failed the names are read again. The connection given up half-way
+    // through its answer is not the one used.
+    forwarder.hold(false);
+    tokio::time::sleep(Duration::from_millis(10_500)).await;
+    let before = number(&conn, &count, None).await;
+    run(&conn, &calls, Some(5))
+        .await
+        .expect("names known again");
+    let back = number(&conn, &count, None).await - before;
+    assert!(back < 20, "{back} calls with the names known again");
+    conn.children(&ObjectPath::root())
+        .await
+        .expect("the catalog on the new side connection");
 
     run(&conn, &format!("DROP DATABASE {db}"), None)
         .await

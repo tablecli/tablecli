@@ -188,6 +188,16 @@ Found in review:
   the statement runs uncapped; "could not be read" is tried again after
   ten seconds, not a minute. The side connection is taken out while in
   use and put back after success, so a read given up half-way leaves no
-  connection in an unknown state behind. The three-second path has no
-  test (it needs a side connection that hangs); the rest of it runs in
-  every catalog test.
+  connection in an unknown state behind.
+
+  Test (added after the review, MySQL 8.4 and MariaDB 11): the adapter
+  connects through a forwarder in the test that can hold back what the
+  server says on the side connection. With it held, a read that calls a
+  function runs after three seconds, uncapped (the function counts its
+  calls: 100); the next one doesn't wait; ten seconds after the side
+  connection answers again reads are capped again and the catalog loads.
+  It fails with the limit on the wait taken out (the statement never
+  runs), with the ten seconds made a minute (still uncapped), and with
+  the side connection kept after a read given up half-way: the next
+  query on it got the old answer, and the catalog load after that an
+  error (`can't parse: buf doesn't have enough data`).
