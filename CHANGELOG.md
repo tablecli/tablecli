@@ -69,6 +69,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Tests: containers are reached on 127.0.0.1, not `localhost`
+
+A full test run stood still for hours: three Postgres tests, each waiting
+on a socket connected to itself (`[::1]:55066 -> [::1]:55066`). The test
+URLs said `localhost`, which is `::1` first; the containers' ports are
+published on IPv4 only, and are in the range macOS hands out, in order,
+to outgoing connections. A connection to such a port on `::1` is refused,
+except when the port it is given as its own is that very port: TCP then
+connects it to itself, the driver sends its greeting and waits for an
+answer to it. Measured here: once in 16,384 connections, and with the
+ports of three containers side by side, three at once. The test URLs now
+name `127.0.0.1`, where the port is taken and something listens. The
+same can happen in the program (a `localhost` URL with a port published
+on IPv4 only, and the wait for an SSH tunnel's port): in the
+[backlog](docs/plans/README.md), not fixed here.
+
 ### 2026-11-21 — Test: MySQL function names that don't come (23.3)
 
 The three-second limit on reading the stored functions' names had no

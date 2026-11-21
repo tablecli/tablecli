@@ -63,7 +63,7 @@ async fn start(
     }
     let started = async {
         let c = image.into().start().await?;
-        let host = c.get_host().await?.to_string();
+        let host = ipv4_host(c.get_host().await?.to_string());
         let port = c.get_host_port_ipv4(port.tcp()).await?;
         Ok::<_, testcontainers::TestcontainersError>((c, host, port))
     }
@@ -75,6 +75,20 @@ async fn start(
             eprintln!("skipping: {var} is not set and Docker is unavailable ({e})");
             None
         }
+    }
+}
+
+/// `localhost` as the IPv4 address the port is published on. The name
+/// means `::1` first, where nothing listens, and the port is one the
+/// system also hands out to outgoing connections: about once in 16,000 a
+/// connection there gets the port it is connecting to as its own, and
+/// connects to itself (TCP allows it). The driver then waits for ever for
+/// a server's answer to its own greeting, and the test with it.
+fn ipv4_host(host: String) -> String {
+    if host == "localhost" {
+        "127.0.0.1".to_owned()
+    } else {
+        host
     }
 }
 
