@@ -94,7 +94,13 @@ pub(crate) async fn run(
         return Err("nothing to run".into());
     }
     let mut values = target.values;
-    if job.read_only {
+    // `--read-only`, or the connection's own setting (a saved connection's
+    // Read only box), as in the TUI.
+    let read_only = job.read_only
+        || values
+            .get(tablecli_core::READ_ONLY_OPTION)
+            .is_some_and(|v| v == "true");
+    if read_only {
         values.insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
         // Nothing runs, not even the statements before a write.
         if let Some(why) = statements

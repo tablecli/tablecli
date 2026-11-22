@@ -51,8 +51,9 @@ echo "select count(*) from orders" | tablecli app.db -e -
   `BEGIN … END` body of a `CREATE TRIGGER`, `PROCEDURE`, `FUNCTION` or
   `EVENT` (and Postgres `BEGIN ATOMIC`), which runs as one statement, as in
   the editor. MySQL `DELIMITER` lines are not understood.
-- `--read-only`, `--timeout` and `--ssh` apply. The first error stops the
-  run: the message goes to stderr and the exit code is 1.
+- `--read-only`, `--timeout` and `--ssh` apply, and so does a saved
+  connection's **Read only** setting. The first error stops the run: the
+  message goes to stderr and the exit code is 1.
 - `SIGTERM`, `SIGHUP` or `SIGINT` (`Ctrl+C`) cancels the running statement
   on the server, closes SSH tunnels, and the exit code is 128 plus the
   signal's number (143 for `SIGTERM`, 130 for `Ctrl+C`), as a shell

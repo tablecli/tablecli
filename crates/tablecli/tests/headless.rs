@@ -1,0 +1,121 @@
+//! Headless mode (`-e`, `-f`) as a user runs it: the real binary, with its
+//! configuration and state in a temporary folder.
+
+#![cfg(feature = "sqlite")]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("tablecli-headless-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+/// `tablecli args…` run in `cwd`, with config and state under `home`.
+fn tablecli(home: &Path, cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tablecli"))
+        .args(args)
+        .current_dir(cwd)
+        .env("TABLECLI_CONFIG_DIR", home.join("config"))
+        .env("TABLECLI_STATE_DIR", home.join("state"))
+        .env_remove("TABLECLI_LOG")
+        .env_remove("RUST_LOG")
+        .output()
+        .expect("tablecli runs")
+}
+
+fn stdout(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// A SQLite file with a table `t` holding one row, `(1)`, made through a
+/// saved connection that may create it.
+fn sqlite_file(path: &Path) {
+    let home = path.with_extension("home");
+    std::fs::create_dir_all(home.join("config")).expect("config dir");
+    std::fs::write(
+        home.join("config").join("connections.toml"),
+        format!(
+            "version = 1\n[[connection]]\nid = \"mk\"\nname = \"mk\"\nadapter = \"sqlite\"\n\
+             [connection.options]\npath = {}\ncreate = \"true\"\n",
+            toml_str(path)
+        ),
+    )
+    .expect("connections.toml");
+    let cwd = path.parent().expect("a folder");
+    let out = tablecli(
+        &home,
+        cwd,
+        &[
+            "mk",
+            "-e",
+            "create table t(a integer); insert into t values (1)",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+/// A string for TOML: the path with backslashes and quotes escaped.
+fn toml_str(path: &Path) -> String {
+    format!(
+        "\"{}\"",
+        path.display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+    )
+}
+
+/// A saved connection whose Read only box is ticked is read-only with -e
+/// too: tablecli refuses the write, not the database (a temporary table
+/// would be allowed by a read-only SQLite file).
+#[test]
+fn a_saved_read_only_connection_refuses_writes() {
+    let root = temp_dir("saved-ro");
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("config")).expect("config dir");
+    let db = root.join("s.db");
+    sqlite_file(&db);
+    std::fs::write(
+        home.join("config").join("connections.toml"),
+        format!(
+            "version = 1\n[[connection]]\nid = \"c1\"\nname = \"ro\"\nadapter = \"sqlite\"\n\
+             [connection.options]\npath = {}\nread_only = \"true\"\n",
+            toml_str(&db)
+        ),
+    )
+    .expect("connections.toml");
+
+    let out = tablecli(
+        &home,
+        &root,
+        &[
+            "ro",
+            "--format",
+            "csv",
+            "-e",
+            "create temp table z(a); insert into z values (1); select * from z",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stdout(&out));
+    assert_eq!(
+        stderr(&out),
+        "tablecli: not run: read-only connection: CREATE isn't allowed\n"
+    );
+    assert_eq!(stdout(&out), "");
+    // Reads still run.
+    let out = tablecli(
+        &home,
+        &root,
+        &["ro", "--format", "csv", "-e", "select a from t"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "a\n1\n");
+    let _ = std::fs::remove_dir_all(&root);
+}

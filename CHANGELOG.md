@@ -197,6 +197,19 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — Headless: a saved connection's read-only setting is enforced (25.3)
+
+With `-e` or `-f`, only `--read-only` turned tablecli's read-only check
+on; the TUI checks the flag or the connection's own setting. A saved
+SQLite connection with **Read only** ticked ran `create temp table z(a);
+insert into z values (1); select * from z` and exited 0: the file was
+opened read-only, but a temporary table lives elsewhere, and on the
+connections where the check is the only protection (SQL Server, ODBC,
+plugins) everything would have run. Headless mode now applies the check,
+and opens the connection read-only, when either is set, the same rule as
+the TUI's. The setting also comes from a URL or target that sets
+`read_only`.
+
 ### 2026-11-22 — `ROLLBACK … TO SAVEPOINT` in all its forms keeps the transaction open (25.4)
 
 `transaction_effect`, which tells what a statement does to the
