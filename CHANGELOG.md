@@ -69,6 +69,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — A statement's result carries the transaction state of that moment
+
+The task that runs a tab's statements now asks the connection whether a
+transaction is open right after each statement and sends the answer
+with the statement's result. Asking later, when the application handles
+the result, could see a later statement's state: a run goes on to its
+next statement while the screen catches up, so a `COMMIT` that follows
+an `INSERT` in the same run could make the `INSERT` look like the end of
+the transaction. Nothing uses the answer yet. Part of 26.2.
+
 ### 2026-11-22 — Connections say whether a transaction is open
 
 A connection can now say whether a transaction is open on its session

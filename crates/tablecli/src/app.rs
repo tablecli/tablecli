@@ -187,6 +187,9 @@ pub(crate) enum QueryMsg {
         index: usize,
         result: Result<ExecSummary, Error>,
         elapsed: Duration,
+        /// Whether a transaction is open after it, as the connection said
+        /// right then (`Connection::transaction_open`).
+        transaction: Option<bool>,
     },
     /// Manual mode: the transaction opened before the first statement.
     TransactionBegun,
@@ -1016,6 +1019,7 @@ impl App {
                 index,
                 result,
                 elapsed,
+                transaction,
             } => {
                 match &result {
                     Ok(s) => tracing::debug!(
@@ -1039,7 +1043,7 @@ impl App {
                     .as_ref()
                     .and_then(|r| Some((r.session, r.statements.get(index)?.clone())))
                 {
-                    self.track_transaction(session, &sql, &result);
+                    self.track_transaction(session, &sql, &result, transaction);
                 }
                 self.on_statement_done(ti, index, result, elapsed);
             }
@@ -3585,6 +3589,7 @@ async fn run_statements(
                         "couldn't open a transaction: {e}"
                     ))),
                     elapsed: Duration::ZERO,
+                    transaction: conn.transaction_open(),
                 });
                 send(QueryMsg::Finished);
                 return;
@@ -3648,6 +3653,8 @@ async fn run_statements(
             index,
             result,
             elapsed: started.elapsed(),
+            // Now, before anything else runs on the connection.
+            transaction: conn.transaction_open(),
         });
         if failed {
             // Before anything else can run on the connection, so the
@@ -3860,6 +3867,7 @@ mod tests {
                 memory_capped: false,
             }),
             elapsed: Duration::from_millis(1),
+            transaction: None,
         };
         // 1: two rows.
         send(&mut a, QueryMsg::Started { index: 0 });
@@ -3907,6 +3915,7 @@ mod tests {
                 index: 3,
                 result: Err(Error::Query("boom".into())),
                 elapsed: Duration::from_millis(1),
+                transaction: None,
             },
         );
         assert_eq!(a.tabs[0].result_sets().0.len(), 2);

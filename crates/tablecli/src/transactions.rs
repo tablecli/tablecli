@@ -48,6 +48,7 @@ impl App {
         id: SessionId,
         sql: &str,
         result: &Result<tablecli_core::ExecSummary, tablecli_core::Error>,
+        _server: Option<bool>,
     ) {
         let open = match result {
             Ok(_) => transaction_effect(sql),
