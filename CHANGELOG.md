@@ -197,6 +197,27 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — `--read-only` with a data file; a byte-order mark in a `-f` file (25.5)
+
+`tablecli --read-only s.csv -e "select * from s"` was refused with
+`CREATE isn't allowed`: headless mode put the view tablecli creates to
+open the file in front of the user's SQL, and the read-only check took
+it for the user's. And a `-f` file that starts with a UTF-8 byte-order
+mark, as some Windows editors write, was refused under `--read-only`
+(`﻿SELECT isn't allowed`): the mark was glued to the first word. The
+view is now a setup statement of the run, executed after connecting and
+before the user's statements, neither checked nor printed; the user's
+own statements are checked as before. A leading byte-order mark is
+dropped from the text before it is split, for `-f`, `-e -` and `-e`
+alike. With the view through, DuckDB itself refused: it can't open an
+in-memory database read-only. The DuckDB adapter now opens `:memory:`
+as it is, as the Files adapter already did: there is no file to
+protect, and `docs/usage.md` already lists in-memory DuckDB among the
+connections that rely on tablecli's check alone. That also lets
+`--read-only duckdb::memory:` connect at all. Left out: the TUI runs
+the same view through its own read-only check when a data file is opened
+with `--read-only`, which is code outside headless mode.
+
 ### 2026-11-22 — Headless: a saved connection's read-only setting is enforced (25.3)
 
 With `-e` or `-f`, only `--read-only` turned tablecli's read-only check

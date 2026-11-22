@@ -38,6 +38,10 @@ pub(crate) const TABLE_LIMIT: u64 = 10_000;
 /// What to run and how to print it.
 pub(crate) struct Job {
     pub(crate) sql: String,
+    /// SQL tablecli runs first for its own purposes (the view that opens a
+    /// data file): not the user's, so not checked under read-only, and
+    /// nothing of it printed.
+    pub(crate) setup: Option<String>,
     pub(crate) format: OutputFormat,
     pub(crate) limit: Option<u64>,
     pub(crate) read_only: bool,
@@ -85,9 +89,12 @@ pub(crate) async fn run(
     signals: &mut crate::signals::Signals,
 ) -> Result<(), Stopped> {
     let dialect = target.adapter.info().dialect;
-    let statements: Vec<String> = tablecli_core::split_statements(&job.sql, dialect)
+    // A byte-order mark some editors write at the start of a file isn't
+    // SQL (and would hide the first word from the read-only check).
+    let sql = job.sql.strip_prefix('\u{feff}').unwrap_or(&job.sql);
+    let statements: Vec<String> = tablecli_core::split_statements(sql, dialect)
         .iter()
-        .map(|s| s.text(&job.sql).to_owned())
+        .map(|s| s.text(sql).to_owned())
         .filter(|s| !s.trim().is_empty())
         .collect();
     if statements.is_empty() {
@@ -126,6 +133,18 @@ pub(crate) async fn run(
         conn = connect => conn?,
         signal = signals.recv() => return Err(Stopped::Signal(signal)),
     };
+    if let Some(setup) = &job.setup {
+        let (sink, mut rx) = RowSink::channel(None);
+        let drain = async { while rx.recv().await.is_some() {} };
+        let setup = async {
+            let (result, ()) = tokio::join!(conn.execute(setup, sink), drain);
+            result.map_err(|e| e.to_string())
+        };
+        tokio::select! {
+            result = setup => result?,
+            signal = signals.recv() => return Err(Stopped::Signal(signal)),
+        };
+    }
     let mut first = true;
     for sql in &statements {
         let printed = run_one(conn.as_ref(), sql, &job, out, first, signals).await?;
@@ -407,6 +426,7 @@ mod tests {
     fn job(sql: &str, format: OutputFormat) -> Job {
         Job {
             sql: sql.into(),
+            setup: None,
             format,
             limit: None,
             read_only: false,

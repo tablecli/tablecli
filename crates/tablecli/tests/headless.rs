@@ -119,3 +119,62 @@ fn a_saved_read_only_connection_refuses_writes() {
     assert_eq!(stdout(&out), "a\n1\n");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `--read-only` with a data file: the view tablecli creates to open it
+/// isn't the user's statement and isn't checked.
+#[cfg(feature = "duckdb-plugin")]
+#[test]
+fn read_only_opens_a_data_file() {
+    let root = temp_dir("ro-csv");
+    let home = root.join("home");
+    std::fs::write(root.join("s.csv"), "a,b\n1,x\n2,y\n").expect("csv");
+    let out = tablecli(
+        &home,
+        &root,
+        &[
+            "--read-only",
+            "s.csv",
+            "--format",
+            "csv",
+            "-e",
+            "select * from s",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "a,b\n1,x\n2,y\n");
+    // The user's own writes are still refused.
+    let out = tablecli(
+        &home,
+        &root,
+        &["--read-only", "s.csv", "-e", "create table c as select 1"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("CREATE isn't allowed"),
+        "{}",
+        stderr(&out)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A `-f` file that starts with a UTF-8 byte-order mark (as some editors
+/// on Windows write it) runs, also under `--read-only`.
+#[test]
+fn a_byte_order_mark_is_dropped() {
+    let root = temp_dir("bom");
+    let home = root.join("home");
+    let db = root.join("s.db");
+    sqlite_file(&db);
+    std::fs::write(root.join("q.sql"), "\u{feff}SELECT a FROM t;\n").expect("sql file");
+    let db_arg = db.to_str().expect("a UTF-8 path");
+    for read_only in [false, true] {
+        let mut args = vec![db_arg, "--format", "csv", "-f", "q.sql"];
+        if read_only {
+            args.insert(0, "--read-only");
+        }
+        let out = tablecli(&home, &root, &args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "a\n1\n", "{args:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

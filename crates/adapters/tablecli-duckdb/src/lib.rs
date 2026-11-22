@@ -104,7 +104,9 @@ impl Adapter for DuckDbAdapter {
 
     async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
         let path = config.require(PATH)?.to_owned();
-        let read_only = config.flag(READ_ONLY);
+        // DuckDB refuses to open an in-memory database read-only, and it has
+        // no file to protect: tablecli's own check covers it, as for Files.
+        let read_only = config.flag(READ_ONLY) && path != ":memory:";
         spawn_blocking_connection("duckdb", move || DuckConnection::open(&path, read_only)).await
     }
 }

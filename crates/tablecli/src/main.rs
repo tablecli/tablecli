@@ -593,19 +593,15 @@ fn headless_main(
         },
         (None, None) => unreachable!("headless_main runs with -e or -f"),
     };
-    // A data file: create its view first (only the user's results print).
-    let sql = match startup {
-        Some(s) => {
-            let create = s.lines().next().unwrap_or_default();
-            format!("{create}\n{sql}")
-        }
-        None => sql,
-    };
+    // A data file: its view is created first, by tablecli (only the user's
+    // results print).
+    let setup = startup.and_then(|s| s.lines().next().map(str::to_owned));
     let settings = tablecli_store::config_dir()
         .and_then(|d| tablecli_store::Settings::load(&d).ok())
         .unwrap_or_default();
     let job = headless::Job {
         sql,
+        setup,
         format: cli.format.unwrap_or_else(headless::default_format),
         limit: cli.limit.filter(|n| *n > 0),
         read_only: cli.read_only,
