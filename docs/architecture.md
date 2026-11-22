@@ -176,7 +176,10 @@ those places.
 - **Profiles** live in `connections.toml` in the config directory
   (`$TABLECLI_CONFIG_DIR`, else `$XDG_CONFIG_HOME/tablecli`, else
   `~/.config/tablecli`; `%APPDATA%\tablecli` on Windows). Files are versioned and
-  written atomically (temp file + rename) with `0600` permissions.
+  written atomically (temp file + rename) with `0600` permissions. A save
+  applies its one change to the file as it is on disk, under a lock (the
+  folder on Unix), so other instances' changes are kept; a file that
+  doesn't parse is never overwritten.
 - **Secrets** go through a `SecretStore` trait. `OsKeyringStore` uses the
   macOS Keychain, the Windows Credential Manager, and on Linux the Secret
   Service or, on a headless machine, the kernel keyring (service `tablecli`,

@@ -410,6 +410,32 @@ impl App {
         }
     }
 
+    /// Applies one change (add, replace, remove) to a connections file as
+    /// it is on disk now: the project's (`project`), refused if it changed
+    /// since it was read, or the user's own, merged with what was written
+    /// to it meanwhile.
+    fn change_file<T>(
+        &mut self,
+        project: bool,
+        change: impl FnOnce(&mut tablecli_store::Profiles) -> tablecli_store::Result<T>,
+    ) -> Result<T, String> {
+        if project {
+            let Some(p) = self.project.as_mut() else {
+                return Err("No project is open".into());
+            };
+            let out = p.update(change)?;
+            self.project_wrote();
+            Ok(out)
+        } else {
+            let Some(p) = self.profiles.as_mut() else {
+                return Err(
+                    "Saving is disabled: connections.toml could not be loaded (see status)".into(),
+                );
+            };
+            p.update(change).map_err(|e| e.to_string())
+        }
+    }
+
     /// tablecli wrote the project's file itself: a trusted project stays
     /// trusted with what was written.
     fn project_wrote(&mut self) {
@@ -846,38 +872,15 @@ impl App {
         if to_project {
             values.insert(crate::ui::form::FOLDER.into(), PROJECT_FOLDER.into());
         }
-        // Moving between the two files: off the other one.
-        let (target, other) = if to_project {
-            (
-                self.project.as_mut().map(|p| &mut p.profiles),
-                self.profiles.as_mut(),
-            )
+        // Moving between the two files: in the other one now.
+        let in_other = if to_project {
+            self.profiles
+                .as_ref()
+                .is_some_and(|p| p.get(&profile_id).is_some())
         } else {
-            (
-                self.profiles.as_mut(),
-                self.project.as_mut().map(|p| &mut p.profiles),
-            )
-        };
-        // Whether the project's file is written (moved to or from it).
-        let mut wrote_project = to_project;
-        if let Some(other) = other
-            && other.get(&profile_id).is_some()
-        {
-            let mut updated = other.clone();
-            updated.remove(&profile_id);
-            if let Err(e) = updated.save() {
-                form.message = Some((false, e.to_string()));
-                return;
-            }
-            *other = updated;
-            wrote_project = true;
-        }
-        let Some(profiles) = target else {
-            form.message = Some((
-                false,
-                "Saving is disabled: connections.toml could not be loaded (see status)".into(),
-            ));
-            return;
+            self.project
+                .as_ref()
+                .is_some_and(|p| p.profiles.get(&profile_id).is_some())
         };
         let password_command = values
             .remove(crate::ui::form::PASSWORD_COMMAND)
@@ -891,14 +894,23 @@ impl App {
             options: file_values,
             password_command: password_command.clone(),
         };
-        let mut updated = profiles.clone();
-        if let Err(e) = updated.upsert(profile).and_then(|()| updated.save()) {
-            form.message = Some((false, e.to_string()));
+        // Into its file first, then off the other one: a failure in between
+        // leaves it in both files rather than in neither.
+        let saved = self
+            .change_file(to_project, |f| f.upsert(profile))
+            .and_then(|()| {
+                if in_other {
+                    self.change_file(!to_project, |f| Ok(f.remove(&profile_id)))
+                        .map(drop)
+                } else {
+                    Ok(())
+                }
+            });
+        if let Err(e) = saved {
+            if let Some(form) = self.form.as_mut() {
+                form.message = Some((false, e));
+            }
             return;
-        }
-        *profiles = updated;
-        if wrote_project {
-            self.project_wrote();
         }
 
         if !secrets.is_empty() {
@@ -1021,33 +1033,24 @@ impl App {
 
     pub(crate) fn delete_session(&mut self, id: SessionId) {
         let cache_key = self.session_key(id);
-        let Some(s) = self.sessions.get_mut(id) else {
+        let Some(pid) = self.sessions.get(id).map(|s| s.profile_id.clone()) else {
             return;
         };
-        let mut wrote_project = false;
-        if let Some(pid) = s.profile_id.clone() {
+        if let Some(pid) = &pid {
             // From whichever file holds it: the project's or the user's.
             let in_project = self
                 .project
                 .as_ref()
-                .is_some_and(|p| p.profiles.get(&pid).is_some());
-            let profiles = if in_project {
-                self.project.as_mut().map(|p| &mut p.profiles)
-            } else {
-                self.profiles.as_mut()
-            };
-            let Some(profiles) = profiles else {
-                self.status = Some(Outcome::Error("Saving is disabled".into()));
-                return;
-            };
-            let mut updated = profiles.clone();
-            updated.remove(&pid);
-            if let Err(e) = updated.save() {
-                self.status = Some(Outcome::Error(e.to_string()));
+                .is_some_and(|p| p.profiles.get(pid).is_some());
+            if let Err(e) = self.change_file(in_project, |f| Ok(f.remove(pid))) {
+                self.status = Some(Outcome::Error(e));
                 return;
             }
-            *profiles = updated;
-            wrote_project = in_project;
+        }
+        let Some(s) = self.sessions.get_mut(id) else {
+            return;
+        };
+        if let Some(pid) = pid {
             let keys = secret_keys(s.adapter);
             let store = self.secrets.clone();
             tokio::task::spawn_blocking(move || {
@@ -1070,9 +1073,6 @@ impl App {
             self.active = None;
         }
         self.status = Some(Outcome::Info(format!("Removed \"{label}\"")));
-        if wrote_project {
-            self.project_wrote();
-        }
     }
 }
 

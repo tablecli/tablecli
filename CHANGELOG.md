@@ -225,6 +225,35 @@ message saying what runs; a run no longer refuses to start during an
 import, it waits. An open transaction doesn't hold the connection between
 runs, and catalog loads don't wait. The trade-offs are in
 [ADR 0003](docs/decisions/0003-async-streaming-execution.md).
+### 2026-11-22 — Saving connections keeps what was written to the file meanwhile
+
+The connections file was read at start and written whole at every save,
+so a connection added by a second instance, by hand or by a `git pull`
+after the start was lost at the next save of the first instance. A save
+or delete now applies its one change (add, replace, remove) to the file
+as it is on disk at that moment. Two instances saving at once both keep
+their change: the change is made under an exclusive lock, taken on the
+folder itself on Unix so that no lock file appears in a project's
+repository (Windows, which can't lock a folder, uses a
+`.connections.toml.lock` file next to it). The lock is `std::fs::File`'s
+own, so no dependency was added; the wait is bounded at five seconds,
+then the save fails saying another tablecli is saving. Compare-and-retry
+without a lock was rejected: there is always a moment between the check
+and the rename in which another save is lost. A file that no longer
+parses (a half-finished hand edit, a newer format) is not overwritten:
+the save fails and says why. A connection moved between the user's file
+and the project's is now written to its new file before it is removed
+from the old one, so a failure in between leaves it in both rather than
+in neither.
+
+The project's file is not merged: tablecli keeps a trusted project
+trusted after its own write, and a merged write would trust whatever the
+pull brought without showing it. When the project's file differs from
+what was read, the save is refused, nothing is written or trusted, and
+the message says the file changed and will be reviewed when tablecli is
+opened in the project again. See the amendment to
+[ADR 0017](docs/decisions/0017-project-trust.md).
+
 ### 2026-11-22 — Saving connections never follows a link at its temporary file
 
 `connections.toml` is written to a temporary file that is then renamed

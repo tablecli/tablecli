@@ -102,3 +102,18 @@ message; the other can run a statement against the wrong database. The
 error says that the user's own connection of that name isn't used inside
 the project. In the connections list both are shown, each under its
 heading, so nothing changes there.
+
+## Amended 2026-11-22 (milestone 26.7)
+
+"When tablecli writes the project's file itself" assumed the file was
+still the one read at start. It was written whole from memory, so a `git
+pull` that changed it meanwhile was overwritten, and had it been merged
+in instead, the write would have recorded as trusted a version nobody
+was shown. Now a save or delete of a project connection first compares
+the file on disk with the text read (and, for a trusted project,
+trusted); when it differs, nothing is written and nothing is trusted:
+the user is told the file changed, and tablecli asks again, showing the
+new version, the next time it is opened in the project. The connections
+already listed stay as they were reviewed for the rest of the run. The
+user's own `connections.toml` is merged instead: the save applies its
+one change to the file as it is, under a lock.

@@ -131,7 +131,80 @@ impl Profiles {
         Some(self.items.remove(pos))
     }
 
-    /// The file's content as [`Self::save`] writes it.
+    /// Applies `change` to the file as it is on disk now, not as it was
+    /// read, and writes the result: a connection another instance, a hand
+    /// edit or a `git pull` put in the file meanwhile is kept. Afterwards
+    /// `self` holds what was written.
+    ///
+    /// Other saves of the same file (other processes, other threads) wait
+    /// for this one, so two saves at the same moment both keep their
+    /// change. A file that no longer parses is not overwritten: the error
+    /// says so. Nothing is written when `change` fails.
+    pub fn update<T>(&mut self, change: impl FnOnce(&mut Profiles) -> Result<T>) -> Result<T> {
+        self.apply(None, change)
+    }
+
+    /// [`Self::update`], but only while the file's text is still `read`
+    /// (`None`: there was no file). Otherwise nothing is written and the
+    /// error is [`StoreError::Changed`]. For a file whose exact content
+    /// matters, like a project's, which the user trusts as it was shown.
+    pub fn update_if_unchanged<T>(
+        &mut self,
+        read: Option<&str>,
+        change: impl FnOnce(&mut Profiles) -> Result<T>,
+    ) -> Result<T> {
+        self.apply(Some(read), change)
+    }
+
+    fn apply<T>(
+        &mut self,
+        expected: Option<Option<&str>>,
+        change: impl FnOnce(&mut Profiles) -> Result<T>,
+    ) -> Result<T> {
+        let io = |source| StoreError::Io {
+            path: self.path.clone(),
+            source,
+        };
+        let dir = self.path.parent().ok_or(StoreError::NoConfigDir)?;
+        fs::create_dir_all(dir).map_err(io)?;
+        // Held until the end of this function (dropping it unlocks).
+        let _lock = lock(dir).map_err(io)?;
+        let now = match fs::read_to_string(&self.path) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(source) => return Err(io(source)),
+        };
+        if let Some(expected) = expected
+            && expected != now.as_deref()
+        {
+            return Err(StoreError::Changed {
+                path: self.path.clone(),
+            });
+        }
+        let items = match &now {
+            Some(text) => parse(&self.path, text).map_err(|e| match e {
+                StoreError::Parse { path, message } => StoreError::Parse {
+                    path,
+                    message: format!(
+                        "{message} (not saved, so that the file isn't overwritten: \
+                         fix it, then save again)"
+                    ),
+                },
+                other => other,
+            })?,
+            None => Vec::new(),
+        };
+        let mut fresh = Profiles {
+            path: self.path.clone(),
+            items,
+        };
+        let out = change(&mut fresh)?;
+        fresh.write()?;
+        *self = fresh;
+        Ok(out)
+    }
+
+    /// The file's content as it is written.
     pub fn text(&self) -> Result<String> {
         let body = toml::to_string_pretty(&File {
             version: VERSION,
@@ -150,14 +223,13 @@ impl Profiles {
     ///
     /// The temporary file has a name nobody can guess and is created new,
     /// so a link planted in the directory (a project's `.tablecli` comes
-    /// from a repository) is never followed.
-    pub fn save(&self) -> Result<()> {
+    /// from a repository) is never followed. Called with the lock held.
+    fn write(&self) -> Result<()> {
         let io = |source| StoreError::Io {
             path: self.path.clone(),
             source,
         };
         let dir = self.path.parent().ok_or(StoreError::NoConfigDir)?;
-        fs::create_dir_all(dir).map_err(io)?;
         let text = self.text()?;
         let tmp = dir.join(format!(
             ".{FILE_NAME}.{}.{}.tmp",
@@ -174,6 +246,44 @@ impl Profiles {
             let _ = fs::remove_file(&tmp);
         }
         result.map_err(io)
+    }
+}
+
+/// How long a save waits for another one of the same file to finish.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// An exclusive lock for changing the connections file in `dir`, released
+/// when the returned file is dropped (or the process ends, even by a
+/// crash, so a lock is never left behind).
+///
+/// On Unix the folder itself is locked (`flock` on it), so nothing new
+/// appears in it: a project's `.tablecli` is in a git repository. Windows
+/// can't open a folder as a file, and uses a lock file next to
+/// `connections.toml` instead.
+fn lock(dir: &Path) -> std::io::Result<fs::File> {
+    #[cfg(unix)]
+    let file = fs::File::open(dir)?;
+    #[cfg(not(unix))]
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!(".{FILE_NAME}.lock")))?;
+    let start = std::time::Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < LOCK_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "another tablecli is saving this file; try again",
+                ));
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
     }
 }
 
@@ -262,8 +372,8 @@ mod tests {
         let mut profiles = Profiles::load(&dir).expect("empty load");
         assert!(profiles.list().is_empty());
         let p = profile("local");
-        profiles.upsert(p.clone()).expect("upsert");
-        profiles.save().expect("save");
+        profiles.update(|f| f.upsert(p.clone())).expect("save");
+        assert_eq!(profiles.list(), std::slice::from_ref(&p));
 
         let loaded = Profiles::load(&dir).expect("load");
         assert_eq!(loaded.list(), std::slice::from_ref(&p));
@@ -333,10 +443,150 @@ mod tests {
         )
         .expect("link");
         let mut profiles = Profiles::load(&dir).expect("load");
-        profiles.upsert(profile("local")).expect("upsert");
-        profiles.save().expect("save");
+        profiles
+            .update(|f| f.upsert(profile("local")))
+            .expect("save");
         assert_eq!(fs::read_to_string(&victim).expect("victim"), "precious\n");
         assert_eq!(Profiles::load(&dir).expect("load").list().len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = Profiles::load(dir)
+            .expect("load")
+            .list()
+            .iter()
+            .map(|p| p.name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Two instances loaded from one file, a change saved from each: both
+    /// changes are in the file, and each instance sees the other's.
+    #[test]
+    fn two_instances_keep_each_others_changes() {
+        let dir = temp_dir("two");
+        let mut a = Profiles::load(&dir).expect("a");
+        let mut b = Profiles::load(&dir).expect("b");
+        let gone = profile("to remove");
+        a.update(|f| f.upsert(gone.clone())).expect("a adds");
+        a.update(|f| f.upsert(profile("from a"))).expect("a adds");
+        b.update(|f| f.upsert(profile("from b"))).expect("b adds");
+        assert_eq!(names(&dir), ["from a", "from b", "to remove"]);
+        assert_eq!(b.list().len(), 3, "b now holds the file as written");
+        // A removal removes that one only; a's later change keeps it removed.
+        b.update(|f| Ok(f.remove(&gone.id))).expect("b removes");
+        a.update(|f| f.upsert(profile("again from a")))
+            .expect("a adds");
+        assert_eq!(names(&dir), ["again from a", "from a", "from b"]);
+        // A name the other instance took meanwhile is refused, and nothing
+        // is written.
+        let before = fs::read_to_string(dir.join(FILE_NAME)).expect("read");
+        let mut c = Profiles::from_text(&dir, None).expect("c");
+        assert!(c.update(|f| f.upsert(profile("FROM B"))).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE_NAME)).expect("read"),
+            before
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A file that no longer parses is not overwritten by a save.
+    #[test]
+    fn an_unparseable_file_is_not_overwritten() {
+        let dir = temp_dir("broken");
+        let mut a = Profiles::load(&dir).expect("load");
+        let broken = "version = 1\n[[connection]\nname = \"half an edit\"\n";
+        fs::write(dir.join(FILE_NAME), broken).expect("hand edit");
+        let err = a
+            .update(|f| f.upsert(profile("new")))
+            .expect_err("refused")
+            .to_string();
+        assert!(err.contains("not saved"), "{err}");
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE_NAME)).expect("read"),
+            broken
+        );
+        // Written by a newer tablecli: not overwritten either.
+        fs::write(dir.join(FILE_NAME), "version = 99\n").expect("newer");
+        assert!(a.update(|f| f.upsert(profile("new"))).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE_NAME)).expect("read"),
+            "version = 99\n"
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// `update_if_unchanged` writes only over the text it was given.
+    #[test]
+    fn a_file_that_must_not_change_is_compared_first() {
+        let dir = temp_dir("unchanged");
+        let mut a = Profiles::load(&dir).expect("load");
+        // No file then, none now.
+        a.update_if_unchanged(None, |f| f.upsert(profile("one")))
+            .expect("first");
+        let written = fs::read_to_string(dir.join(FILE_NAME)).expect("read");
+        a.update_if_unchanged(Some(&written), |f| f.upsert(profile("two")))
+            .expect("unchanged");
+        // Changed underneath: refused, nothing written, nothing applied.
+        let pulled = format!(
+            "{}\n# pulled\n",
+            fs::read_to_string(dir.join(FILE_NAME)).expect("read")
+        );
+        fs::write(dir.join(FILE_NAME), &pulled).expect("pull");
+        let before = a.list().len();
+        let err = a
+            .update_if_unchanged(Some(&written), |f| f.upsert(profile("three")))
+            .expect_err("changed");
+        assert!(matches!(err, StoreError::Changed { .. }), "{err}");
+        assert_eq!(
+            fs::read_to_string(dir.join(FILE_NAME)).expect("read"),
+            pulled
+        );
+        assert_eq!(a.list().len(), before);
+        // A file that appeared, or disappeared, counts as changed.
+        assert!(a.update_if_unchanged(None, |_| Ok(())).is_err());
+        fs::remove_file(dir.join(FILE_NAME)).expect("rm");
+        assert!(a.update_if_unchanged(Some(&pulled), |_| Ok(())).is_err());
+        assert!(!dir.join(FILE_NAME).exists());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Threads, each with the profiles it loaded at the start, saving
+    /// different connections many times at once: none is lost.
+    #[test]
+    fn saves_at_the_same_moment_lose_nothing() {
+        const THREADS: usize = 6;
+        const SAVES: usize = 40;
+        let dir = temp_dir("race");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+        let handles: Vec<_> = (0..THREADS)
+            .map(|t| {
+                let dir = dir.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let mut mine = Profiles::load(&dir).expect("load");
+                    barrier.wait();
+                    for i in 0..SAVES {
+                        mine.update(|f| f.upsert(profile(&format!("t{t}-{i}"))))
+                            .expect("save");
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("thread");
+        }
+        assert_eq!(names(&dir).len(), THREADS * SAVES);
+        // No temporary file left behind.
+        let left: Vec<_> = fs::read_dir(&dir)
+            .expect("dir")
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| n != FILE_NAME)
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
         let _ = fs::remove_dir_all(dir);
     }
 }

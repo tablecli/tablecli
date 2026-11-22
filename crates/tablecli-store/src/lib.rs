@@ -45,6 +45,13 @@ pub enum StoreError {
         /// What is wrong.
         message: String,
     },
+    /// A file whose exact content matters changed on disk since it was
+    /// read; it was not written.
+    #[error("{path} changed since tablecli read it")]
+    Changed {
+        /// The file involved.
+        path: std::path::PathBuf,
+    },
     /// No configuration directory could be determined.
     #[error("cannot determine the configuration directory (set TABLECLI_CONFIG_DIR)")]
     NoConfigDir,

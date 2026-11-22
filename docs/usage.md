@@ -537,7 +537,11 @@ shares through git:
   trusts the project found from the current directory as it is, for
   scripts and CI. Trust is kept in
   `state.db`, per folder and file content. When tablecli itself saves a
-  connection to a trusted project's file, it stays trusted. Saved queries
+  connection to a trusted project's file, it stays trusted. If the file
+  changed on disk since tablecli read it (a `git pull`), saving or
+  deleting a project connection is refused instead: the new version is
+  neither overwritten nor trusted, and is reviewed when tablecli is opened
+  in the project again. Saved queries
   are only text for the editor and need no trust.
 - `.tablecli/queries/*.sql`: saved queries, one file per query. In a
   project, `:save name` writes `queries/name.sql`, and `L` lists the
@@ -556,6 +560,12 @@ shares through git:
 | What each plugin answered about itself, so plugins aren't started at every launch | `plugins.json` in the state directory |
 | Debug log (only with `--log debug` or `TABLECLI_LOG=debug`) | `tablecli.log` in the state directory. It holds timings, row counts and errors, never secrets, connection settings or cell values |
 | Crash reports | `crash-<time>.txt` in the state directory; the message after a crash says which file |
+
+Saving or deleting a connection changes that one connection in
+`connections.toml` as the file is at that moment: connections another
+tablecli, or you in an editor, added or changed since the start are kept,
+also when two instances save at once. A file that no longer parses is not
+overwritten: the save fails and says so.
 
 On Unix, `connections.toml`, the state directory and everything tablecli
 writes in it (`state.db` with its `-wal` and `-shm` files, the log, crash
