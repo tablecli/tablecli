@@ -36,7 +36,8 @@ pub const SLOW_START_TIMEOUT: Duration = Duration::from_secs(20);
 const NO_ANSWER: &str = "no answer in time";
 
 /// How long the UI waits for a connection label (`describe`) before falling
-/// back to a generic one. Asked once per set of values, then cached.
+/// back to a generic one. Asked once per set of values: the answer, or
+/// that there was none, is kept for the run.
 pub const DESCRIBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// An adapter implemented by an external executable.
@@ -54,8 +55,25 @@ pub struct PluginAdapter {
     /// The plugin answers `describe` (Rust plugins served by
     /// `server::main` do: it calls the adapter's own `describe`).
     can_describe: bool,
-    /// Labels already obtained with `describe`, by option values.
-    labels: Mutex<HashMap<OptionValues, String>>,
+    /// What `describe` gave, by option values.
+    labels: Arc<Mutex<HashMap<OptionValues, Described>>>,
+    /// What `parse_target` answered, by target (`None`: not the plugin's).
+    parsed: Mutex<HashMap<String, Option<ParsedTarget>>>,
+}
+
+/// How many answers to `parse_target` are kept (a few targets are asked
+/// again and again; each file opened adds one).
+const PARSED_KEPT: usize = 256;
+
+/// A label asked of the plugin with `describe`.
+#[derive(Debug)]
+enum Described {
+    /// Still waiting: a slow first start (see [`SLOW_START_TIMEOUT`]) may
+    /// answer after the UI stopped waiting.
+    Asking,
+    Label(String),
+    /// No answer, or an error: the generic label for the rest of the run.
+    Failed,
 }
 
 impl PluginAdapter {
@@ -119,7 +137,8 @@ impl PluginAdapter {
                     .get("describe")
                     .and_then(Json::as_bool)
                     .unwrap_or(false),
-                labels: Mutex::new(HashMap::new()),
+                labels: Arc::default(),
+                parsed: Mutex::new(HashMap::new()),
             }));
             out.push(adapter);
         }
@@ -129,6 +148,50 @@ impl PluginAdapter {
     /// The plugin executable.
     pub fn path(&self) -> &Path {
         &self.exe
+    }
+
+    /// The plugin's label for `values`. Asked once: the first time the
+    /// plugin is started in the background and waited for
+    /// [`DESCRIBE_TIMEOUT`]; an answer that comes later (a slow first
+    /// start) is kept for the next frames, and no answer within
+    /// [`SLOW_START_TIMEOUT`], or an error, is kept as `None`. A frame
+    /// never waits for an earlier one's question, and never starts the
+    /// plugin again for the same values.
+    fn ask_describe(&self, values: &OptionValues) -> Option<String> {
+        {
+            let mut labels = lock(&self.labels);
+            match labels.get(values) {
+                Some(Described::Label(label)) => return Some(label.clone()),
+                Some(Described::Asking | Described::Failed) => return None,
+                None => {
+                    labels.insert(values.clone(), Described::Asking);
+                }
+            }
+        }
+        let request = json!({
+            "method": "describe",
+            "params": { "values": wire::string_map_to_json(values.iter().map(|(k, v)| (k, v.as_str()))) },
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (exe, select, labels, values) = (
+            self.exe.clone(),
+            self.select,
+            Arc::clone(&self.labels),
+            values.clone(),
+        );
+        std::thread::spawn(move || {
+            let label = blocking_session(&exe, select, &[request], SLOW_START_TIMEOUT)
+                .ok()
+                .and_then(|r| r.get(1).and_then(Json::as_str).map(str::to_owned));
+            let described = match &label {
+                Some(l) => Described::Label(l.clone()),
+                None => Described::Failed,
+            };
+            lock(&labels).insert(values, described);
+            // Nobody waits any more when the answer came late.
+            let _ = tx.send(label);
+        });
+        rx.recv_timeout(DESCRIBE_TIMEOUT).ok().flatten()
     }
 
     /// Whether `target` looks like ours (URL scheme or file extension), so
@@ -156,9 +219,11 @@ impl Adapter for PluginAdapter {
         self.options
     }
 
-    /// Called by the UI on every frame, so it can't ask the plugin: uses the
-    /// plugin's `label` template, else the file name of the first path
-    /// option, else the first required option, else the adapter name.
+    /// Called by the UI on every frame: uses the plugin's `label`
+    /// template; else, when the plugin answers `describe`, asks it once per
+    /// set of values (see [`PluginAdapter::ask_describe`]); else, or while
+    /// there is no answer, the file name of the first path option, else the
+    /// first required option, else the adapter name.
     fn describe(&self, values: &OptionValues) -> String {
         let value = |key: &str| {
             values.get(key).map(String::as_str).or_else(|| {
@@ -171,22 +236,10 @@ impl Adapter for PluginAdapter {
         if let Some(template) = &self.label {
             return render_label(template, &value);
         }
-        if self.can_describe {
-            if let Some(label) = lock(&self.labels).get(values) {
-                return label.clone();
-            }
-            let request = json!({
-                "method": "describe",
-                "params": { "values": wire::string_map_to_json(values.iter().map(|(k, v)| (k, v.as_str()))) },
-            });
-            if let Some(label) =
-                blocking_session(&self.exe, self.select, &[request], DESCRIBE_TIMEOUT)
-                    .ok()
-                    .and_then(|r| r.get(1).and_then(Json::as_str).map(str::to_owned))
-            {
-                lock(&self.labels).insert(values.clone(), label.clone());
-                return label;
-            }
+        if self.can_describe
+            && let Some(label) = self.ask_describe(values)
+        {
+            return label;
         }
         let file_name = |p: &str| {
             Path::new(p)
@@ -210,23 +263,33 @@ impl Adapter for PluginAdapter {
             .unwrap_or_else(|| self.info.name.to_owned())
     }
 
+    /// Asks the plugin once per target, as the answer depends on the
+    /// target only: the connections dialog asks for each container it
+    /// lists at every frame. A failure (no answer, an error) isn't kept,
+    /// so the next use asks again, as before.
     fn parse_target(&self, target: &str) -> Option<ParsedTarget> {
         if !self.may_accept(target) {
             return None;
         }
+        if let Some(parsed) = lock(&self.parsed).get(target) {
+            return parsed.as_ref().map(copy_parsed);
+        }
         let request = json!({ "method": "parse_target", "params": { "target": target } });
         let replies = probe_session(&self.exe, self.select, &[request]).ok()?;
         let parsed = replies.get(1)?;
-        if parsed.is_null() {
-            return None;
-        }
-        Some(ParsedTarget {
+        let parsed = (!parsed.is_null()).then(|| ParsedTarget {
             values: wire::string_map_from_json(parsed.get("values")),
             secrets: wire::string_map_from_json(parsed.get("secrets"))
                 .into_iter()
                 .map(|(k, v)| (k, SecretString::from(v)))
                 .collect(),
-        })
+        });
+        let mut kept = lock(&self.parsed);
+        if kept.len() >= PARSED_KEPT {
+            kept.clear();
+        }
+        kept.insert(target.to_owned(), parsed.as_ref().map(copy_parsed));
+        parsed
     }
 
     async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
@@ -247,6 +310,15 @@ impl Adapter for PluginAdapter {
             client: Arc::new(client),
             cancel: self.info.capabilities.cancel,
         }))
+    }
+}
+
+/// A copy of `parsed` (`ParsedTarget` isn't `Clone`; its secrets stay
+/// wrapped).
+fn copy_parsed(parsed: &ParsedTarget) -> ParsedTarget {
+    ParsedTarget {
+        values: parsed.values.clone(),
+        secrets: parsed.secrets.clone(),
     }
 }
 
@@ -646,5 +718,158 @@ mod tests {
             super::probe_session_with(&exe, None, &[], fast, fast).expect_err("never answers");
         assert_eq!(err, super::NO_ANSWER);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A plugin in a script: answers `hello` with one adapter that says it
+    /// answers `describe`, then runs `then` (shell); each start is a line
+    /// in `starts`. Returns the adapter.
+    #[cfg(unix)]
+    fn scripted(name: &str, then: &str) -> (&'static super::PluginAdapter, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        use tablecli_core::{AdapterInfo, Capabilities, Dialect, OptionKind, OptionSpec};
+        static OPTS: &[OptionSpec] =
+            &[OptionSpec::new("path", "File", OptionKind::Path).required()];
+        static INFO: AdapterInfo = AdapterInfo {
+            id: "mute",
+            name: "Mute",
+            dialect: Dialect::Ansi,
+            capabilities: Capabilities {
+                cancel: false,
+                ddl: false,
+                transactions: false,
+            },
+            url_schemes: &["mute"],
+            file_extensions: &[],
+        };
+        let dir = std::env::temp_dir().join(format!("tablecli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let starts = dir.join("starts");
+        let exe = dir.join("plugin.sh");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\n[ -n \"$WARM_UP\" ] && exit 0\necho started >> '{}'\nread line\necho '{{\"id\":0,\"result\":{{}}}}'\n{then}\n",
+                starts.display()
+            ),
+        )
+        .expect("script");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        // The first start of a new executable can be slow on macOS (see
+        // `SLOW_START_TIMEOUT`): not the one the test times.
+        let _ = std::process::Command::new(&exe)
+            .env("WARM_UP", "1")
+            .status();
+        let hello = serde_json::json!({
+            "protocol": crate::wire::PROTOCOL,
+            "adapter": crate::wire::describe_adapter(&INFO, OPTS),
+        });
+        let adapter = super::PluginAdapter::from_hello(&exe, &hello)
+            .expect("adapter")
+            .into_iter()
+            .next()
+            .expect("one adapter");
+        (adapter, starts)
+    }
+
+    fn starts(file: &std::path::Path) -> usize {
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    /// A plugin that says it answers `describe` and doesn't: the label is
+    /// the generic one, and the plugin is asked once, not at every frame
+    /// (each time half a second and a process).
+    #[cfg(unix)]
+    #[test]
+    fn a_plugin_that_does_not_describe_is_asked_once() {
+        use std::time::{Duration, Instant};
+        use tablecli_core::Adapter;
+        let (adapter, file) = scripted("mute-plugin", "exec sleep 3");
+        let values: tablecli_core::OptionValues =
+            [("path".to_owned(), "/data/sales.db".to_owned())].into();
+        let first = adapter.describe(&values);
+        assert_eq!(first, "sales.db", "the generic label");
+        let started = Instant::now();
+        let second = adapter.describe(&values);
+        let took = started.elapsed();
+        assert_eq!(second, first);
+        let count = starts(&file);
+        assert!(
+            took < Duration::from_millis(50),
+            "asked again: {took:?}, {count} starts"
+        );
+        assert_eq!(count, 1, "started again");
+    }
+
+    fn path_values(path: &str) -> tablecli_core::OptionValues {
+        [("path".to_owned(), path.to_owned())].into()
+    }
+
+    /// An answer in time is the label at once; other values are asked on
+    /// their own; an error is kept like no answer.
+    #[cfg(unix)]
+    #[test]
+    fn describe_answers_and_errors_are_kept() {
+        use tablecli_core::Adapter;
+        let (adapter, file) = scripted(
+            "describing-plugin",
+            r#"read line; case "$line" in *x.db*) echo '{"id":1,"result":"the x database"}';; *) echo '{"id":1,"error":{"kind":"query","message":"no"}}';; esac"#,
+        );
+        assert_eq!(adapter.describe(&path_values("/a/x.db")), "the x database");
+        assert_eq!(adapter.describe(&path_values("/a/x.db")), "the x database");
+        assert_eq!(starts(&file), 1);
+        assert_eq!(adapter.describe(&path_values("/a/y.db")), "y.db");
+        assert_eq!(adapter.describe(&path_values("/a/y.db")), "y.db");
+        assert_eq!(starts(&file), 2);
+    }
+
+    /// A plugin slow to answer (its first start, on macOS after a rebuild)
+    /// gets the generic label first and its own once it answers, without
+    /// being started again.
+    #[cfg(unix)]
+    #[test]
+    fn a_late_label_shows_once_it_comes() {
+        use std::time::{Duration, Instant};
+        use tablecli_core::Adapter;
+        let (adapter, file) = scripted(
+            "late-plugin",
+            r#"read line; sleep 1; echo '{"id":1,"result":"late label"}'"#,
+        );
+        let values = path_values("/a/z.db");
+        assert_eq!(adapter.describe(&values), "z.db");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while adapter.describe(&values) != "late label" && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(adapter.describe(&values), "late label");
+        assert_eq!(starts(&file), 1);
+    }
+
+    /// `parse_target` is asked once per target: the connections dialog
+    /// asks it for every container it lists, at every frame.
+    #[cfg(unix)]
+    #[test]
+    fn a_target_is_parsed_once() {
+        use std::time::Instant;
+        use tablecli_core::Adapter;
+        let (adapter, file) = scripted(
+            "parsing-plugin",
+            r#"read line; case "$line" in *mute:one*) echo '{"id":1,"result":{"values":{"path":"/one"}}}';; *) echo '{"id":1,"result":null}';; esac"#,
+        );
+        let started = Instant::now();
+        let one = adapter.parse_target("mute:one").expect("parsed");
+        let first = started.elapsed();
+        assert_eq!(one.values.get("path").map(String::as_str), Some("/one"));
+        let started = Instant::now();
+        let again = adapter.parse_target("mute:one").expect("parsed");
+        let second = started.elapsed();
+        assert_eq!(again.values, one.values);
+        assert!(adapter.parse_target("mute:two").is_none());
+        assert!(adapter.parse_target("mute:two").is_none());
+        let count = starts(&file);
+        assert_eq!(count, 2, "first {first:?}, second {second:?}");
     }
 }

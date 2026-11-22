@@ -131,16 +131,20 @@ Plugins with one adapter can ignore all of this.
 `params`: `{"target": "data/sales.csv"}`. This turns a command-line target
 into option values. tablecli only asks when the target's scheme or extension
 is one you declared. The result is `{"values": {...}, "secrets": {...}}`, or
-`null` if you don't accept the target.
+`null` if you don't accept the target. The answer should depend on the
+target only: tablecli keeps it for the run and doesn't ask again for the
+same target (an error or no answer isn't kept).
 
 #### `describe`
 
 Only sent if `hello` said `"describe": true` and gave no `label`.
 `params`: `{"values": {...}}`. The result is a short name for a connection
 with those values, e.g. `"warehouse"` or `"db.example.com/app"`. tablecli
-asks once per set of values and caches the answer. It waits at most 0.5 s,
-then falls back to the first path option's file name or the first required
-option.
+asks once per set of values and keeps the answer for the run. It waits at
+most 0.5 s, showing the first path option's file name or the first required
+option meanwhile; an answer that comes later (up to 20 s, for a slow first
+start) is used from then on. An error, or no answer, is kept too: that
+fallback stays for the rest of the run.
 
 #### `connect`
 

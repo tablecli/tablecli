@@ -377,18 +377,17 @@ async fn the_files_adapter_lists_a_folder_and_reads_its_files() {
         canonical.to_str()
     );
     // The label is the plugin's answer to `describe`, which the host waits
-    // 500 ms for before it uses a generic one (and asks again next time).
-    // A debug build of the plugin on a busy machine can take longer to
-    // start, so ask until it has answered once.
+    // 500 ms for before it uses a generic one; an answer that comes later
+    // is used from then on. A debug build of the plugin on a busy machine
+    // can take longer to start, so look until it has come.
     let label = format!(
         "{}/",
         dir.file_name().and_then(|n| n.to_str()).unwrap_or("")
     );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
     let mut described = files.describe(&parsed.values);
-    for _ in 0..40 {
-        if described == label {
-            break;
-        }
+    while described != label && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(50));
         described = files.describe(&parsed.values);
     }
     assert_eq!(described, label);

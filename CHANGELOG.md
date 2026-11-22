@@ -339,6 +339,30 @@ to that folder's own `queries`. Deleting a query already removed a link
 and not its target; a test now says so. Reading a query through a link
 is unchanged. The user's own saved queries live in `state.db` and are not
 affected.
+### 2026-11-22 — A plugin that doesn't answer `describe` is asked once (26.9)
+
+A plugin that says it answers `describe` (a connection's label) and
+doesn't, or answers with an error, was started again at every frame the
+connections dialog drew: half a second and a process each time, for each
+such connection (seen: a second call took 0.5 s and started a second
+process; in the TUI, ten keys in the dialog started the plugin six more
+times). The label is now asked once per set of values, and what came of
+it is kept for the run like an answer: the label, or that there was
+none, in which case the generic label stays. The question runs in a
+thread of its own: the frame waits for it at most half a second, as
+before, and the thread waits up to the 20 s a slow first start may take
+(on macOS after a rebuild), so a label that comes late is shown from
+then on rather than lost. Retrying a failure later was left out: after
+20 s a plugin that hasn't answered isn't slow, and every retry would
+stall a frame again.
+
+The same was true of `parse_target`, which the connections dialog asks
+for each Docker container it lists, at every frame: a plugin serving one
+of those databases was started each time. Its answers (values, or "not
+mine") are now kept per target for the run, with their secrets still
+wrapped; a failure isn't kept, so a later use asks again, as before.
+`docs/plugins.md` says what is kept.
+
 ### 2026-11-22 — What `before_connect` and `ssh` started ends with tablecli (26.8)
 
 A `before_connect` command runs through `sh -c`, and stopping it killed
