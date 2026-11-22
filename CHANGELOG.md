@@ -70,6 +70,17 @@ First pre-release, for testing.
 ## Decision log
 
 
+
+### 2026-11-23 — Usage: lost sessions and the transaction mark, for every database they apply to
+
+The usage page described a session lost inside a transaction for
+Postgres only, and said nothing of a transaction the server ends by
+itself. It now says what 26.1 and 26.2 do: the loss is reported on MySQL
+and SQL Server too, and on SQLite, MySQL and SQL Server the mark follows
+what the server says after each statement, with the cases a user is most
+likely to meet (DDL in MySQL, a cancelled change in SQLite, `XACT_ABORT`
+in SQL Server) and what the status line says then.
+
 ### 2026-11-23 — The end of a transaction is said together with the statement's own error
 
 When the server ends a transaction that no statement of the user's ended

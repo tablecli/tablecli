@@ -347,13 +347,29 @@ In Postgres a failed statement leaves the transaction unusable until
 `:rollback`, and catalog queries share the connection, so they fail too
 until then.
 
-If the server ends a Postgres session while a transaction is open on it
-(an administrator, `idle_in_transaction_session_timeout`, a restart or a
+If the server ends a Postgres, MySQL or SQL Server session while a
+transaction is open on it (an administrator's `KILL`, a timeout such as
+`idle_in_transaction_session_timeout` or `wait_timeout`, a restart or a
 failover; a dropped network does the same), the transaction is gone. The
 next statement says so and is not run; the transaction mark is cleared,
 and the statement after runs on a new session. If the session was lost
 during a `COMMIT`, the message says it's not known whether it committed.
-Outside a transaction a lost session is opened again without a word.
+Outside a transaction a lost session is opened again without a word (its
+`USE`, `SET` and temporary tables are gone with it). In SQL Server a
+cancelled statement can cost the session too: the message then says that
+the transaction was rolled back.
+
+A server can also end a transaction that no `COMMIT` or `ROLLBACK` of
+yours ended: MySQL commits it before DDL, SQLite rolls it back when a
+change inside it is cancelled or a trigger raises `ROLLBACK`, SQL Server
+rolls it back on an error with `XACT_ABORT ON`. SQLite, MySQL and SQL
+Server tell tablecli after every statement whether a transaction is open,
+so the mark follows them: it is cleared, and the status line says that
+the transaction is no longer open (in manual commit, the next run opens a
+new one). It is also set when the server opened one without a `BEGIN`
+(`SET autocommit = 0`, `SET IMPLICIT_TRANSACTIONS ON`, a `SAVEPOINT` in
+SQLite). For Postgres, DuckDB and plugins the mark follows the statements
+you run.
 
 ### Tabs on one connection
 
