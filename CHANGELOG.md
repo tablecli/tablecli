@@ -69,6 +69,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — SQLite: rows affected doesn't count what triggers did (25.24)
+
+The count after a statement was the difference of `total_changes()`
+before and after it, which also counts the rows its triggers and
+foreign-key actions changed: a one-row `UPDATE` on a table whose trigger
+inserts two rows elsewhere printed `3 rows affected`, and a `DELETE` of
+one parent row with three cascading children printed 4. It is now
+SQLite's `changes()`, the statement's own count, which leaves those out.
+`changes()` alone isn't enough: it keeps the count of the last `INSERT`,
+`UPDATE` or `DELETE` through any statement that changes nothing, so a
+`CREATE TABLE` after an `INSERT` would repeat it. The difference of
+`total_changes()` still decides whether the statement changed anything
+at all, and only then is `changes()` reported (never more than that
+difference). `INSERT ... RETURNING` reports its own count with its rows,
+also when the row limit stops reading early, since SQLite makes every
+change on the first step. A `DROP TABLE` that deletes rows through
+foreign keys reports the rows of the dropped table, as SQLite counts
+them.
+
 ### 2026-11-22 — DynamoDB: the columns come from the first page that has items (25.23)
 
 A filtered PartiQL scan reads a megabyte per page, and a page whose

@@ -264,6 +264,21 @@ impl SqliteConnection {
     }
 }
 
+impl SqliteConnection {
+    /// The rows the statement that just finished changed itself, given
+    /// `total_changes()` from before it. `total_changes()` also counts what
+    /// triggers and foreign-key actions changed; `changes()` doesn't, but it
+    /// keeps the count of the last INSERT, UPDATE or DELETE through
+    /// statements that change nothing. So: the statement's own count when it
+    /// changed anything, and nothing otherwise.
+    fn affected(&self, total_before: u64) -> Option<u64> {
+        let total = self.conn.total_changes().saturating_sub(total_before);
+        // A statement's own rows are among all it changed: the minimum only
+        // matters if `changes()` were left from an earlier statement.
+        (total > 0).then(|| self.conn.changes().min(total))
+    }
+}
+
 impl BlockingConnection for SqliteConnection {
     fn execute(&mut self, sql: &str, mut sink: BlockingRowSink) -> Result<ExecSummary> {
         let changes_before = self.conn.total_changes();
@@ -273,8 +288,7 @@ impl BlockingConnection for SqliteConnection {
             // DDL / DML without RETURNING.
             stmt.raw_execute().map_err(query_error)?;
             drop(stmt);
-            let changed = self.conn.total_changes().saturating_sub(changes_before);
-            return Ok(sink.finish((changed > 0).then_some(changed)));
+            return Ok(sink.finish(self.affected(changes_before)));
         }
 
         let columns: Vec<Column> = stmt
@@ -299,8 +313,7 @@ impl BlockingConnection for SqliteConnection {
         }
         drop(rows);
         drop(stmt);
-        let changed = self.conn.total_changes().saturating_sub(changes_before);
-        Ok(sink.finish((changed > 0).then_some(changed)))
+        Ok(sink.finish(self.affected(changes_before)))
     }
 
     fn children(&mut self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {

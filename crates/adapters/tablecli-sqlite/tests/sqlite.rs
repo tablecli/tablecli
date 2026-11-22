@@ -203,3 +203,72 @@ async fn missing_file_is_not_created_by_default() {
     assert!(err.to_string().contains("does not exist"));
     assert!(!path.exists());
 }
+
+/// Rows affected is the statement's own count: not what its triggers or
+/// foreign-key actions changed, and nothing carried over from an earlier
+/// statement.
+#[tokio::test]
+async fn rows_affected_is_the_statements_own_count() {
+    let conn = open(":memory:").await;
+    for sql in [
+        "PRAGMA foreign_keys = ON",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)",
+        "CREATE TABLE log (what TEXT)",
+        "CREATE TRIGGER t_upd AFTER UPDATE ON t BEGIN \
+           INSERT INTO log VALUES ('a'), ('b'); END",
+        "CREATE TRIGGER t_ins AFTER INSERT ON t BEGIN \
+           INSERT INTO log VALUES ('i'); END",
+        "CREATE TABLE parent (id INTEGER PRIMARY KEY)",
+        "CREATE TABLE child (pid INTEGER REFERENCES parent(id) ON DELETE CASCADE)",
+        "INSERT INTO parent VALUES (1), (2)",
+        "INSERT INTO child VALUES (1), (1), (1), (2)",
+    ] {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    let affected = |sql: &'static str| {
+        let conn = conn.clone();
+        async move {
+            let (s, _, _) = run(&conn, sql, None).await.expect(sql);
+            s.rows_affected
+        }
+    };
+    // Each inserted row also inserts one into `log`.
+    assert_eq!(
+        affected("INSERT INTO t VALUES (1, 'x'), (2, 'y')").await,
+        Some(2)
+    );
+    // The trigger inserts two rows elsewhere.
+    assert_eq!(affected("UPDATE t SET v = 'z' WHERE id = 1").await, Some(1));
+    // The cascade deletes three children.
+    assert_eq!(affected("DELETE FROM parent WHERE id = 1").await, Some(1));
+    assert_eq!(affected("DELETE FROM parent WHERE id = 99").await, None);
+    // Statements that change nothing don't repeat an earlier count.
+    assert_eq!(affected("CREATE TABLE other (x)").await, None);
+    let (s, _, rows) = run(&conn, "SELECT count(*) FROM log", None)
+        .await
+        .expect("select");
+    assert_eq!(rows, vec![vec![Value::Int(4)]]);
+    assert_eq!(s.rows_affected, None);
+
+    // RETURNING: the rows it returns, and its own count.
+    let (s, _, rows) = run(
+        &conn,
+        "INSERT INTO t VALUES (3, 'r'), (4, 's') RETURNING id",
+        None,
+    )
+    .await
+    .expect("returning");
+    assert_eq!(rows, vec![vec![Value::Int(3)], vec![Value::Int(4)]]);
+    assert_eq!(s.rows_affected, Some(2));
+    // Stopped at the row limit: SQLite makes every change on the first step.
+    let (s, _, rows) = run(
+        &conn,
+        "INSERT INTO t VALUES (5, 'r'), (6, 's'), (7, 't') RETURNING id",
+        Some(1),
+    )
+    .await
+    .expect("returning, limited");
+    assert_eq!(rows.len(), 1);
+    assert!(s.truncated);
+    assert_eq!(s.rows_affected, Some(3));
+}
