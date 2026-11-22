@@ -478,6 +478,32 @@ running the statements by hand asks on it (`protect.rs`): on production
 a second prompt, after the review. Sorting or filtering a browsed table
 runs on the table's connection, wherever the catalog's cursor is. Plan:
 [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — ER diagram: control characters never reach the terminal (25.13)
+
+A SQLite table named `a<ESC>]0;PWNED<BEL>b` and `:erd`: the sequence
+that sets the window title went to the terminal as it stood (a debug
+build panicked in ratatui instead). The diagram is the one view that
+writes cells one character at a time with `set_char`, which takes what
+it is given, and the table, column and type names reached it uncleaned;
+everything else goes through ratatui's string writers, which drop
+control characters, or through the grid, which replaces them. A Mermaid
+file opened from disk took the same path. Now the drawing replaces
+control characters as the grid does (a line break as `↵`, a tab as a
+space, the rest as `�`, one function, `ui::printable`, for both) before
+the layout measures a name, so a newline doesn't add a line to a box,
+and the view passes every character through the same function as it
+writes it, so the screen is safe whatever the drawing holds. Replaced
+rather than dropped, as in the grid: a name that differs only by an
+escape sequence stays visibly different. A new test builds the app on a
+SQLite database whose table, column and type names and cell values carry
+OSC, CSI (7-bit and C1), DCS, BEL, newline, tab, carriage return and DEL,
+draws every results view, pane focus and overlay, the completion popup
+and the connection form, and fails on any cell that holds a control
+character; the overlays and views are listed by an exhaustive `match`, so
+a new one doesn't compile until it is numbered there, and the test fails
+until it is drawn. It found nothing else today. Left out: a wide
+character (CJK) in a diagram is still given one column of the drawing,
+so its box's right border is pushed out of line.
 
 ### 2026-11-22 — Plan: milestone 25, what the review before publishing found
 

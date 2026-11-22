@@ -1034,13 +1034,7 @@ fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, width: u16, style: Style, r
     let mut out = String::with_capacity(width.min(text.len()));
     let mut used = 0;
     let mut truncated = false;
-    for c in text.chars() {
-        let c = match c {
-            '\n' | '\r' => '↵',
-            '\t' => ' ',
-            c if c.is_control() => '�',
-            c => c,
-        };
+    for c in text.chars().map(super::printable) {
         let w = c.width().unwrap_or(0);
         if used + w > width {
             truncated = true;

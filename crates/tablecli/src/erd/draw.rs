@@ -75,10 +75,14 @@ impl Drawing {
     }
 }
 
-/// `text` cut to `width` columns, with `…` when cut.
+/// `text` with its control characters replaced as the grid replaces them
+/// (escape sequences in a table's name must not reach the terminal), cut
+/// to `width` columns, with `…` when cut. Every text of a box goes
+/// through here before the layout measures it.
 fn cut(text: &str, width: usize) -> String {
+    let text: String = text.chars().map(crate::ui::printable).collect();
     if text.width() <= width {
-        return text.to_owned();
+        return text;
     }
     let mut out = String::new();
     for c in text.chars() {
@@ -363,6 +367,38 @@ mod tests {
                 .map(|b| b.table),
             Some(d.boxes[0].table)
         );
+    }
+
+    #[test]
+    fn control_characters_in_names_and_types_are_replaced_before_layout() {
+        // A table named to set the window title, with a column and a type
+        // carrying a colour change, a newline and a C1 CSI.
+        let mut t = table("a\x1b]0;PWNED\x07b", &[], 0);
+        t.info.columns.push(ColumnInfo {
+            name: "c\x1b[31m\nd".into(),
+            type_name: "TEXT\u{9b}2J\t\x7f".into(),
+            nullable: true,
+            default: None,
+            primary_key: false,
+        });
+        let diagram = Diagram {
+            tables: vec![t],
+            skipped: 0,
+        };
+        let d = draw(&diagram);
+        let t = text(&d);
+        let controls: Vec<char> = d
+            .rows
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|c| c.is_control())
+            .collect();
+        assert!(controls.is_empty(), "{controls:?}\n{t}");
+        assert_eq!(d.boxes[0].label, "a�]0;PWNED�b");
+        assert!(t.contains("c�[31m↵d  text�2j �"), "{t}");
+        // One line per column: the newline didn't add one.
+        assert_eq!(d.boxes[0].height, 2 + 4, "{t}");
     }
 
     #[test]

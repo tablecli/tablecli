@@ -7,6 +7,8 @@ pub(crate) mod complete;
 pub(crate) mod diagram;
 pub(crate) mod editor;
 pub(crate) mod form;
+#[cfg(all(test, feature = "sqlite"))]
+mod hostile_tests;
 pub(crate) mod json;
 pub(crate) mod json_tree;
 pub(crate) mod menu_list;
@@ -27,6 +29,21 @@ use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
 use crate::actions::Action;
 use crate::app::{App, ConfirmAction, Focus, Outcome, Overlay, ScrollTarget, fmt_duration};
+
+/// `c` as it may be shown in a cell: a line break as `↵`, a tab as a
+/// space, any other control character (C0, DEL, C1) as `�`. Text from a
+/// database or a file goes through this (or through ratatui's string
+/// writers, which drop control characters) before a cell holds it, since
+/// the terminal would act on it: an escape sequence can set the window
+/// title, change colours or clear the screen.
+pub(crate) fn printable(c: char) -> char {
+    match c {
+        '\n' | '\r' => '↵',
+        '\t' => ' ',
+        c if c.is_control() => '�',
+        c => c,
+    }
+}
 
 pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let [top, main, status] = Layout::vertical([

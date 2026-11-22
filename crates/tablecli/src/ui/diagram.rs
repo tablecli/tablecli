@@ -87,7 +87,8 @@ impl PaneView for DiagramView {
                     st = theme.accent.add_modifier(Modifier::BOLD);
                 }
                 let pos = (area.x + col as u16, area.y + row as u16);
-                buf[pos].set_char(ch).set_style(st);
+                // `draw` cleaned the texts; this holds whatever it's given.
+                buf[pos].set_char(crate::ui::printable(ch)).set_style(st);
             }
         }
     }
@@ -363,6 +364,23 @@ pub(crate) mod tests {
         let other = &v.drawing.boxes[1];
         let corner = &buf[(other.x as u16, other.y as u16)];
         assert_eq!(Some(corner.fg), theme.border.fg);
+    }
+
+    #[test]
+    fn a_drawing_holding_control_characters_puts_none_on_screen() {
+        // Whatever the drawing holds, the cells don't get it as it is.
+        let rows = vec!["a\x1b]0;x\x07\u{9b}\x7f\tb".chars().collect::<Vec<char>>()];
+        let width = rows[0].len();
+        let mut v = DiagramView {
+            drawing: crate::erd::draw::Drawing {
+                cells: vec![vec![Cell::Name; width]],
+                rows,
+                width,
+                boxes: Vec::new(),
+            },
+            ..DiagramView::default()
+        };
+        assert_eq!(render(&mut v, 20, 1).trim_end(), "a�]0;x��� b");
     }
 
     #[test]
