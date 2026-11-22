@@ -91,6 +91,38 @@ seen: a trigger raising `ROLLBACK` in SQLite left "Statement 4/4 failed"
 and nothing else. Both are shown now, the transaction first, since the
 statement's error is also in the results pane and the status line may be
 cut short.
+### 2026-11-23 — SQL Server: a plain read isn't followed by the transaction question
+
+Since the change "Connections say whether a transaction is open" the SQL
+Server adapter asked `@@TRANCOUNT` after every statement, also after a
+read. That doubled the round trips of the commonest statement (every
+page of a browsed table, every small read: one more network round trip
+each), and it changed what the user's next statement saw: `select n from
+t` (3 rows) then `select @@rowcount` returned 1 instead of 3. That entry
+said a read costs one more round trip; that is no longer so for a plain
+read.
+
+Now the question isn't asked after a read that succeeded when the text
+can't have changed the transaction (it starts with `SELECT` or `WITH`
+and has none of the words that open, end or run something:
+`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVE`, `EXEC`, `EXECUTE`, `SET`,
+`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`, `OPENQUERY`,
+`OPENROWSET`, `OPENDATASOURCE`), the transaction state is known, and
+implicit transactions are known to be off. Whether they are is learned
+with no extra round trip, in the question asked after other statements
+(`@@OPTIONS & 2`); a new or reopened session asks after its first
+statement. With `SET IMPLICIT_TRANSACTIONS ON`, where a read opens a
+transaction, reads are asked again. `:explain analyze`, which runs the
+statement, now leaves the transaction state right too, asked in the
+batch that switches the plan setting off.
+
+Measured as before (2,000 statements each, four rounds, release build,
+on a new local SQL Server 2022 container, so the numbers compare with
+each other better than with the earlier ones): `SELECT 1` 0.49–0.51 ms
+a statement, an `UPDATE` (statement plus the question) 0.94–0.98 ms.
+The server's count of requests read from the session shows one per
+plain read and two per other statement. Completes 26.2; see the
+amendment to [ADR 0012](docs/decisions/0012-sqlserver-driver.md).
 
 ### 2026-11-22 — MySQL, SQL Server: a session lost inside a transaction is reported
 

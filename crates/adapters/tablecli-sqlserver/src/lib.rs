@@ -223,6 +223,7 @@ impl Adapter for SqlServerAdapter {
             meta: Mutex::new(None),
             running: Arc::new(std::sync::Mutex::new(None)),
             transaction,
+            implicit: std::sync::Mutex::new(None),
         }))
     }
 }
@@ -327,6 +328,10 @@ struct MsConnection {
     /// (`@@TRANCOUNT` after the last one). `None` when that couldn't be
     /// learned: a session lost then may have had one.
     transaction: TransactionFlag,
+    /// Whether `IMPLICIT_TRANSACTIONS` is on in the session that runs
+    /// statements; `None` until a statement on it was followed by the
+    /// question (a new session's first is).
+    implicit: std::sync::Mutex<Option<bool>>,
 }
 
 /// The error when cancelling left the session out of step.
@@ -343,6 +348,33 @@ const CANCEL_RESET_IN_TRANSACTION: &str = "query cancelled; the SQL Server sessi
 const CATALOG_LOCK_TIMEOUT_MS: u32 = 5000;
 
 impl MsConnection {
+    fn implicit(&self) -> Option<bool> {
+        *self
+            .implicit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Records what the session said after a statement (`None`: not known,
+    /// as for a new session).
+    fn learned(&self, state: Option<State>) {
+        self.transaction.set(state.map(|s| s.open));
+        *self
+            .implicit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = state.map(|s| s.implicit);
+    }
+
+    /// Opens the session that runs statements; its setting isn't known yet.
+    async fn open_exec(&self) -> Result<Tds> {
+        let client = open(&self.config).await?;
+        *self
+            .implicit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        Ok(client)
+    }
+
     /// Runs `f` on the side session, (re)opening it if needed.
     async fn with_meta<T>(&self, f: impl AsyncFnOnce(&mut Tds) -> Result<T>) -> Result<T> {
         let mut guard = self.meta.lock().await;
@@ -431,37 +463,101 @@ async fn stream(
     Ok(shown.is_some())
 }
 
-/// `@@ROWCOUNT` of the statement just run, when it touched rows, and
-/// whether a transaction is open after it (`@@TRANCOUNT`), in one round
-/// trip.
-async fn rows_affected(
-    client: &mut Tds,
-) -> std::result::Result<(Option<u64>, bool), tiberius::error::Error> {
-    let row = client
-        .simple_query("SELECT CAST(@@ROWCOUNT AS bigint), @@TRANCOUNT")
-        .await?
-        .into_row()
-        .await?;
-    let affected = row
-        .as_ref()
-        .and_then(|r| r.get::<i64, _>(0))
-        .and_then(|n| u64::try_from(n).ok())
-        .filter(|n| *n > 0);
-    let open = row.and_then(|r| r.get::<i32, _>(1)).is_some_and(|n| n > 0);
-    Ok((affected, open))
+/// What the session says after a statement: whether a transaction is
+/// open (`@@TRANCOUNT`; a batch can open, end or keep one whatever its
+/// words say: `BEGIN TRY`, nested `BEGIN TRANSACTION`, `ROLLBACK
+/// TRANSACTION name`, an error with `XACT_ABORT ON`), and whether
+/// `IMPLICIT_TRANSACTIONS` is on (`@@OPTIONS & 2`), which decides whether
+/// a plain read may open one ([`plain_read`]).
+#[derive(Debug, Clone, Copy)]
+struct State {
+    open: bool,
+    implicit: bool,
 }
 
-/// Whether a transaction is open on the session (`@@TRANCOUNT`): a batch
-/// can open, end or keep one whatever its words say (`BEGIN TRY`, nested
-/// `BEGIN TRANSACTION`, `ROLLBACK TRANSACTION name`, an error with
-/// `XACT_ABORT ON`).
-async fn transaction_open(client: &mut Tds) -> std::result::Result<bool, tiberius::error::Error> {
-    let row = client
-        .simple_query("SELECT @@TRANCOUNT")
-        .await?
-        .into_row()
-        .await?;
-    Ok(row.and_then(|r| r.get::<i32, _>(0)).is_some_and(|n| n > 0))
+/// The session's [`State`] after the statement just run, and with
+/// `rowcount` that statement's `@@ROWCOUNT` when it touched rows, in one
+/// round trip.
+async fn ask_state(
+    client: &mut Tds,
+    rowcount: bool,
+) -> std::result::Result<(Option<u64>, State), tiberius::error::Error> {
+    let query = if rowcount {
+        "SELECT @@TRANCOUNT, @@OPTIONS & 2, CAST(@@ROWCOUNT AS bigint)"
+    } else {
+        "SELECT @@TRANCOUNT, @@OPTIONS & 2"
+    };
+    let row = client.simple_query(query).await?.into_row().await?;
+    Ok(read_state(row.as_ref(), rowcount))
+}
+
+fn read_state(row: Option<&tiberius::Row>, rowcount: bool) -> (Option<u64>, State) {
+    let int = |i: usize| row.and_then(|r| r.get::<i32, _>(i)).unwrap_or(0);
+    let affected = row
+        .filter(|_| rowcount)
+        .and_then(|r| r.get::<i64, _>(2))
+        .and_then(|n| u64::try_from(n).ok())
+        .filter(|n| *n > 0);
+    let state = State {
+        open: int(0) > 0,
+        implicit: int(1) != 0,
+    };
+    (affected, state)
+}
+
+/// Words that may open or end a transaction, run something that may, or
+/// make a statement more than a read (`INTO` creates a table, a function
+/// that goes to another server is not looked into).
+const NOT_A_READ: &[&str] = &[
+    "begin",
+    "commit",
+    "rollback",
+    "save",
+    "exec",
+    "execute",
+    "set",
+    "insert",
+    "update",
+    "delete",
+    "merge",
+    "into",
+    "openquery",
+    "openrowset",
+    "opendatasource",
+];
+
+/// Whether `sql` is a plain read, after which `@@TRANCOUNT` is what it was
+/// as long as `IMPLICIT_TRANSACTIONS` is off: it starts with `SELECT` or
+/// `WITH`, and none of its bare words (outside strings, comments and
+/// quoted names) is one of [`NOT_A_READ`]. A batch can hold several
+/// statements without semicolons (`SELECT 1 BEGIN TRAN`), hence every word
+/// counts, not only the first; a procedure is only called without `EXEC`
+/// as the first statement of a batch, which here is a `SELECT`.
+fn plain_read(sql: &str) -> bool {
+    use tablecli_core::TokenKind;
+    let tokens = tablecli_core::tokenize(sql, Dialect::SqlServer);
+    let mut code = tokens
+        .iter()
+        .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment));
+    let word = |t: &tablecli_core::Token| {
+        matches!(
+            t.kind,
+            TokenKind::Keyword | TokenKind::Identifier | TokenKind::Function | TokenKind::Type
+        )
+        .then(|| {
+            sql.get(t.range.clone())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+        })
+    };
+    let starts_as_read = code
+        .next()
+        .and_then(word)
+        .is_some_and(|w| matches!(w.as_str(), "select" | "with"));
+    starts_as_read
+        && !code
+            .filter_map(word)
+            .any(|w| NOT_A_READ.contains(&w.as_str()))
 }
 
 /// Sends `sql` and reads its whole reply, keeping the showplan documents
@@ -500,6 +596,20 @@ async fn showplans(
     Ok(docs)
 }
 
+/// Switches `STATISTICS XML` off and asks the session's [`State`], in one
+/// batch (unlike `SHOWPLAN_XML`, the setting needn't be alone in it).
+async fn switch_off_and_ask(
+    client: &mut Tds,
+) -> std::result::Result<State, tiberius::error::Error> {
+    let results = client
+        .simple_query("SET STATISTICS XML OFF; SELECT @@TRANCOUNT, @@OPTIONS & 2")
+        .await?
+        .into_results()
+        .await?;
+    let row = results.last().and_then(|rows| rows.first());
+    Ok(read_state(row, false).1)
+}
+
 /// Runs a batch and discards its reply.
 async fn run_batch(client: &mut Tds, sql: &str) -> std::result::Result<(), tiberius::error::Error> {
     client.simple_query(sql).await?.into_results().await?;
@@ -512,7 +622,7 @@ impl Connection for MsConnection {
         let sql = translate(sql);
         let mut guard = self.exec.lock().await;
         if guard.is_none() {
-            *guard = Some(open(&self.config).await?);
+            *guard = Some(self.open_exec().await?);
             // A session dropped where nothing could say so (a plan) may
             // have had a transaction: said now, and nothing runs before.
             let lost = self.transaction.get() != Some(false);
@@ -525,14 +635,24 @@ impl Connection for MsConnection {
             return Err(Error::Closed);
         };
         let in_tx = self.transaction.get() != Some(false);
+        // After a plain read that succeeds, nothing has changed what is
+        // known of the transaction: no question, and the next statement
+        // sees the read's `@@ROWCOUNT`.
+        let skip =
+            self.implicit() == Some(false) && self.transaction.get().is_some() && plain_read(&sql);
         let stop = Arc::new(Notify::new());
         if let Ok(mut running) = self.running.lock() {
             *running = Some(stop.clone());
         }
         let work = async {
             match stream(client, &sql, &mut sink).await {
-                Ok(true) => Ok((None, transaction_open(client).await?)),
-                Ok(false) => rows_affected(client).await,
+                Ok(true) if skip => Ok((None, None)),
+                Ok(true) => ask_state(client, false)
+                    .await
+                    .map(|(_, state)| (None, Some(state))),
+                Ok(false) => ask_state(client, true)
+                    .await
+                    .map(|(affected, state)| (affected, Some(state))),
                 Err(e) => Err(e),
             }
         };
@@ -555,7 +675,7 @@ impl Connection for MsConnection {
             let ack = tokio::time::timeout(CONNECT_TIMEOUT, client.cancel_query()).await;
             return match ack {
                 Ok(Ok(())) => {
-                    self.transaction.set(transaction_open(client).await.ok());
+                    self.learned(ask_state(client, false).await.ok().map(|(_, s)| s));
                     Err(Error::Cancelled)
                 }
                 Ok(Err(_)) | Err(_) => {
@@ -570,21 +690,23 @@ impl Connection for MsConnection {
             };
         };
         match result {
-            Ok((affected, open)) => {
-                self.transaction.set(Some(open));
+            Ok((affected, state)) => {
+                if let Some(state) = state {
+                    self.learned(Some(state));
+                }
                 Ok(sink.finish(affected).await)
             }
             Err(e) => {
                 let broken = if session_ok(&e) {
                     // An error can end the transaction (`XACT_ABORT ON`,
                     // a deadlock, severity 16 in a trigger) or not.
-                    match transaction_open(client).await {
-                        Ok(open) => {
-                            self.transaction.set(Some(open));
+                    match ask_state(client, false).await {
+                        Ok((_, state)) => {
+                            self.learned(Some(state));
                             false
                         }
                         Err(asking) => {
-                            self.transaction.set(None);
+                            self.learned(None);
                             !session_ok(&asking)
                         }
                     }
@@ -628,7 +750,7 @@ impl Connection for MsConnection {
         };
         let mut guard = self.exec.lock().await;
         if guard.is_none() {
-            *guard = Some(open(&self.config).await?);
+            *guard = Some(self.open_exec().await?);
         }
         let Some(client) = guard.as_mut() else {
             return Err(Error::Closed);
@@ -640,7 +762,15 @@ impl Connection for MsConnection {
             return Err(query_error(&e));
         }
         let result = showplans(client, &sql).await;
-        let reset = run_batch(client, &format!("SET {setting} OFF")).await;
+        let reset = if analyze {
+            // The statement ran: what it did to the transaction is asked
+            // in the batch that switches the setting off.
+            switch_off_and_ask(client).await.map(|state| {
+                self.learned(Some(state));
+            })
+        } else {
+            run_batch(client, &format!("SET {setting} OFF")).await
+        };
         if reset.is_err() || result.as_ref().is_err_and(|e| !session_ok(e)) {
             *guard = None;
         }
@@ -713,6 +843,45 @@ mod tests {
         assert_eq!(p.values.get(DATABASE).map(String::as_str), Some("x"));
         assert_eq!(p.values.get(ENCRYPT).map(String::as_str), Some("strict"));
         assert!(SqlServerAdapter.parse_target("postgres://u@h").is_none());
+    }
+
+    /// Only a read that can't change the transaction skips the question.
+    #[test]
+    fn plain_reads_are_told_from_the_rest() {
+        for sql in [
+            "SELECT 1",
+            "  -- note\n /* c */ select n from t where s = 'begin tran'",
+            "with c as (select 1 as n) select n from c",
+            "select [set], [into], \"exec\" from t",
+            "select count(*) from t; select 2",
+            "select dbo.f(n) from t",
+        ] {
+            assert!(plain_read(sql), "{sql}");
+        }
+        for sql in [
+            "select 1 begin tran",
+            "SELECT 1 COMMIT",
+            "select 1 rollback",
+            "select 1 save transaction a",
+            "select 1 exec p",
+            "select 1 execute('begin tran')",
+            "select 1 set implicit_transactions on",
+            "with c as (select 1 as n) select n into #x from c",
+            "select n into t2 from t",
+            "with c as (select 1 as n) insert into t select n from c",
+            "with c as (select 1 as n) update t set n = 2",
+            "with c as (select 1 as n) delete from t",
+            "with c as (select 1 as n) merge t using c on 1 = 0 when not matched then insert values (1);",
+            "select * from openquery(srv, 'select 1')",
+            "select * from OPENROWSET('x', 'y', 'select 1')",
+            "(select 1)",
+            "begin tran",
+            "update t set n = 1",
+            "declare @a int select @a",
+            "",
+        ] {
+            assert!(!plain_read(sql), "{sql}");
+        }
     }
 
     #[test]

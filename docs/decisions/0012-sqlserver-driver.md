@@ -130,3 +130,34 @@ error the next statements ran on a new session, each committing on its
 own, with nothing said. A session dropped where no statement could say so
 (a plan) is reported by the next statement, which isn't run. Outside a
 transaction the new session is opened without a word, as before.
+
+## Amended (2026-11-23): what is asked when
+
+The question that follows a statement is now `SELECT @@TRANCOUNT,
+@@OPTIONS & 2` (with `@@ROWCOUNT` after a statement without a result
+set), so the adapter also knows whether `IMPLICIT_TRANSACTIONS` is on.
+
+- A successful plain read is not followed by the question: one round
+  trip, and the next statement sees its `@@ROWCOUNT`, as before milestone
+  26. A plain read starts with `SELECT` or `WITH` and has none of the
+  bare words `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVE`, `EXEC`, `EXECUTE`,
+  `SET`, `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`, `OPENQUERY`,
+  `OPENROWSET`, `OPENDATASOURCE` (a batch can hold more statements
+  without semicolons; a procedure is called without `EXEC` only as a
+  batch's first statement). It is skipped only while implicit
+  transactions are known to be off (with them on, a read opens a
+  transaction) and the transaction state is known.
+- Everything else is asked: a statement without a result set (as
+  before, with `@@ROWCOUNT`), one with a result set that isn't a plain
+  read, a failed or cancelled one, and the first statement of a new or
+  reopened session whatever it is. `SET IMPLICIT_TRANSACTIONS` is a `SET`,
+  so the question after it learns the new value; a procedure's `SET` is
+  undone when it returns (checked on SQL Server 2022: `@@OPTIONS & 2` is
+  0 in the caller after a procedure that turns it on).
+- `:explain analyze` runs the statement: the question is part of the
+  batch that switches `STATISTICS XML` off, at no extra round trip. An
+  estimated plan runs nothing and asks nothing.
+
+As before milestone 26, `@@ROWCOUNT` and `@@ERROR` of a write or of a
+failed statement are not visible to a later statement: the question (or,
+before, the `@@ROWCOUNT` query) runs in between.

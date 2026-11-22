@@ -72,6 +72,7 @@ async fn sqlserver() {
     structure(&conn, &name).await;
     cancel(&conn).await;
     lost_session(&db.url).await;
+    plain_reads(&db.url).await;
     read_only(&db.url).await;
 
     ok(&conn, "USE master").await;
@@ -838,5 +839,128 @@ async fn lost_session(url: &str) {
     ok(&conn, &format!("INSERT INTO {t} VALUES (8)")).await;
     assert_ne!(connection_id(&conn).await, before);
     assert_eq!(seen().await, vec![vec![Value::Int(3)], vec![Value::Int(8)]]);
+    ok(&other, &format!("DROP TABLE {t}")).await;
+}
+
+/// Requests the server has read from the session `conn` runs on, as seen
+/// from `other`: one per batch the adapter sends.
+async fn requests(other: &Arc<dyn Connection>, connection: &str) -> i64 {
+    let (_, _, rows) = ok(
+        other,
+        &format!(
+            "SELECT CAST(num_reads AS bigint) FROM sys.dm_exec_connections \
+             WHERE connection_id = '{connection}'"
+        ),
+    )
+    .await;
+    match rows.first().and_then(|r| r.first()) {
+        Some(Value::Int(n)) => *n,
+        other => panic!("num_reads: {other:?}"),
+    }
+}
+
+/// How many batches the adapter sends for `sql` on `conn`.
+async fn batches_for(conn: &Arc<dyn Connection>, other: &Arc<dyn Connection>, sql: &str) -> i64 {
+    let connection = connection_id(conn).await;
+    let before = requests(other, &connection).await;
+    run(conn, sql, None)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    requests(other, &connection).await - before
+}
+
+/// A successful plain read is not followed by the `@@TRANCOUNT` question:
+/// it costs one round trip, and `@@ROWCOUNT` in the next statement is the
+/// read's. Whatever may change the transaction is still asked, and so is
+/// a session whose `IMPLICIT_TRANSACTIONS` isn't known (26.2).
+async fn plain_reads(url: &str) {
+    let conn = connect_to(url, &[]).await.expect("connect");
+    let other = connect_to(url, &[]).await.expect("second connection");
+    let t = format!("tempdb.dbo.tablecli_reads_{}", std::process::id());
+    ok(&other, &format!("DROP TABLE IF EXISTS {t}")).await;
+    ok(&other, &format!("CREATE TABLE {t} (n int)")).await;
+    ok(&other, &format!("INSERT INTO {t} VALUES (1), (2), (3)")).await;
+    let read = format!("SELECT n FROM {t}");
+    // The first statement of a session learns its setting.
+    ok(&conn, "SELECT 1").await;
+
+    ok(&conn, &read).await;
+    let (_, _, rows) = ok(&conn, "SELECT @@ROWCOUNT").await;
+    assert_eq!(rows, vec![vec![Value::Int(3)]], "the read's row count");
+    assert_eq!(batches_for(&conn, &other, &read).await, 1, "one round trip");
+    assert_eq!(
+        batches_for(&conn, &other, "with c as (select 1 as n) select n from c").await,
+        1
+    );
+    assert_eq!(conn.transaction_open(), Some(false));
+
+    // Asked: what may change the transaction, or isn't a read.
+    for sql in [
+        "with c as (select 1 as n) select n into #x from c",
+        "SELECT 1 EXEC('SELECT 2')",
+        &format!("UPDATE {t} SET n = n WHERE 1 = 0"),
+        "DECLARE @a int = 1 SELECT @a",
+        "select 1 begin transaction",
+    ] {
+        assert_eq!(batches_for(&conn, &other, sql).await, 2, "{sql}");
+    }
+    assert_eq!(
+        conn.transaction_open(),
+        Some(true),
+        "select 1 begin transaction"
+    );
+    assert_eq!(batches_for(&conn, &other, &read).await, 1);
+    ok(&conn, "COMMIT").await;
+    assert_eq!(conn.transaction_open(), Some(false));
+
+    // Implicit transactions: a read opens one, so reads are asked.
+    ok(&conn, "SET IMPLICIT_TRANSACTIONS ON").await;
+    assert_eq!(batches_for(&conn, &other, &read).await, 2);
+    assert_eq!(conn.transaction_open(), Some(true), "the read opened one");
+    ok(&conn, "SET IMPLICIT_TRANSACTIONS OFF").await;
+    ok(&conn, "COMMIT").await;
+    assert_eq!(conn.transaction_open(), Some(false));
+    assert_eq!(batches_for(&conn, &other, &read).await, 1, "skipped again");
+
+    // A procedure's SET is undone when it returns.
+    let proc = format!("dbo.tablecli_implicit_{}", std::process::id());
+    ok(&other, &format!("DROP PROCEDURE IF EXISTS {proc}")).await;
+    ok(
+        &other,
+        &format!("CREATE PROCEDURE {proc} AS SET IMPLICIT_TRANSACTIONS ON"),
+    )
+    .await;
+    ok(&conn, &format!("EXEC {proc}")).await;
+    let (_, _, rows) = ok(&conn, "SELECT @@OPTIONS & 2").await;
+    assert_eq!(rows, vec![vec![Value::Int(0)]], "restored on return");
+    ok(&conn, &read).await;
+    assert_eq!(conn.transaction_open(), Some(false));
+    ok(&other, &format!("DROP PROCEDURE {proc}")).await;
+
+    // A session opened again doesn't know its setting yet.
+    kill(&other, spid(&conn).await).await;
+    run(&conn, "SELECT 1", None)
+        .await
+        .expect_err("met the closed session");
+    // (Its first statement is asked: the next one sees the question's row
+    // count, 1, not the read's.)
+    ok(&conn, &read).await;
+    let (_, _, rows) = ok(&conn, "SELECT @@ROWCOUNT").await;
+    assert_eq!(rows, vec![vec![Value::Int(1)]], "learns it");
+    ok(&conn, &read).await;
+    let (_, _, rows) = ok(&conn, "SELECT @@ROWCOUNT").await;
+    assert_eq!(rows, vec![vec![Value::Int(3)]], "then knows it");
+    assert_eq!(batches_for(&conn, &other, &read).await, 1);
+
+    // A plan with actual counts runs the statement: the state follows.
+    let plan = conn.plan("BEGIN TRANSACTION", true).await.expect("plan");
+    assert!(plan.is_some());
+    assert_eq!(
+        conn.transaction_open(),
+        Some(true),
+        "the plan's statement ran"
+    );
+    ok(&conn, "ROLLBACK").await;
+    assert_eq!(conn.transaction_open(), Some(false));
     ok(&other, &format!("DROP TABLE {t}")).await;
 }
