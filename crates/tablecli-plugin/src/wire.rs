@@ -181,6 +181,7 @@ pub(crate) fn error_to_json(e: &Error) -> Json {
         Error::Cancelled => ("cancelled", String::new()),
         Error::Unsupported(m) => ("unsupported", (*m).to_owned()),
         Error::Closed => ("closed", String::new()),
+        Error::TransactionLost(m) => ("transaction_lost", m.clone()),
     };
     json!({ "kind": kind, "message": message })
 }
@@ -196,6 +197,7 @@ pub(crate) fn error_from_json(j: &Json) -> Error {
         "connect" => Error::Connect(message),
         "cancelled" => Error::Cancelled,
         "closed" => Error::Closed,
+        "transaction_lost" => Error::TransactionLost(message),
         // Unsupported carries a &'static str; keep the plugin's text as a query error.
         _ => Error::Query(message),
     }
@@ -523,6 +525,17 @@ mod tests {
     }
 
     use super::*;
+
+    /// A lost transaction keeps its kind across the protocol, so the app
+    /// can reset its mark for a plugin's connection too.
+    #[test]
+    fn a_lost_transaction_keeps_its_kind() {
+        let lost = Error::TransactionLost("session gone".into());
+        match error_from_json(&error_to_json(&lost)) {
+            Error::TransactionLost(m) => assert_eq!(m, "session gone"),
+            other => panic!("{other:?}"),
+        }
+    }
 
     fn round_trip(v: Value) {
         let j = value_to_json(&v);

@@ -72,11 +72,14 @@ piece.
 ### Errors
 
 ```json
-{"kind": "config" | "connect" | "query" | "cancelled" | "unsupported" | "closed", "message": "…"}
+{"kind": "config" | "connect" | "query" | "cancelled" | "unsupported" | "closed" | "transaction_lost", "message": "…"}
 ```
 
 The message is shown to the user as is: pass the database's own error text
-through.
+through. `transaction_lost` says the session ended while a transaction was
+open (the transaction is gone; tablecli stops showing one as open): a
+plugin that reconnects on its own returns it rather than running the
+statement on the new session.
 
 ### Methods
 

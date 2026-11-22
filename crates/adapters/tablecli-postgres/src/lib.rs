@@ -14,7 +14,10 @@
 //!
 //! A connection whose socket closed (server restart, network drop) is opened
 //! again on the next statement; the statement that hit the closed socket
-//! fails rather than being retried, since it may have written.
+//! fails rather than being retried, since it may have written. If a
+//! transaction was open on the closed session, it is gone: the statement
+//! that finds out fails with [`Error::TransactionLost`] (and is not run),
+//! and only the one after runs on a new session.
 
 mod catalog;
 mod decode;
@@ -187,6 +190,7 @@ impl Adapter for PostgresAdapter {
             client: tokio::sync::Mutex::new(Arc::new(client)),
             cancel,
             in_transaction: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
             zone: std::sync::Mutex::new(zone),
             transport,
         }))
@@ -283,8 +287,12 @@ struct PgConnection {
     client: tokio::sync::Mutex<Arc<Client>>,
     cancel: Arc<PgCancel>,
     /// A transaction is open on the session, from the `BEGIN`/`COMMIT`
-    /// statements run on it (decides how a cursor is wrapped).
+    /// statements run on it (decides how a cursor is wrapped, and whether a
+    /// closed session lost one).
     in_transaction: AtomicBool,
+    /// A catalog load replaced a session that had a transaction open; the
+    /// next statement fails saying so instead of running.
+    lost: AtomicBool,
     /// The session's `TimeZone`, for showing `timestamptz` (`None`: UTC).
     zone: std::sync::Mutex<Option<jiff::tz::TimeZone>>,
     /// Learned when connecting; a reconnect uses the same settings.
@@ -323,12 +331,15 @@ impl PgConnection {
     async fn client(&self) -> Result<Arc<Client>> {
         let mut guard = self.client.lock().await;
         if guard.is_closed() {
+            // A new session has no transaction, and the default zone. A
+            // transaction the old one had is reported by the next statement.
+            if self.in_transaction.swap(false, Ordering::SeqCst) {
+                self.lost.store(true, Ordering::SeqCst);
+            }
             let client = open(&self.config, self.tls.as_ref()).await?;
             if let Ok(mut token) = self.cancel.token.lock() {
                 *token = client.cancel_token();
             }
-            // A new session has no transaction, and the default zone.
-            self.in_transaction.store(false, Ordering::SeqCst);
             let zone = session_zone(&client).await;
             *self
                 .zone
@@ -338,6 +349,53 @@ impl PgConnection {
         }
         Ok(guard.clone())
     }
+
+    /// Whether the session closed with a transaction open, found now (the
+    /// socket closed while idle) or by a catalog load that reconnected.
+    /// Either way the transaction is no longer tracked as open.
+    async fn transaction_lost(&self) -> bool {
+        let guard = self.client.lock().await;
+        self.lost.swap(false, Ordering::SeqCst)
+            || (guard.is_closed() && self.in_transaction.swap(false, Ordering::SeqCst))
+    }
+}
+
+/// The statement found the session closed with a transaction open.
+const LOST_BEFORE: &str = "the session was lost (closed by the server or the network) and the \
+     open transaction was rolled back: nothing of it was committed. This statement was not run; \
+     the next one runs on a new session";
+
+/// The session ended while `sql` ran inside a transaction (`why`: the
+/// driver's or server's error).
+fn lost_during(sql: &str, why: &str) -> String {
+    let first = sql
+        .trim_start()
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(first.as_str(), "commit" | "end") {
+        format!(
+            "the session was lost during the commit ({why}): whether the transaction was \
+             committed is not known. The next statement runs on a new session"
+        )
+    } else {
+        format!(
+            "the session was lost during this statement ({why}) and the open transaction was \
+             rolled back: nothing of it was committed. The next statement runs on a new session"
+        )
+    }
+}
+
+/// Whether an error ends the session: the driver found the connection
+/// closed, or the server sent a fatal error (`pg_terminate_backend`, an
+/// idle-in-transaction timeout, a shutdown) and closes it next.
+fn ends_session(e: &tokio_postgres::Error) -> bool {
+    use tokio_postgres::error::Severity;
+    e.is_closed()
+        || e.as_db_error()
+            .and_then(tokio_postgres::error::DbError::parsed_severity)
+            .is_some_and(|s| matches!(s, Severity::Fatal | Severity::Panic))
 }
 
 struct PgCancel {
@@ -377,13 +435,26 @@ const NO_PARAMS: [&(dyn ToSql + Sync); 0] = [];
 #[async_trait]
 impl Connection for PgConnection {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
+        // Nothing runs on a new session before the loss of the old one's
+        // transaction has been reported.
+        if self.transaction_lost().await {
+            return Err(Error::TransactionLost(LOST_BEFORE.to_owned()));
+        }
         let client = self.client().await?;
         let zone = self.zone();
+        let in_tx = self.in_transaction.load(Ordering::SeqCst);
         let result = if sink.limit().is_some() && cursor_candidate(sql) {
             self.execute_with_cursor(&client, sql, sink, zone.as_ref())
                 .await
         } else {
             execute_plain(&client, sql, sink, zone.as_ref()).await
+        };
+        let result = match result {
+            Err(e) if in_tx && (ends_session(&e) || client.is_closed()) => {
+                self.in_transaction.store(false, Ordering::SeqCst);
+                return Err(Error::TransactionLost(lost_during(sql, &pg_message(&e))));
+            }
+            other => other.map_err(query_error),
         };
         if result.is_ok()
             && let Some(open) = tablecli_core::transaction_effect(sql)
@@ -450,7 +521,7 @@ impl PgConnection {
         sql: &str,
         sink: RowSink,
         zone: Option<&jiff::tz::TimeZone>,
-    ) -> Result<ExecSummary> {
+    ) -> Result<ExecSummary, tokio_postgres::Error> {
         let in_tx = self.in_transaction.load(Ordering::SeqCst);
         let (open, undo, done) = if in_tx {
             (
@@ -471,8 +542,8 @@ impl PgConnection {
         let declare = format!("{open}; DECLARE {CURSOR} NO SCROLL CURSOR FOR {body}");
         if let Err(e) = client.batch_execute(&declare).await {
             let _ = client.batch_execute(&undo).await;
-            if e.code() == Some(&SqlState::QUERY_CANCELED) {
-                return Err(Error::Cancelled);
+            if e.code() == Some(&SqlState::QUERY_CANCELED) || ends_session(&e) {
+                return Err(e);
             }
             // Not something a cursor can hold: run it as usual (which also
             // reports a genuine error in the statement).
@@ -480,7 +551,7 @@ impl PgConnection {
         }
         match fetch_all(client, sink, zone).await {
             Ok(summary) => {
-                client.batch_execute(&done).await.map_err(query_error)?;
+                client.batch_execute(&done).await?;
                 Ok(summary)
             }
             Err(e) => {
@@ -501,11 +572,10 @@ async fn fetch_all(
     client: &Client,
     mut sink: RowSink,
     zone: Option<&jiff::tz::TimeZone>,
-) -> Result<ExecSummary> {
+) -> Result<ExecSummary, tokio_postgres::Error> {
     let fetch = client
         .prepare(&format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}"))
-        .await
-        .map_err(query_error)?;
+        .await?;
     sink.set_columns(
         fetch
             .columns()
@@ -515,21 +585,17 @@ async fn fetch_all(
     );
     let width = fetch.columns().len();
     loop {
-        let rows = client
-            .query_raw(&fetch, NO_PARAMS)
-            .await
-            .map_err(query_error)?;
+        let rows = client.query_raw(&fetch, NO_PARAMS).await?;
         pin_mut!(rows);
         let mut got = 0;
         while let Some(row) = rows.next().await {
-            let row = row.map_err(query_error)?;
+            let row = row?;
             got += 1;
             let values = decode::with_zone(zone, || {
                 (0..width)
                     .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
                     .collect::<std::result::Result<Vec<Value>, _>>()
-            })
-            .map_err(query_error)?;
+            })?;
             if sink.push(values).await.is_break() {
                 // The rest of this batch (at most FETCH_ROWS) is drained by
                 // the driver; the server produces nothing more.
@@ -548,13 +614,10 @@ async fn execute_plain(
     sql: &str,
     mut sink: RowSink,
     zone: Option<&jiff::tz::TimeZone>,
-) -> Result<ExecSummary> {
-    let stmt = client.prepare(sql).await.map_err(query_error)?;
+) -> Result<ExecSummary, tokio_postgres::Error> {
+    let stmt = client.prepare(sql).await?;
     if stmt.columns().is_empty() {
-        let n = client
-            .execute_raw(&stmt, NO_PARAMS)
-            .await
-            .map_err(query_error)?;
+        let n = client.execute_raw(&stmt, NO_PARAMS).await?;
         return Ok(sink.finish((n > 0).then_some(n)).await);
     }
     sink.set_columns(
@@ -564,19 +627,15 @@ async fn execute_plain(
             .collect(),
     );
     let width = stmt.columns().len();
-    let rows = client
-        .query_raw(&stmt, NO_PARAMS)
-        .await
-        .map_err(query_error)?;
+    let rows = client.query_raw(&stmt, NO_PARAMS).await?;
     pin_mut!(rows);
     while let Some(row) = rows.next().await {
-        let row = row.map_err(query_error)?;
+        let row = row?;
         let values = decode::with_zone(zone, || {
             (0..width)
                 .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
                 .collect::<std::result::Result<Vec<Value>, _>>()
-        })
-        .map_err(query_error)?;
+        })?;
         if sink.push(values).await.is_break() {
             // Remaining rows are drained by the driver and discarded
             // (queries with a row limit use a cursor instead).

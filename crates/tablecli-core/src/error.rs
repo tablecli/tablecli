@@ -24,6 +24,14 @@ pub enum Error {
     /// The connection was closed (or its worker thread exited).
     #[error("connection closed")]
     Closed,
+    /// The session ended (closed by the server, a timeout or the network)
+    /// while a transaction was open on it: the transaction is gone, and no
+    /// transaction is open any more. The message says what became of the
+    /// statement. Adapters that reconnect on their own return this instead
+    /// of running anything on the new session; the application resets its
+    /// "transaction open" mark when it sees it.
+    #[error("{0}")]
+    TransactionLost(String),
 }
 
 impl Error {

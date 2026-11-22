@@ -40,9 +40,21 @@ impl App {
                 .is_none_or(|s| transaction_effect(s).is_none())
     }
 
-    /// Records the effect of a statement that ran successfully on `id`.
-    pub(crate) fn track_transaction(&mut self, id: SessionId, sql: &str) {
-        if let Some(open) = transaction_effect(sql) {
+    /// Records the effect of a finished statement on `id`: one that ran
+    /// opens or ends a transaction by what it is; one that found the
+    /// session lost with a transaction open leaves none open.
+    pub(crate) fn track_transaction(
+        &mut self,
+        id: SessionId,
+        sql: &str,
+        result: &Result<tablecli_core::ExecSummary, tablecli_core::Error>,
+    ) {
+        let open = match result {
+            Ok(_) => transaction_effect(sql),
+            Err(tablecli_core::Error::TransactionLost(_)) => Some(false),
+            Err(_) => None,
+        };
+        if let Some(open) = open {
             self.transactions.entry(id).or_default().open = open;
         }
     }
@@ -230,5 +242,112 @@ mod tests {
         pump(&mut app, &mut rx).await;
         assert!(!app.tx_state(id).open);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Postgres session ended by the server inside a Manual-mode
+    /// transaction: the next run fails saying so, the open mark is reset,
+    /// and the run after opens a new transaction on the new session.
+    #[cfg(feature = "postgres")]
+    #[tokio::test]
+    async fn a_lost_session_ends_the_open_transaction() {
+        use crate::app::{App, Msg};
+        use std::time::Duration;
+        use tablecli_core::{ResultEvent, RowSink, Value};
+
+        let Some((db, other)) = crate::testdb::postgres().await else {
+            return;
+        };
+        let rows = async |sql: &str| {
+            let (sink, mut rx) = RowSink::channel(None);
+            other.execute(sql, sink).await.expect(sql);
+            let mut out = Vec::new();
+            while let Some(ev) = rx.recv().await {
+                if let ResultEvent::Rows(rows) = ev {
+                    out.extend(rows.into_iter().map(Vec::from));
+                }
+            }
+            out
+        };
+        let table = format!("tablecli_lost_tx_{}", std::process::id());
+        rows(&format!("DROP TABLE IF EXISTS {table}")).await;
+        rows(&format!("CREATE TABLE {table} (n int)")).await;
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
+            {
+                app.on_msg(msg);
+            }
+        }
+        let adapter = crate::registry::by_id("postgres").expect("postgres");
+        let parsed = adapter.parse_target(&db.url).expect("target");
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        pump(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        let id = app.active.expect("active");
+
+        app.toggle_transaction_mode();
+        app.run(vec![
+            format!("insert into {table} values (1)"),
+            "select pg_backend_pid()".into(),
+        ]);
+        pump(&mut app, &mut rx).await;
+        assert!(app.tx_state(id).open, "{:?}", app.status);
+        let pid = rows(
+            "select pid from pg_stat_activity where application_name = 'tablecli' \
+                        and state like 'idle in transaction%'",
+        )
+        .await;
+        let [row] = pid.as_slice() else {
+            panic!("one session in a transaction: {pid:?}");
+        };
+        let pid = row[0].to_string();
+        rows(&format!("select pg_terminate_backend({pid})")).await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !rows(&format!("select 1 from pg_stat_activity where pid = {pid}"))
+            .await
+            .is_empty()
+        {
+            assert!(std::time::Instant::now() < deadline, "session still there");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        app.run(vec![format!("insert into {table} values (2)")]);
+        pump(&mut app, &mut rx).await;
+        let ti = app.tab;
+        let shown = app.tabs[ti].view.message().map(|m| m.text.clone());
+        assert!(
+            shown
+                .as_deref()
+                .is_some_and(|m| m.contains("session was lost")),
+            "{shown:?} {:?}",
+            app.status
+        );
+        assert!(!app.tx_state(id).open, "the mark is reset");
+        assert!(app.open_transactions().is_empty());
+        assert!(rows(&format!("select n from {table}")).await.is_empty());
+
+        // The next run opens a new transaction on the new session.
+        app.run(vec![format!("insert into {table} values (3)")]);
+        pump(&mut app, &mut rx).await;
+        assert!(app.tx_state(id).open, "{:?}", app.status);
+        app.end_transaction(true);
+        pump(&mut app, &mut rx).await;
+        assert!(!app.tx_state(id).open);
+        assert_eq!(
+            rows(&format!("select n from {table}")).await,
+            vec![vec![Value::Int(3)]]
+        );
+        rows(&format!("DROP TABLE {table}")).await;
     }
 }

@@ -324,6 +324,14 @@ In Postgres a failed statement leaves the transaction unusable until
 `:rollback`, and catalog queries share the connection, so they fail too
 until then.
 
+If the server ends a Postgres session while a transaction is open on it
+(an administrator, `idle_in_transaction_session_timeout`, a restart or a
+failover; a dropped network does the same), the transaction is gone. The
+next statement says so and is not run; the transaction mark is cleared,
+and the statement after runs on a new session. If the session was lost
+during a `COMMIT`, the message says it's not known whether it committed.
+Outside a transaction a lost session is opened again without a word.
+
 ### Your own keys
 
 Add keys in `settings.toml` under `[keys]`: an action name and one key or

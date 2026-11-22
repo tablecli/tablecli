@@ -332,6 +332,33 @@ asks the server for the multi-statement capability unconditionally and
 has no option to leave it out, nor a public way to send
 `COM_SET_OPTION` afterwards; tablecli sends one statement at a time
 either way, so the splitter is what has to be right.
+### 2026-11-22 — Postgres: a session lost inside a transaction is reported (25.18)
+
+After `BEGIN` and an `INSERT`, a session ended by the server
+(`pg_terminate_backend`; an idle-in-transaction timeout, a restart or a
+failover does the same) was opened again on the next statement without a
+word: the next `INSERT` and the `COMMIT` succeeded on the new session,
+the table held only the second row, and the status bar still showed a
+transaction open. The adapter already tracked whether a transaction was
+open; now, when it finds the session closed with one open, the statement
+is not run and fails with a new core error, `Error::TransactionLost`,
+saying the session was lost and the transaction rolled back. The
+statement after runs on a new session. A statement that is running when
+the session ends (the driver sees the socket close, or the server's
+`FATAL`) fails with the same error and the server's reason; during a
+`COMMIT` the message says it isn't known whether it committed. A catalog
+load that meets the closed session first still reconnects, and the next
+statement reports the loss. The application resets its "transaction
+open" mark on that error, in both commit modes, so manual commit opens a
+fresh transaction on the next run; the error travels through the plugin
+protocol as `transaction_lost`. A distinct error rather than a message
+to match: the app has to act on it, and other adapters that reconnect
+can use it. Not reconnecting at all after a loss inside a transaction
+was rejected: the user would have to reconnect by hand for nothing,
+since the transaction is gone either way. Outside a transaction the
+silent reconnect stays. MySQL and SQL Server reconnect too and weren't
+looked at here. Amends [ADR 0013](docs/decisions/0013-postgres-server-side-cursors.md);
+plan: [milestone 25](docs/plans/milestone-25.md).
 
 ### 2026-11-22 — Plan: milestone 25, what the review before publishing found
 

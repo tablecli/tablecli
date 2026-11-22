@@ -348,6 +348,148 @@ async fn reconnects_after_the_server_drops_the_connection() {
     assert_ne!(after, before, "a new session");
 }
 
+/// Ends the session `pid` from `other` and waits, within a bound, until the
+/// server no longer has it, then a little more for the closed socket to
+/// reach the driver.
+async fn terminate(other: &Arc<dyn Connection>, pid: &str) {
+    run(other, &format!("SELECT pg_terminate_backend({pid})"), None)
+        .await
+        .expect("terminate");
+    let gone = format!("SELECT count(*) FROM pg_stat_activity WHERE pid = {pid}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let (_, _, rows) = run(other, &gone, None).await.expect("pg_stat_activity");
+        if rows[0][0] == Value::Int(0) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "session {pid} still there"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// The message of a statement that met a session lost inside a transaction.
+fn is_transaction_lost(err: &Error) -> bool {
+    let msg = err.to_string();
+    matches!(err, Error::TransactionLost(_))
+        && msg.contains("session was lost")
+        && msg.contains("rolled back")
+}
+
+/// A session ended inside a transaction (by another session here; an idle
+/// timeout or a failover does the same) is not silently replaced: the next
+/// statement fails saying the transaction is gone, nothing of it was
+/// committed, and the statement after runs on a new session outside any
+/// transaction.
+#[tokio::test]
+async fn a_session_lost_inside_a_transaction_is_reported() {
+    let Some((db, conn)) = connect().await else {
+        return;
+    };
+    let schema = Schema::new(&conn, "lost_tx").await;
+    let t = format!("{}.t1", schema.name);
+    let other = connect_url(&db.url, false).await;
+    run(&conn, &format!("CREATE TABLE {t} (n int)"), None)
+        .await
+        .expect("create");
+    let pid = async |conn: &Arc<dyn Connection>| {
+        let (_, _, rows) = run(conn, "SELECT pg_backend_pid()", None)
+            .await
+            .expect("pid");
+        rows[0][0].to_string()
+    };
+    let count = format!("SELECT n FROM {t} ORDER BY n");
+
+    run(&conn, "BEGIN", None).await.expect("begin");
+    run(&conn, &format!("INSERT INTO {t} VALUES (1)"), None)
+        .await
+        .expect("insert 1");
+    let before = pid(&conn).await;
+    terminate(&other, &before).await;
+
+    let err = run(&conn, &format!("INSERT INTO {t} VALUES (2)"), None)
+        .await
+        .expect_err("the transaction is gone");
+    assert!(is_transaction_lost(&err), "{err}");
+    let after = pid(&conn).await;
+    assert_ne!(after, before, "the next statement runs on a new session");
+    assert!(!in_transaction(&conn).await, "and outside a transaction");
+    let (_, _, rows) = run(&other, &count, None).await.expect("count");
+    assert!(rows.is_empty(), "nothing of the transaction: {rows:?}");
+
+    // Lost while a statement inside the transaction runs: that statement,
+    // or at the latest the next one, says so; none runs on a new session
+    // before.
+    run(&conn, "BEGIN", None).await.expect("begin");
+    run(&conn, &format!("INSERT INTO {t} VALUES (3)"), None)
+        .await
+        .expect("insert 3");
+    let before = pid(&conn).await;
+    let sleeping = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, "SELECT pg_sleep(30)", None).await })
+    };
+    let wait = std::time::Instant::now() + Duration::from_secs(10);
+    let busy = format!(
+        "SELECT count(*) FROM pg_stat_activity WHERE pid = {before} AND query LIKE '%pg_sleep%'"
+    );
+    loop {
+        let (_, _, rows) = run(&other, &busy, None).await.expect("activity");
+        if rows[0][0] == Value::Int(1) {
+            break;
+        }
+        assert!(std::time::Instant::now() < wait, "pg_sleep never started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    terminate(&other, &before).await;
+    let err = tokio::time::timeout(Duration::from_secs(10), sleeping)
+        .await
+        .expect("the statement returned")
+        .expect("task")
+        .expect_err("its session ended");
+    if !is_transaction_lost(&err) {
+        let err = run(&conn, &format!("INSERT INTO {t} VALUES (4)"), None)
+            .await
+            .expect_err("the transaction is gone");
+        assert!(is_transaction_lost(&err), "{err}");
+    }
+    assert_ne!(pid(&conn).await, before);
+    assert!(!in_transaction(&conn).await);
+    let (_, _, rows) = run(&other, &count, None).await.expect("count");
+    assert!(rows.is_empty(), "nothing of either transaction: {rows:?}");
+
+    // A catalog load that meets the closed session first reconnects, and
+    // the next statement still says the transaction is gone.
+    run(&conn, "BEGIN", None).await.expect("begin");
+    run(&conn, &format!("INSERT INTO {t} VALUES (6)"), None)
+        .await
+        .expect("insert 6");
+    let before = pid(&conn).await;
+    terminate(&other, &before).await;
+    conn.children(&ObjectPath::root())
+        .await
+        .expect("the catalog loads on a new session");
+    let err = run(&conn, &format!("INSERT INTO {t} VALUES (7)"), None)
+        .await
+        .expect_err("the transaction is gone");
+    assert!(is_transaction_lost(&err), "{err}");
+    let (_, _, rows) = run(&other, &count, None).await.expect("count");
+    assert!(rows.is_empty(), "{rows:?}");
+
+    // Outside a transaction the reconnect stays silent.
+    let before = pid(&conn).await;
+    terminate(&other, &before).await;
+    run(&conn, &format!("INSERT INTO {t} VALUES (5)"), None)
+        .await
+        .expect("a new session, no transaction lost");
+    let (_, _, rows) = run(&other, &count, None).await.expect("count");
+    assert_eq!(rows, vec![vec![Value::Int(5)]]);
+    schema.drop().await;
+}
+
 /// Whether the session is inside a transaction block (`SAVEPOINT` fails
 /// outside one).
 async fn in_transaction(conn: &Arc<dyn Connection>) -> bool {

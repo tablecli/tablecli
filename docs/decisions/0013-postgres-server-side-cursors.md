@@ -57,3 +57,34 @@ exhausted or the grid is full; then `CLOSE`.
 - If a transaction is opened in a way the adapter doesn't see (inside a
   function), a cursor's `COMMIT` would end it; `BEGIN` inside a function
   isn't allowed in Postgres, so this doesn't arise in practice.
+
+## Amended (2026-11-22): a session lost inside a transaction
+
+The transaction state tracked here also decides what a reconnect may do.
+The adapter used to open a closed session again on the next statement
+whatever the state; inside a transaction that ran the rest of the user's
+transaction, `COMMIT` included, on a new session in autocommit, and the
+first part was silently gone.
+
+Decision: when the session is found closed while a transaction was open,
+the statement is not run and fails with `Error::TransactionLost` (a new
+core variant); the transaction is no longer tracked as open, and the next
+statement reconnects as before. A statement interrupted by the loss
+(closed socket, or a `FATAL` from the server) fails with the same error.
+A catalog load may still reconnect first; it leaves a flag so the next
+statement reports the loss. The application resets its own "transaction
+open" mark when it sees this error.
+
+Alternatives: a `Query` error with a recognisable message (the app would
+have to match text to reset its state); refusing to reconnect until the
+user reconnects by hand (no gain: the transaction can't be recovered);
+asking the server for the transaction status of each statement (the
+driver doesn't expose the `ReadyForQuery` status).
+
+Consequences: after a loss inside a transaction exactly one statement
+fails before the session is usable again, and nothing of the user's runs
+on the new session before they've been told. A transaction opened in a
+way the adapter doesn't see (see above) is still lost silently. If the
+loss is noticed only after a statement already failed for it with the
+driver's own error (the socket closed a moment later), the next statement
+reports it instead.

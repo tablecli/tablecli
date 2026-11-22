@@ -1022,13 +1022,12 @@ impl App {
                     ),
                 }
                 self.record_history(ti, index, result.is_ok(), elapsed);
-                if result.is_ok()
-                    && let Some((session, sql)) = self.tabs[ti]
-                        .running
-                        .as_ref()
-                        .and_then(|r| Some((r.session, r.statements.get(index)?.clone())))
+                if let Some((session, sql)) = self.tabs[ti]
+                    .running
+                    .as_ref()
+                    .and_then(|r| Some((r.session, r.statements.get(index)?.clone())))
                 {
-                    self.track_transaction(session, &sql);
+                    self.track_transaction(session, &sql, &result);
                 }
                 self.on_statement_done(ti, index, result, elapsed);
             }
