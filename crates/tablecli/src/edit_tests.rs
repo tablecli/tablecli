@@ -516,3 +516,123 @@ async fn a_postgres_decimal_is_kept_exactly() {
     );
     exec(other.as_ref(), &format!("drop schema {schema} cascade")).await;
 }
+
+/// 25.11: a row deleted by another connection before the apply: the
+/// `UPDATE` for it changes nothing, so the transaction is rolled back (the
+/// other row's change too), the edits stay, and the status line names the
+/// statement.
+#[tokio::test]
+async fn an_update_that_changes_no_row_is_not_applied() {
+    let dir = TempDir::new("edit-gone");
+    let path = dir.join("g.db");
+    let conn = open(&path).await;
+    exec(
+        conn.as_ref(),
+        "create table t(id integer primary key, name text)",
+    )
+    .await;
+    exec(conn.as_ref(), "insert into t values (1, 'one'), (2, 'two')").await;
+    let (mut app, mut rx) = app_on(&path).await;
+    let session = app.active.expect("connected");
+    open_t(&mut app, &mut rx).await;
+    typing(&mut app, "le\x08\x08\x08uno\n");
+    typing(&mut app, "je\x08\x08\x08dos\n");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 2);
+    exec(conn.as_ref(), "delete from t where id = 2").await;
+    typing(&mut app, "wy");
+    idle(&mut app, &mut rx).await;
+    let status = error(&app);
+    assert!(
+        status.contains("Not applied, nothing was changed")
+            && status.contains("WHERE \"id\" = 2 changed no row"),
+        "{status}"
+    );
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 2);
+    assert!(!app.tx_state(session).open, "no transaction left open");
+    assert_eq!(
+        rows(conn.as_ref(), "select id, name from t").await,
+        ["1|one"]
+    );
+}
+
+/// 25.11: MySQL counts the rows an `UPDATE` matched, as the other
+/// databases do, not only those whose value differed: setting a cell to a
+/// value equal to the stored one (`1.5` for `1.50`) is applied, not
+/// taken for a row that is gone.
+#[cfg(feature = "mysql")]
+#[tokio::test]
+async fn a_mysql_update_to_an_equal_value_is_applied() {
+    let Some((db, other)) = crate::testdb::mysql().await else {
+        return;
+    };
+    let name = format!("tablecli_edit_equal_{}", std::process::id());
+    exec(other.as_ref(), &format!("drop database if exists {name}")).await;
+    exec(other.as_ref(), &format!("create database {name}")).await;
+    exec(
+        other.as_ref(),
+        &format!("create table {name}.t(id int primary key, d decimal(10,2))"),
+    )
+    .await;
+    exec(
+        other.as_ref(),
+        &format!("insert into {name}.t values (1, 1.50)"),
+    )
+    .await;
+    let (mut app, mut rx) = app_on_target("mysql", &db.url).await;
+    let path = ObjectPath::root()
+        .child(ObjectKind::Database, &name)
+        .child(ObjectKind::Table, "t");
+    open_table(&mut app, &mut rx, path).await;
+    assert_eq!(shown(&app), ["1|1.50"]);
+    typing(&mut app, "le\x08\x08\x08\x081.5\nwy");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(error(&app), "");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    exec(other.as_ref(), &format!("drop database {name}")).await;
+}
+
+/// 25.11: what counts as one row: a count of one; more is reported; no
+/// count is none where the connection's adapter reports counts above zero
+/// only, and unknown (applied) where it may report none at all.
+#[test]
+fn each_generated_statement_must_change_one_row() {
+    use crate::app::OneRowEach;
+    let done = |rows_affected| tablecli_core::ExecSummary {
+        has_result_set: false,
+        rows: 0,
+        truncated: false,
+        rows_affected,
+        memory_capped: false,
+    };
+    let check = OneRowEach {
+        statements: 1..3,
+        missing_count_is_zero: true,
+    };
+    let sql = "UPDATE t SET a = 1 WHERE id = 2";
+    assert_eq!(check.violation(1, sql, &done(Some(1))), None);
+    assert_eq!(
+        check.violation(2, sql, &done(Some(2))).as_deref(),
+        Some("UPDATE t SET a = 1 WHERE id = 2 changed 2 rows, not one")
+    );
+    assert!(
+        check
+            .violation(1, sql, &done(None))
+            .is_some_and(|why| why.contains("changed no row"))
+    );
+    assert_eq!(
+        check.violation(0, "BEGIN", &done(None)),
+        None,
+        "not checked"
+    );
+    assert_eq!(
+        check.violation(3, "COMMIT", &done(None)),
+        None,
+        "not checked"
+    );
+    let unknown = OneRowEach {
+        statements: 0..1,
+        missing_count_is_zero: false,
+    };
+    assert_eq!(unknown.violation(0, sql, &done(None)), None);
+    assert!(unknown.violation(0, sql, &done(Some(0))).is_some());
+}

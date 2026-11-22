@@ -150,7 +150,11 @@ impl Adapter for MySqlAdapter {
             .user(Some(config.require(USER)?))
             .pass(config.secret_str(PASSWORD))
             .db_name(config.get(DATABASE))
-            .prefer_socket(false);
+            .prefer_socket(false)
+            // Rows affected by an UPDATE are the rows it matched, as other
+            // databases count them, not only those whose value differed:
+            // applying grid edits checks that each changed one row.
+            .client_found_rows(true);
         // Runs on every connection the adapter opens (also the side one).
         let base = if config.flag(tablecli_core::READ_ONLY_OPTION) {
             base.init(vec!["SET SESSION TRANSACTION READ ONLY"])

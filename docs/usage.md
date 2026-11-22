@@ -421,7 +421,11 @@ opened there. Applying runs them in one transaction (or in the open one, in
 manual commit mode) and reads the rows again. If a statement fails (a
 constraint, a type), the transaction tablecli opened is rolled back at
 once, nothing is changed, and the grid keeps your changes with the error in
-the status line: correct them and press `w` again. In a transaction you
+the status line: correct them and press `w` again. Each statement must
+change exactly one row: one that changes none (the row was deleted or its
+key changed since it was read) or more counts as failed the same way. On a
+connection without transactions (ClickHouse, DynamoDB, ODBC), a statement
+whose database reports no count is taken as applied. In a transaction you
 opened yourself, the failure is left to you (`:rollback`). Running another
 query in the tab, closing it or quitting asks first when changes are not
 yet applied. Copying and exporting take the grid as shown: edited values,

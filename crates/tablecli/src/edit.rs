@@ -368,6 +368,11 @@ impl App {
         if wrap {
             run.push("BEGIN".to_owned());
         }
+        let first = run.len();
+        let one_row_each = crate::app::OneRowEach {
+            statements: first..first + statements.len(),
+            missing_count_is_zero: self.supports_transactions(session),
+        };
         run.extend(statements);
         if wrap {
             run.push("COMMIT".to_owned());
@@ -375,7 +380,7 @@ impl App {
         // Reading the rows again refreshes the grid (and drops the edits).
         let reread = run.len();
         run.push(source.sql.clone());
-        self.run_with(run, Some(reread), wrap);
+        self.run_with(run, Some(reread), wrap, Some(one_row_each));
     }
 }
 

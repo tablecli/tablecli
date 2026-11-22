@@ -395,6 +395,28 @@ since the transaction is gone either way. Outside a transaction the
 silent reconnect stays. MySQL and SQL Server reconnect too and weren't
 looked at here. Amends [ADR 0013](docs/decisions/0013-postgres-server-side-cursors.md);
 plan: [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — An apply that changes no row, or more than one, says so (25.11)
+
+A row deleted by another connection after it was read: the generated
+`UPDATE … WHERE "id" = 2` changed nothing, the transaction was committed,
+the pending edit was dropped as if applied, and the status line stayed
+empty. Each generated statement is now checked as it finishes, in the
+task that runs the statements, before anything else is sent: it must
+change exactly one row (one row by its whole primary key). Otherwise it
+counts as failed, so what a failed statement does follows: the
+transaction the apply opened is rolled back before its `COMMIT`, the
+edits stay in the grid, and the status line names the statement and the
+rows it changed (`… WHERE "id" = 2 changed no row: it was deleted or its
+key changed`). The SQL adapters report a count above zero only, so on a
+connection with transactions no count means no row; on one without
+(ClickHouse, DynamoDB, ODBC), it means unknown and the statement is taken
+as applied, as before, since nothing could be rolled back there anyway.
+The MySQL adapter now asks the server for matched rows
+(`CLIENT_FOUND_ROWS`): by default MySQL counts only the rows whose value
+differed, and an `UPDATE` to an equal value looked like a row that was
+gone. ADR [0003](docs/decisions/0003-async-streaming-execution.md) has
+the trade-off. Plan: [milestone 25](docs/plans/milestone-25.md).
+
 ### 2026-11-22 — A typed number is kept exactly; a BLOB cell isn't replaced by its display text (25.10)
 
 A number typed into a numeric cell went through a 64-bit float:

@@ -3329,17 +3329,20 @@ impl App {
 
     /// Runs `statements` in the current tab, replacing its results.
     pub(crate) fn run_now(&mut self, statements: Vec<String>) {
-        self.run_with(statements, None, false);
+        self.run_with(statements, None, false, None);
     }
 
     /// [`Self::run_now`], for applying edits: the results stay until the
-    /// statement at `keep_results_until` starts, and with `rollback_on_error`
-    /// a failure runs `ROLLBACK` at once (the run opened the transaction).
+    /// statement at `keep_results_until` starts, with `rollback_on_error`
+    /// a failure runs `ROLLBACK` at once (the run opened the transaction),
+    /// and the statements `one_row_each` names fail unless each changes
+    /// exactly one row.
     pub(crate) fn run_with(
         &mut self,
         statements: Vec<String>,
         keep_results_until: Option<usize>,
         rollback_on_error: bool,
+        one_row_each: Option<OneRowEach>,
     ) {
         if self.tabs[self.tab].running.is_some() {
             self.status = Some(Outcome::Error(
@@ -3418,6 +3421,7 @@ impl App {
         let spec = RunSpec {
             begin: self.needs_begin(session_id, &statements),
             rollback_on_error,
+            one_row_each,
             statements,
             limit: if history { self.limit } else { None },
             max_bytes: self.max_result_bytes,
@@ -3469,6 +3473,52 @@ struct RunSpec {
     begin: bool,
     /// The statements open their own transaction: `ROLLBACK` after a failure.
     rollback_on_error: bool,
+    /// Statements that fail unless each changes exactly one row.
+    one_row_each: Option<OneRowEach>,
+}
+
+/// Statements of a run that must each change exactly one row: the
+/// `UPDATE`s, `DELETE`s and `INSERT`s an apply of grid edits generated,
+/// each for one row by its whole primary key. Fewer (the row was deleted
+/// or its key changed since it was read) or more is a failure, so the
+/// transaction the apply opened is rolled back before its `COMMIT`.
+#[derive(Debug, Clone)]
+pub(crate) struct OneRowEach {
+    pub(crate) statements: std::ops::Range<usize>,
+    /// The connection reports no count for no row changed (the SQL
+    /// adapters report counts above zero only; see
+    /// [`ExecSummary::rows_affected`]). Without it, a missing count is
+    /// taken as unknown, and the statement as applied.
+    pub(crate) missing_count_is_zero: bool,
+}
+
+impl OneRowEach {
+    /// Why statement `index` (`sql`), done with `summary`, fails the check.
+    pub(crate) fn violation(
+        &self,
+        index: usize,
+        sql: &str,
+        summary: &ExecSummary,
+    ) -> Option<String> {
+        if !self.statements.contains(&index) {
+            return None;
+        }
+        let changed = match summary.rows_affected {
+            Some(1) => return None,
+            Some(n) => n,
+            None if self.missing_count_is_zero => 0,
+            None => return None,
+        };
+        let one_line = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut short: String = one_line.chars().take(100).collect();
+        if one_line.chars().count() > 100 {
+            short.push('…');
+        }
+        Some(match changed {
+            0 => format!("{short} changed no row: it was deleted or its key changed"),
+            n => format!("{short} changed {n} rows, not one"),
+        })
+    }
 }
 
 /// Background task: executes statements one by one, forwarding result events.
@@ -3485,6 +3535,7 @@ async fn run_statements(
         timeout,
         begin,
         rollback_on_error,
+        one_row_each,
     } = spec;
     let send = |msg: QueryMsg| tx.send(Msg::Query { tab, run, msg }).is_ok();
     if begin {
@@ -3545,6 +3596,13 @@ async fn run_statements(
                 "cancelled after {} (query timeout)",
                 fmt_duration(timeout.unwrap_or_default())
             ))),
+            Ok(summary) => match one_row_each
+                .as_ref()
+                .and_then(|check| check.violation(index, sql, &summary))
+            {
+                Some(why) => Err(tablecli_core::Error::query(why)),
+                None => Ok(summary),
+            },
             other => other,
         };
         // The sink is gone now; drain what it sent last.
@@ -4346,6 +4404,7 @@ mod timeout_tests {
             timeout: Some(Duration::from_millis(200)),
             begin: false,
             rollback_on_error: false,
+            one_row_each: None,
         };
         tokio::spawn(run_statements(conn, spec, tx, (1, 1)));
         let mut error = None;
@@ -4384,6 +4443,7 @@ mod pg_timeout_tests {
             timeout: Some(Duration::from_millis(300)),
             begin: false,
             rollback_on_error: false,
+            one_row_each: None,
         };
         tokio::spawn(run_statements(conn.clone(), spec, tx, (1, 1)));
         let mut error = None;
