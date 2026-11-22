@@ -881,9 +881,8 @@ async fn plain_reads(url: &str) {
     ok(&other, &format!("CREATE TABLE {t} (n int)")).await;
     ok(&other, &format!("INSERT INTO {t} VALUES (1), (2), (3)")).await;
     let read = format!("SELECT n FROM {t}");
-    // The first statement of a session learns its setting.
-    ok(&conn, "SELECT 1").await;
-
+    // The setting was learned when the session was opened: its first
+    // statement is a read like any other.
     ok(&conn, &read).await;
     let (_, _, rows) = ok(&conn, "SELECT @@ROWCOUNT").await;
     assert_eq!(rows, vec![vec![Value::Int(3)]], "the read's row count");
@@ -937,19 +936,14 @@ async fn plain_reads(url: &str) {
     assert_eq!(conn.transaction_open(), Some(false));
     ok(&other, &format!("DROP PROCEDURE {proc}")).await;
 
-    // A session opened again doesn't know its setting yet.
+    // A session opened again learns its setting as it is opened.
     kill(&other, spid(&conn).await).await;
     run(&conn, "SELECT 1", None)
         .await
         .expect_err("met the closed session");
-    // (Its first statement is asked: the next one sees the question's row
-    // count, 1, not the read's.)
     ok(&conn, &read).await;
     let (_, _, rows) = ok(&conn, "SELECT @@ROWCOUNT").await;
-    assert_eq!(rows, vec![vec![Value::Int(1)]], "learns it");
-    ok(&conn, &read).await;
-    let (_, _, rows) = ok(&conn, "SELECT @@ROWCOUNT").await;
-    assert_eq!(rows, vec![vec![Value::Int(3)]], "then knows it");
+    assert_eq!(rows, vec![vec![Value::Int(3)]], "its first read too");
     assert_eq!(batches_for(&conn, &other, &read).await, 1);
 
     // A plan with actual counts runs the statement: the state follows.

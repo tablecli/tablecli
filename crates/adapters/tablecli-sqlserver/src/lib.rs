@@ -197,7 +197,8 @@ impl Adapter for SqlServerAdapter {
         // (where writes fail) and is ignored elsewhere; the app's read-only
         // guard checks every statement either way.
         tds.readonly(config.flag(tablecli_core::READ_ONLY_OPTION));
-        let exec = open(&tds).await?;
+        let mut exec = open(&tds).await?;
+        let implicit = implicit_transactions(&mut exec).await;
         let transport = Transport {
             encryption: match (
                 config.get(ENCRYPT).unwrap_or("require"),
@@ -223,7 +224,7 @@ impl Adapter for SqlServerAdapter {
             meta: Mutex::new(None),
             running: Arc::new(std::sync::Mutex::new(None)),
             transaction,
-            implicit: std::sync::Mutex::new(None),
+            implicit: std::sync::Mutex::new(implicit),
         }))
     }
 }
@@ -329,8 +330,9 @@ struct MsConnection {
     /// learned: a session lost then may have had one.
     transaction: TransactionFlag,
     /// Whether `IMPLICIT_TRANSACTIONS` is on in the session that runs
-    /// statements; `None` until a statement on it was followed by the
-    /// question (a new session's first is).
+    /// statements, asked as the session is opened and with every question
+    /// after a statement; `None` when it couldn't be learned (the next
+    /// statement is then followed by the question whatever it is).
     implicit: std::sync::Mutex<Option<bool>>,
 }
 
@@ -365,13 +367,14 @@ impl MsConnection {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = state.map(|s| s.implicit);
     }
 
-    /// Opens the session that runs statements; its setting isn't known yet.
+    /// Opens the session that runs statements and learns its setting.
     async fn open_exec(&self) -> Result<Tds> {
-        let client = open(&self.config).await?;
+        let mut client = open(&self.config).await?;
+        let implicit = implicit_transactions(&mut client).await;
         *self
             .implicit
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = implicit;
         Ok(client)
     }
 
@@ -489,6 +492,18 @@ async fn ask_state(
     };
     let row = client.simple_query(query).await?.into_row().await?;
     Ok(read_state(row.as_ref(), rowcount))
+}
+
+/// Whether `IMPLICIT_TRANSACTIONS` is on in a session just opened (the
+/// server's `user options` can turn it on for every login), so that the
+/// session's first statement, when it is a plain read, needs no question
+/// after it. `None` when the answer didn't come: the first statement is
+/// then asked.
+async fn implicit_transactions(client: &mut Tds) -> Option<bool> {
+    ask_state(client, false)
+        .await
+        .ok()
+        .map(|(_, state)| state.implicit)
 }
 
 fn read_state(row: Option<&tiberius::Row>, rowcount: bool) -> (Option<u64>, State) {

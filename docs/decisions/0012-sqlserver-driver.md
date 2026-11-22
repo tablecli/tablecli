@@ -149,8 +149,11 @@ set), so the adapter also knows whether `IMPLICIT_TRANSACTIONS` is on.
   transaction) and the transaction state is known.
 - Everything else is asked: a statement without a result set (as
   before, with `@@ROWCOUNT`), one with a result set that isn't a plain
-  read, a failed or cancelled one, and the first statement of a new or
-  reopened session whatever it is. `SET IMPLICIT_TRANSACTIONS` is a `SET`,
+  read, and a failed or cancelled one. A session is asked once as it is
+  opened or reopened (the server's `user options` can turn implicit
+  transactions on for every login), so its first statement is treated
+  like any other; if that answer doesn't come, the first statement is
+  asked whatever it is. `SET IMPLICIT_TRANSACTIONS` is a `SET`,
   so the question after it learns the new value; a procedure's `SET` is
   undone when it returns (checked on SQL Server 2022: `@@OPTIONS & 2` is
   0 in the caller after a procedure that turns it on).

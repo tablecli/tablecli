@@ -71,6 +71,17 @@ First pre-release, for testing.
 
 
 
+
+### 2026-11-23 — SQL Server: a session's first read is a read like any other
+
+The entry below left one case out: whether implicit transactions are on
+was learned after a session's first statement, so that statement was
+always followed by the question. A script whose first statement is a
+read (`tablecli … -e "select n from t; select @@rowcount"`) still got 1
+for the count. The setting is now asked when the session is opened or
+reopened, one round trip a session instead of one after its first
+statement, and the first statement is treated like the rest.
+
 ### 2026-11-23 — Usage: lost sessions and the transaction mark, for every database they apply to
 
 The usage page described a session lost inside a transaction for
