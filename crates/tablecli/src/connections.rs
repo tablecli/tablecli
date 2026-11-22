@@ -690,6 +690,39 @@ impl App {
 
     // ----- form ---------------------------------------------------------------
 
+    /// Session `id`'s settings as its file has them, for the form: a
+    /// project connection's relative `path` as written (the session holds
+    /// it resolved against the project's root, for connecting), so saving
+    /// the form doesn't put this machine's path in the shared file.
+    fn values_as_written(&self, id: SessionId) -> tablecli_core::OptionValues {
+        let Some(s) = self.sessions.get(id) else {
+            return Default::default();
+        };
+        let written = s.profile_id.as_deref().and_then(|pid| {
+            self.project.as_ref()?.profiles.get(pid).map(|p| {
+                let mut values = p.options.clone();
+                values.insert(crate::ui::form::FOLDER.into(), PROJECT_FOLDER.into());
+                values
+            })
+        });
+        written.unwrap_or_else(|| s.values.clone())
+    }
+
+    /// Whether the form's settings are anchored in the project: filed under
+    /// "this project", or a project connection being moved out of it. Its
+    /// relative `path` is then the project's.
+    fn form_in_project(&self, values: &tablecli_core::OptionValues) -> bool {
+        let Some(project) = &self.project else {
+            return false;
+        };
+        values.get(crate::ui::form::FOLDER).map(|f| f.trim()) == Some(PROJECT_FOLDER)
+            || self
+                .form
+                .as_ref()
+                .and_then(|f| f.profile_id.as_deref())
+                .is_some_and(|pid| project.profiles.get(pid).is_some())
+    }
+
     pub(crate) fn open_new_form(&mut self) {
         self.show_form(ConnectionForm::new(registry::adapters()));
     }
@@ -717,7 +750,7 @@ impl App {
         // Which secrets exist is not known without a (possibly prompting)
         // keychain read; assume they are saved — empty means "keep".
         let saved = secret_keys(s.adapter);
-        let mut values = s.values.clone();
+        let mut values = self.values_as_written(id);
         if let Some(cmd) = &s.password_command {
             values.insert(crate::ui::form::PASSWORD_COMMAND.to_owned(), cmd.clone());
         }
@@ -752,7 +785,7 @@ impl App {
         let Some(s) = self.sessions.get(id) else {
             return;
         };
-        let mut values = s.values.clone();
+        let mut values = self.values_as_written(id);
         if let Some(cmd) = &s.password_command {
             values.insert(crate::ui::form::PASSWORD_COMMAND.to_owned(), cmd.clone());
         }
@@ -836,6 +869,12 @@ impl App {
         let Some((adapter, mut values, mut secrets, kept)) = self.form_config() else {
             return;
         };
+        // A project's relative path is opened from the project's root.
+        if self.form_in_project(&values)
+            && let Some(project) = &self.project
+        {
+            project.resolve(&mut values);
+        }
         let password_command = values
             .remove(crate::ui::form::PASSWORD_COMMAND)
             .filter(|c| !c.trim().is_empty());
@@ -899,9 +938,22 @@ impl App {
         if to_project {
             values.remove(crate::ui::form::FOLDER);
         }
-        let file_values = values.clone();
+        let mut file_values = values.clone();
         if to_project {
             values.insert(crate::ui::form::FOLDER.into(), PROJECT_FOLDER.into());
+        }
+        // The project's file gets the path as typed (relative to the
+        // project, the same on every machine); the session opens it from the
+        // project's root. Moved out to the user's own file, it is written
+        // resolved: there a relative path would lose its anchor.
+        if let Some(project) = &self.project {
+            let from_project = !to_project && project.profiles.get(&profile_id).is_some();
+            if to_project || from_project {
+                project.resolve(&mut values);
+            }
+            if from_project {
+                project.resolve(&mut file_values);
+            }
         }
         // Moving between the two files: in the other one now.
         let in_other = if to_project {
@@ -916,7 +968,6 @@ impl App {
         let password_command = values
             .remove(crate::ui::form::PASSWORD_COMMAND)
             .filter(|c| !c.trim().is_empty());
-        let mut file_values = file_values;
         file_values.remove(crate::ui::form::PASSWORD_COMMAND);
         let profile = Profile {
             id: profile_id.clone(),

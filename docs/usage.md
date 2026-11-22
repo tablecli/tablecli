@@ -521,7 +521,8 @@ shares through git:
   saves it back to the project's file. Passwords never go there: each
   person's keychain (asked on first connect), a `password_command`, or
   `${env:NAME}`. A relative SQLite or DuckDB `path`
-  is relative to the repository.
+  is relative to the repository; the form shows and saves it as written
+  (moved to your own file, it is saved as the full path).
 - **Trust.** A project's connections can run commands on your machine (a
   `password_command`, **Run before connecting**), load files their
   settings name (an ODBC `Driver=` library is code that runs), read

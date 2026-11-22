@@ -118,22 +118,30 @@ impl Project {
     /// `-e`/`-f` alike: a relative file `path` (SQLite, DuckDB) is relative
     /// to the project's root, wherever in it tablecli was started.
     pub(crate) fn connections(&self) -> Vec<Profile> {
-        let root = self.root();
         self.profiles
             .list()
             .iter()
             .cloned()
             .map(|mut p| {
-                // Not `:memory:`, a URL or a Windows drive.
-                if let Some(path) = p.options.get_mut("path")
-                    && Path::new(path.as_str()).is_relative()
-                    && !path.contains(':')
-                {
-                    *path = root.join(&*path).display().to_string();
-                }
+                self.resolve(&mut p.options);
                 p
             })
             .collect()
+    }
+
+    /// `options` as they are opened: a relative file `path` made relative
+    /// to the project's root. Only for connecting (and for a connection
+    /// moved out of the project, whose relative path would lose its
+    /// anchor): the project's file keeps the path as written, so it works
+    /// on every machine.
+    pub(crate) fn resolve(&self, options: &mut tablecli_core::OptionValues) {
+        // Not `:memory:`, a URL or a Windows drive.
+        if let Some(path) = options.get_mut("path")
+            && Path::new(path.as_str()).is_relative()
+            && !path.contains(':')
+        {
+            *path = self.root().join(&*path).display().to_string();
+        }
     }
 
     /// The user trusts the project as it is now: recorded in `state` (when
@@ -1095,6 +1103,193 @@ mod tests {
             .unwrap_or_default();
         assert!(message.contains("changed"), "told: {message:?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Editing a project connection writes its `path` as the file had it
+    /// (relative to the project), not as resolved on this machine for
+    /// connecting; the form shows it as written.
+    #[test]
+    fn editing_a_project_connection_keeps_its_relative_path() {
+        let root = std::env::temp_dir().join(format!(
+            "tablecli-project-relpath-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        let config = root.join("config");
+        let dir = root.join("repo").join(DIR);
+        std::fs::create_dir_all(&config).expect("config");
+        std::fs::create_dir_all(&dir).expect("project");
+        let shared = dir.join("connections.toml");
+        std::fs::write(&shared, sqlite_file(&["team"])).expect("toml");
+        let mut app = app_editing(&config, Some(&dir), "team", "team");
+        let shown = app.form.as_ref().expect("form").values();
+        assert_eq!(
+            shown.get("path").map(String::as_str),
+            Some("team.db"),
+            "the form"
+        );
+        app.save_form();
+        assert!(
+            app.form.is_none(),
+            "{:?}",
+            app.form.as_ref().map(|f| &f.message)
+        );
+        let text = std::fs::read_to_string(&shared).expect("file");
+        assert!(text.contains("path = \"team.db\""), "{text}");
+        assert!(!text.contains(&root.display().to_string()), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The path as typed in the form: another relative path or an absolute
+    /// one is written to the project's file as typed and opened from the
+    /// project's root; moved out to the user's own file it is written
+    /// resolved (a relative path there would lose its anchor); moved in,
+    /// it is kept as typed. The Test button opens it from the project's
+    /// root too. (Defaults of the form's checkboxes and choices are
+    /// written by every save, to either file, as they always were.)
+    #[tokio::test]
+    async fn project_paths_through_the_form() {
+        let root = std::env::temp_dir().join(format!(
+            "tablecli-project-paths-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        let config = root.join("config");
+        let repo = root.join("repo");
+        let dir = repo.join(DIR);
+        std::fs::create_dir_all(&config).expect("config");
+        std::fs::create_dir_all(repo.join("data")).expect("data");
+        std::fs::create_dir_all(&dir).expect("project");
+        let own = config.join("connections.toml");
+        let shared = dir.join("connections.toml");
+        std::fs::write(&own, sqlite_file(&["mine"])).expect("toml");
+        std::fs::write(&shared, sqlite_file(&["team", "leaving"])).expect("toml");
+        let repo = repo.canonicalize().expect("canonical");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = crate::app::App::new(
+            tx,
+            None,
+            Some(tablecli_store::Profiles::load(&config).expect("load")),
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        app.state = Some(tablecli_store::StateDb::in_memory().expect("db"));
+        let mut p = open(dir.clone(), app.state.as_ref()).expect("open");
+        p.trust(app.state.as_ref()).expect("trust");
+        app.project = Some(p);
+        app.init_connections(None);
+        let session = |app: &crate::app::App, label: &str| {
+            app.sessions
+                .iter()
+                .position(|s| s.label == label)
+                .expect("session")
+        };
+        // A form for session `id` with `path` and `folder` as typed.
+        let edit = |app: &mut crate::app::App, id: usize, pid: &str, path: &str, folder: &str| {
+            let mut values = tablecli_core::OptionValues::new();
+            values.insert("path".into(), path.into());
+            values.insert(crate::ui::form::FOLDER.into(), folder.into());
+            let mut form = crate::ui::form::ConnectionForm::prefilled(
+                crate::registry::adapters(),
+                "sqlite",
+                &app.sessions[id].label.clone(),
+                &values,
+                &[],
+                &Default::default(),
+            );
+            form.editing = Some(id);
+            form.profile_id = Some(pid.into());
+            app.show_form(form);
+        };
+        let file_path = |file: &Path, name: &str| {
+            let profiles = tablecli_store::Profiles::from_text(
+                file.parent().expect("dir"),
+                Some(&std::fs::read_to_string(file).expect("file")),
+            )
+            .expect("parse");
+            profiles
+                .find_by_name(name)
+                .and_then(|p| p.options.get("path").cloned())
+        };
+
+        // Another relative path: as typed in the file, opened from the root.
+        let team = session(&app, "team");
+        edit(&mut app, team, "id-team", "data/other.db", PROJECT);
+        app.save_form();
+        assert!(
+            app.form.is_none(),
+            "{:?}",
+            app.form.as_ref().map(|f| &f.message)
+        );
+        assert_eq!(file_path(&shared, "team").as_deref(), Some("data/other.db"));
+        assert_eq!(
+            app.sessions[team].values.get("path").map(String::as_str),
+            Some(repo.join("data/other.db").display().to_string().as_str())
+        );
+        // The form shows it as written.
+        app.open_edit_form_for(team);
+        let shown = app.form.as_ref().expect("form").values();
+        assert_eq!(shown.get("path").map(String::as_str), Some("data/other.db"));
+        // The Test button opens it from the project's root (with
+        // `create = false`, so only the file there would do).
+        empty_database(&repo.join("data/other.db"));
+        app.test_form();
+        let tested = loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await {
+                Ok(Some(crate::app::Msg::FormTested(r))) => break r,
+                Ok(Some(_)) => {}
+                other => panic!("no test result: {other:?}"),
+            }
+        };
+        assert_eq!(tested, Ok("Connection OK".to_owned()));
+        app.close_form();
+
+        // An absolute path: kept as typed.
+        let elsewhere = root.join("elsewhere.db").display().to_string();
+        edit(&mut app, team, "id-team", &elsewhere, PROJECT);
+        app.save_form();
+        assert_eq!(file_path(&shared, "team"), Some(elsewhere.clone()));
+
+        // Moved out to the user's own file: written resolved.
+        let leaving = session(&app, "leaving");
+        edit(&mut app, leaving, "id-leaving", "leaving.db", "");
+        app.save_form();
+        assert!(
+            app.form.is_none(),
+            "{:?}",
+            app.form.as_ref().map(|f| &f.message)
+        );
+        assert_eq!(file_path(&shared, "leaving"), None);
+        assert_eq!(
+            file_path(&own, "leaving"),
+            Some(repo.join("leaving.db").display().to_string())
+        );
+
+        // Moved in from the user's own file: kept as typed.
+        let mine = session(&app, "mine");
+        edit(&mut app, mine, "id-mine", "mine.db", PROJECT);
+        app.save_form();
+        assert!(
+            app.form.is_none(),
+            "{:?}",
+            app.form.as_ref().map(|f| &f.message)
+        );
+        assert_eq!(file_path(&shared, "mine").as_deref(), Some("mine.db"));
+        assert_eq!(file_path(&own, "mine"), None);
+        assert_eq!(
+            app.sessions[mine].values.get("path").map(String::as_str),
+            Some(repo.join("mine.db").display().to_string().as_str())
+        );
+        // Every save writes the form's defaults, to either file.
+        let own_text = std::fs::read_to_string(&own).expect("own");
+        assert!(own_text.contains("create = \"false\""), "{own_text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    const PROJECT: &str = crate::connections::PROJECT_FOLDER;
+
+    /// An empty SQLite database at `path` (an empty file is one).
+    fn empty_database(path: &Path) {
+        std::fs::write(path, b"").expect("empty file is a valid SQLite database");
     }
 
     /// Deleting applies to the file as it is now too; a project file that

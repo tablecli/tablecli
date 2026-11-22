@@ -225,6 +225,26 @@ message saying what runs; a run no longer refuses to start during an
 import, it waits. An open transaction doesn't hold the connection between
 runs, and catalog loads don't wait. The trade-offs are in
 [ADR 0003](docs/decisions/0003-async-streaming-execution.md).
+### 2026-11-22 — Editing a project connection keeps its relative path
+
+A project connection's relative SQLite or DuckDB `path` is opened from the
+project's root, so the app keeps it resolved to an absolute path for
+connecting. The edit form was filled from those resolved values, and
+saving wrote them back: one edit put this machine's absolute path into
+the shared `.tablecli/connections.toml`, a personal path in a file
+committed to git and a broken connection for everyone else. This dates
+from when project connections became editable (milestone 20); 25.7 moved
+the resolution into one place without changing it. Now the form shows
+and saves the path as the file has it (or as typed: another relative
+path stays relative, an absolute one stays absolute), and only
+connecting, including the form's Test button, resolves it against the
+project's root. A connection moved from the project to the user's own
+file is written there resolved, since a relative path would lose its
+anchor; one moved into the project is kept as typed. The form's
+defaults (`create`, `read_only`, `environment`, `confirm_writes`) are
+still written on every save, to either file, as the form has always
+done.
+
 ### 2026-11-22 — The trust dialog shows what a connection loads and where it connects
 
 The dialog before a project's connections are used listed the commands
