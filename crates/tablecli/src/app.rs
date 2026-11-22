@@ -2844,6 +2844,14 @@ impl App {
             let yes = matches!(key.code, KeyCode::Char('y' | 'Y'))
                 || (action == ConfirmAction::Quit
                     && matches!(key.code, KeyCode::Enter | KeyCode::Char('q')));
+            // A declined run leaves its tab as it was (`tabs::NextRun`).
+            if !yes
+                && let ConfirmAction::RunProtected { tab, .. }
+                | ConfirmAction::DiscardEditsAndRun { tab, .. } = &action
+                && let Some(ti) = self.tab_index(*tab)
+            {
+                self.tabs[ti].next = None;
+            }
             if yes {
                 match action {
                     ConfirmAction::DeleteSession(id) => self.delete_session(id),
@@ -3164,7 +3172,15 @@ impl App {
         match session.adapter.preview_sql(&sel.path, limit) {
             Some(sql) => {
                 self.active = Some(sel.session);
-                self.set_source(sel.session, sel.path.clone(), &sql);
+                // Into the tab when the run starts: the question about
+                // unapplied edits may be declined.
+                let source = self.source_for(sel.session, sel.path.clone(), &sql);
+                self.tabs[self.tab].next = Some(crate::tabs::NextRun {
+                    source,
+                    editor_text: None,
+                    restore_cursor: None,
+                    quiet: false,
+                });
                 self.run(vec![sql]);
             }
             None => self.status = Some(Outcome::Error("Select a table or view to preview".into())),
@@ -3344,6 +3360,9 @@ impl App {
         rollback_on_error: bool,
         one_row_each: Option<OneRowEach>,
     ) {
+        // What a browse step or preview makes of the tab, if this is its
+        // run and it starts; dropped if it doesn't.
+        let next = self.tabs[self.tab].next.take();
         if self.tabs[self.tab].running.is_some() {
             self.status = Some(Outcome::Error(
                 "A query is already running (Esc cancels)".into(),
@@ -3395,6 +3414,8 @@ impl App {
         self.next_run_id += 1;
         let run_id = self.next_run_id;
         let tab_id = self.tabs[self.tab].id;
+        self.tabs[self.tab].next = next;
+        self.tabs[self.tab].start_next(&statements);
         self.tabs[self.tab].run_id = run_id;
         self.tabs[self.tab].session = Some(session_id);
         if keep_results_until.is_none() {

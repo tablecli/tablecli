@@ -50,15 +50,21 @@ impl App {
     /// Remembers that the current tab is about to show rows of `path`
     /// read with `sql`, and loads the table's structure if needed.
     pub(crate) fn set_source(&mut self, session: SessionId, path: ObjectPath, sql: &str) {
+        self.tabs[self.tab].source = Some(self.source_for(session, path, sql));
+    }
+
+    /// The source of rows of `path` read with `sql`, loading the table's
+    /// structure if needed.
+    pub(crate) fn source_for(&mut self, session: SessionId, path: ObjectPath, sql: &str) -> Source {
         if self.structure(session, &path).is_none() {
             self.load_structure(session, path.clone(), StructureThen::Cache);
         }
-        self.tabs[self.tab].source = Some(Source {
+        Source {
             session,
             path,
             sql: sql.trim().to_owned(),
             browse: None,
-        });
+        }
     }
 
     /// The table the shown result came from, if it still matches.

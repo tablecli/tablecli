@@ -334,19 +334,20 @@ impl App {
             )));
             return;
         };
+        let mut source = self.source_for(src.session, src.path, &sql);
+        source.browse = Some(browse);
         let tab = &mut self.tabs[self.tab];
-        // The editor shows what ran, unless the user changed it.
-        if tab.editor.text().trim().trim_end_matches(';') == src.sql {
-            tab.editor.set_text(&format!("{sql};"));
-        }
         let r = tab.results();
-        tab.restore_cursor = keep_cursor.then(|| (r.cursor_row(), r.cursor_col()));
-        // Not in history; the SQL carries its own limit.
-        tab.quiet = true;
-        self.set_source(src.session, src.path, &sql);
-        if let Some(s) = &mut self.tabs[self.tab].source {
-            s.browse = Some(browse);
-        }
+        // Into the tab when the run starts (not if it is declined).
+        tab.next = Some(crate::tabs::NextRun {
+            source,
+            // The editor shows what ran, unless the user changed it.
+            editor_text: (tab.editor.text().trim().trim_end_matches(';') == src.sql)
+                .then(|| format!("{sql};")),
+            restore_cursor: keep_cursor.then(|| (r.cursor_row(), r.cursor_col())),
+            // Not in history; the SQL carries its own limit.
+            quiet: true,
+        });
         // On the table's connection, wherever the catalog's cursor is.
         self.active = Some(src.session);
         self.run(vec![sql]);

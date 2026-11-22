@@ -395,6 +395,24 @@ since the transaction is gone either way. Outside a transaction the
 silent reconnect stays. MySQL and SQL Server reconnect too and weren't
 looked at here. Amends [ADR 0013](docs/decisions/0013-postgres-server-side-cursors.md);
 plan: [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — Sort or filter with unapplied edits: declining leaves the tab as it was (25.12)
+
+Sorting, filtering or loading more of a browsed table rewrote the tab
+(its table link, its editor text, "not in history") before `run()` asked
+whether to drop the grid's unapplied edits. Answered with Esc, nothing ran
+but the link no longer matched the rows: `w` said "Edit a table's rows:
+preview or open a table first", and the edits could be neither applied
+nor sorted away. The same after `s` while a statement ran in the tab
+(the run was refused, the tab rewritten anyway), and after `p` in the
+catalog over a tab with edits. What such a run makes of the tab is now
+set aside with it and taken into the tab when the run starts, only for
+that statement; a declined question or a refused run drops it. Doing it
+here, rather than asking before rewriting in each place, keeps one rule
+for every question `run()` may ask, the write prompt included. The
+connection the run goes to is still chosen first (the table's), so the
+questions are about the right one. Plan:
+[milestone 25](docs/plans/milestone-25.md).
+
 ### 2026-11-22 — An apply that changes no row, or more than one, says so (25.11)
 
 A row deleted by another connection after it was read: the generated

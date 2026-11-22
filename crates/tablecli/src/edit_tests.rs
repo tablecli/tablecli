@@ -636,3 +636,110 @@ fn each_generated_statement_must_change_one_row() {
     assert_eq!(unknown.violation(0, sql, &done(None)), None);
     assert!(unknown.violation(0, sql, &done(Some(0))).is_some());
 }
+
+/// 25.12: `s` on a browsed table with an unapplied edit asks first;
+/// declined, the tab is as it was (the edit can be reviewed, the editor
+/// holds the query that ran, the next run is recorded as usual); accepted,
+/// the sort runs. `s` while the tab runs a statement changes nothing.
+#[tokio::test]
+async fn declining_a_sort_over_unapplied_edits_leaves_the_tab_as_it_was() {
+    let dir = TempDir::new("edit-sort");
+    let path = dir.join("s.db");
+    let conn = open(&path).await;
+    exec(
+        conn.as_ref(),
+        "create table t(id integer primary key, name text)",
+    )
+    .await;
+    exec(conn.as_ref(), "insert into t values (1, 'b'), (2, 'a')").await;
+    let (mut app, mut rx) = app_on(&path).await;
+    open_t(&mut app, &mut rx).await;
+    let query = app.tabs[app.tab].editor.text();
+    typing(&mut app, "le\x08c\n");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 1);
+
+    typing(&mut app, "s");
+    let question = confirm_text(&app).expect("asks before dropping the edit");
+    assert!(question.contains("not applied will be lost"), "{question}");
+    typing(&mut app, "\x1b");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 1);
+    typing(&mut app, "w");
+    let review = confirm_text(&app).unwrap_or_else(|| panic!("no review: {:?}", app.status));
+    assert!(review.contains("SET \"name\" = 'c'"), "{review}");
+    assert_eq!(
+        app.tabs[app.tab].editor.text(),
+        query,
+        "the editor as it was"
+    );
+    assert!(!app.tabs[app.tab].quiet, "the next run goes to history");
+
+    // Applied; `s` while the apply runs is refused and changes nothing:
+    // the rows read again afterwards are still the table's.
+    typing(&mut app, "y");
+    assert!(app.tabs[app.tab].running.is_some());
+    typing(&mut app, "s");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(shown(&app), ["1|c", "2|a"]);
+    assert!(app.browsing().is_some(), "still the table's rows");
+    assert_eq!(app.tabs[app.tab].editor.text(), query);
+
+    // Edited again: yes drops the edit and sorts.
+    typing(&mut app, "0le\x08z\n");
+    typing(&mut app, "s");
+    assert!(confirm_text(&app).is_some());
+    typing(&mut app, "y");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    assert_eq!(shown(&app), ["2|a", "1|c"], "sorted by name on the server");
+    assert!(
+        app.tabs[app.tab]
+            .editor
+            .text()
+            .contains("ORDER BY \"name\""),
+        "{}",
+        app.tabs[app.tab].editor.text()
+    );
+}
+
+/// 25.12: `p` (preview) in the catalog over a tab with an unapplied edit,
+/// declined, leaves the tab's edit applicable too.
+#[tokio::test]
+async fn declining_a_preview_over_unapplied_edits_leaves_the_tab_as_it_was() {
+    let dir = TempDir::new("edit-preview");
+    let path = dir.join("p.db");
+    let conn = open(&path).await;
+    exec(
+        conn.as_ref(),
+        "create table t(id integer primary key, name text)",
+    )
+    .await;
+    exec(conn.as_ref(), "insert into t values (1, 'one')").await;
+    let (mut app, mut rx) = app_on(&path).await;
+    open_t(&mut app, &mut rx).await;
+    typing(&mut app, "le\x08\x08\x08uno\n");
+    // The table in the catalog (found with `/`), previewed.
+    app.set_focus(Focus::Catalog);
+    typing(&mut app, "/");
+    until(
+        &mut app,
+        &mut rx,
+        "the table in the catalog search",
+        |a| matches!(&a.overlay, Some(Overlay::CatalogSearch { hits, .. }) if !hits.is_empty()),
+    )
+    .await;
+    typing(&mut app, "t\n");
+    assert_eq!(
+        app.catalog.selection().map(|s| s.path),
+        Some(table_t()),
+        "{:?}",
+        app.overlay
+    );
+    typing(&mut app, "p");
+    let question = confirm_text(&app).expect("asks before dropping the edit");
+    assert!(question.contains("not applied will be lost"), "{question}");
+    typing(&mut app, "\x1b");
+    app.set_focus(Focus::Results);
+    typing(&mut app, "w");
+    let review = confirm_text(&app).unwrap_or_else(|| panic!("no review: {:?}", app.status));
+    assert!(review.contains("SET \"name\" = 'uno'"), "{review}");
+}

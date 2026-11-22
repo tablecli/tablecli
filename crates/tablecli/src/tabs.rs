@@ -60,6 +60,9 @@ pub(crate) struct Tab {
     pub(crate) restore_cursor: Option<(usize, usize)>,
     /// The next run isn't recorded in history (a browse page).
     pub(crate) quiet: bool,
+    /// What the tab becomes once its next run starts, for a run that may
+    /// still be declined or refused (see [`NextRun`]).
+    pub(crate) next: Option<NextRun>,
     /// A view to rebuild once shown and connected (saved with the tab, see
     /// [`crate::view::SavedView`]); taken when tried.
     pub(crate) pending_view: Option<crate::view::SavedView>,
@@ -68,7 +71,40 @@ pub(crate) struct Tab {
     pub(crate) unknown_view: Option<String>,
 }
 
+/// A run on a table's rows (a browse step, a preview) changes the tab
+/// only when it starts: until then a question (unapplied edits, a write
+/// prompt) can still be declined, or the run refused (one is running), and
+/// the tab must stay as it was, its edits applicable.
+#[derive(Debug)]
+pub(crate) struct NextRun {
+    /// The table the rows come from, for the run of `source.sql` only.
+    pub(crate) source: crate::structure::Source,
+    /// The editor's new text, if it changes.
+    pub(crate) editor_text: Option<String>,
+    /// Where to put the cursor once the rows are in.
+    pub(crate) restore_cursor: Option<(usize, usize)>,
+    /// Not recorded in history.
+    pub(crate) quiet: bool,
+}
+
 impl Tab {
+    /// Takes [`Tab::next`] into the tab if it is for `statements`, as their
+    /// run starts; drops it in any case.
+    pub(crate) fn start_next(&mut self, statements: &[String]) {
+        let Some(next) = self.next.take() else {
+            return;
+        };
+        if !matches!(statements, [only] if only.trim() == next.source.sql) {
+            return;
+        }
+        if let Some(text) = next.editor_text {
+            self.editor.set_text(&text);
+        }
+        self.restore_cursor = next.restore_cursor;
+        self.quiet = next.quiet;
+        self.source = Some(next.source);
+    }
+
     fn new(
         id: u64,
         name: String,
@@ -91,6 +127,7 @@ impl Tab {
             source: None,
             restore_cursor: None,
             quiet: false,
+            next: None,
             pending_view: None,
             unknown_view: None,
         }
