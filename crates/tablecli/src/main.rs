@@ -115,7 +115,7 @@ struct Cli {
 
     /// Write a debug log: a level (`debug`, `info`, …) for tablecli, or a
     /// full filter (`info,tokio_postgres=debug`). Also `TABLECLI_LOG`.
-    /// The log goes to the state directory (see `tablecli paths`).
+    /// The log goes to the state directory (see `--paths`).
     #[arg(long, value_name = "FILTER")]
     log: Option<String>,
 
@@ -860,5 +860,18 @@ async fn after_input_ends(
     match tokio::time::timeout(Duration::from_millis(200), signals.recv()).await {
         Ok(signal) => Ok(Some(signal)),
         Err(_) => outcome,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The help names flags that exist: where the log goes is `--paths`.
+    #[test]
+    fn help_names_the_paths_flag() {
+        let help = Cli::command().render_long_help().to_string();
+        assert!(!help.contains("tablecli paths"), "{help}");
+        assert!(help.contains("(see `--paths`)"), "{help}");
     }
 }

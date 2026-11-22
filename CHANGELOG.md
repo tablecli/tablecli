@@ -197,6 +197,13 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — `--help` names `--paths` (25.8)
+
+The help for `--log` said the log goes to the state directory, "see
+`tablecli paths`": there is no such command, and `tablecli paths` would
+try to open a connection or file named `paths`. The flag is `--paths`,
+and the help now says so; a test holds the help to it.
+
 ### 2026-11-22 — Headless: a project connection's relative path is the project's (25.7)
 
 Known since milestone 20: the TUI resolved a project connection's
