@@ -17,15 +17,15 @@ is what the code says would happen.
 
 | # | Task | Status |
 |---|---|---|
-| 26.1 | MySQL and SQL Server: a session lost inside a transaction is reported | Planned |
-| 26.2 | The "transaction open" mark follows the server where the server says | Planned |
-| 26.3 | One run at a time on a connection | Planned |
-| 26.4 | An apply without a transaction says what was applied | Planned |
-| 26.5 | The trust dialog shows what a connection loads and where it connects | Planned |
-| 26.6 | `:save` in a project doesn't write through a symbolic link | Planned |
-| 26.7 | Saving connections keeps what was written to the file meanwhile | Planned |
-| 26.8 | What `before_connect` and `ssh` started ends with tablecli | Planned |
-| 26.9 | A plugin that doesn't answer `describe` is asked once | Planned |
+| 26.1 | MySQL and SQL Server: a session lost inside a transaction is reported | Done |
+| 26.2 | The "transaction open" mark follows the server where the server says | Done |
+| 26.3 | One run at a time on a connection | Done |
+| 26.4 | An apply without a transaction says what was applied | Done |
+| 26.5 | The trust dialog shows what a connection loads and where it connects | Done |
+| 26.6 | `:save` in a project doesn't write through a symbolic link | Done |
+| 26.7 | Saving connections keeps what was written to the file meanwhile | Done |
+| 26.8 | What `before_connect` and `ssh` started ends with tablecli | Done |
+| 26.9 | A plugin that doesn't answer `describe` is asked once | Done |
 
 ## Transactions
 
@@ -274,7 +274,134 @@ used), so a plugin is asked once for a set of values.
 Tests: the reproduction: the second call returns at once and starts no
 process.
 
+## Built
+
+Four people worked in parallel, one per section (transactions in the
+adapters; the run path; project files and saving; processes and
+plugins), each on a branch of their own. All nine defects reproduced
+before anything was changed. Where the work differed from the plan:
+
+- **26.1** MySQL didn't reconnect at all: after a `KILL` every later
+  statement failed for good. It now opens a new session, and `KILL QUERY`
+  names the session that is running. On SQL Server the insert after the
+  loss ran on a new session and committed on its own, as traced.
+- **26.2** What the connection says travels with each statement's
+  result (a run is usually a statement ahead of the screen, so asking
+  when the result is handled would read the next statement's state).
+  MySQL is told with every reply; after a failed statement it asks with
+  `SHOW COUNT(*) WARNINGS`, which keeps the error for the user's own
+  `SHOW WARNINGS`. A transaction the server opened without a `BEGIN`
+  (`autocommit = 0`, implicit transactions, a savepoint in SQLite) is now
+  shown as open.
+- **26.2, SQL Server** was not right as first built. Asking
+  `@@TRANCOUNT` after every statement doubled the round trips of a read
+  and made `select … ; select @@rowcount` return 1 instead of the read's
+  count. A second commit leaves the question out after a successful
+  plain read while implicit transactions are off (learned in the same
+  question, and once as a session is opened); a third makes a session's
+  first statement no exception.
+- **26.2, the message** was lost when the failing statement put its own
+  error in the status line (after an earlier result set, or in an
+  apply). Both are shown now, the transaction first.
+- **26.3** The queue is the app's, not a lock in the run: a run that
+  waited decides whether it opens a transaction when it starts, not when
+  it was asked for (on MySQL a second `BEGIN` would commit the first).
+  Import, an export that reads again, and explain take the turn too, but
+  are refused while the connection is busy rather than queued. Catalog
+  loads, counts and structure reads don't wait. The query timeout counts
+  from the start of a statement, not from the wait.
+- **26.4** After a failure past the first statement the rows are read
+  again and the edits that weren't made are dropped: an applied `INSERT`
+  has no key the grid knows, so keeping only the unmade ones wasn't
+  possible. When the first statement fails the edits are kept.
+- **26.5** The reproduction was code from the repository running: a
+  library named by an ODBC `Driver=` path was loaded under
+  `--trust-project` while the dialog said "they run no commands". The
+  dialog lists every connection with every setting as written (secrets
+  hidden), and separately the files a connection opens or loads, found
+  from file options and from path-shaped values, without new option
+  metadata (a plugin's options wouldn't carry it). It scrolls.
+  `--trust-project` still shows nothing before trusting; its help says
+  what trusting allows.
+- **26.6** When `.tablecli` itself is a link the project is the folder
+  it leads to, which is already what is opened, trusted and shown.
+- **Found on the way:** the temporary file of a connections save had a
+  name that could be guessed and was opened following links, so a
+  repository could have a file of its choosing overwritten. Its name is
+  random now and it is created new.
+- **26.7** A save reads the file again under a lock and applies its one
+  change. On Unix the lock is on the folder (no lock file in a
+  repository); on Windows a lock file. A project file that changed
+  underneath is not written and stays as reviewed for the rest of the
+  run: the review comes at the next start, not at once.
+- **Also fixed:** editing a project connection wrote this machine's
+  absolute `path` into the shared file (since project connections could
+  be edited, not since 25.7). The form shows and saves the path as the
+  file has it.
+- **26.8** `ssh` gets a group of its own too (a `ProxyCommand` was left
+  behind, seen with a stand-in). The group is asked to end, then killed
+  after half a second. A command that reads the terminal is told at once
+  that it can't, instead of waiting out the 20 seconds. Windows is
+  unchanged.
+- **26.9** The question is asked once in the background and a late
+  answer (a slow first start) is used when it comes. `parse_target`,
+  called at every frame for Docker containers, keeps its answers too.
+
+Checked after putting it together, on the combined code:
+
+- in a pseudo-terminal: two tabs on one SQLite file (the second waits,
+  Esc gives up the wait and the first run finishes, a waiting run starts
+  by itself); manual commit on MySQL 8.4 with DDL (the mark, the message,
+  the row seen from outside); a session killed from outside inside a
+  transaction on MySQL 8.4 and SQL Server 2022 (reported, the mark
+  cleared, a new transaction at the next run, nothing committed); the
+  trust dialog for a project with an ODBC driver path, a foreign endpoint
+  and commands, paged through; `:save` over a linked query and with a
+  linked `queries` folder;
+- two running instances saving to one connections file (both kept; the
+  build from before the milestone keeps one), and a file broken by hand
+  (not overwritten);
+- `before_connect` with six shapes of command, headless: nothing left
+  (the build from before: two processes); a release build crashed on the
+  main thread and on a worker: nothing left (without the hook: three);
+- fixes switched off again to see their tests fail: 26.3 (nine tests),
+  26.4 (one), 26.2 on SQLite (two), 26.9 (one); the Postgres
+  reproduction of 26.3 six times with the fix: six passes.
+
+Not verified: everything for Windows (the lock file, the process code:
+neither was compiled for it); the process groups and the stopped-command
+check on Linux; saves at the same moment from two processes (tested with
+threads).
+
 ## Not in this milestone
 
 The rest of the two lists at the end of [milestone-25.md](milestone-25.md)
-stays in the backlog.
+stays in the backlog. Seen while fixing, also for the backlog:
+
+- Postgres: a failing exact count or explain inside an open transaction
+  aborts it (reads that don't take a turn). A cancelled export's
+  statement keeps running on the server.
+- A run waits for a busy connection; an import, an export that reads
+  again and explain are refused. A disconnect doesn't clear the queue at
+  once.
+- SQL Server: an apply that fails after the server ended the transaction
+  itself (`XACT_ABORT ON`) says "ROLLBACK failed too". A session dropped
+  by a plan and reopened by the next plan never reports a transaction it
+  had. `@@ROWCOUNT` of a write is not visible to a later statement (as
+  before).
+- MySQL: `SHOW WARNINGS` after a read with a row limit shows nothing
+  (the limit is reset in between).
+- Postgres has its own copy of the "transaction lost" wording; core has
+  one now.
+- `INSERT OR ROLLBACK` in SQLite counts as the user's own rollback: no
+  word that the transaction ended.
+- `--trust-project` trusts without showing the review. Project files
+  saved earlier with an absolute path are not repaired.
+- A `before_connect` command that prompts from deeper in a pipeline
+  still waits 20 seconds. Windows: only the shell is killed.
+- A plugin that fails `parse_target` for a Docker container is started
+  at every frame.
+- Headless: a connections file that doesn't parse gives "not a saved
+  connection" without saying the file couldn't be read.
+- The app's tests run without a row limit, so Postgres' cursor path is
+  only met by the one test that sets one.

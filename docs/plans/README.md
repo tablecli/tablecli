@@ -171,8 +171,8 @@ reader trips over: see [milestone-25.md](milestone-25.md).
 
 ## Milestone 26
 
-What that review traced in the code and did not reproduce, where it
-touches a promise: a transaction lost or ended without a word on MySQL,
+What that review traced in the code and did not reproduce (done), where
+it touches a promise: a transaction lost or ended without a word on MySQL,
 SQL Server and SQLite, two tabs on one connection, what the trust dialog
 doesn't show, saves that overwrite, and processes left running: see
 [milestone-26.md](milestone-26.md).
@@ -213,13 +213,14 @@ is still missing is listed at the end of
 - **ER diagram:** labels or cardinality on the lines, a DOT export
   (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
-- **From the review before publishing** (milestone 25): what was traced
-  and not reproduced, what is small, and what was seen while fixing, as
-  two lists at the end of [milestone-25.md](milestone-25.md). First among
-  them: one run per session, so two tabs can't break each other's
-  transaction; MySQL and SQL Server telling when a reconnect lost a
-  transaction; a save of connections that doesn't overwrite another
-  instance's.
+- **From the review before publishing** (milestones 25 and 26): what
+  was traced and not reproduced, what is small, and what was seen while
+  fixing, as two lists at the end of [milestone-25.md](milestone-25.md)
+  (nine of them done in milestone 26) and one at the end of
+  [milestone-26.md](milestone-26.md). First among what is left: DynamoDB
+  attributes that first appear after the first page; the S3 listing's
+  cap; Postgres' reconstructed `CREATE TABLE`; `--trust-project` showing
+  what it trusts; everything for Windows, which has not run yet.
 - **A dialect per connection:** ODBC is `Ansi` whatever database is behind
   it, so a text with a backslash can't be written there (milestone 21) and
   SQL Server over ODBC gets no bracket names. A connection should be able

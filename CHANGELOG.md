@@ -72,6 +72,23 @@ First pre-release, for testing.
 
 
 
+
+### 2026-11-23 — Milestone 26 put together and checked
+
+The four branches of [milestone 26](docs/plans/milestone-26.md) were put
+on one, and every defect of the plan was run again on the combined code:
+in a terminal against SQLite, MySQL 8.4 and SQL Server 2022, with two
+running instances for the connections file, and with a release build for
+the crash. Nine tasks are done; all nine defects had reproduced. Checking
+found three things the first round had not: the word that the server
+ended a transaction was replaced by the statement's own error, the SQL
+Server question after every read changed `@@ROWCOUNT` for the next
+statement and doubled a read's round trips, and a session's first
+statement was still an exception to the fix for that. Each has its own
+entry below. The plan says what was built differently from what it
+proposed, what was checked and how, what was not verified (Windows; the
+process groups on Linux), and what goes to the backlog.
+
 ### 2026-11-23 — SQL Server: a session's first read is a read like any other
 
 The entry below left one case out: whether implicit transactions are on
