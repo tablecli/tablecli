@@ -2,7 +2,9 @@
 //!
 //! Statements are prepared first (to learn result column types), then rows are
 //! streamed with the extended protocol and decoded from the binary format by
-//! [`decode`].
+//! [`decode`]. Columns of a type without a decoder are cast to text by a
+//! statement that nests the user's ([`Shape::text_query`]); one that can't
+//! be nested runs with the simple query protocol, all in text.
 //!
 //! A row-returning query with a row limit (the grid's) reads through a
 //! server-side cursor (`DECLARE … CURSOR`, `FETCH n`), so the server stops
@@ -447,7 +449,7 @@ impl Connection for PgConnection {
             self.execute_with_cursor(&client, sql, sink, zone.as_ref())
                 .await
         } else {
-            execute_plain(&client, sql, sink, zone.as_ref()).await
+            execute_plain(&client, sql, sink, zone.as_ref(), in_tx).await
         };
         let result = match result {
             Err(e) if in_tx && (ends_session(&e) || client.is_closed()) => {
@@ -496,10 +498,9 @@ const FETCH_ROWS: usize = 1000;
 /// session, so one name is enough.
 const CURSOR: &str = "tablecli_cursor";
 
-/// Statements `DECLARE … CURSOR FOR` accepts, by first keyword (a data-
-/// modifying `WITH` is refused by the server and falls back).
-fn cursor_candidate(sql: &str) -> bool {
-    let first = tablecli_core::tokenize(sql, Dialect::Postgres)
+/// The first word of `sql`, lower-cased (`(` for a parenthesised query).
+fn first_word(sql: &str) -> Option<String> {
+    tablecli_core::tokenize(sql, Dialect::Postgres)
         .into_iter()
         .find(|t| {
             !matches!(
@@ -507,11 +508,125 @@ fn cursor_candidate(sql: &str) -> bool {
                 tablecli_core::TokenKind::Whitespace | tablecli_core::TokenKind::Comment
             )
         })
-        .map(|t| sql[t.range].to_ascii_lowercase());
+        .map(|t| sql[t.range].to_ascii_lowercase())
+}
+
+/// Statements `DECLARE … CURSOR FOR` accepts, by first keyword (a data-
+/// modifying `WITH` is refused by the server and falls back).
+fn cursor_candidate(sql: &str) -> bool {
     matches!(
-        first.as_deref(),
+        first_word(sql).as_deref(),
         Some("select" | "with" | "values" | "table")
     )
+}
+
+/// `sql` without what follows its last token (a `;`, comments, spaces), so
+/// it can be put inside parentheses.
+fn statement_body(sql: &str) -> &str {
+    use tablecli_core::TokenKind;
+    let end = tablecli_core::tokenize(sql, Dialect::Postgres)
+        .into_iter()
+        .rev()
+        .find(|t| {
+            !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment)
+                && &sql[t.range.clone()] != ";"
+        })
+        .map_or(0, |t| t.range.end);
+    &sql[..end]
+}
+
+/// The columns of a result: what the grid shows (the statement's own names
+/// and types), and which of them are read as text because there is no
+/// decoder for their type.
+struct Shape {
+    columns: Vec<Column>,
+    types: Vec<tokio_postgres::types::Type>,
+    text: Vec<bool>,
+}
+
+impl Shape {
+    fn of(columns: &[tokio_postgres::Column]) -> Self {
+        Self {
+            columns: columns
+                .iter()
+                .map(|c| Column::new(c.name(), type_name(c.type_())))
+                .collect(),
+            types: columns.iter().map(|c| c.type_().clone()).collect(),
+            text: columns
+                .iter()
+                .map(|c| !decode::decodable(c.type_()))
+                .collect(),
+        }
+    }
+
+    fn needs_text(&self) -> bool {
+        self.text.contains(&true)
+    }
+
+    /// `sql` changed so the server writes the columns without a decoder as
+    /// text (`::text`), the others untouched; `None` for a statement that
+    /// can't be put in a `WITH` (`SHOW`, `FETCH`, `EXECUTE`, `CALL`…). A
+    /// `WITH` rather than a subquery so that `INSERT … RETURNING` fits too;
+    /// it is inlined for a query, so the plan is the statement's own.
+    fn text_query(&self, sql: &str) -> Option<String> {
+        if !matches!(
+            first_word(sql).as_deref(),
+            Some(
+                "select"
+                    | "with"
+                    | "values"
+                    | "table"
+                    | "("
+                    | "insert"
+                    | "update"
+                    | "delete"
+                    | "merge"
+            )
+        ) {
+            return None;
+        }
+        let names: Vec<String> = (1..=self.types.len()).map(|i| format!("\"{i}\"")).collect();
+        let select: Vec<String> = self
+            .types
+            .iter()
+            .zip(&names)
+            .map(|(ty, name)| {
+                if decode::decodable(ty) {
+                    format!("tablecli_q.{name}")
+                } else {
+                    format!("tablecli_q.{name}::{}", decode::text_cast(ty))
+                }
+            })
+            .collect();
+        Some(format!(
+            "WITH tablecli_q({}) AS (\n{}\n) SELECT {} FROM tablecli_q",
+            names.join(", "),
+            statement_body(sql),
+            select.join(", ")
+        ))
+    }
+
+    /// A row's values, read from the binary format (text for the columns
+    /// cast to it).
+    fn values(
+        &self,
+        row: &tokio_postgres::Row,
+        zone: Option<&jiff::tz::TimeZone>,
+    ) -> Result<Vec<Value>, tokio_postgres::Error> {
+        decode::with_zone(zone, || {
+            self.text
+                .iter()
+                .enumerate()
+                .map(|(i, &text)| {
+                    row.try_get::<_, Cell>(i).map(
+                        |c| {
+                            if text { decode::text_form(c.0) } else { c.0 }
+                        },
+                    )
+                })
+                .collect()
+        })
+    }
 }
 
 impl PgConnection {
@@ -547,9 +662,48 @@ impl PgConnection {
             }
             // Not something a cursor can hold: run it as usual (which also
             // reports a genuine error in the statement).
-            return execute_plain(client, sql, sink, zone).await;
+            return execute_plain(client, sql, sink, zone, in_tx).await;
         }
-        match fetch_all(client, sink, zone).await {
+        let fetch_sql = format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}");
+        let prepared = async {
+            let fetch = client.prepare(&fetch_sql).await?;
+            let shape = Shape::of(fetch.columns());
+            Ok::<_, tokio_postgres::Error>((fetch, shape))
+        }
+        .await;
+        let (fetch, shape) = match prepared {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                let _ = client.batch_execute(&undo).await;
+                return Err(e);
+            }
+        };
+        // Columns without a decoder: declare the cursor again over the
+        // statement with those cast to text. DECLARE only plans, so the
+        // statement still runs once.
+        let fetch = match shape.text_query(sql) {
+            Some(text_query) if shape.needs_text() => {
+                let redeclare =
+                    format!("CLOSE {CURSOR}; DECLARE {CURSOR} NO SCROLL CURSOR FOR {text_query}");
+                let redeclared = async {
+                    client.batch_execute(&redeclare).await?;
+                    client.prepare(&fetch_sql).await
+                }
+                .await;
+                match redeclared {
+                    Ok(fetch) => fetch,
+                    Err(e) => {
+                        let _ = client.batch_execute(&undo).await;
+                        if e.code() == Some(&SqlState::QUERY_CANCELED) || ends_session(&e) {
+                            return Err(e);
+                        }
+                        return execute_plain(client, sql, sink, zone, in_tx).await;
+                    }
+                }
+            }
+            _ => fetch,
+        };
+        match fetch_all(client, &fetch, &shape, sink, zone).await {
             Ok(summary) => {
                 client.batch_execute(&done).await?;
                 Ok(summary)
@@ -570,33 +724,20 @@ impl PgConnection {
 /// sink is full.
 async fn fetch_all(
     client: &Client,
+    fetch: &tokio_postgres::Statement,
+    shape: &Shape,
     mut sink: RowSink,
     zone: Option<&jiff::tz::TimeZone>,
 ) -> Result<ExecSummary, tokio_postgres::Error> {
-    let fetch = client
-        .prepare(&format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}"))
-        .await?;
-    sink.set_columns(
-        fetch
-            .columns()
-            .iter()
-            .map(|c| Column::new(c.name(), type_name(c.type_())))
-            .collect(),
-    );
-    let width = fetch.columns().len();
+    sink.set_columns(shape.columns.clone());
     loop {
-        let rows = client.query_raw(&fetch, NO_PARAMS).await?;
+        let rows = client.query_raw(fetch, NO_PARAMS).await?;
         pin_mut!(rows);
         let mut got = 0;
         while let Some(row) = rows.next().await {
             let row = row?;
             got += 1;
-            let values = decode::with_zone(zone, || {
-                (0..width)
-                    .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
-                    .collect::<std::result::Result<Vec<Value>, _>>()
-            })?;
-            if sink.push(values).await.is_break() {
+            if sink.push(shape.values(&row, zone)?).await.is_break() {
                 // The rest of this batch (at most FETCH_ROWS) is drained by
                 // the driver; the server produces nothing more.
                 return Ok(sink.finish(None).await);
@@ -608,37 +749,100 @@ async fn fetch_all(
     }
 }
 
-/// Prepares `sql` (to learn its columns) and streams every row.
+/// Prepares `sql` (to learn its columns) and streams every row. Columns
+/// without a decoder are cast to text by a changed statement; one that
+/// can't be changed runs with the simple query protocol, where every value
+/// is text.
 async fn execute_plain(
     client: &Client,
     sql: &str,
     mut sink: RowSink,
     zone: Option<&jiff::tz::TimeZone>,
+    in_tx: bool,
 ) -> Result<ExecSummary, tokio_postgres::Error> {
     let stmt = client.prepare(sql).await?;
     if stmt.columns().is_empty() {
         let n = client.execute_raw(&stmt, NO_PARAMS).await?;
         return Ok(sink.finish((n > 0).then_some(n)).await);
     }
-    sink.set_columns(
-        stmt.columns()
-            .iter()
-            .map(|c| Column::new(c.name(), type_name(c.type_())))
-            .collect(),
-    );
-    let width = stmt.columns().len();
+    let shape = Shape::of(stmt.columns());
+    let stmt = if shape.needs_text() {
+        let prepared = match shape.text_query(sql) {
+            Some(text_query) => prepare_guarded(client, &text_query, in_tx).await?,
+            None => None,
+        };
+        match prepared {
+            Some(stmt) => stmt,
+            None => return execute_simple(client, sql, &shape, sink).await,
+        }
+    } else {
+        stmt
+    };
+    sink.set_columns(shape.columns.clone());
     let rows = client.query_raw(&stmt, NO_PARAMS).await?;
     pin_mut!(rows);
     while let Some(row) = rows.next().await {
         let row = row?;
-        let values = decode::with_zone(zone, || {
-            (0..width)
-                .map(|i| row.try_get::<_, Cell>(i).map(|c| c.0))
-                .collect::<std::result::Result<Vec<Value>, _>>()
-        })?;
-        if sink.push(values).await.is_break() {
+        if sink.push(shape.values(&row, zone)?).await.is_break() {
             // Remaining rows are drained by the driver and discarded
             // (queries with a row limit use a cursor instead).
+            break;
+        }
+    }
+    Ok(sink.finish(None).await)
+}
+
+/// Prepares the changed statement `sql`; `None` if the server refuses it
+/// (a data-modifying `WITH` can't be nested). Inside the user's
+/// transaction a savepoint keeps the refusal from aborting it.
+async fn prepare_guarded(
+    client: &Client,
+    sql: &str,
+    in_tx: bool,
+) -> Result<Option<tokio_postgres::Statement>, tokio_postgres::Error> {
+    if in_tx {
+        client.batch_execute(&format!("SAVEPOINT {CURSOR}")).await?;
+    }
+    let prepared = match client.prepare(sql).await {
+        Err(e) if e.code() == Some(&SqlState::QUERY_CANCELED) || ends_session(&e) => {
+            return Err(e);
+        }
+        other => other.ok(),
+    };
+    if in_tx {
+        let end = if prepared.is_some() {
+            format!("RELEASE SAVEPOINT {CURSOR}")
+        } else {
+            format!("ROLLBACK TO SAVEPOINT {CURSOR}; RELEASE SAVEPOINT {CURSOR}")
+        };
+        client.batch_execute(&end).await?;
+    }
+    Ok(prepared)
+}
+
+/// Runs `sql` with the simple query protocol, which returns every value as
+/// text, read by the types `shape` learned when it was prepared.
+async fn execute_simple(
+    client: &Client,
+    sql: &str,
+    shape: &Shape,
+    mut sink: RowSink,
+) -> Result<ExecSummary, tokio_postgres::Error> {
+    sink.set_columns(shape.columns.clone());
+    let messages = client.simple_query_raw(sql).await?;
+    pin_mut!(messages);
+    while let Some(message) = messages.next().await {
+        let tokio_postgres::SimpleQueryMessage::Row(row) = message? else {
+            continue;
+        };
+        let values = shape
+            .types
+            .iter()
+            .enumerate()
+            .map(|(i, ty)| decode::from_text(ty, row.get(i)))
+            .collect();
+        if sink.push(values).await.is_break() {
+            // The rest is drained by the driver and discarded.
             break;
         }
     }

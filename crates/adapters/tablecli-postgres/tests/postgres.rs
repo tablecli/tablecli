@@ -761,3 +761,199 @@ async fn literals_with_backslashes_survive_either_string_setting() {
         .await
         .expect("reset");
 }
+
+/// What a cell shows, and whether it is bytes.
+fn shown(rows: &[Vec<Value>]) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|r| r.iter().map(ToString::to_string).collect())
+        .collect()
+}
+
+/// Values of types the adapter has no decoder for (ranges, rows, text
+/// search, bits, `reg*`, log positions, geometry, user types, extension
+/// types) show as Postgres writes them, alone, in arrays, under a domain,
+/// with and without a row limit (the cursor), inside a transaction, and
+/// from statements that can't be wrapped. Decoded types stay as they were,
+/// and only a `bytea` is bytes.
+#[tokio::test]
+async fn types_without_a_decoder_show_as_postgres_writes_them() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let schema = Schema::new(&conn, "text_form").await;
+    let s = &schema.name;
+    for sql in [
+        format!("CREATE DOMAIN {s}.dr AS int4range"),
+        format!("CREATE DOMAIN {s}.di AS int"),
+        format!("CREATE TYPE {s}.ct AS (a int, b text)"),
+        format!("CREATE TYPE {s}.mood AS ENUM ('ok', 'sad')"),
+        format!("CREATE TABLE {s}.t (id int, r int4range, d {s}.dr, c {s}.ct)"),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+
+    let sql = "SELECT '[1,10)'::int4range AS r, row(1,'a') AS c, to_tsvector('cat') AS ts, \
+               B'101' AS bits, 'pg_class'::regclass AS rc, 'pg_catalog'::regnamespace AS ns, \
+               '1/2'::pg_lsn AS lsn, point(1,2) AS p, '\\xdead'::bytea AS b, 7 AS n, \
+               ARRAY[1,2] AS a";
+    for limit in [None, Some(100)] {
+        let (_, cols, rows) = run(&conn, sql, limit).await.expect(sql);
+        assert_eq!(
+            shown(&rows)[0],
+            [
+                "[1,10)",
+                "(1,a)",
+                "'cat':1",
+                "101",
+                "pg_class",
+                "pg_catalog",
+                "1/2",
+                "(1,2)",
+                "\\xdead",
+                "7",
+                "[1, 2]"
+            ],
+            "{limit:?}"
+        );
+        let names: Vec<_> = cols.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "r", "c", "ts", "bits", "rc", "ns", "lsn", "p", "b", "n", "a"
+            ]
+        );
+        let types: Vec<_> = cols.iter().map(|c| c.type_name.as_str()).collect();
+        assert_eq!(
+            types,
+            [
+                "int4range",
+                "record",
+                "tsvector",
+                "bit",
+                "regclass",
+                "regnamespace",
+                "pg_lsn",
+                "point",
+                "bytea",
+                "int4",
+                "int4[]"
+            ]
+        );
+        let r = &rows[0];
+        assert!(r[..8].iter().all(|v| matches!(v, Value::Other(_))), "{r:?}");
+        assert_eq!(r[8], Value::Bytes(vec![0xde, 0xad].into()));
+        assert_eq!(r[9], Value::Int(7));
+        assert_eq!(
+            r[10],
+            Value::List(vec![Value::Int(1), Value::Int(2)].into())
+        );
+    }
+
+    // Arrays, domains, enums and user-defined composite types.
+    let sql = format!(
+        "SELECT ARRAY['[1,10)'::int4range, NULL] AS ranges, ARRAY[[point(1,2)],[point(3,4)]] AS points, \
+         ARRAY[row(1,'a')::{s}.ct] AS rows, '[2,5)'::{s}.dr AS dr, ARRAY['[2,5)'::{s}.dr] AS drs, \
+         3::{s}.di AS di, 'sad'::{s}.mood AS mood, ARRAY['ok'::{s}.mood] AS moods, \
+         row(2,'b')::{s}.ct AS ct, ARRAY['\\xde'::bytea] AS bytes"
+    );
+    for limit in [None, Some(100)] {
+        let (_, _, rows) = run(&conn, &sql, limit).await.expect(&sql);
+        let r = &rows[0];
+        let other = |s: &str| Value::Other(s.into());
+        assert_eq!(r[0], Value::List(vec![other("[1,10)"), Value::Null].into()));
+        assert_eq!(shown(&rows)[0][1], "[[(1,2)], [(3,4)]]");
+        assert_eq!(r[2], Value::List(vec![other("(1,a)")].into()));
+        assert_eq!(r[3], other("[2,5)"));
+        assert_eq!(r[4], Value::List(vec![other("[2,5)")].into()));
+        assert_eq!(r[5], Value::Int(3));
+        assert_eq!(r[6], Value::Text("sad".into()));
+        assert_eq!(r[7], Value::List(vec![Value::Text("ok".into())].into()));
+        assert_eq!(r[8], other("(2,b)"));
+        assert_eq!(
+            r[9],
+            Value::List(vec![Value::Bytes(vec![0xde].into())].into())
+        );
+    }
+
+    // Through the cursor, past one FETCH, up to the limit; and without one.
+    let sql = "SELECT i, int4range(i, i + 1) FROM generate_series(1, 3000) i";
+    let (summary, _, rows) = run(&conn, sql, Some(2000)).await.expect(sql);
+    assert!(summary.truncated);
+    assert_eq!(rows.len(), 2000);
+    assert_eq!(shown(&rows)[1999], ["2000", "[2000,2001)"]);
+    let (_, _, rows) = run(&conn, sql, None).await.expect(sql);
+    assert_eq!(rows.len(), 3000);
+
+    // Statements that return rows but aren't queries: a DML's RETURNING,
+    // a data-modifying WITH, a FETCH from the user's cursor; inside a
+    // transaction, which none of them aborts.
+    let t = format!("{s}.t");
+    run(&conn, "BEGIN", None).await.expect("begin");
+    let (summary, _, rows) = run(
+        &conn,
+        &format!("INSERT INTO {t} VALUES (1, '[1,3)', '[2,4)', row(5,'x')), (2, NULL, NULL, NULL) RETURNING id, r, d, c"),
+        Some(100),
+    )
+    .await
+    .expect("insert returning");
+    assert!(summary.has_result_set);
+    assert_eq!(
+        shown(&rows),
+        [
+            ["1", "[1,3)", "[2,4)", "(5,x)"],
+            ["2", "NULL", "NULL", "NULL"]
+        ]
+    );
+    assert_eq!(rows[0][0], Value::Int(1));
+    assert_eq!(rows[1][1], Value::Null);
+    let (_, _, rows) = run(
+        &conn,
+        &format!(
+            "WITH d AS (UPDATE {t} SET id = id + 10 RETURNING id, r) SELECT * FROM d ORDER BY id"
+        ),
+        Some(100),
+    )
+    .await
+    .expect("modifying with");
+    assert_eq!(shown(&rows), [["11", "[1,3)"], ["12", "NULL"]]);
+    assert_eq!(rows[0][0], Value::Int(11));
+    assert_eq!(rows[0][1], Value::Other("[1,3)".into()));
+    run(
+        &conn,
+        &format!("DECLARE uc CURSOR FOR SELECT id, r FROM {t} ORDER BY id"),
+        None,
+    )
+    .await
+    .expect("declare");
+    let (_, _, rows) = run(&conn, "FETCH ALL FROM uc", Some(100))
+        .await
+        .expect("fetch");
+    assert_eq!(shown(&rows), [["11", "[1,3)"], ["12", "NULL"]]);
+    assert_eq!(rows[0][0], Value::Int(11));
+    assert!(in_transaction(&conn).await, "the transaction is intact");
+    run(&conn, "ROLLBACK", None).await.expect("rollback");
+    let (_, _, rows) = run(&conn, &format!("SELECT count(*) FROM {t}"), None)
+        .await
+        .expect("count");
+    assert_eq!(rows[0][0], Value::Int(0), "rolled back");
+
+    // An extension type, where the server has one to create.
+    if run(
+        &conn,
+        &format!("CREATE EXTENSION IF NOT EXISTS hstore SCHEMA {s}"),
+        None,
+    )
+    .await
+    .is_ok()
+    {
+        let (_, _, rows) = run(
+            &conn,
+            &format!("SELECT 'a=>1'::{s}.hstore, ARRAY['b=>2'::{s}.hstore]"),
+            Some(10),
+        )
+        .await
+        .expect("hstore");
+        assert_eq!(shown(&rows)[0], ["\"a\"=>\"1\"", "[\"b\"=>\"2\"]"]);
+    }
+    schema.drop().await;
+}

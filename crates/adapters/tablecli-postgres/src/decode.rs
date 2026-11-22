@@ -4,7 +4,15 @@
 //! show needs a binary decoder. We implement them here (dates, numerics,
 //! intervals, arrays, inet...) instead of enabling `chrono`/`rust_decimal`
 //! features, keeping dependencies small and output close to `psql`.
-//! Unknown types fall back to UTF-8 text when possible, else raw bytes.
+//!
+//! A type without a decoder ([`decodable`] says which) never reaches
+//! [`decode`]: the statement is changed to cast such a column to `text`
+//! ([`text_cast`]), so the server writes it in its own text form, which
+//! [`text_form`] marks as [`Value::Other`]. Where the statement can't be
+//! changed, it runs with the simple query protocol and every value is read
+//! from text by [`from_text`]. The binary form of those types (ranges,
+//! records, `tsvector`, bits, `reg*`, geometry, extension types) is not
+//! text, and was shown as whatever the bytes happened to be.
 
 use std::error::Error as StdError;
 use std::fmt::Write as _;
@@ -60,9 +68,7 @@ pub(crate) fn decode(ty: &Type, raw: &[u8]) -> DecodeResult<Value> {
         Type::INT2 => Value::Int(i64::from(pg::int2_from_sql(raw)?)),
         Type::INT4 => Value::Int(i64::from(pg::int4_from_sql(raw)?)),
         Type::INT8 => Value::Int(pg::int8_from_sql(raw)?),
-        Type::OID | Type::XID | Type::CID | Type::REGCLASS | Type::REGTYPE | Type::REGPROC => {
-            Value::UInt(u64::from(pg::oid_from_sql(raw)?))
-        }
+        Type::OID | Type::XID | Type::CID => Value::UInt(u64::from(pg::oid_from_sql(raw)?)),
         Type::FLOAT4 => Value::Float(f64::from(pg::float4_from_sql(raw)?)),
         Type::FLOAT8 => Value::Float(pg::float8_from_sql(raw)?),
         Type::NUMERIC => numeric(raw)?,
@@ -112,18 +118,254 @@ pub(crate) fn decode(ty: &Type, raw: &[u8]) -> DecodeResult<Value> {
             };
             Value::Text(text.into())
         }
+        // `SELECT pg_sleep(1)`: nothing to show.
+        Type::VOID => Value::Other("".into()),
         _ => match ty.kind() {
             Kind::Array(elem) => array(elem, raw)?,
             Kind::Domain(base) => decode(base, raw)?,
             Kind::Enum(_) => Value::Text(pg::text_from_sql(raw)?.into()),
-            // Extension types (citext, ltree, …) are text in binary format too;
-            // anything else we show as bytes rather than failing the query.
-            _ => match std::str::from_utf8(raw) {
-                Ok(s) => Value::Other(s.into()),
-                Err(_) => Value::Bytes(raw.into()),
-            },
+            // Not reached: such a column is read as text (see the module
+            // comment). Its bytes are not shown as if they were text.
+            _ => return Err(format!("no decoder for type {}", ty.name()).into()),
         },
     })
+}
+
+/// Whether [`decode`] reads `ty` from the binary format.
+pub(crate) fn decodable(ty: &Type) -> bool {
+    match ty.kind() {
+        Kind::Array(elem) => decodable(elem),
+        Kind::Domain(base) => decodable(base),
+        Kind::Enum(_) => true,
+        _ => matches!(
+            *ty,
+            Type::BOOL
+                | Type::INT2
+                | Type::INT4
+                | Type::INT8
+                | Type::OID
+                | Type::XID
+                | Type::CID
+                | Type::FLOAT4
+                | Type::FLOAT8
+                | Type::NUMERIC
+                | Type::MONEY
+                | Type::CHAR
+                | Type::TEXT
+                | Type::VARCHAR
+                | Type::BPCHAR
+                | Type::NAME
+                | Type::UNKNOWN
+                | Type::XML
+                | Type::BYTEA
+                | Type::JSON
+                | Type::JSONB
+                | Type::UUID
+                | Type::DATE
+                | Type::TIME
+                | Type::TIMETZ
+                | Type::TIMESTAMP
+                | Type::TIMESTAMPTZ
+                | Type::INTERVAL
+                | Type::INET
+                | Type::CIDR
+                | Type::VOID
+        ),
+    }
+}
+
+/// The type a column of `ty` (one [`decodable`] refuses) is cast to so
+/// the server writes it as text: `text`, or `text[]` for an array (of any
+/// dimension), so it still shows as a list.
+pub(crate) fn text_cast(ty: &Type) -> &'static str {
+    match ty.kind() {
+        Kind::Array(_) => "text[]",
+        Kind::Domain(base) => text_cast(base),
+        _ => "text",
+    }
+}
+
+/// A value the server wrote as text for a type without a decoder:
+/// [`Value::Other`], in lists too.
+pub(crate) fn text_form(value: Value) -> Value {
+    match value {
+        Value::Text(s) => Value::Other(s),
+        Value::List(items) => Value::List(items.into_vec().into_iter().map(text_form).collect()),
+        other => other,
+    }
+}
+
+/// A value of type `ty` from Postgres' text form (the simple query
+/// protocol, used for a statement that returns a type without a decoder
+/// and can't be changed to cast it). Numbers, booleans, `bytea`, JSON,
+/// dates and arrays come out as from the binary format; everything else as
+/// the server wrote it.
+pub(crate) fn from_text(ty: &Type, text: Option<&str>) -> Value {
+    let Some(text) = text else {
+        return Value::Null;
+    };
+    match ty.kind() {
+        Kind::Array(elem) => {
+            return match parse_array(text, if *elem == Type::BOX { ';' } else { ',' }) {
+                Some(items) => array_from_text(elem, items),
+                None => Value::Other(text.into()),
+            };
+        }
+        Kind::Domain(base) => return from_text(base, Some(text)),
+        Kind::Enum(_) => return Value::Text(text.into()),
+        _ => {}
+    }
+    match *ty {
+        Type::BOOL => Value::Bool(text == "t"),
+        Type::INT2 | Type::INT4 | Type::INT8 => text
+            .parse()
+            .map_or_else(|_| Value::Text(text.into()), Value::Int),
+        Type::OID | Type::XID | Type::CID => text
+            .parse()
+            .map_or_else(|_| Value::Text(text.into()), Value::UInt),
+        Type::FLOAT4 | Type::FLOAT8 => text
+            .parse()
+            .map_or_else(|_| Value::Text(text.into()), Value::Float),
+        Type::NUMERIC => match text {
+            "NaN" => Value::Float(f64::NAN),
+            "Infinity" => Value::Float(f64::INFINITY),
+            "-Infinity" => Value::Float(f64::NEG_INFINITY),
+            _ => Value::Decimal(text.into()),
+        },
+        // In the session's `lc_monetary` format (`$12.50`).
+        Type::MONEY => Value::Decimal(text.into()),
+        Type::BYTEA => bytea_from_text(text)
+            .map_or_else(|| Value::Other(text.into()), |b| Value::Bytes(b.into())),
+        Type::JSON | Type::JSONB => Value::Json(text.into()),
+        Type::UUID => Value::Uuid(text.into()),
+        Type::DATE => Value::Date(text.into()),
+        Type::TIME | Type::TIMETZ => Value::Time(text.into()),
+        Type::TIMESTAMP => Value::Timestamp(text.into()),
+        Type::TIMESTAMPTZ => Value::TimestampTz(text.into()),
+        Type::INTERVAL => Value::Interval(text.into()),
+        Type::VOID => Value::Other("".into()),
+        _ if decodable(ty) => Value::Text(text.into()),
+        _ => Value::Other(text.into()),
+    }
+}
+
+/// An array literal's elements, nested.
+enum Item {
+    Null,
+    Text(String),
+    List(Vec<Item>),
+}
+
+fn array_from_text(elem: &Type, items: Vec<Item>) -> Value {
+    Value::List(
+        items
+            .into_iter()
+            .map(|item| match item {
+                Item::Null => Value::Null,
+                Item::Text(s) => from_text(elem, Some(&s)),
+                Item::List(inner) => array_from_text(elem, inner),
+            })
+            .collect(),
+    )
+}
+
+/// Parses an array literal (`{1,NULL,"a b",{2,3}}`, with an optional
+/// `[1:2]=` bounds prefix); `None` if it isn't one.
+fn parse_array(text: &str, delimiter: char) -> Option<Vec<Item>> {
+    let text = match text.find("={") {
+        Some(i) if text.starts_with('[') => &text[i + 1..],
+        _ => text,
+    };
+    let mut chars = text.chars().peekable();
+    let items = parse_list(&mut chars, delimiter)?;
+    chars.next().is_none().then_some(items)
+}
+
+fn parse_list(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    delimiter: char,
+) -> Option<Vec<Item>> {
+    if chars.next()? != '{' {
+        return None;
+    }
+    let mut items = Vec::new();
+    if chars.peek() == Some(&'}') {
+        chars.next();
+        return Some(items);
+    }
+    loop {
+        let item = match chars.peek()? {
+            '{' => Item::List(parse_list(chars, delimiter)?),
+            '"' => {
+                chars.next();
+                let mut s = String::new();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => s.push(chars.next()?),
+                        c => s.push(c),
+                    }
+                }
+                Item::Text(s)
+            }
+            _ => {
+                let mut s = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c == delimiter || c == '}' {
+                        break;
+                    }
+                    s.push(c);
+                    chars.next();
+                }
+                if s.eq_ignore_ascii_case("NULL") {
+                    Item::Null
+                } else {
+                    Item::Text(s)
+                }
+            }
+        };
+        items.push(item);
+        match chars.next()? {
+            '}' => return Some(items),
+            c if c == delimiter => {}
+            _ => return None,
+        }
+    }
+}
+
+/// `bytea` in either output format: `\x` and hex digits, or escaped
+/// (backslash and three octal digits, `\\` for a backslash).
+fn bytea_from_text(text: &str) -> Option<Vec<u8>> {
+    if let Some(hex) = text.strip_prefix("\\x") {
+        let digits = hex.as_bytes();
+        if digits.len() % 2 != 0 {
+            return None;
+        }
+        return digits
+            .chunks(2)
+            .map(|pair| {
+                let pair = std::str::from_utf8(pair).ok()?;
+                u8::from_str_radix(pair, 16).ok()
+            })
+            .collect();
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            out.push(bytes[i]);
+            i += 1;
+        } else if bytes.get(i + 1) == Some(&b'\\') {
+            out.push(b'\\');
+            i += 2;
+        } else {
+            let octal = std::str::from_utf8(bytes.get(i + 1..i + 4)?).ok()?;
+            out.push(u8::from_str_radix(octal, 8).ok()?);
+            i += 4;
+        }
+    }
+    Some(out)
 }
 
 fn array(elem: &Type, raw: &[u8]) -> DecodeResult<Value> {
@@ -372,6 +614,87 @@ mod tests {
         );
         let zero = [0u8; 16];
         assert_eq!(interval(&zero).expect("interval"), "00:00:00");
+    }
+
+    #[test]
+    fn values_from_text() {
+        let show = |ty: &Type, s: &str| from_text(ty, Some(s)).to_string();
+        assert_eq!(from_text(&Type::INT4, Some("42")), Value::Int(42));
+        assert_eq!(from_text(&Type::INT4, None), Value::Null);
+        assert_eq!(from_text(&Type::BOOL, Some("f")), Value::Bool(false));
+        assert_eq!(from_text(&Type::FLOAT8, Some("1.5")), Value::Float(1.5));
+        assert!(
+            matches!(from_text(&Type::FLOAT8, Some("-Infinity")), Value::Float(f) if f == f64::NEG_INFINITY)
+        );
+        assert_eq!(
+            from_text(&Type::NUMERIC, Some("12.50")),
+            Value::Decimal("12.50".into())
+        );
+        assert_eq!(
+            from_text(&Type::BYTEA, Some("\\xdead")),
+            Value::Bytes(vec![0xde, 0xad].into())
+        );
+        assert_eq!(
+            from_text(&Type::BYTEA, Some("a\\\\\\001")),
+            Value::Bytes(vec![b'a', b'\\', 1].into())
+        );
+        assert_eq!(
+            from_text(&Type::INT4_RANGE, Some("[1,10)")),
+            Value::Other("[1,10)".into())
+        );
+        assert_eq!(show(&Type::INT4_ARRAY, "{1,NULL,3}"), "[1, NULL, 3]");
+        assert_eq!(
+            show(&Type::TEXT_ARRAY, "{{a,\"b c\"},{\"d\\\"e\",NULL}}"),
+            "[[a, b c], [d\"e, NULL]]"
+        );
+        assert_eq!(show(&Type::TEXT_ARRAY, "[0:1]={x,y}"), "[x, y]");
+        assert_eq!(show(&Type::TEXT_ARRAY, "{}"), "[]");
+        assert_eq!(
+            from_text(&Type::INT4_RANGE_ARRAY, Some("{\"[1,2)\",NULL}")),
+            Value::List(vec![Value::Other("[1,2)".into()), Value::Null].into())
+        );
+        assert_eq!(
+            from_text(&Type::BOX_ARRAY, Some("{(1,1),(0,0);(2,2),(1,1)}")),
+            Value::List(
+                vec![
+                    Value::Other("(1,1),(0,0)".into()),
+                    Value::Other("(2,2),(1,1)".into())
+                ]
+                .into()
+            )
+        );
+        assert_eq!(
+            from_text(&Type::INT4_ARRAY, Some("{1,2")),
+            Value::Other("{1,2".into()),
+            "not an array literal"
+        );
+    }
+
+    #[test]
+    fn what_is_read_as_text() {
+        assert!(decodable(&Type::INT4_ARRAY));
+        assert!(decodable(&Type::VOID));
+        for ty in [
+            Type::INT4_RANGE,
+            Type::RECORD,
+            Type::TS_VECTOR,
+            Type::BIT,
+            Type::REGCLASS,
+            Type::PG_LSN,
+            Type::POINT,
+        ] {
+            assert!(!decodable(&ty), "{ty}");
+            assert_eq!(text_cast(&ty), "text");
+        }
+        assert!(!decodable(&Type::INT4_RANGE_ARRAY));
+        assert_eq!(text_cast(&Type::INT4_RANGE_ARRAY), "text[]");
+        assert!(decode(&Type::POINT, &[0; 16]).is_err(), "bytes aren't text");
+        assert_eq!(
+            text_form(Value::List(
+                vec![Value::Text("a".into()), Value::Null].into()
+            )),
+            Value::List(vec![Value::Other("a".into()), Value::Null].into())
+        );
     }
 
     #[test]

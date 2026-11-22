@@ -98,7 +98,10 @@ SQL. Map driver errors with `Error::query(e)` and cancellation to
 Convert driver values to `tablecli_core::Value`. Use the most specific variant:
 `Int`/`UInt`/`Float` for numbers, `Decimal` for exact numerics (formatted),
 `Date`/`Time`/`Timestamp`/`TimestampTz` as ISO strings, `Json`, `Uuid`, `Bytes`,
-`List`. Fall back to `Other(String)` rather than failing.
+`List`. Fall back to `Other(String)` rather than failing, holding the
+database's own text form of the value (have the server write it if the
+driver only gives bytes); bytes that aren't text are never shown as text,
+and only a binary type is `Bytes`.
 
 ### `children(path)`
 

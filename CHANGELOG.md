@@ -332,6 +332,42 @@ asks the server for the multi-statement capability unconditionally and
 has no option to leave it out, nor a public way to send
 `COM_SET_OPTION` afterwards; tablecli sends one statement at a time
 either way, so the splitter is what has to be right.
+### 2026-11-22 — Postgres: types without a decoder are shown as Postgres writes them (25.19)
+
+tokio-postgres asks for every result in binary, and the adapter decodes
+the common types from it; anything else fell through to "UTF-8 if it
+happens to be, else bytes". On Postgres 17, `'[1,10)'::int4range`,
+`to_tsvector('cat')`, `'pg_catalog'::regnamespace` and `'1/2'::pg_lsn`
+came out as control characters, `row(1,'a')`, `B'101'` and `point(1,2)`
+as hex like a `bytea`, and `'pg_class'::regclass` as `1259`; the comment
+claiming extension types are text in binary is true of a few (`citext`)
+only. The driver can't ask for text column by column, so the server is
+asked to write those columns as text: the column types are known once
+the statement is prepared (or the cursor's `FETCH` is), and a statement
+with a column of a type without a decoder runs as `WITH tablecli_q("1",
+"2", …) AS (<statement>) SELECT "1", "2"::text, …`, with `text[]` for
+arrays so they stay lists. Through the cursor, the cursor is declared
+again over that query (`DECLARE` only plans, so nothing runs twice); a
+`WITH` rather than a subquery so `INSERT … RETURNING` fits too, and it is
+inlined, so the plan is the statement's. Such values are `Other` and keep
+their column's type name; decoded types are unchanged, and `bytea` stays
+the only thing shown as bytes. `regclass`, `regtype` and `regproc` lost
+their decoder, so they show the name, not the number. A statement that
+can't be nested (`FETCH`, `EXECUTE`, `CALL`, a data-modifying `WITH`)
+runs with the simple query protocol, where every value is text and the
+adapter reads numbers, booleans, `bytea`, JSON, dates and arrays back
+into the same values (only `money` then shows in the session's currency
+format); inside a transaction a savepoint keeps the refused rewrite from
+aborting it. Statements whose types all have decoders run exactly as
+before. Writing binary decoders for more types was rejected as the main
+answer: the list never ends (extension types), and `regclass` needs the
+server to name the class. Running every such statement with the simple
+query protocol was rejected because every other column would then be
+parsed back from text, in formats that follow session settings
+(`DateStyle`, `IntervalStyle`, `bytea_output`, `lc_monetary`). Amends
+[ADR 0004](docs/decisions/0004-value-representation.md); plan:
+[milestone 25](docs/plans/milestone-25.md).
+
 ### 2026-11-22 — Postgres: a session lost inside a transaction is reported (25.18)
 
 After `BEGIN` and an `INSERT`, a session ended by the server
