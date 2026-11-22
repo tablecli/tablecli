@@ -141,30 +141,36 @@ impl Editor {
         self.textarea.insert_str(text);
     }
 
-    /// Moves the cursor to `(row, col)` (char columns).
+    /// Moves the cursor to `(row, col)` (char columns), or as near as
+    /// [`goto`] gets.
     fn jump(&mut self, row: usize, col: usize) {
-        self.textarea
-            .move_cursor(ratatui_textarea::CursorMove::Jump(
-                u16::try_from(row).unwrap_or(u16::MAX),
-                u16::try_from(col).unwrap_or(u16::MAX),
-            ));
+        goto(&mut self.textarea, row, col);
     }
 
-    /// Selects `len` chars from `(row, col)`.
-    fn select(&mut self, row: usize, col: usize, end_row: usize, end_col: usize) {
+    /// Selects from `(row, col)` to `(end_row, end_col)`. False, with
+    /// nothing selected, when either end is out of the widget's reach
+    /// (see [`goto`]): an edit of the selection would hit the wrong text.
+    fn select(&mut self, row: usize, col: usize, end_row: usize, end_col: usize) -> bool {
+        let before = self.textarea.cursor();
         self.textarea.cancel_selection();
-        self.jump(row, col);
+        let start = goto(&mut self.textarea, row, col);
         self.textarea.start_selection();
-        self.jump(end_row, end_col);
+        let end = goto(&mut self.textarea, end_row, end_col);
+        if !(start && end) {
+            self.textarea.cancel_selection();
+            goto(&mut self.textarea, before.0, before.1);
+        }
+        start && end
     }
 
     /// Finds `query` (literal, ASCII case-insensitive) after the cursor, or
     /// before the selection when `forward` is false, wrapping around, and
-    /// selects the match. Returns whether there was one.
-    pub(crate) fn find(&mut self, query: &str, forward: bool) -> bool {
+    /// selects the match. Returns whether there was one, or why a match
+    /// can't be selected.
+    pub(crate) fn find(&mut self, query: &str, forward: bool) -> Result<bool, String> {
         let needle: Vec<char> = query.chars().map(|c| c.to_ascii_lowercase()).collect();
         if needle.is_empty() {
-            return false;
+            return Ok(false);
         }
         let mut matches = Vec::new();
         for (row, line) in self.textarea.lines().iter().enumerate() {
@@ -193,10 +199,16 @@ impl Editor {
                 .or_else(|| matches.last())
         };
         let Some(&(row, col)) = found else {
-            return false;
+            return Ok(false);
         };
-        self.select(row, col, row, col + needle.len());
-        true
+        if self.select(row, col, row, col + needle.len()) {
+            Ok(true)
+        } else {
+            Err(format!(
+                "The match on line {} is past column 65,535, which the editor can't select",
+                row + 1
+            ))
+        }
     }
 
     /// Moves the cursor to the start of 1-based line `line` (clamped).
@@ -234,7 +246,11 @@ impl Editor {
         }
         let cursor = self.textarea.cursor();
         let last_len = old[old.len() - 1].chars().count();
-        self.select(r0, 0, r1, last_len);
+        // Line starts and ends are always in reach; never replace anything
+        // else.
+        if !self.select(r0, 0, r1, last_len) {
+            return;
+        }
         self.revision += 1;
         self.textarea.insert_str(new.join("\n"));
         if reselect {
@@ -264,7 +280,9 @@ impl Editor {
             return false;
         }
         let last_len = self.textarea.lines()[r1].chars().count();
-        self.select(r0, 0, r1, last_len);
+        if !self.select(r0, 0, r1, last_len) {
+            return false;
+        }
         self.revision += 1;
         self.textarea.insert_str(&new);
         self.jump(r0, 0);
@@ -394,13 +412,9 @@ impl Editor {
         Some((row, col))
     }
 
-    /// Moves the cursor to (`row`, `col`).
+    /// Moves the cursor to (`row`, `col`), or as near as [`goto`] gets.
     pub(crate) fn jump_to(&mut self, row: usize, col: usize) {
-        self.textarea
-            .move_cursor(ratatui_textarea::CursorMove::Jump(
-                u16::try_from(row).unwrap_or(u16::MAX),
-                u16::try_from(col).unwrap_or(u16::MAX),
-            ));
+        goto(&mut self.textarea, row, col);
     }
 
     /// The statements to run: every statement in the selection, or the one
@@ -520,6 +534,44 @@ impl Editor {
             .map(|s| s.text(&text).to_owned())
             .collect()
     }
+}
+
+/// Moves `t`'s cursor to (`row`, `col`), clamped to the text, keeping a
+/// selection being made. The widget's `CursorMove::Jump` takes 16-bit
+/// positions; past them, a row is reached with `Down` (cheap), a line's
+/// end with `End`, a column of a short line on such a row with `Forward`,
+/// and a column past 65,535 inside a line not at all (a move by one
+/// character scans the line, so this many on a long line would take
+/// seconds). Returns whether the
+/// cursor got there exactly; when not, it is on that row, as near as it
+/// could get.
+pub(crate) fn goto(t: &mut TextArea<'_>, row: usize, col: usize) -> bool {
+    use ratatui_textarea::CursorMove;
+    let max = usize::from(u16::MAX);
+    let row = row.min(t.lines().len().saturating_sub(1));
+    let len = t.lines().get(row).map_or(0, |l| l.chars().count());
+    let col = col.min(len);
+    let to_u16 = |n: usize| u16::try_from(n.min(max)).unwrap_or(u16::MAX);
+    if row <= max {
+        t.move_cursor(CursorMove::Jump(to_u16(row), to_u16(col)));
+    } else {
+        t.move_cursor(CursorMove::Jump(u16::MAX, 0));
+        // From column 0, `Down` stays at column 0.
+        for _ in max..row {
+            t.move_cursor(CursorMove::Down);
+        }
+    }
+    // Out of reach past column 65,535: the line's end, the nearest place
+    // that is (and not column 65,535, where the widget's own 16-bit sums
+    // overflow when it draws).
+    if col == len || col > max {
+        t.move_cursor(CursorMove::End);
+    } else if row > max && col.saturating_mul(len) <= 1_000_000 {
+        for _ in 0..col {
+            t.move_cursor(CursorMove::Forward);
+        }
+    }
+    t.cursor() == (row, col)
 }
 
 /// `text` coloured as SQL, line by line, like the editor colours it (for
@@ -645,19 +697,98 @@ mod tests {
     fn find_selects_matches_forward_backward_and_wraps() {
         let mut e = editor("select id\nFROM users\nwhere id = 1");
         e.go_to_line(1);
-        assert!(e.find("ID", true));
+        assert_eq!(e.find("ID", true), Ok(true));
         assert_eq!(selected(&e).as_deref(), Some("id"));
         assert_eq!(e.textarea.cursor().0, 0);
-        assert!(e.find("id", true));
+        assert_eq!(e.find("id", true), Ok(true));
         assert_eq!(e.textarea.cursor().0, 2, "next match");
-        assert!(e.find("id", true));
+        assert_eq!(e.find("id", true), Ok(true));
         assert_eq!(e.textarea.cursor().0, 0, "wrapped to the first");
-        assert!(e.find("id", false));
+        assert_eq!(e.find("id", false), Ok(true));
         assert_eq!(e.textarea.cursor().0, 2, "backward wraps to the last");
-        assert!(e.find("from", true));
+        assert_eq!(e.find("from", true), Ok(true));
         assert_eq!(selected(&e).as_deref(), Some("FROM"));
-        assert!(!e.find("nope", true));
-        assert!(!e.find("", true));
+        assert_eq!(e.find("nope", true), Ok(false));
+        assert_eq!(e.find("", true), Ok(false));
+    }
+
+    /// A line longer than a 16-bit column, as a dump's `INSERT` is.
+    fn long_line() -> String {
+        format!("select '{}' as x, 'TAIL' as z", "c".repeat(70_000))
+    }
+
+    /// 70,010 short lines.
+    fn many_lines() -> Vec<String> {
+        (0..70_010).map(|i| format!("select {i};")).collect()
+    }
+
+    #[test]
+    fn comment_indent_and_format_a_line_past_column_65535() {
+        let long = long_line();
+        let mut e = editor(&long);
+        e.toggle_comment();
+        assert!(e.text() == format!("-- {long}"), "commented, not doubled");
+        e.toggle_comment();
+        assert!(e.text() == long);
+        e.indent_lines(false);
+        assert!(e.text() == format!("    {long}"));
+        e.indent_lines(true);
+        assert!(e.text() == long);
+        // Two lines, the long one last: the selection ends past 65,535.
+        let mut e = editor(&format!("select 1;\n{long}"));
+        e.select(0, 0, 1, 1);
+        e.toggle_comment();
+        assert!(e.text() == format!("-- select 1;\n-- {long}"));
+        let mut e = editor(&long);
+        assert!(e.format(Dialect::Sqlite));
+        assert!(e.text() == tablecli_core::format_sql(&long, Dialect::Sqlite));
+    }
+
+    #[test]
+    fn comment_indent_format_find_and_go_to_line_past_row_65535() {
+        let lines = many_lines();
+        let mut e = editor(&lines.join("\n"));
+        e.go_to_line(70_001);
+        assert_eq!(e.textarea.cursor().0, 70_000);
+        e.toggle_comment();
+        let mut want = lines.clone();
+        want[70_000] = format!("-- {}", lines[70_000]);
+        assert!(e.text() == want.join("\n"), "line 70,001 commented");
+        e.select(70_002, 0, 70_003, 2);
+        e.indent_lines(false);
+        want[70_002] = format!("    {}", lines[70_002]);
+        want[70_003] = format!("    {}", lines[70_003]);
+        assert!(
+            e.text() == want.join("\n"),
+            "lines 70,003 and 70,004 indented"
+        );
+        e.select(70_005, 0, 70_005, 3);
+        assert!(e.format(Dialect::Sqlite));
+        want[70_005] = tablecli_core::format_sql(&lines[70_005], Dialect::Sqlite);
+        assert!(e.text() == want.join("\n"), "line 70,006 formatted");
+        e.go_to_line(1);
+        assert_eq!(e.find("select 70007;", true), Ok(true));
+        assert_eq!(e.textarea.cursor().0, 70_007);
+        assert_eq!(selected(&e).as_deref(), Some("select 70007;"));
+        assert_eq!(e.find("70008;", true), Ok(true));
+        assert_eq!(selected(&e).as_deref(), Some("70008;"));
+    }
+
+    #[test]
+    fn a_match_past_column_65535_is_refused_and_the_text_kept() {
+        let long = long_line();
+        let mut e = editor(&long);
+        e.go_to_line(1);
+        let found = e.find("TAIL", true);
+        assert!(
+            matches!(&found, Err(m) if m.contains("65,535")),
+            "{found:?}"
+        );
+        assert!(!e.has_selection());
+        assert!(e.text() == long);
+        // One the editor can reach is still found.
+        assert_eq!(e.find("select", true), Ok(true));
+        assert_eq!(selected(&e).as_deref(), Some("select"));
     }
 
     #[test]

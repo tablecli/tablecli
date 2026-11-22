@@ -58,11 +58,10 @@ fn motion(code: KeyCode) -> Option<(CursorMove, bool)> {
     })
 }
 
+/// Line starts and ends, which line operations select, are always reached
+/// exactly (see [`crate::ui::editor::goto`]).
 fn jump(t: &mut TextArea<'_>, row: usize, col: usize) {
-    t.move_cursor(CursorMove::Jump(
-        u16::try_from(row).unwrap_or(u16::MAX),
-        u16::try_from(col).unwrap_or(u16::MAX),
-    ));
+    crate::ui::editor::goto(t, row, col);
 }
 
 fn line_len(t: &TextArea<'_>, row: usize) -> usize {
@@ -428,6 +427,34 @@ mod tests {
         keys(&mut a, "Chello\u{1b}");
         assert_eq!(text(&a), "\nhello");
         assert!(!a.is_inserting());
+    }
+
+    #[test]
+    fn line_operations_past_row_65535_and_column_65535() {
+        let lines: Vec<String> = (0..70_010).map(|i| format!("l{i}")).collect();
+        let mut a = app(&lines.join("\n"));
+        keys(&mut a, "Gdd");
+        assert!(text(&a) == lines[..70_009].join("\n"), "the last line");
+        a.tabs[0].editor.go_to_line(70_001);
+        keys(&mut a, "Vjd");
+        let mut want = lines[..70_009].to_vec();
+        want.drain(70_000..70_002);
+        assert!(text(&a) == want.join("\n"), "lines 70,001 and 70,002");
+        a.tabs[0].editor.go_to_line(70_001);
+        keys(&mut a, "yyP");
+        want.insert(70_000, want[70_000].clone());
+        assert!(text(&a) == want.join("\n"), "copied and put");
+        // A line past column 65,535, deleted whole, first and last.
+        let long = "c".repeat(70_000);
+        let mut a = app(&format!("a\n{long}\nb"));
+        keys(&mut a, "jdd");
+        assert!(text(&a) == "a\nb");
+        let mut a = app(&format!("a\n{long}"));
+        keys(&mut a, "Gdd");
+        assert!(text(&a) == "a");
+        let mut a = app(&format!("a\n{long}x\nb"));
+        keys(&mut a, "jVd");
+        assert!(text(&a) == "a\nb");
     }
 
     #[test]

@@ -478,6 +478,33 @@ running the statements by hand asks on it (`protect.rs`): on production
 a second prompt, after the review. Sorting or filtering a browsed table
 runs on the table's connection, wherever the catalog's cursor is. Plan:
 [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — Editor: lines and rows past 65,535 (25.15)
+
+One pasted line of 70,042 characters (a dump's `INSERT` is longer), then
+`#`: the text became 74,552 characters, its tail doubled (a debug build
+panicked). The editor's widget, `ratatui-textarea`, moves the cursor to
+a position with 16-bit numbers; every line edit selected its lines that
+way, so the selection stopped at column 65,535 or row 65,535 and the
+replacement went over the wrong text. Comment, format, indent, the vim
+line operations (`dd`, `yy`, `V`), find and go-to-line all shared it.
+Positions now go through one function, `editor::goto`, that reaches a
+row past 65,535 with `Down` from row 65,535 (a step costs nothing), a
+line's end with `End`, and a column of a short line on such a row with
+`Forward`; it says whether it got there exactly. Line edits only ever
+select from a line's start to a line's end, so they are always exact and
+work on any line and row as on short text; an edit whose selection
+can't be made exactly isn't made. What can't be reached is a column past
+65,535 inside a line (a move by one character scans the line, so getting
+there would take seconds): a find whose match is there says so, with
+the text and the selection untouched, and the cursor put back after an
+edit goes to the line's end. Rewriting the whole buffer for each edit
+was the other way, but every comment toggle would then keep two copies
+of the buffer in the undo history. `app.rs` changed by three lines to
+show find's message. Left out: the widget itself draws with 16-bit
+columns, so on such a line the view scrolls oddly, and a debug build of
+it can still overflow when the cursor sits just below a multiple of
+65,536.
+
 ### 2026-11-22 — Sorting a column that holds NaN (25.14)
 
 `s` on a column where every third value was the text `nan` aborted the

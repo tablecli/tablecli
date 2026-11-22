@@ -2271,8 +2271,10 @@ impl App {
         };
         // Keep the mode: from NORMAL, `n`/`N` must keep working.
         self.focus = Focus::Editor;
-        if !self.tabs[self.tab].editor.find(&query, forward) {
-            self.status = Some(Outcome::Error(format!("No match for “{query}”")));
+        match self.tabs[self.tab].editor.find(&query, forward) {
+            Ok(true) => {}
+            Ok(false) => self.status = Some(Outcome::Error(format!("No match for “{query}”"))),
+            Err(e) => self.status = Some(Outcome::Error(e)),
         }
     }
 
