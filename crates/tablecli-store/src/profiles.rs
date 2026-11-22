@@ -147,6 +147,10 @@ impl Profiles {
     /// Writes the file atomically: a temporary file in the same directory
     /// (mode `0600` on Unix), flushed and synced, then renamed over the old
     /// one. A crash never leaves a half-written file.
+    ///
+    /// The temporary file has a name nobody can guess and is created new,
+    /// so a link planted in the directory (a project's `.tablecli` comes
+    /// from a repository) is never followed.
     pub fn save(&self) -> Result<()> {
         let io = |source| StoreError::Io {
             path: self.path.clone(),
@@ -155,7 +159,11 @@ impl Profiles {
         let dir = self.path.parent().ok_or(StoreError::NoConfigDir)?;
         fs::create_dir_all(dir).map_err(io)?;
         let text = self.text()?;
-        let tmp = dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id()));
+        let tmp = dir.join(format!(
+            ".{FILE_NAME}.{}.{}.tmp",
+            std::process::id(),
+            new_profile_id()
+        ));
         let result = (|| {
             let mut file = open_private(&tmp)?;
             file.write_all(text.as_bytes())?;
@@ -169,20 +177,24 @@ impl Profiles {
     }
 }
 
+/// A new file (never an existing one, nor a link's target) at `path`,
+/// readable by the user only on Unix.
 #[cfg(unix)]
 fn open_private(path: &Path) -> std::io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(path)
 }
 
 #[cfg(not(unix))]
 fn open_private(path: &Path) -> std::io::Result<fs::File> {
-    fs::File::create(path)
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
 }
 
 fn parse(path: &Path, text: &str) -> Result<Vec<Profile>> {
@@ -304,5 +316,27 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
+    }
+
+    /// The temporary file a save writes first is created new: a link a
+    /// repository planted at its name (a project's `.tablecli` comes from
+    /// one) is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_temporary_name_is_not_followed() {
+        let dir = temp_dir("tmp-link");
+        let victim = dir.join("victim");
+        fs::write(&victim, "precious\n").expect("victim");
+        std::os::unix::fs::symlink(
+            &victim,
+            dir.join(format!(".{FILE_NAME}.{}.tmp", std::process::id())),
+        )
+        .expect("link");
+        let mut profiles = Profiles::load(&dir).expect("load");
+        profiles.upsert(profile("local")).expect("upsert");
+        profiles.save().expect("save");
+        assert_eq!(fs::read_to_string(&victim).expect("victim"), "precious\n");
+        assert_eq!(Profiles::load(&dir).expect("load").list().len(), 1);
+        let _ = fs::remove_dir_all(dir);
     }
 }

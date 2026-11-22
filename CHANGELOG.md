@@ -225,6 +225,18 @@ message saying what runs; a run no longer refuses to start during an
 import, it waits. An open transaction doesn't hold the connection between
 runs, and catalog loads don't wait. The trade-offs are in
 [ADR 0003](docs/decisions/0003-async-streaming-execution.md).
+### 2026-11-22 — Saving connections never follows a link at its temporary file
+
+`connections.toml` is written to a temporary file that is then renamed
+over it. That file was named after the process id and opened with
+create-and-truncate, which follows a symbolic link. A project's
+`.tablecli` folder comes from a repository, which could ship links at
+those names (process ids are few and easy to cover): saving a project
+connection then overwrote whatever file the link pointed to, outside the
+repository. The temporary file now has a random part in its name and is
+created new, failing instead of following anything already there. Found
+while working on 26.6 and 26.7 of milestone 26.
+
 ### 2026-11-22 — `:save` in a project doesn't write through a symbolic link
 
 `:save name` in a project wrote `.tablecli/queries/name.sql` with a plain
