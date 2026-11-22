@@ -594,6 +594,33 @@ a new one doesn't compile until it is numbered there, and the test fails
 until it is drawn. It found nothing else today. Left out: a wide
 character (CJK) in a diagram is still given one column of the drawing,
 so its box's right border is pushed out of line.
+### 2026-11-22 — `state.db`: processes opening it at the same moment all succeed (25.27)
+
+Two tablecli processes starting together could fail to open `state.db`,
+and the one that failed ran without history, saved tabs or trusted
+projects (a headless run then took a trusted project for untrusted). A
+reader's loop saw 47 of 100 concurrent opens of a new state folder fail
+with "database is locked", and 11 of 60 opens of a database one
+migration behind with "table … already exists"; the new tests, sixteen
+threads released together by a barrier, ten rounds, failed in every run
+before the fix. Three causes. The journal mode was set before the busy
+timeout, so the switch to WAL didn't wait at all. Even after it, SQLite
+answers "busy" at once, without calling the busy handler, when two
+connections both raise a read lock to switch a new file to WAL (waiting
+could deadlock), so that pragma is now retried for as long as the busy
+timeout (1 s, as ADR 0008 says). And `migrate` read `user_version`
+outside any transaction, then ran each migration in a deferred one, so
+two openers both saw the old version and both ran the same `CREATE
+TABLE`: the version is now read inside one `BEGIN IMMEDIATE` transaction
+that holds the write lock from its start and applies every missing
+migration, so of several openers one migrates and the others find
+nothing to do. Also, found on the way: the empty `state.db` was created
+with truncation when it didn't exist at the check, which could empty a
+file another process had created and filled meanwhile; it is now created
+only if absent. That window is too narrow for the test to hit, so this
+one is traced in the code rather than shown by a test. The tests passed
+40 runs in a row, and 40 more with four test processes at once.
+
 ### 2026-11-22 — Import: a text column takes its cells as written; `:import file schema.table` (25.26)
 
 A CSV cell was typed by itself, and the typed value was inserted whatever

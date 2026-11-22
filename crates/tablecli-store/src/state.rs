@@ -18,6 +18,8 @@ use tablecli_core::OptionValues;
 use crate::{Result, StoreError};
 
 const FILE_NAME: &str = "state.db";
+/// How long a statement waits for another process's lock before giving up.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(1);
 /// History rows kept when pruning on open.
 const HISTORY_RETAIN: i64 = 10_000;
 
@@ -222,6 +224,26 @@ fn db_error(e: rusqlite::Error) -> StoreError {
     StoreError::State(e.to_string())
 }
 
+/// Puts the database in WAL mode. Switching a new file to WAL raises a
+/// read lock to an exclusive one, and when another connection is doing the
+/// same SQLite answers "busy" at once rather than wait (waiting could
+/// deadlock), so the busy timeout doesn't cover it: it is retried here, for
+/// as long.
+fn set_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let deadline = std::time::Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.pragma_update(None, "journal_mode", "WAL") {
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::DatabaseBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            other => return other,
+        }
+    }
+}
+
 impl StateDb {
     /// Opens (creating if needed) `state.db` in `dir`, applies migrations and
     /// prunes old history.
@@ -237,9 +259,15 @@ impl StateDb {
         crate::private::create_private_dir(dir).map_err(io(dir))?;
         let path = dir.join(FILE_NAME);
         // Created here rather than by SQLite so it starts out `0600`; SQLite
-        // gives the `-wal` and `-shm` files the database file's mode.
+        // gives the `-wal` and `-shm` files the database file's mode. Never
+        // truncated: another process starting at the same moment may have
+        // created and filled it since the check.
         if !path.exists() {
-            drop(crate::private::create_private_file(&path).map_err(io(&path))?);
+            match crate::private::create_new_private_file(&path) {
+                Ok(file) => drop(file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(io(&path)(e)),
+            }
         }
         let files = [
             path.clone(),
@@ -264,11 +292,11 @@ impl StateDb {
     fn init(conn: Connection) -> Result<Self> {
         // WAL lets several tablecli processes read while one writes; a short
         // busy timeout covers concurrent writers without freezing the UI.
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(db_error)?;
+        // The timeout comes first: switching to WAL takes a lock another
+        // process opening the file at the same moment may hold.
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(db_error)?;
+        set_wal(&conn).map_err(db_error)?;
         conn.pragma_update(None, "synchronous", "NORMAL")
-            .map_err(db_error)?;
-        conn.busy_timeout(Duration::from_secs(1))
             .map_err(db_error)?;
         let db = Self { conn };
         db.migrate()?;
@@ -282,9 +310,17 @@ impl StateDb {
         Ok(db)
     }
 
+    /// Brings the schema to the latest version. The version is read inside
+    /// an immediate transaction, which holds the write lock from its start:
+    /// of several processes opening the file at once, one migrates and the
+    /// others, waiting on the busy timeout, then find nothing left to do.
     fn migrate(&self) -> Result<()> {
-        let version: i64 = self
-            .conn
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(db_error)?;
+        let version: i64 = tx
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(db_error)?;
         let version = usize::try_from(version).unwrap_or(usize::MAX);
@@ -294,18 +330,19 @@ impl StateDb {
                 MIGRATIONS.len()
             )));
         }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
-            let tx = self.conn.unchecked_transaction().map_err(db_error)?;
-            tx.execute_batch(sql).map_err(db_error)?;
-            tx.pragma_update(
-                None,
-                "user_version",
-                i64::try_from(i + 1).unwrap_or(i64::MAX),
-            )
-            .map_err(db_error)?;
-            tx.commit().map_err(db_error)?;
+        if version == MIGRATIONS.len() {
+            return Ok(());
         }
-        Ok(())
+        for sql in &MIGRATIONS[version..] {
+            tx.execute_batch(sql).map_err(db_error)?;
+        }
+        tx.pragma_update(
+            None,
+            "user_version",
+            i64::try_from(MIGRATIONS.len()).unwrap_or(i64::MAX),
+        )
+        .map_err(db_error)?;
+        tx.commit().map_err(db_error)
     }
 
     /// Saves (or replaces) a query by name.
@@ -1036,6 +1073,80 @@ mod tests {
         db.trust_project("/p/.tablecli", "b").expect("trust again");
         assert!(!db.project_trusted("/p/.tablecli", "a").expect("read"));
         assert!(db.project_trusted("/p/.tablecli", "b").expect("read"));
+    }
+
+    /// Opens `dir` from `threads` threads released together; returns the
+    /// errors.
+    fn open_at_once(dir: &Path, threads: usize) -> Vec<String> {
+        let barrier = std::sync::Barrier::new(threads);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        StateDb::open(dir).map(drop).map_err(|e| e.to_string())
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .filter_map(|h| h.join().expect("thread").err())
+                .collect()
+        })
+    }
+
+    fn temp_state_dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "tablecli-{name}-{}-{}",
+            std::process::id(),
+            crate::new_profile_id()
+        ))
+    }
+
+    /// Several tablecli processes starting at the same moment on a state
+    /// folder that doesn't exist yet: every one opens it.
+    #[test]
+    fn many_openers_of_a_new_folder_all_succeed() {
+        for _ in 0..10 {
+            let dir = temp_state_dir("state-race");
+            let errors = open_at_once(&dir, 16);
+            assert!(errors.is_empty(), "{} failed: {errors:?}", errors.len());
+            let db = StateDb::open(&dir).expect("open");
+            let v: i64 = db
+                .conn
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .expect("version");
+            assert_eq!(usize::try_from(v).ok(), Some(MIGRATIONS.len()));
+            drop(db);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The same on a `state.db` one migration behind (a new version's first
+    /// start, twice at once): the migration runs once.
+    #[test]
+    fn many_openers_of_an_older_schema_all_succeed() {
+        for _ in 0..10 {
+            let dir = temp_state_dir("state-migrate-race");
+            {
+                let db = StateDb::open(&dir).expect("open");
+                db.record_query(&entry(0, "select 42")).expect("insert");
+                // Undo the last migration, as an older tablecli left it.
+                db.conn
+                    .execute_batch(&format!(
+                        "DROP TABLE trusted_projects; PRAGMA user_version = {};",
+                        MIGRATIONS.len() - 1
+                    ))
+                    .expect("downgrade");
+            }
+            let errors = open_at_once(&dir, 16);
+            assert!(errors.is_empty(), "{} failed: {errors:?}", errors.len());
+            let db = StateDb::open(&dir).expect("open");
+            assert_eq!(db.history("", 10).expect("read")[0].sql, "select 42");
+            assert!(!db.project_trusted("/p", "a").expect("migrated"));
+            drop(db);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
