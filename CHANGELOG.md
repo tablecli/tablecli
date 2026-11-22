@@ -69,6 +69,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Dependencies: `url` 2.5.9
+
+`cargo deny check` began to fail on an advisory published for `url` 2.5.8
+(RUSTSEC-2026-0592: `Url::origin()` overflows the stack on a URL of
+nested `blob:` prefixes). tablecli doesn't call it; the AWS SDK and
+mysql_async bring the crate in. Updated in `Cargo.lock` to 2.5.9, which
+has the fix, with `form_urlencoded` 1.2.3 that it asks for.
+
 ### 2026-11-22 — Postgres and MySQL: opening a connection gives up after 30 seconds (24.2)
 
 A connection to a local port nothing listens on is now and then given
