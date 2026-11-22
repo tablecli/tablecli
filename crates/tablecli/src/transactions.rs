@@ -18,6 +18,27 @@ pub(crate) struct TxState {
     pub(crate) open: bool,
 }
 
+/// Whether `sql` is, or holds, a statement of the user's that may end a
+/// transaction: a `COMMIT` or `ROLLBACK` anywhere in it (a SQL Server
+/// batch, `ROLLBACK TRANSACTION name` that the words alone don't tell from
+/// a savepoint's), or one that starts with `END`, `ABORT`, `RELEASE` or
+/// MySQL's `XA`. When the server ends a transaction after one, the user
+/// did, and nothing more is said.
+fn may_end_transaction(sql: &str, dialect: tablecli_core::Dialect) -> bool {
+    use tablecli_core::TokenKind;
+    let words: Vec<String> = tablecli_core::tokenize(sql, dialect)
+        .into_iter()
+        .filter(|t| matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier))
+        .filter_map(|t| sql.get(t.range).map(str::to_ascii_lowercase))
+        .collect();
+    words
+        .first()
+        .is_some_and(|w| matches!(w.as_str(), "end" | "abort" | "release" | "xa"))
+        || words
+            .iter()
+            .any(|w| matches!(w.as_str(), "commit" | "rollback"))
+}
+
 impl App {
     pub(crate) fn tx_state(&self, id: SessionId) -> TxState {
         self.transactions.get(&id).copied().unwrap_or_default()
@@ -40,23 +61,57 @@ impl App {
                 .is_none_or(|s| transaction_effect(s).is_none())
     }
 
-    /// Records the effect of a finished statement on `id`: one that ran
-    /// opens or ends a transaction by what it is; one that found the
-    /// session lost with a transaction open leaves none open.
+    /// Records the effect of a finished statement on `id`. `server` is
+    /// what the connection said right after it (`None`: it can't tell):
+    /// believed over the statement's words, which decide otherwise (one
+    /// that ran opens or ends a transaction by what it is). One that found
+    /// the session lost with a transaction open leaves none open.
+    ///
+    /// A transaction that ended without a statement of the user's that
+    /// ends one (DDL in MySQL, a cancel in SQLite, an error with
+    /// `XACT_ABORT` in SQL Server) is said in the status line.
     pub(crate) fn track_transaction(
         &mut self,
         id: SessionId,
         sql: &str,
         result: &Result<tablecli_core::ExecSummary, tablecli_core::Error>,
-        _server: Option<bool>,
+        server: Option<bool>,
     ) {
+        let said = transaction_effect(sql);
         let open = match result {
-            Ok(_) => transaction_effect(sql),
-            Err(tablecli_core::Error::TransactionLost(_)) => Some(false),
-            Err(_) => None,
+            Err(tablecli_core::Error::TransactionLost(_)) => {
+                // Says so itself.
+                self.transactions.entry(id).or_default().open = false;
+                return;
+            }
+            Ok(_) => server.or(said),
+            Err(_) => server,
         };
-        if let Some(open) = open {
-            self.transactions.entry(id).or_default().open = open;
+        let Some(open) = open else {
+            return;
+        };
+        let dialect = self
+            .sessions
+            .get(id)
+            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+        let tx = self.transactions.entry(id).or_default();
+        let ended = tx.open && !open && !may_end_transaction(sql, dialect);
+        tx.open = open;
+        if ended {
+            let manual = tx.manual;
+            let name = self
+                .sessions
+                .get(id)
+                .map_or("The server", |s| s.adapter.info().name);
+            self.status = Some(Outcome::Error(format!(
+                "The transaction is no longer open: {name} ended it without a COMMIT or \
+                 ROLLBACK (DDL commits it; a cancel or an error can roll it back). {}",
+                if manual {
+                    "The next run opens a new one"
+                } else {
+                    "Statements commit on their own again"
+                }
+            )));
         }
     }
 
@@ -350,5 +405,346 @@ mod tests {
             vec![vec![Value::Int(3)]]
         );
         rows(&format!("DROP TABLE {table}")).await;
+    }
+
+    /// What counts as the user's own end of a transaction.
+    #[test]
+    fn statements_that_may_end_a_transaction() {
+        use tablecli_core::Dialect;
+        for (sql, dialect) in [
+            ("COMMIT", Dialect::Postgres),
+            ("rollback", Dialect::MySql),
+            ("ROLLBACK TRANSACTION t1", Dialect::SqlServer),
+            ("insert into t values (1); commit", Dialect::SqlServer),
+            (
+                "BEGIN TRY COMMIT END TRY BEGIN CATCH ROLLBACK END CATCH",
+                Dialect::SqlServer,
+            ),
+            ("end", Dialect::Postgres),
+            ("abort", Dialect::Postgres),
+            ("RELEASE SAVEPOINT a", Dialect::Sqlite),
+            ("XA COMMIT 'x'", Dialect::MySql),
+        ] {
+            assert!(super::may_end_transaction(sql, dialect), "{sql}");
+        }
+        for (sql, dialect) in [
+            ("create table t (n int)", Dialect::MySql),
+            ("insert into t select 'commit'", Dialect::MySql),
+            ("select 1 -- rollback", Dialect::Postgres),
+            ("BEGIN SELECT 1 END", Dialect::SqlServer),
+            ("insert into \"commit\" values (1)", Dialect::Sqlite),
+            ("", Dialect::Ansi),
+        ] {
+            assert!(!super::may_end_transaction(sql, dialect), "{sql}");
+        }
+    }
+
+    use crate::app::{App, Msg, Outcome};
+    use crate::ui::catalog::SessionId;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tablecli_core::{Connection, ResultEvent, RowSink, Value};
+
+    /// An `App` connected to `target` through the adapter `adapter`, as a
+    /// user would be after opening it.
+    struct Harness {
+        app: App,
+        rx: tokio::sync::mpsc::UnboundedReceiver<Msg>,
+        id: SessionId,
+    }
+
+    impl Harness {
+        async fn open(adapter: &str, target: &str) -> Self {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let app = App::new(
+                tx,
+                None,
+                None,
+                Arc::new(tablecli_store::MemoryStore::default()),
+            );
+            let mut h = Self {
+                app,
+                rx,
+                id: SessionId::default(),
+            };
+            let adapter = crate::registry::by_id(adapter).expect("adapter built in");
+            let parsed = adapter.parse_target(target).expect("target");
+            h.app
+                .init_connections(Some(crate::connections::StartTarget::Adhoc(
+                    adapter, parsed,
+                )));
+            h.pump().await;
+            h.app.dismiss_overlays();
+            h.id = h.app.active.expect("active");
+            h
+        }
+
+        /// Handles messages until none came for a while.
+        async fn pump(&mut self) {
+            while let Ok(Some(msg)) =
+                tokio::time::timeout(Duration::from_millis(300), self.rx.recv()).await
+            {
+                self.app.on_msg(msg);
+            }
+        }
+
+        async fn run(&mut self, statements: &[&str]) {
+            self.app
+                .run(statements.iter().map(|s| (*s).to_owned()).collect());
+            self.pump().await;
+        }
+
+        fn open_mark(&self) -> bool {
+            self.app.tx_state(self.id).open
+        }
+
+        /// The status line's text, if it shows an error.
+        fn warning(&self) -> Option<&str> {
+            match &self.app.status {
+                Some(Outcome::Error(e)) => Some(e),
+                _ => None,
+            }
+        }
+
+        /// What the results pane says (an error or "OK").
+        fn shown(&self) -> Option<String> {
+            self.app.tabs[self.app.tab]
+                .view
+                .message()
+                .map(|m| m.text.clone())
+        }
+    }
+
+    /// The rows `sql` returns on `conn`.
+    async fn rows(conn: &Arc<dyn Connection>, sql: &str) -> Vec<Vec<Value>> {
+        let (sink, mut rx) = RowSink::channel(None);
+        conn.execute(sql, sink).await.expect(sql);
+        let mut out = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            if let ResultEvent::Rows(r) = ev {
+                out.extend(r.into_iter().map(Vec::from));
+            }
+        }
+        out
+    }
+
+    /// A statement the server ended the transaction for, with no COMMIT or
+    /// ROLLBACK of the user's: the mark is cleared and the status line says
+    /// so.
+    fn ended_by_server(h: &Harness) {
+        assert!(!h.open_mark(), "{:?} {:?}", h.app.status, h.shown());
+        let said = h.warning().unwrap_or_default();
+        assert!(
+            said.contains("no longer open"),
+            "{:?} {:?}",
+            h.app.status,
+            h.shown()
+        );
+    }
+
+    /// SQLite: a cancelled INSERT inside a transaction rolls the whole
+    /// transaction back. The mark follows, the status line says so, and in
+    /// Manual mode the next run opens a new transaction.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_a_cancel_that_rolls_back_clears_the_mark() {
+        use tablecli_core::ConnectConfig;
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-tx-cancel-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("tx.db").display().to_string();
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let other = {
+            let mut values = adapter.parse_target(&path).expect("target").values;
+            values.insert("create".into(), "true".into());
+            let config =
+                ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+            adapter.connect(config).await.expect("connect")
+        };
+        rows(&other, "create table t(n integer)").await;
+        let mut h = Harness::open("sqlite", &path).await;
+        h.app.toggle_transaction_mode();
+        h.run(&["insert into t values (1)"]).await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+
+        // Runs for minutes unless cancelled.
+        h.app.run(vec![
+            "insert into t with recursive c(x) as (select 1 union all select x + 1 from c) \
+             select x from c limit 1000000000"
+                .into(),
+        ]);
+        h.pump().await;
+        h.app.cancel();
+        h.pump().await;
+        ended_by_server(&h);
+        assert_eq!(
+            rows(&other, "select count(*) from t").await,
+            vec![vec![Value::Int(0)]]
+        );
+
+        // Manual mode: the next run is inside a new transaction.
+        h.run(&["insert into t values (2)"]).await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+        assert_eq!(
+            rows(&other, "select count(*) from t").await,
+            vec![vec![Value::Int(0)]],
+            "not committed: a transaction was opened"
+        );
+        h.app.end_transaction(false);
+        h.pump().await;
+        assert!(!h.open_mark());
+
+        // A COMMIT in the same run as the statements before it: each
+        // statement's state is the one right after it, so the INSERT isn't
+        // taken for the end of the transaction.
+        h.app.status = None;
+        h.run(&[
+            "insert into t values (3)",
+            "insert into t values (4)",
+            "commit",
+        ])
+        .await;
+        assert!(!h.open_mark());
+        assert!(h.warning().is_none(), "{:?}", h.app.status);
+        assert_eq!(
+            rows(&other, "select count(*) from t").await,
+            vec![vec![Value::Int(2)]]
+        );
+        // Auto mode: a savepoint outside a transaction opens one, which
+        // the words don't say; its release ends it.
+        h.app.toggle_transaction_mode();
+        h.run(&["savepoint a"]).await;
+        assert!(h.open_mark(), "{:?}", h.shown());
+        h.run(&["release a"]).await;
+        assert!(!h.open_mark());
+        assert!(h.warning().is_none(), "{:?}", h.app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// MySQL: DDL commits the open transaction. The mark follows, and
+    /// `:rollback` then says there is nothing to roll back.
+    #[cfg(feature = "mysql")]
+    #[tokio::test]
+    async fn mysql_ddl_that_commits_clears_the_mark() {
+        let Some((db, other)) = crate::testdb::mysql().await else {
+            return;
+        };
+        let schema = format!("tablecli_tx_ddl_{}", std::process::id());
+        rows(&other, &format!("DROP DATABASE IF EXISTS {schema}")).await;
+        rows(&other, &format!("CREATE DATABASE {schema}")).await;
+        rows(&other, &format!("CREATE TABLE {schema}.t (n INT)")).await;
+        let mut h = Harness::open("mysql", &db.url).await;
+        h.app.toggle_transaction_mode();
+        h.run(&[&format!("INSERT INTO {schema}.t VALUES (1)")])
+            .await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+        h.run(&[&format!("CREATE TABLE {schema}.u (n INT)")]).await;
+        ended_by_server(&h);
+        assert_eq!(
+            rows(&other, &format!("SELECT n FROM {schema}.t")).await,
+            vec![vec![Value::Int(1)]],
+            "the DDL committed the insert"
+        );
+        h.app.end_transaction(false);
+        assert!(
+            matches!(&h.app.status, Some(Outcome::Info(m)) if m == "No open transaction"),
+            "{:?}",
+            h.app.status
+        );
+
+        // Manual mode opens a new transaction for the next run.
+        h.run(&[&format!("INSERT INTO {schema}.t VALUES (2)")])
+            .await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+        h.app.end_transaction(false);
+        h.pump().await;
+        assert!(!h.open_mark());
+        assert_eq!(
+            rows(&other, &format!("SELECT n FROM {schema}.t")).await,
+            vec![vec![Value::Int(1)]],
+            "rolled back"
+        );
+        rows(&other, &format!("DROP DATABASE {schema}")).await;
+    }
+
+    /// SQL Server: `BEGIN TRY` and `BEGIN … END` open no transaction, a
+    /// nested `BEGIN TRANSACTION` keeps one open after the first `COMMIT`,
+    /// `ROLLBACK TRANSACTION name` with the transaction's name ends it, and
+    /// an error with `XACT_ABORT ON` ends it too.
+    #[cfg(feature = "sqlserver")]
+    #[tokio::test]
+    async fn sqlserver_the_mark_follows_the_trancount() {
+        let Some((db, other)) = crate::testdb::sqlserver().await else {
+            return;
+        };
+        let t = format!("tempdb.dbo.tablecli_tx_{}", std::process::id());
+        rows(&other, &format!("DROP TABLE IF EXISTS {t}")).await;
+        rows(&other, &format!("CREATE TABLE {t} (n INT PRIMARY KEY)")).await;
+        let mut h = Harness::open("sqlserver", &db.url).await;
+
+        h.run(&["BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH"])
+            .await;
+        assert!(!h.open_mark(), "BEGIN TRY: {:?}", h.shown());
+        h.run(&["BEGIN SELECT 1 END"]).await;
+        assert!(!h.open_mark(), "BEGIN … END: {:?}", h.shown());
+
+        h.run(&["BEGIN TRANSACTION", "BEGIN TRANSACTION", "COMMIT"])
+            .await;
+        assert!(h.open_mark(), "one of two is still open: {:?}", h.shown());
+        h.run(&["COMMIT"]).await;
+        assert!(!h.open_mark(), "{:?}", h.shown());
+
+        h.run(&[
+            "BEGIN TRANSACTION t1",
+            &format!("INSERT INTO {t} VALUES (1)"),
+        ])
+        .await;
+        assert!(h.open_mark(), "{:?}", h.shown());
+        h.run(&["ROLLBACK TRANSACTION t1"]).await;
+        assert!(
+            !h.open_mark(),
+            "the transaction's own name: {:?}",
+            h.shown()
+        );
+        assert!(
+            h.warning().is_none(),
+            "the user ended it: {:?}",
+            h.app.status
+        );
+        h.run(&[
+            "BEGIN TRANSACTION",
+            "SAVE TRANSACTION sp1",
+            &format!("INSERT INTO {t} VALUES (1)"),
+        ])
+        .await;
+        h.run(&["ROLLBACK TRANSACTION sp1"]).await;
+        assert!(h.open_mark(), "a savepoint's name: {:?}", h.shown());
+        h.run(&["ROLLBACK"]).await;
+        assert!(!h.open_mark());
+
+        h.run(&["SET XACT_ABORT ON"]).await;
+        h.app.toggle_transaction_mode();
+        h.run(&[&format!("INSERT INTO {t} VALUES (1)")]).await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+        h.run(&[&format!("INSERT INTO {t} VALUES (1)")]).await;
+        ended_by_server(&h);
+        assert!(
+            rows(&other, &format!("SELECT n FROM {t}")).await.is_empty(),
+            "rolled back"
+        );
+        // Manual mode opens a new transaction for the next run.
+        h.run(&[&format!("INSERT INTO {t} VALUES (2)")]).await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+        h.app.end_transaction(true);
+        h.pump().await;
+        assert!(!h.open_mark());
+        assert_eq!(
+            rows(&other, &format!("SELECT n FROM {t}")).await,
+            vec![vec![Value::Int(2)]]
+        );
+        rows(&other, &format!("DROP TABLE {t}")).await;
     }
 }

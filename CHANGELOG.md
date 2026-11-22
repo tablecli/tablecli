@@ -69,6 +69,34 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — The "transaction open" mark follows the server where the server says
+
+The mark of an open transaction (and Manual mode, which opens a
+transaction for a run only when none is open) followed the words of the
+statements. Seen on real servers before this change, through the
+application: in SQLite a cancelled `INSERT` inside a transaction rolled
+all of it back and the mark stayed, so the next statements committed on
+their own while `TRANSACTION OPEN` was shown; in MySQL a `CREATE TABLE`
+committed the open transaction, the mark stayed, and `:rollback` rolled
+back nothing; in SQL Server `BEGIN TRY` showed a transaction as open, the
+first `COMMIT` of two nested `BEGIN TRANSACTION`s cleared the mark of a
+transaction still open, `ROLLBACK TRANSACTION t1` (the transaction's own
+name) left the mark of one that had ended, and so did an error with
+`XACT_ABORT ON`.
+
+Where the connection says whether a transaction is open after a
+statement (SQLite, MySQL, SQL Server), the mark now follows that,
+whether the statement succeeded or failed; elsewhere the words decide as
+before. When the transaction ends and no statement of the user's could
+have ended it (no `COMMIT`, `ROLLBACK`, `END`, `ABORT`, `RELEASE` or `XA`
+in it), the status line says the server ended it, that DDL commits and a
+cancel or an error can roll back, and that statements now commit on their
+own (or, in Manual mode, that the next run opens a new transaction). A
+transaction the server opened without the words saying so (a `SAVEPOINT`
+outside one in SQLite, `SET autocommit = 0` in MySQL, a `BEGIN
+TRANSACTION` inside a `BEGIN TRY` block) now shows as open. Completes
+26.2.
+
 ### 2026-11-22 — A statement's result carries the transaction state of that moment
 
 The task that runs a tab's statements now asks the connection whether a

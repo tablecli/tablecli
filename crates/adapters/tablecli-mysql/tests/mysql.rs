@@ -805,3 +805,53 @@ async fn says_whether_a_transaction_is_open() {
         .await
         .expect("cleanup");
 }
+
+/// A deadlock rolls the victim's whole transaction back, and its
+/// connection says so; the other one's stays open.
+#[tokio::test]
+async fn a_deadlock_ends_the_victims_transaction() {
+    let Some((db, a)) = connect().await else {
+        return;
+    };
+    let b = try_connect(&db.url).await.expect("second connection");
+    let schema = fresh_db(&a, "deadlock").await;
+    let t = format!("{schema}.t");
+    run(
+        &a,
+        &format!("CREATE TABLE {t} (id INT PRIMARY KEY, n INT)"),
+        None,
+    )
+    .await
+    .expect("create");
+    run(&a, &format!("INSERT INTO {t} VALUES (1, 0), (2, 0)"), None)
+        .await
+        .expect("rows");
+    for (conn, id) in [(&a, 1), (&b, 2)] {
+        run(conn, "BEGIN", None).await.expect("begin");
+        run(conn, &format!("UPDATE {t} SET n = 1 WHERE id = {id}"), None)
+            .await
+            .expect("lock");
+    }
+    let waiting = {
+        let a = a.clone();
+        let sql = format!("UPDATE {t} SET n = 2 WHERE id = 2");
+        tokio::spawn(async move { run(&a, &sql, None).await.map(|_| ()) })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let second = run(&b, &format!("UPDATE {t} SET n = 2 WHERE id = 1"), None)
+        .await
+        .map(|_| ());
+    let first = waiting.await.expect("task");
+    let (victim, survivor, err) = match (first, second) {
+        (Err(e), Ok(())) => (&a, &b, e),
+        (Ok(()), Err(e)) => (&b, &a, e),
+        other => panic!("one deadlock victim: {other:?}"),
+    };
+    assert!(err.to_string().contains("1213"), "{err}");
+    assert_eq!(victim.transaction_open(), Some(false), "rolled back");
+    assert_eq!(survivor.transaction_open(), Some(true));
+    run(survivor, "ROLLBACK", None).await.expect("rollback");
+    run(&a, &format!("DROP DATABASE {schema}"), None)
+        .await
+        .expect("cleanup");
+}
