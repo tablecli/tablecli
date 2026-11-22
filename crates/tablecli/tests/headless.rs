@@ -178,3 +178,32 @@ fn a_byte_order_mark_is_dropped() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The table format writes no control character from a column name to the
+/// terminal (an escape sequence could recolour it, or worse), as it
+/// already did for cells.
+#[test]
+fn control_characters_in_column_names_are_escaped() {
+    let root = temp_dir("ctl");
+    let home = root.join("home");
+    let out = tablecli(
+        &home,
+        &root,
+        &[
+            "sqlite::memory:",
+            "--format",
+            "table",
+            "-e",
+            "select 'x' || char(27) || '[31mRED' as \"a\u{1b}[31mRED\tb\u{7}\"",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        !text.chars().any(|c| c.is_control() && c != '\n'),
+        "{text:?}"
+    );
+    assert!(text.starts_with("a\\x1b[31mRED b\\x07"), "{text:?}");
+    assert!(text.contains("x\\x1b[31mRED"), "{text:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}

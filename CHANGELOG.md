@@ -197,6 +197,19 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — Table format: control characters in column names (25.6)
+
+Headless mode's table format, the default on a terminal, escapes
+control characters in cells (`x\x1b[31mRED`) so that data can't send
+escape sequences to the terminal, but wrote column names as they came:
+`select 1 as "a<ESC>[31mRED"` coloured the rest of the output red, and a
+name is as much the database's text as a value is (a view's column, a
+query someone else wrote). Column names now go through what cells go
+through: control characters escaped, line breaks and tabs as spaces,
+cut at 60 columns, and the column widths are measured on that text. CSV,
+TSV and JSON keep names exactly as they are: they are data for programs,
+and their own quoting applies.
+
 ### 2026-11-22 — `--read-only` with a data file; a byte-order mark in a `-f` file (25.5)
 
 `tablecli --read-only s.csv -e "select * from s"` was refused with

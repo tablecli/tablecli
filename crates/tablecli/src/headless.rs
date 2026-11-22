@@ -330,9 +330,15 @@ impl Printer {
 const MAX_CELL: usize = 60;
 
 fn cell_text(v: &Value) -> String {
-    let s = v.to_string();
-    // Control characters from the data must not reach the terminal (an ESC
-    // sequence could change colours, the title, or worse): shown escaped.
+    printable(&v.to_string())
+}
+
+/// `s` as the table format shows it, a cell or a column name: control
+/// characters escaped, cut to [`MAX_CELL`] columns.
+fn printable(s: &str) -> String {
+    // Control characters from the database must not reach the terminal (an
+    // ESC sequence could change colours, the title, or worse): shown
+    // escaped.
     let s: String = s
         .chars()
         .flat_map(|c| match c {
@@ -361,19 +367,20 @@ fn table(columns: &[Column], rows: &[Row]) -> String {
         .iter()
         .map(|r| r.iter().map(cell_text).collect())
         .collect();
+    let names: Vec<String> = columns.iter().map(|c| printable(&c.name)).collect();
     let numeric: Vec<bool> = columns
         .iter()
         .map(|c| crate::ui::results::is_numeric_type(&c.type_name))
         .collect();
-    let widths: Vec<usize> = columns
+    let widths: Vec<usize> = names
         .iter()
         .enumerate()
-        .map(|(i, c)| {
+        .map(|(i, name)| {
             texts
                 .iter()
                 .filter_map(|r| r.get(i))
                 .map(|t| t.width())
-                .chain([c.name.width()])
+                .chain([name.width()])
                 .max()
                 .unwrap_or(0)
         })
@@ -388,10 +395,10 @@ fn table(columns: &[Column], rows: &[Row]) -> String {
     };
     let line = |cells: Vec<String>| cells.join("  ").trim_end().to_owned() + "\n";
     let mut out = line(
-        columns
+        names
             .iter()
             .zip(&widths)
-            .map(|(c, w)| pad(&c.name, *w, false))
+            .map(|(name, w)| pad(name, *w, false))
             .collect(),
     );
     out.push_str(&line(widths.iter().map(|w| "─".repeat(*w)).collect()));
