@@ -69,6 +69,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — DynamoDB: the columns come from the first page that has items (25.23)
+
+A filtered PartiQL scan reads a megabyte per page, and a page whose
+megabyte matches nothing comes back empty with a token for the next. The
+adapter fixed the result's columns on the first page whatever it held,
+so when that page was empty there were no columns and every item found
+later was shown as an empty row. The columns now come from the first
+page that has items, the table's keys are asked for only then, and pages
+that never hold an item give an empty result, as one empty page did.
+Traced in the code first; DynamoDB Local shows it too: with 1.5 MB of
+items that don't match, and the one that does being the last a scan
+reads, the first page is empty with a token. The paging moved out of
+`execute` into a function that takes the page fetch and the key lookup
+as closures, so a unit test runs it on scripted pages without a server;
+the integration test builds that table on DynamoDB Local (the item read
+last is found by scanning first, so it doesn't depend on the order the
+store keeps). Left as before: attributes that only items of later pages
+have are not shown, since the columns are fixed once rows are on screen.
+
 ### 2026-11-22 — ClickHouse: Strings that aren't UTF-8, and integers wider than 64 bits (25.22)
 
 `SELECT number, MD5(toString(number)) FROM numbers(3)` failed as a whole

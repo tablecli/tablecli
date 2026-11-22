@@ -191,3 +191,132 @@ async fn queries_catalog_and_ddl() {
         .await
         .expect("cleanup");
 }
+
+/// A filtered scan reads a megabyte per page: when the first megabyte
+/// matches nothing, the first page is empty but has a token. The columns
+/// come from the page that has the item, not from the empty one.
+#[tokio::test]
+async fn a_first_page_without_items() {
+    use aws_sdk_dynamodb::types::AttributeValue;
+    let Some(db) = tablecli_testdb::dynamodb().await else {
+        return;
+    };
+    let endpoint = db.url.clone();
+    let table = format!("tablecli_pages_{}", std::process::id());
+    let client = sdk(&endpoint).await;
+    tablecli_testdb::eventually(|| client.list_tables().send()).await;
+    client
+        .create_table()
+        .table_name(&table)
+        .billing_mode(BillingMode::PayPerRequest)
+        .attribute_definitions(
+            AttributeDefinition::builder()
+                .attribute_name("pk")
+                .attribute_type(ScalarAttributeType::S)
+                .build()
+                .expect("attr"),
+        )
+        .key_schema(
+            KeySchemaElement::builder()
+                .attribute_name("pk")
+                .key_type(KeyType::Hash)
+                .build()
+                .expect("key"),
+        )
+        .send()
+        .await
+        .expect("create table");
+
+    // 1.5 MB of items that won't match.
+    let filler = "x".repeat(50_000);
+    for i in 0..30 {
+        client
+            .put_item()
+            .table_name(&table)
+            .item("pk", AttributeValue::S(format!("item{i:02}")))
+            .item("filler", AttributeValue::S(filler.clone()))
+            .send()
+            .await
+            .expect("put");
+    }
+    // The item a scan reads last becomes the one that matches, whatever
+    // order the store keeps: then the first megabyte has no match.
+    let mut last = None;
+    let mut start = None;
+    loop {
+        let page = client
+            .scan()
+            .table_name(&table)
+            .projection_expression("pk")
+            .set_exclusive_start_key(start.take())
+            .send()
+            .await
+            .expect("scan");
+        if let Some(item) = page.items().last() {
+            last = item.get("pk").cloned();
+        }
+        match page.last_evaluated_key {
+            Some(key) if !key.is_empty() => start = Some(key),
+            _ => break,
+        }
+    }
+    let last = last.expect("items");
+    client
+        .update_item()
+        .table_name(&table)
+        .key("pk", last.clone())
+        .update_expression("SET #k = :k, #f = :f")
+        .expression_attribute_names("#k", "kind")
+        .expression_attribute_names("#f", "filler")
+        .expression_attribute_values(":k", AttributeValue::S("match".into()))
+        .expression_attribute_values(":f", AttributeValue::S("short".into()))
+        .send()
+        .await
+        .expect("update");
+    let sql = format!("SELECT * FROM \"{table}\" WHERE kind = 'match'");
+    let first = client
+        .execute_statement()
+        .statement(&sql)
+        .send()
+        .await
+        .expect("first page");
+    assert!(
+        first.items().is_empty() && first.next_token.is_some(),
+        "the first page is empty with a token"
+    );
+
+    let conn = connect(&endpoint).await;
+    let (s, cols, rows) = run(&conn, &sql, None).await.expect("select");
+    assert!(s.has_result_set);
+    let names: Vec<_> = cols.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["pk", "filler", "kind"]);
+    let AttributeValue::S(last) = last else {
+        panic!("a string key");
+    };
+    assert_eq!(
+        rows,
+        vec![vec![
+            Value::text(last),
+            Value::text("short"),
+            Value::text("match")
+        ]]
+    );
+
+    // Nothing matches: a result without columns or rows.
+    let (s, cols, rows) = run(
+        &conn,
+        &format!("SELECT * FROM \"{table}\" WHERE kind = 'none'"),
+        None,
+    )
+    .await
+    .expect("no match");
+    assert!(s.has_result_set);
+    assert!(cols.is_empty() && rows.is_empty());
+
+    client
+        .delete_table()
+        .table_name(&table)
+        .send()
+        .await
+        .expect("cleanup");
+}

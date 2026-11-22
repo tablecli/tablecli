@@ -4,7 +4,7 @@
 //! (`SELECT * FROM "users" WHERE pk = 'a'`), run with `ExecuteStatement` and
 //! paginated until the row limit. Items are schemaless maps, so result columns
 //! are the table's key attributes first (from `DescribeTable`), then the other
-//! attributes of the first page, alphabetically.
+//! attributes of the first page that has items, alphabetically.
 //!
 //! Credentials and region follow the standard AWS chain (environment,
 //! `~/.aws` profiles, SSO, process credentials, instance metadata) unless
@@ -264,19 +264,105 @@ fn table_from_statement(sql: &str) -> Option<String> {
     }
 }
 
+/// One page of a statement's result.
+struct Page {
+    items: Vec<HashMap<String, AttributeValue>>,
+    next_token: Option<String>,
+}
+
+/// Streams the pages of `sql`'s result into `sink`: `fetch` gets the page
+/// after a token (the first with none), `keys` the table's key attribute
+/// names, asked when the columns are chosen.
+async fn stream_pages<F, K>(
+    sql: &str,
+    mut fetch: impl FnMut(Option<String>) -> F,
+    keys: impl FnOnce() -> K,
+    mut sink: RowSink,
+) -> Result<ExecSummary>
+where
+    F: Future<Output = Result<Page>>,
+    K: Future<Output = Vec<String>>,
+{
+    let mut next: Option<String> = None;
+    let mut columns: Option<Vec<String>> = None;
+    let mut first_page = true;
+    let mut keys = Some(keys);
+    loop {
+        let page = fetch(next.take()).await?;
+        let items = page.items;
+        if first_page {
+            first_page = false;
+            if items.is_empty() && page.next_token.is_none() {
+                // A write (INSERT/UPDATE/DELETE) or an empty SELECT.
+                let is_select = sql
+                    .trim_start()
+                    .get(..6)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("select"));
+                if is_select {
+                    sink.set_columns(Vec::new());
+                }
+                return Ok(sink.finish(None).await);
+            }
+        }
+        // The columns come from the first page that has items: a filtered
+        // scan's first pages (a megabyte read each) may match nothing and
+        // come back empty, with a token for the next.
+        if columns.is_none() && !items.is_empty() {
+            let keys = match keys.take() {
+                Some(k) => k().await,
+                None => Vec::new(),
+            };
+            let cols = columns_of(&keys, &items);
+            sink.set_columns(cols.iter().map(|c| Column::new(c, "")).collect());
+            columns = Some(cols);
+        }
+        let cols = columns.as_deref().unwrap_or(&[]);
+        for item in &items {
+            let row = cols
+                .iter()
+                .map(|c| item.get(c).map_or(Value::Null, convert))
+                .collect();
+            if sink.push(row).await.is_break() {
+                return Ok(sink.finish(None).await);
+            }
+        }
+        match page.next_token {
+            Some(token) => next = Some(token),
+            None => break,
+        }
+    }
+    if columns.is_none() {
+        // Pages, but none with items: a read that matched nothing.
+        sink.set_columns(Vec::new());
+    }
+    Ok(sink.finish(None).await)
+}
+
+/// The key attributes the items have, then their other attributes,
+/// alphabetically.
+fn columns_of(keys: &[String], items: &[HashMap<String, AttributeValue>]) -> Vec<String> {
+    let others: BTreeSet<&String> = items
+        .iter()
+        .flat_map(|i| i.keys())
+        .filter(|k| !keys.contains(k))
+        .collect();
+    keys.iter()
+        .filter(|k| items.iter().any(|i| i.contains_key(*k)))
+        .cloned()
+        .chain(others.into_iter().cloned())
+        .collect()
+}
+
 #[async_trait]
 impl Connection for DynConnection {
-    async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+    async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
         self.cancel.requested.store(false, Ordering::SeqCst);
-        let mut next: Option<String> = None;
-        let mut columns: Option<Vec<String>> = None;
-        let mut first_page = true;
-        loop {
+        let fetch = |token: Option<String>| async move {
             let request = self
                 .client
                 .execute_statement()
                 .statement(sql)
-                .set_next_token(next.take())
+                .set_next_token(token)
                 .send();
             let out = tokio::select! {
                 out = request => out.map_err(sdk_error)?,
@@ -285,54 +371,18 @@ impl Connection for DynConnection {
             if self.cancel.requested.load(Ordering::SeqCst) {
                 return Err(Error::Cancelled);
             }
-            let items = out.items.unwrap_or_default();
-            if first_page {
-                first_page = false;
-                if items.is_empty() && out.next_token.is_none() {
-                    // A write (INSERT/UPDATE/DELETE) or an empty SELECT.
-                    let is_select = sql
-                        .trim_start()
-                        .get(..6)
-                        .is_some_and(|s| s.eq_ignore_ascii_case("select"));
-                    if is_select {
-                        sink.set_columns(Vec::new());
-                    }
-                    return Ok(sink.finish(None).await);
-                }
-                let keys = match table_from_statement(sql) {
-                    Some(t) => self.key_names(&t).await,
-                    None => Vec::new(),
-                };
-                let others: BTreeSet<&String> = items
-                    .iter()
-                    .flat_map(|i| i.keys())
-                    .filter(|k| !keys.contains(k))
-                    .collect();
-                let cols: Vec<String> = keys
-                    .iter()
-                    .filter(|k| items.iter().any(|i| i.contains_key(*k)))
-                    .cloned()
-                    .chain(others.into_iter().cloned())
-                    .collect();
-                sink.set_columns(cols.iter().map(|c| Column::new(c, "")).collect());
-                columns = Some(cols);
+            Ok(Page {
+                items: out.items.unwrap_or_default(),
+                next_token: out.next_token,
+            })
+        };
+        let keys = || async move {
+            match table_from_statement(sql) {
+                Some(t) => self.key_names(&t).await,
+                None => Vec::new(),
             }
-            let cols = columns.as_deref().unwrap_or(&[]);
-            for item in &items {
-                let row = cols
-                    .iter()
-                    .map(|c| item.get(c).map_or(Value::Null, convert))
-                    .collect();
-                if sink.push(row).await.is_break() {
-                    return Ok(sink.finish(None).await);
-                }
-            }
-            match out.next_token {
-                Some(token) => next = Some(token),
-                None => break,
-            }
-        }
-        Ok(sink.finish(None).await)
+        };
+        stream_pages(sql, fetch, keys, sink).await
     }
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
@@ -627,6 +677,112 @@ mod tests {
             convert(&AttributeValue::Ss(vec!["a".into(), "b".into()])).to_string(),
             "[a, b]"
         );
+    }
+
+    /// Runs `stream_pages` on scripted pages; the columns, the rows, and
+    /// how many times the keys were asked for.
+    async fn paged(
+        sql: &str,
+        pages: Vec<Page>,
+    ) -> (ExecSummary, Option<Vec<String>>, Vec<Vec<String>>, usize) {
+        let (sink, mut rx) = RowSink::channel(None);
+        let collector = tokio::spawn(async move {
+            let (mut cols, mut rows) = (None, Vec::new());
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    tablecli_core::ResultEvent::Columns(c) => {
+                        cols = Some(c.into_iter().map(|c| c.name).collect());
+                    }
+                    tablecli_core::ResultEvent::Rows(r) => rows.extend(
+                        r.into_iter()
+                            .map(|row| row.iter().map(ToString::to_string).collect()),
+                    ),
+                }
+            }
+            (cols, rows)
+        });
+        let mut pages = pages.into_iter();
+        let mut tokens = Vec::new();
+        let mut asked = 0;
+        let summary = stream_pages(
+            sql,
+            |token| {
+                tokens.push(token);
+                let page = pages.next().expect("asked for a page after the last");
+                async { Ok(page) }
+            },
+            || {
+                asked += 1;
+                async { vec!["pk".to_owned()] }
+            },
+            sink,
+        )
+        .await
+        .expect("pages");
+        let (cols, rows) = collector.await.expect("collector");
+        // Each page after the first was asked for with the previous token.
+        assert_eq!(tokens.first(), Some(&None));
+        assert!(tokens[1..].iter().all(Option::is_some), "{tokens:?}");
+        (summary, cols, rows, asked)
+    }
+
+    fn page(items: &[&[(&str, &str)]], next: Option<&str>) -> Page {
+        Page {
+            items: items
+                .iter()
+                .map(|item| {
+                    item.iter()
+                        .map(|(k, v)| ((*k).to_owned(), AttributeValue::S((*v).to_owned())))
+                        .collect()
+                })
+                .collect(),
+            next_token: next.map(str::to_owned),
+        }
+    }
+
+    /// A filtered scan whose first pages match nothing come back empty with
+    /// a token; the columns come from the first page that has items.
+    #[tokio::test]
+    async fn columns_come_from_the_first_page_with_items() {
+        let (summary, cols, rows, asked) = paged(
+            "SELECT * FROM t WHERE x = 'y'",
+            vec![
+                page(&[], Some("1")),
+                page(&[], Some("2")),
+                page(&[&[("pk", "a"), ("name", "n")]], Some("3")),
+                page(&[&[("pk", "b"), ("other", "o")]], None),
+            ],
+        )
+        .await;
+        assert!(summary.has_result_set);
+        assert_eq!(
+            cols.as_deref(),
+            Some(&["pk".to_owned(), "name".to_owned()][..])
+        );
+        assert_eq!(rows, [["a", "n"], ["b", "NULL"]]);
+        assert_eq!(asked, 1);
+    }
+
+    #[tokio::test]
+    async fn pages_without_items_are_an_empty_result() {
+        let (summary, cols, rows, asked) = paged(
+            "SELECT * FROM t WHERE x = 'y'",
+            vec![page(&[], Some("1")), page(&[], None)],
+        )
+        .await;
+        assert!(summary.has_result_set);
+        assert_eq!(cols, Some(Vec::new()));
+        assert!(rows.is_empty());
+        assert_eq!(asked, 0);
+
+        // One page, no items, no token: an empty SELECT, or a write.
+        let (summary, _, _, _) = paged("select * FROM t", vec![page(&[], None)]).await;
+        assert!(summary.has_result_set);
+        let (summary, cols, _, asked) =
+            paged("UPDATE t SET a = 1 WHERE pk = 'a'", vec![page(&[], None)]).await;
+        assert!(!summary.has_result_set);
+        assert_eq!(cols, None);
+        assert_eq!(asked, 0);
     }
 
     #[test]
