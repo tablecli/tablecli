@@ -69,6 +69,29 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — DuckDB: a result is told from a row count by the statement, not a column name (25.21)
+
+DuckDB answers an `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `COPY` with
+one BIGINT column named `Count`, and the adapter took any result of that
+shape for a row count: `select count(*) as "Count" from range(42)` printed
+`42 rows affected`, and `select range as "Count" from range(5)` printed
+nothing at all. The driver knows the statement's type but keeps it to
+itself, and reaching it through DuckDB's C API would take `unsafe`, which
+the workspace denies. So DuckDB's own parser is asked, and only when the
+statement has that one-BIGINT-column shape: `json_serialize_sql`
+serializes queries (`SELECT`, `FROM`, `VALUES`, `WITH`, `SHOW`,
+`DESCRIBE`, ...) and refuses everything else. A query streams as rows,
+whatever its column is called. Anything else runs whole, and the count
+DuckDB reports for it (nonzero only for a statement that changes rows)
+is the rows affected; a result of one row holding 0, or none, under the
+name `Count` is a statement that changed nothing. Classifying by the
+first keyword was the other way, and was rejected: `WITH` before an
+`INSERT`, comments and DuckDB's `FROM`-first queries make it a parser of
+its own. What remains ambiguous: `INSERT ... RETURNING x AS "Count"` that
+returns exactly one 0 is taken for "nothing changed"; a statement that
+isn't a query but streams a large one-BIGINT result (`EXECUTE` of a
+prepared query, `CALL`) is read whole before it's shown.
+
 ### 2026-11-22 — DuckDB: NULL-typed parts of lists and structs, `TIME_NS` and the rest of the types (25.20)
 
 `select [null]`, `select {'a': null}`, a JSON file holding

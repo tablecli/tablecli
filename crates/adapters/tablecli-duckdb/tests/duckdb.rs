@@ -123,12 +123,73 @@ async fn dml_ddl_and_limits() {
     assert_eq!(rows, vec![vec![Value::Int(4)]]);
 
     // A real result that happens to be one BIGINT column is still a grid
-    // unless it is named exactly "Count".
+    // (see also `a_result_named_count_is_a_result`).
     let (s, _, rows) = run(&conn, "SELECT count(*) AS n FROM t", None)
         .await
         .expect("count");
     assert!(s.has_result_set);
     assert_eq!(rows, vec![vec![Value::Int(4999)]]);
+}
+
+/// A row count is told from a result by what the statement is, not by the
+/// result's shape: a query may name its one BIGINT column "Count", which is
+/// what DuckDB calls the count of an INSERT, UPDATE or DELETE.
+#[tokio::test]
+async fn a_result_named_count_is_a_result() {
+    let conn = memory().await;
+    let (s, cols, rows) = run(&conn, r#"SELECT count(*) AS "Count" FROM range(42)"#, None)
+        .await
+        .expect("count");
+    assert!(s.has_result_set, "{s:?}");
+    assert_eq!(s.rows_affected, None);
+    assert_eq!(cols[0].name, "Count");
+    assert_eq!(rows, vec![vec![Value::Int(42)]]);
+
+    let (s, _, rows) = run(&conn, r#"SELECT range AS "Count" FROM range(5)"#, None)
+        .await
+        .expect("range");
+    assert!(s.has_result_set, "{s:?}");
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[4], vec![Value::Int(4)]);
+
+    let (s, _, rows) = run(
+        &conn,
+        r#"WITH c AS (SELECT 7::BIGINT AS "Count") FROM c"#,
+        None,
+    )
+    .await
+    .expect("cte");
+    assert!(s.has_result_set, "{s:?}");
+    assert_eq!(rows, vec![vec![Value::Int(7)]]);
+
+    // Statements that change rows still say how many.
+    run(&conn, "CREATE TABLE t (id BIGINT)", None)
+        .await
+        .expect("create");
+    for (sql, n) in [
+        ("INSERT INTO t SELECT range FROM range(3)", Some(3)),
+        (
+            "WITH s AS (SELECT 10 AS id) INSERT INTO t SELECT id FROM s",
+            Some(1),
+        ),
+        ("UPDATE t SET id = id + 1 WHERE id < 2", Some(2)),
+        ("DELETE FROM t WHERE id = 10", Some(1)),
+        ("DELETE FROM t WHERE id = 99", None),
+    ] {
+        let (s, _, _) = run(&conn, sql, None).await.expect(sql);
+        assert!(!s.has_result_set, "{sql}: {s:?}");
+        assert_eq!(s.rows_affected, n, "{sql}");
+    }
+    let (s, cols, rows) = run(
+        &conn,
+        r#"INSERT INTO t VALUES (5) RETURNING id AS "Count""#,
+        None,
+    )
+    .await
+    .expect("returning");
+    assert!(s.has_result_set, "{s:?}");
+    assert_eq!(cols[0].name, "Count");
+    assert_eq!(rows, vec![vec![Value::Int(5)]]);
 }
 
 #[tokio::test]

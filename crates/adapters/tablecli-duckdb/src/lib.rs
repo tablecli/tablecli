@@ -19,7 +19,7 @@ use duckdb::{AccessMode, Config};
 use tablecli_core::{
     Adapter, AdapterInfo, BlockingConnection, BlockingRowSink, Canceller, Capabilities,
     CatalogEntry, Column, ConnectConfig, Connection, Dialect, Error, ExecSummary, ObjectKind,
-    ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, async_trait,
+    ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, Value, async_trait,
     spawn_blocking_connection,
 };
 
@@ -133,6 +133,19 @@ impl DuckConnection {
     /// Runs statements without results (settings, extensions, secrets).
     pub(crate) fn batch(&self, sql: &str) -> Result<()> {
         self.conn.execute_batch(sql).map_err(query_error)
+    }
+
+    /// Whether DuckDB parses `sql` as a query (`SELECT`, `FROM`, `VALUES`,
+    /// `WITH ... SELECT`, `SHOW`, `DESCRIBE`, ...): it serializes only
+    /// those. If it can't be asked, the statement is taken for a query, so
+    /// its result is shown as rows rather than as a count.
+    fn is_query(&self, sql: &str) -> bool {
+        self.strings("SELECT json_serialize_sql(?)::JSON ->> 'error'", &[sql])
+            .map_or(true, |rows| {
+                rows.first()
+                    .and_then(|r| r.first())
+                    .is_none_or(|e| e != "true")
+            })
     }
 
     pub(crate) fn strings(&self, sql: &str, args: &[&str]) -> Result<Vec<Vec<String>>> {
@@ -251,34 +264,49 @@ impl BlockingConnection for DuckConnection {
             return Ok(sink.finish((changed > 0).then_some(changed)));
         }
 
-        // Start DuckDB's *streaming* execution, then read the executed
-        // result chunk by chunk with `step`. `stream_arrow` is the public
-        // entry point that executes in streaming mode; we drop its iterator
-        // (which panics on a failed fetch) and step the statement ourselves.
-        drop(stmt.stream_arrow([]).map_err(query_error)?);
+        // INSERT, UPDATE, DELETE, MERGE and COPY without RETURNING give one
+        // BIGINT column named "Count" holding the rows they changed; a query
+        // can give the same shape. DuckDB's parser says which it is.
+        let one_bigint =
+            stmt.column_count() == 1 && stmt.column_logical_type(0).id() == LogicalTypeId::Bigint;
+        let mut first = None;
+        if one_bigint && !self.is_query(sql) {
+            // Not a query: run it whole (it changes rows, it doesn't stream)
+            // and DuckDB reports a count only for a count.
+            let changed = stmt.raw_execute().map_err(query_error)? as u64;
+            if changed > 0 {
+                return Ok(sink.finish(Some(changed)));
+            }
+            // Nothing changed is a row holding 0, or none for a statement
+            // that doesn't change rows (CREATE, SET). RETURNING ... AS "Count"
+            // that returns just a 0, or nothing, looks the same and is taken
+            // for it.
+            first = stmt.step().map_err(query_error)?;
+            let shape = Shape::of(&stmt.column_logical_type(0));
+            let nothing = first.as_ref().is_none_or(|chunk| match chunk.len() {
+                0 => true,
+                1 => matches!(
+                    cells::cell(chunk.column(0).as_ref(), 0, &shape),
+                    Value::Int(0) | Value::Null
+                ),
+                _ => false,
+            });
+            if nothing && stmt.column_names() == ["Count"] {
+                return Ok(sink.finish(None));
+            }
+        } else {
+            // Start DuckDB's *streaming* execution, then read the executed
+            // result chunk by chunk with `step`. `stream_arrow` is the public
+            // entry point that executes in streaming mode; we drop its
+            // iterator (which panics on a failed fetch) and step the
+            // statement ourselves.
+            drop(stmt.stream_arrow([]).map_err(query_error)?);
+        }
 
         let names = stmt.column_names();
         let shapes: Vec<Shape> = (0..names.len())
             .map(|i| Shape::of(&stmt.column_logical_type(i)))
             .collect();
-        // INSERT/UPDATE/DELETE without RETURNING produce a single BIGINT
-        // "Count" column holding the number of affected rows.
-        let is_dml_count =
-            names.len() == 1 && names[0] == "Count" && shapes[0].id == LogicalTypeId::Bigint;
-
-        if is_dml_count {
-            let affected = match stmt.step().map_err(query_error)? {
-                Some(chunk) if !chunk.is_empty() => {
-                    match cells::cell(chunk.column(0).as_ref(), 0, &shapes[0]) {
-                        tablecli_core::Value::Int(n) => u64::try_from(n).ok(),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            };
-            return Ok(sink.finish(affected.filter(|&n| n > 0)));
-        }
-
         sink.set_columns(
             names
                 .iter()
@@ -288,9 +316,13 @@ impl BlockingConnection for DuckConnection {
         );
         // The values are read from Arrow here, not through the driver's
         // `Row::get`, which panics on types it can't convert (see `cells`).
-        while let Some(chunk) = stmt.step().map_err(query_error)? {
-            for row in 0..chunk.len() {
-                let values = chunk
+        let mut chunk = match first {
+            Some(chunk) => Some(chunk),
+            None => stmt.step().map_err(query_error)?,
+        };
+        while let Some(c) = chunk {
+            for row in 0..c.len() {
+                let values = c
                     .columns()
                     .iter()
                     .zip(&shapes)
@@ -300,6 +332,7 @@ impl BlockingConnection for DuckConnection {
                     return Ok(sink.finish(None));
                 }
             }
+            chunk = stmt.step().map_err(query_error)?;
         }
         Ok(sink.finish(None))
     }
