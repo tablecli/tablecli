@@ -175,12 +175,12 @@ pub(super) fn draw_find(frame: &mut Frame<'_>, app: &mut App, query: &str, selec
     ]);
     frame.render_widget(
         Paragraph::new(prompt),
-        Rect::new(inner.x, inner.y, inner.width, 1),
+        Rect::new(inner.x, inner.y, inner.width, 1).intersection(inner),
     );
     if hits.is_empty() {
         frame.render_widget(
             Paragraph::new(Line::styled(" No table matches.", theme.dim)),
-            Rect::new(inner.x, inner.y + 2, inner.width, 1),
+            Rect::new(inner.x, inner.y + 2, inner.width, 1).intersection(inner),
         );
     }
     for (n, (_, label)) in hits.iter().enumerate().skip(offset).take(body_rows) {
@@ -196,7 +196,13 @@ pub(super) fn draw_find(frame: &mut Frame<'_>, app: &mut App, query: &str, selec
     }
     super::list_scrollbar(
         frame.buffer_mut(),
-        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        Rect::new(
+            area.right().saturating_sub(1),
+            inner.y + 2,
+            1,
+            u16::try_from(body_rows).unwrap_or(u16::MAX),
+        )
+        .intersection(area),
         (hits.len(), offset, body_rows),
         &theme,
     );

@@ -134,31 +134,43 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
         x += LOGO_W + 3;
     }
     let room = inner.right().saturating_sub(x + 1) as usize;
-    let (nx, _) = buf.set_stringn(
+    let (nx, _) = super::put_in(
+        buf,
+        inner,
         x,
         y,
         "tablecli",
         room,
         Style::new().add_modifier(Modifier::BOLD),
     );
-    buf.set_stringn(
+    super::put_in(
+        buf,
+        inner,
         nx + 1,
         y,
         env!("CARGO_PKG_VERSION"),
         room.saturating_sub(9),
         theme.dim,
     );
-    buf.set_stringn(x, y + 1, env!("CARGO_PKG_DESCRIPTION"), room, theme.dim);
+    super::put_in(
+        buf,
+        inner,
+        x,
+        y + 1,
+        env!("CARGO_PKG_DESCRIPTION"),
+        room,
+        theme.dim,
+    );
     y += 3;
     for (label, value, action) in rows {
-        buf.set_stringn(x, y, label, room, theme.dim);
+        super::put_in(buf, inner, x, y, label, room, theme.dim);
         let style = if action.is_some() {
             theme.key.add_modifier(Modifier::UNDERLINED)
         } else {
             Style::default()
         };
-        let (end, _) = buf.set_stringn(x + 10, y, value, room.saturating_sub(10), style);
-        if let Some(action) = action {
+        let (end, _) = super::put_in(buf, inner, x + 10, y, value, room.saturating_sub(10), style);
+        if let Some(action) = action.filter(|_| end > x + 10) {
             app.areas
                 .clickable
                 .push((Rect::new(x + 10, y, end - (x + 10), 1), action));

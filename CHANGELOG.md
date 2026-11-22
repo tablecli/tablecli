@@ -478,6 +478,29 @@ running the statements by hand asks on it (`protect.rs`): on production
 a second prompt, after the review. Sorting or filtering a browsed table
 runs on the table's connection, wherever the catalog's cursor is. Plan:
 [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — Popups on short terminals (25.17)
+
+On a terminal of 7 rows, the completion popup (10 candidates) and the
+copy-as dialog wrote below the last row, and indexing a ratatui buffer
+outside its area panics, in release builds too. The export dialog,
+alerts, the About box, the empty connections list, the form's drop-down
+and most lists did the same at fixed rows, their scrollbars subtracted
+from a zero width, and on 3 rows or fewer the status bar itself wrote
+into a row the layout hadn't given it. Every popup now stays inside its
+area: rows are written through one function, `ui::put_in`, that writes
+only inside a given area and cuts at its edge, so rows that don't fit
+are not drawn; text rectangles and scrollbar tracks are cut to the
+popup; popup sizes from a count saturate instead of wrapping; the bars
+are drawn only when the layout gives them a row; the completion popup
+and the drop-down show as many rows as fit, scrolled to keep the
+selected one in view. A test draws every view, overlay, the completion
+popup and the form (the same walk as the escape-sequence test, from the
+same hostile database) at 1×1, 20×3, 80×7, 2,000×50, 7×30 and 300×5,
+and lists every screen that panics; before the fix 217 did. A second
+test draws the completion popup at each corner of those sizes. Not
+done: below about 20×6 the panes have no room to show anything useful,
+and nothing says so; it only no longer crashes.
+
 ### 2026-11-22 — Results: many wide columns (25.16)
 
 1,700 columns with 40-character names, `$` in the grid: a debug build

@@ -115,3 +115,37 @@ fn a_tab_named_past_65535_columns_is_drawn_cut() {
     let line: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
     assert!(line.contains("next"), "{line}");
 }
+
+#[test]
+fn the_completion_popup_stays_on_a_short_screen() {
+    use super::complete::{Candidate, Completion};
+    let c = Completion {
+        items: (0..10)
+            .map(|i| Candidate {
+                text: format!("candidate_{i}"),
+                label: "col",
+            })
+            .collect(),
+        selected: 9,
+        prefix_chars: 0,
+    };
+    for (w, h) in [(1, 1), (20, 3), (80, 7), (2_000, 50)] {
+        let screen = Rect::new(0, 0, w, h);
+        for y in [0, h / 2, h - 1] {
+            for x in [0, w / 2, w - 1] {
+                let mut buf = Buffer::empty(screen);
+                c.render(x, y, screen, &mut buf, &Theme::default());
+                if h >= 7 {
+                    let text: String = (0..h)
+                        .flat_map(|y| (0..w).map(move |x| (x, y)))
+                        .map(|p| buf[p].symbol().to_owned())
+                        .collect();
+                    assert!(
+                        text.contains("candidate_9"),
+                        "the selected one, {w}×{h} at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+}

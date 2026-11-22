@@ -60,7 +60,10 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     app.areas.tab_arrows.clear();
     app.areas.tab_bar = Rect::default();
     app.areas.result_pages = Rect::default();
-    draw_top_bar(frame, app, top);
+    // On a terminal too short for them, the bars get no row at all.
+    if !top.is_empty() {
+        draw_top_bar(frame, app, top);
+    }
 
     // Zoomed: the focused pane takes the whole middle (the others aren't
     // drawn, so they take no clicks either).
@@ -110,7 +113,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, app: &mut App) {
     if !results_area.is_empty() {
         draw_results(frame, app, results_area);
     }
-    draw_status(frame, app, status);
+    if !status.is_empty() {
+        draw_status(frame, app, status);
+    }
 
     // The completion popup goes on top of every pane.
     if app.is_inserting()
@@ -717,6 +722,40 @@ thread_local! {
     static POPUP: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
 }
 
+/// Writes `text` at (`x`, `y`) when that cell is inside `area`, cut at
+/// `max` columns and at `area`'s right edge; returns where it ended
+/// (`(x, y)` when nothing was written). Popups write their rows with it:
+/// on a screen too short for a popup, the rows that don't fit aren't
+/// drawn, where a write below the buffer would panic.
+pub(crate) fn put_in(
+    buf: &mut Buffer,
+    area: Rect,
+    x: u16,
+    y: u16,
+    text: impl AsRef<str>,
+    max: usize,
+    style: Style,
+) -> (u16, u16) {
+    let area = area.intersection(buf.area);
+    if y < area.top() || y >= area.bottom() || x < area.left() || x >= area.right() {
+        return (x, y);
+    }
+    let room = usize::from(area.right() - x).min(max);
+    buf.set_stringn(x, y, text, room, style)
+}
+
+/// A popup's scrollbar track: `height` rows from `y` in the right border
+/// of `area`, cut to `area`.
+fn right_track(area: Rect, y: u16, height: u16) -> Rect {
+    Rect::new(area.right().saturating_sub(1), y, 1, height).intersection(area)
+}
+
+/// `n` as a popup dimension, `extra` added (saturating: a list of 70,000
+/// items asks for the whole screen, not a wrapped size).
+fn rows_u16(n: usize, extra: u16) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX).saturating_add(extra)
+}
+
 /// Clears `area` for a popup and records it as part of the overlay.
 pub(crate) fn popup(frame: &mut Frame<'_>, area: Rect) {
     frame.render_widget(Clear, area);
@@ -816,9 +855,10 @@ fn draw_columns(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
         .map(|(n, _)| unicode_width::UnicodeWidthStr::width(n.as_str()))
         .max()
         .unwrap_or(10)
-        .max(50) as u16
+        .max(50)
+        .min(usize::from(u16::MAX)) as u16
         + 8;
-    let (_, inner) = Modal::new("Columns", Size::Fit(width, (cols.len() as u16 + 4).min(30)))
+    let (_, inner) = Modal::new("Columns", Size::Fit(width, rows_u16(cols.len(), 4).min(30)))
         .hints(vec![
             hint("Space", "show/hide"),
             hint("a", "all"),
@@ -867,11 +907,12 @@ fn draw_references(
         .map(|i| unicode_width::UnicodeWidthStr::width(i.label.as_str()))
         .max()
         .unwrap_or(20)
-        .max(36) as u16
+        .max(36)
+        .min(usize::from(u16::MAX) - 4) as u16
         + 4;
     let (_, inner) = Modal::new(
         "Rows referencing this row",
-        Size::Fit(width, items.len() as u16 + 4),
+        Size::Fit(width, rows_u16(items.len(), 4)),
     )
     .hints(vec![hint("⏎", "open").primary(), hint("Esc", "close")])
     .draw(frame, app);
@@ -905,7 +946,7 @@ fn draw_themes(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
     use modal::{Modal, Size, hint};
     let theme = app.theme.clone();
     let names = crate::themes::names();
-    let (_, inner) = Modal::new("Theme", Size::Fit(44, names.len() as u16 + 4))
+    let (_, inner) = Modal::new("Theme", Size::Fit(44, rows_u16(names.len(), 4)))
         .hints(vec![
             hint("↑↓", "preview"),
             hint("⏎", "keep").primary(),
@@ -1002,7 +1043,7 @@ fn draw_catalog_search(
     frame.render_widget(Paragraph::new(lines), inner);
     list_scrollbar(
         frame.buffer_mut(),
-        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        right_track(area, inner.y + 2, rows_u16(body_rows, 0)),
         (hits.len(), offset, body_rows),
         theme,
     );
@@ -1069,7 +1110,7 @@ fn draw_saved(
     frame.render_widget(Paragraph::new(lines), inner);
     list_scrollbar(
         frame.buffer_mut(),
-        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        right_track(area, inner.y + 2, rows_u16(body_rows, 0)),
         (items.len(), offset, body_rows),
         theme,
     );
@@ -1136,15 +1177,27 @@ fn tall_popup(
     ])
     .areas(inner);
     let buf = frame.buffer_mut();
-    buf.set_stringn(input_row.x + 1, input_row.y, "›", 1, theme.key);
-    buf.set_stringn(
+    put_in(
+        buf,
+        input_row,
+        input_row.x + 1,
+        input_row.y,
+        "›",
+        1,
+        theme.key,
+    );
+    put_in(
+        buf,
+        input_row,
         input_row.x + 3,
         input_row.y,
         format!("{input}▏"),
         input_row.width.saturating_sub(4) as usize,
         Style::default(),
     );
-    buf.set_stringn(
+    put_in(
+        buf,
+        rule,
         rule.x,
         rule.y,
         "─".repeat(rule.width as usize),
@@ -1196,9 +1249,11 @@ fn draw_keys(frame: &mut Frame<'_>, app: &mut App, filter: &str, selected: usize
     let cw = unicode_width::UnicodeWidthStr::width(credit.as_str()) as u16;
     if area.width > cw + 30 {
         let dim = app.theme.dim;
-        frame.buffer_mut().set_stringn(
+        put_in(
+            frame.buffer_mut(),
+            area,
             area.right() - cw - 2,
-            area.bottom() - 1,
+            area.bottom().saturating_sub(1),
             &credit,
             cw.into(),
             dim,
@@ -1294,7 +1349,9 @@ fn draw_cell(
         tree.render(body, frame.buffer_mut(), &theme);
         app.areas.json_tree = Some(body);
         let path = tree.selected_path();
-        frame.buffer_mut().set_stringn(
+        put_in(
+            frame.buffer_mut(),
+            footer,
             footer.x + 1,
             footer.y,
             format!("{path} · +/- unfold/fold all"),
@@ -1323,7 +1380,7 @@ fn draw_cell(
     frame.render_widget(paragraph.scroll((*scroll, 0)), body);
     list_scrollbar(
         frame.buffer_mut(),
-        Rect::new(area.right() - 1, inner.y, 1, inner.height),
+        right_track(area, inner.y, inner.height),
         (
             usize::from(total),
             usize::from(*scroll),
@@ -1359,8 +1416,10 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         yes_hint.primary()
     };
     let lines: Vec<Line<'_>> = message.lines().map(Line::raw).collect();
-    let width = (lines.iter().map(Line::width).max().unwrap_or(20) as u16).max(40) + 6;
-    let height = lines.len() as u16 + 4;
+    let width = rows_u16(lines.iter().map(Line::width).max().unwrap_or(20), 0)
+        .max(40)
+        .saturating_add(6);
+    let height = rows_u16(lines.len(), 4);
     let (_, inner) = Modal::new("Confirm", Size::Fit(width, height))
         .danger()
         .hints(vec![yes_hint, hint("Esc", "cancel")])
@@ -1372,7 +1431,8 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
             inner.y + 1,
             inner.width.saturating_sub(2),
             inner.height.saturating_sub(1),
-        ),
+        )
+        .intersection(inner),
     );
 }
 
@@ -1463,7 +1523,7 @@ fn draw_history(
     // On the border beside the list.
     list_scrollbar(
         frame.buffer_mut(),
-        Rect::new(area.right() - 1, area.y + 3, 1, body_rows as u16),
+        right_track(area, area.y + 3, rows_u16(body_rows, 0)),
         (matches.len(), offset, body_rows),
         theme,
     );
@@ -1490,7 +1550,7 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     let area = centered(
         screen,
         104,
-        (rows.len() as u16 + 14)
+        rows_u16(rows.len(), 14)
             .max(22)
             .min(screen.height.saturating_sub(4)),
     );
@@ -1531,10 +1591,20 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
     // Filter line, or a hint when not filtering.
     match filter {
         Some(f) => {
-            buf.set_stringn(inner.x + 1, y, format!("filter: {f}▏"), w, theme.key);
+            put_in(
+                buf,
+                inner,
+                inner.x + 1,
+                y,
+                format!("filter: {f}▏"),
+                w,
+                theme.key,
+            );
         }
         None => {
-            buf.set_stringn(
+            put_in(
+                buf,
+                inner,
                 inner.x + 1,
                 y,
                 "Open a saved connection or a recent file, or create a new one.",
@@ -1551,7 +1621,7 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         } else {
             "No connections yet."
         };
-        buf.set_stringn(inner.x + 1, y, msg, w, theme.dim);
+        put_in(buf, inner, inner.x + 1, y, msg, w, theme.dim);
         y += 2;
     }
     // Lines: a heading before each group, then its rows.
@@ -1597,7 +1667,7 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         let y = list_top + (n - offset) as u16;
         let i = match line {
             ConnLine::Heading(title) => {
-                buf.set_stringn(inner.x + 1, y, title, w, theme.header);
+                put_in(buf, inner, inner.x + 1, y, title, w, theme.header);
                 continue;
             }
             ConnLine::Row(i) => *i,
@@ -1605,27 +1675,47 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         let row = &rows[i];
         let rect = Rect::new(inner.x, y, inner.width.saturating_sub(1), 1);
         if row.untrusted {
-            buf.set_stringn(inner.x + 1, y, "! ", 2, theme.error);
+            put_in(buf, inner, inner.x + 1, y, "! ", 2, theme.error);
         } else {
             let dot = if row.connected { "● " } else { "  " };
-            buf.set_stringn(inner.x + 1, y, dot, 2, theme.success);
+            put_in(buf, inner, inner.x + 1, y, dot, 2, theme.success);
         }
-        buf.set_stringn(
+        put_in(
+            buf,
+            inner,
             inner.x + 3,
             y,
             format!("{:<24.24}", row.label),
             24,
             Style::default(),
         );
-        buf.set_stringn(inner.x + 28, y, format!("{:<9}", row.adapter), 9, theme.dim);
+        put_in(
+            buf,
+            inner,
+            inner.x + 28,
+            y,
+            format!("{:<9}", row.adapter),
+            9,
+            theme.dim,
+        );
         let when = row
             .opened_at
             .map(|t| ago(now.saturating_sub(t)))
             .unwrap_or_default();
         let when_w = 10usize;
         let detail_w = w.saturating_sub(28 + 10 + when_w + 3);
-        buf.set_stringn(inner.x + 38, y, &row.detail, detail_w, theme.dim);
-        buf.set_stringn(
+        put_in(
+            buf,
+            inner,
+            inner.x + 38,
+            y,
+            &row.detail,
+            detail_w,
+            theme.dim,
+        );
+        put_in(
+            buf,
+            inner,
             inner.right().saturating_sub(when_w as u16 + 2),
             y,
             format!("{when:>when_w$}"),
@@ -1635,13 +1725,13 @@ fn draw_connections(frame: &mut Frame<'_>, app: &mut App, filter: Option<&str>, 
         if i == selected {
             // After the text, so the dim columns take the highlight colours.
             buf.set_style(rect, theme.list_selected);
-            buf.set_stringn(inner.x, y, "▸", 1, theme.list_selected);
+            put_in(buf, inner, inner.x, y, "▸", 1, theme.list_selected);
         }
         app.areas.menu_rows.push((rect, i));
     }
     list_scrollbar(
         buf,
-        Rect::new(area.right() - 1, list_top, 1, height as u16),
+        right_track(area, list_top, rows_u16(height, 0)),
         (lines.len(), offset, height),
         &theme,
     );
@@ -1669,12 +1759,12 @@ fn draw_tab_list(frame: &mut Frame<'_>, app: &mut App, query: &str, selected: us
     ]);
     frame.render_widget(
         Paragraph::new(prompt),
-        Rect::new(inner.x, inner.y, inner.width, 1),
+        Rect::new(inner.x, inner.y, inner.width, 1).intersection(inner),
     );
     if hits.is_empty() {
         frame.render_widget(
             Paragraph::new(Line::styled(" No tab matches.", theme.dim)),
-            Rect::new(inner.x, inner.y + 2, inner.width, 1),
+            Rect::new(inner.x, inner.y + 2, inner.width, 1).intersection(inner),
         );
     }
     for (n, (i, label)) in hits.iter().enumerate().skip(offset).take(body_rows) {
@@ -1700,7 +1790,7 @@ fn draw_tab_list(frame: &mut Frame<'_>, app: &mut App, query: &str, selected: us
     }
     list_scrollbar(
         frame.buffer_mut(),
-        Rect::new(area.right() - 1, inner.y + 2, 1, body_rows as u16),
+        right_track(area, inner.y + 2, rows_u16(body_rows, 0)),
         (hits.len(), offset, body_rows),
         &theme,
     );
@@ -1752,7 +1842,7 @@ fn draw_rename(frame: &mut Frame<'_>, app: &mut App, text: &str) {
             Span::raw(format!(" {text}")),
             Span::styled("▏", key),
         ])),
-        Rect::new(inner.x, inner.y + 1, inner.width, 1),
+        Rect::new(inner.x, inner.y + 1, inner.width, 1).intersection(inner),
     );
 }
 
@@ -1785,11 +1875,11 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
     let name = app.catalog.selection().map(|s| s.name).unwrap_or_default();
     let w = actions
         .iter()
-        .map(|a| a.label().len() as u16 + 8)
-        .chain([name.chars().count() as u16 + 6, 34])
+        .map(|a| rows_u16(a.label().len(), 8))
+        .chain([rows_u16(name.chars().count(), 6), 34])
         .max()
         .unwrap_or(34);
-    let (_, inner) = Modal::new(name, Size::Fit(w, actions.len() as u16 + 2))
+    let (_, inner) = Modal::new(name, Size::Fit(w, rows_u16(actions.len(), 2)))
         .hints(vec![hint("⏎", "run").primary(), hint("Esc", "close")])
         .draw(frame, app);
     let theme = app.theme.clone();
@@ -1806,9 +1896,25 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
         } else {
             Style::default()
         };
-        buf.set_stringn(inner.x + 1, y, action.label(), inner.width as usize, style);
+        put_in(
+            buf,
+            inner,
+            inner.x + 1,
+            y,
+            action.label(),
+            usize::MAX,
+            style,
+        );
         let key = action.key().to_string();
-        buf.set_stringn(inner.right().saturating_sub(2), y, &key, 1, theme.key);
+        put_in(
+            buf,
+            inner,
+            inner.right().saturating_sub(2),
+            y,
+            &key,
+            1,
+            theme.key,
+        );
         if i == selected {
             buf.set_style(rect, theme.list_selected);
         }
@@ -1828,7 +1934,7 @@ fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
     ];
     let (_, inner) = Modal::new(
         format!("Copy {}×{} cells as", rows.len(), cols.len()),
-        Size::Fit(62, choices.len() as u16 + 4),
+        Size::Fit(62, rows_u16(choices.len(), 4)),
     )
     .hints(vec![hint("Esc", "cancel")])
     .draw(frame, app);
@@ -1836,9 +1942,14 @@ fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
     let buf = frame.buffer_mut();
     for (i, (key, name, what)) in choices.iter().enumerate() {
         let y = inner.y + 1 + i as u16;
-        buf.set_stringn(inner.x + 2, y, key.to_string(), 1, theme.key);
-        let (x, _) = buf.set_stringn(inner.x + 5, y, name, 10, Style::default());
-        buf.set_stringn(
+        if y >= inner.bottom() {
+            break;
+        }
+        put_in(buf, inner, inner.x + 2, y, key.to_string(), 1, theme.key);
+        let (x, _) = put_in(buf, inner, inner.x + 5, y, name, 10, Style::default());
+        put_in(
+            buf,
+            inner,
             x.max(inner.x + 16),
             y,
             what,
@@ -1873,7 +1984,7 @@ fn draw_export(frame: &mut Frame<'_>, app: &mut App, path: &str, format: crate::
     let (x0, label_w) = (inner.x + 2, 9u16);
     // Format: every choice, the picked one highlighted.
     let y = inner.y + 1;
-    buf.set_stringn(x0, y, "Format", label_w.into(), theme.dim);
+    put_in(buf, inner, x0, y, "Format", label_w.into(), theme.dim);
     let mut x = x0 + label_w;
     for (i, f) in Format::ALL.iter().enumerate() {
         let text = format!(" {} ", f.label());
@@ -1882,24 +1993,27 @@ fn draw_export(frame: &mut Frame<'_>, app: &mut App, path: &str, format: crate::
         } else {
             Style::default()
         };
-        let (end, _) =
-            buf.set_stringn(x, y, &text, inner.right().saturating_sub(x) as usize, style);
-        app.areas.menu_rows.push((Rect::new(x, y, end - x, 1), i));
-        x = end + 1;
+        let (end, _) = put_in(buf, inner, x, y, &text, usize::MAX, style);
+        if end > x {
+            app.areas.menu_rows.push((Rect::new(x, y, end - x, 1), i));
+        }
+        x = end.saturating_add(1);
     }
     // File name.
     let y = inner.y + 3;
-    buf.set_stringn(x0, y, "File", label_w.into(), theme.dim);
+    put_in(buf, inner, x0, y, "File", label_w.into(), theme.dim);
     let room = inner.right().saturating_sub(x0 + label_w + 1) as usize;
-    let (end, _) = buf.set_stringn(x0 + label_w, y, path, room, Style::default());
-    buf.set_stringn(end, y, "▏", 1, theme.key);
+    let (end, _) = put_in(buf, inner, x0 + label_w, y, path, room, Style::default());
+    put_in(buf, inner, end, y, "▏", 1, theme.key);
     // What will happen.
     let note = match (format, truncated) {
         (_, true) => "Only some rows are loaded: a plain read runs again to export them all.",
         (Format::Parquet, false) => "Parquet is written by the DuckDB plugin.",
         _ => "←→ or Tab changes the format (the extension follows); type to rename.",
     };
-    buf.set_stringn(
+    put_in(
+        buf,
+        inner,
         x0,
         inner.y + 5,
         note,
@@ -1916,14 +2030,16 @@ fn draw_alert(frame: &mut Frame<'_>, app: &mut App, title: &str, message: &str) 
         .map(|l| unicode_width::UnicodeWidthStr::width(*l))
         .max()
         .unwrap_or(20)
-        .max(30) as u16
-        + 6;
-    let (_, inner) = modal::Modal::new(title, modal::Size::Fit(width, lines.len() as u16 + 4))
+        .max(30);
+    let width = rows_u16(width, 6);
+    let (_, inner) = modal::Modal::new(title, modal::Size::Fit(width, rows_u16(lines.len(), 4)))
         .hints(vec![modal::hint("⏎", "OK").primary()])
         .draw(frame, app);
     let buf = frame.buffer_mut();
-    for (i, l) in lines.iter().enumerate() {
-        buf.set_stringn(
+    for (i, l) in lines.iter().enumerate().take(usize::from(inner.height)) {
+        put_in(
+            buf,
+            inner,
             inner.x + 2,
             inner.y + 1 + i as u16,
             l,
@@ -1975,7 +2091,8 @@ fn draw_password(
             inner.y + 1,
             inner.width,
             inner.height.saturating_sub(1),
-        ),
+        )
+        .intersection(inner),
     );
 }
 
@@ -2009,6 +2126,7 @@ pub(crate) fn list_scrollbar(
     theme: &theme::Theme,
 ) {
     use ratatui::widgets::{ScrollbarState, StatefulWidget};
+    let track = track.intersection(buf.area);
     if total <= visible || visible == 0 || track.height == 0 {
         return;
     }

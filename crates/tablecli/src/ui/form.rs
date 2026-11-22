@@ -762,20 +762,27 @@ impl ConnectionForm {
             .iter()
             .map(|l| unicode_width::UnicodeWidthStr::width(l.as_str()))
             .max()
-            .unwrap_or(10) as u16
+            .unwrap_or(10)
+            .min(usize::from(u16::MAX) - 4) as u16
             + 4;
-        let height = d.labels.len() as u16 + 2;
-        let y = if row_y + 1 + height <= screen.bottom() {
+        let height = u16::try_from(d.labels.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(2)
+            .min(screen.height);
+        let y = if row_y.saturating_add(1).saturating_add(height) <= screen.bottom() {
             row_y + 1
         } else {
-            row_y.saturating_sub(height)
+            row_y.saturating_sub(height).max(screen.y)
         };
+        // Inside the screen; on a short one, fewer rows, scrolled to keep
+        // the selected one in view.
         let rect = Rect::new(
             x.min(screen.right().saturating_sub(width)),
             y,
             width,
             height,
-        );
+        )
+        .intersection(screen);
         frame.render_widget(Clear, rect);
         frame.render_widget(
             Block::bordered()
@@ -785,15 +792,35 @@ impl ConnectionForm {
         );
         let buf = frame.buffer_mut();
         let mut items = Vec::new();
-        for (i, label) in d.labels.iter().enumerate() {
-            let r = Rect::new(rect.x + 1, rect.y + 1 + i as u16, rect.width - 2, 1);
+        let rows = usize::from(rect.height.saturating_sub(2));
+        let offset = d.selected.saturating_sub(rows.saturating_sub(1));
+        for (n, (i, label)) in d
+            .labels
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(rows)
+            .enumerate()
+        {
+            let r = Rect::new(
+                rect.x + 1,
+                rect.y + 1 + n as u16,
+                rect.width.saturating_sub(2),
+                1,
+            );
             let style = if i == d.selected {
                 theme.cursor_cell
             } else {
                 theme.popup
             };
             buf.set_style(r, style);
-            buf.set_stringn(r.x + 1, r.y, label, r.width as usize - 1, style);
+            buf.set_stringn(
+                r.x + 1,
+                r.y,
+                label,
+                usize::from(r.width.saturating_sub(1)),
+                style,
+            );
             items.push((r, i));
         }
         self.geometry.items = items;

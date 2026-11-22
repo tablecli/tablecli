@@ -536,29 +536,43 @@ impl Completion {
         }
     }
 
-    /// Draws the popup just below `(x, y)`, flipping above near the bottom.
+    /// Draws the popup just below `(x, y)`, flipping above near the bottom;
+    /// on a screen shorter than the list, as many rows as fit, scrolled to
+    /// keep the selected one in view.
     pub(crate) fn render(&self, x: u16, y: u16, screen: Rect, buf: &mut Buffer, theme: &Theme) {
-        let rows = self.items.len().min(VISIBLE) as u16;
-        let width = self
+        let screen = screen.intersection(buf.area);
+        let visible = self
+            .items
+            .len()
+            .min(VISIBLE)
+            .min(usize::from(screen.height));
+        if visible == 0 || screen.width == 0 {
+            return;
+        }
+        let rows = visible as u16;
+        let width = (self
             .items
             .iter()
             .map(|c| c.text.chars().count() + c.label.len() + 3)
             .max()
             .unwrap_or(10)
-            .clamp(12, 50) as u16;
-        let top = if y + 1 + rows <= screen.bottom() {
+            .clamp(12, 50) as u16)
+            .min(screen.width);
+        let top = if y.saturating_add(1).saturating_add(rows) <= screen.bottom() {
             y + 1
         } else {
             y.saturating_sub(rows)
+                .max(screen.y)
+                .min(screen.bottom() - rows)
         };
-        let left = x.min(screen.right().saturating_sub(width));
-        let first = self.selected.saturating_sub(VISIBLE - 1);
+        let left = x.min(screen.right().saturating_sub(width)).max(screen.x);
+        let first = self.selected.saturating_sub(visible - 1);
         for (row, (i, c)) in self
             .items
             .iter()
             .enumerate()
             .skip(first)
-            .take(VISIBLE)
+            .take(visible)
             .enumerate()
         {
             let area = Rect::new(left, top + row as u16, width, 1);
@@ -572,7 +586,7 @@ impl Completion {
                 area.x + 1,
                 area.y,
                 &c.text,
-                width as usize - c.label.len() - 2,
+                usize::from(width).saturating_sub(c.label.len() + 2),
                 style,
             );
             let lx = area.right().saturating_sub(c.label.len() as u16 + 1);

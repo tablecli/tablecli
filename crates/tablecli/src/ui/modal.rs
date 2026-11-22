@@ -161,7 +161,7 @@ pub(crate) fn hint_line(
     theme: &crate::ui::theme::Theme,
 ) -> Vec<(Rect, usize)> {
     let mut out = Vec::new();
-    if hints.is_empty() || area.width < 8 {
+    if hints.is_empty() || area.width < 8 || area.height == 0 {
         return out;
     }
     let y = area.bottom().saturating_sub(1);

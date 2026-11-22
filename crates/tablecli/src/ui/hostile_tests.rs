@@ -92,6 +92,8 @@ pub(super) struct Screen {
     /// Overlays only the app can make (from what it read), kept to be
     /// drawn again.
     made: Vec<Overlay>,
+    /// Screens whose drawing panicked: what was drawn, and the message.
+    pub(super) panics: Vec<String>,
 }
 
 impl Screen {
@@ -117,6 +119,36 @@ impl Screen {
         self.term.current_buffer_mut()
     }
 
+    /// Draws, and hands the frame to `check`; a panic while drawing is
+    /// recorded in [`Screen::panics`] rather than ending the test, so one
+    /// run lists every screen that fails.
+    fn shot(&mut self, what: &str, check: &mut dyn FnMut(&str, &Buffer)) {
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.draw();
+        }));
+        match drawn {
+            Ok(()) => check(what, self.term.current_buffer_mut()),
+            Err(e) => {
+                let message = e
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| e.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                    .unwrap_or_default();
+                let area = self.term.current_buffer_mut().area;
+                self.panics
+                    .push(format!("{}×{} {what}: {message}", area.width, area.height));
+            }
+        }
+    }
+
+    /// Makes the terminal `width` × `height`.
+    pub(super) fn resize(&mut self, width: u16, height: u16) {
+        self.term.backend_mut().resize(width, height);
+        self.term
+            .resize(ratatui::layout::Rect::new(0, 0, width, height))
+            .expect("the test backend doesn't fail");
+    }
+
     /// Connects, fills the database, expands the catalog, and opens what
     /// can only be opened from data: the grid, the diagram, the tables
     /// referencing a row.
@@ -133,6 +165,7 @@ impl Screen {
             app,
             rx,
             made: Vec::new(),
+            panics: Vec::new(),
         };
         let adapter = crate::registry::by_id("sqlite").expect("the sqlite feature is on");
         let parsed = adapter.parse_target("sqlite::memory:").expect("target");
@@ -377,7 +410,7 @@ impl Screen {
                     self.app.set_focus(focus);
                     self.app.zoomed = zoomed;
                     let what = format!("tab {tab}, {focus:?}, zoomed {zoomed}");
-                    check(&what, self.draw());
+                    self.shot(&what, check);
                 }
             }
             self.app.zoomed = false;
@@ -385,14 +418,14 @@ impl Screen {
                 overlay_kinds.insert(overlay_kind(overlay));
                 self.app.overlay = Some(overlay.clone());
                 let what = format!("tab {tab}, overlay {overlay:?}");
-                check(&what, self.draw());
+                self.shot(&what, check);
             }
             self.app.overlay = None;
         }
         // Two overlays, one dimmed under the other.
         self.app.overlay_stack = vec![overlays[0].clone()];
         self.app.overlay = Some(overlays[2].clone());
-        check("stacked overlays", self.draw());
+        self.shot("stacked overlays", check);
         self.app.overlay_stack.clear();
         self.app.overlay = None;
         // The completion popup, in the editor.
@@ -409,7 +442,7 @@ impl Screen {
             selected: 3,
             prefix_chars: 0,
         });
-        check("completion", self.draw());
+        self.shot("completion", check);
         self.app.completion = None;
         // The connection form, then its drop-down.
         let mut values = tablecli_core::OptionValues::new();
@@ -422,13 +455,13 @@ impl Screen {
             &[],
             &std::collections::BTreeMap::new(),
         ));
-        check("form", self.draw());
+        self.shot("form", check);
         if let Some(form) = &mut self.app.form {
             // Up to the adapter row; Enter opens its drop-down.
             form.on_key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
             form.on_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         }
-        check("form drop-down", self.draw());
+        self.shot("form drop-down", check);
         self.app.form = None;
         (overlay_kinds, view_kinds)
     }
@@ -485,5 +518,34 @@ async fn hostile_names_and_values_never_put_a_control_character_on_screen() {
         "every overlay is drawn"
     );
     assert_eq!(views, (0..VIEW_KINDS).collect(), "every view is drawn");
+    assert!(dirty.is_empty(), "{}", dirty.join("\n"));
+}
+
+/// Every view, overlay and popup, drawn on terminals from one cell to
+/// 2,000 columns: none writes outside the screen (a `Buffer` index out of
+/// its area panics, in release builds too) or a control character.
+#[tokio::test]
+async fn every_screen_fits_any_terminal_size() {
+    let mut s = Screen::new(140, 45).await;
+    let mut dirty = Vec::new();
+    for (w, h) in [(1, 1), (20, 3), (80, 7), (2_000, 50), (7, 30), (300, 5)] {
+        s.resize(w, h);
+        s.every_screen(&mut |what, buf| {
+            let cells = control_cells(buf);
+            if !cells.is_empty() {
+                dirty.push(format!(
+                    "{w}×{h} {what}: {:?}",
+                    &cells[..cells.len().min(3)]
+                ));
+            }
+        });
+    }
+    let panics = std::mem::take(&mut s.panics);
+    assert!(
+        panics.is_empty(),
+        "{} screens panicked:\n{}",
+        panics.len(),
+        panics.join("\n")
+    );
     assert!(dirty.is_empty(), "{}", dirty.join("\n"));
 }
