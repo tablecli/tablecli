@@ -1087,14 +1087,26 @@ impl App {
                     ),
                 }
                 self.record_history(ti, index, result.is_ok(), elapsed);
-                if let Some((session, sql)) = self.tabs[ti]
+                let ended = self.tabs[ti]
                     .running
                     .as_ref()
                     .and_then(|r| Some((r.session, r.statements.get(index)?.clone())))
-                {
-                    self.track_transaction(session, &sql, &result, transaction);
-                }
+                    .and_then(|(session, sql)| {
+                        self.track_transaction(session, &sql, &result, transaction)
+                    });
+                let before = self.status.take();
                 self.on_statement_done(ti, index, result, elapsed);
+                // A transaction the server ended is said whatever the
+                // statement's own message is (an error, "Not applied"):
+                // first, so that it is read on a short status line.
+                self.status = match (ended, self.status.take()) {
+                    (Some(ended), Some(Outcome::Error(own))) => {
+                        Some(Outcome::Error(format!("{ended}. {own}")))
+                    }
+                    (Some(ended), _) => Some(Outcome::Error(ended)),
+                    (None, Some(own)) => Some(own),
+                    (None, None) => before,
+                };
             }
             QueryMsg::TransactionBegun => {
                 if let Some(session) = self.tabs[ti].running.as_ref().map(|r| r.session) {

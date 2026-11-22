@@ -69,6 +69,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+
+### 2026-11-23 — The end of a transaction is said together with the statement's own error
+
+When the server ends a transaction that no statement of the user's ended
+(26.2), the status line says so. A statement that failed after an earlier
+result set of the same run, or inside an apply, put its own message in
+the status line right after, and the word about the transaction was never
+seen: a trigger raising `ROLLBACK` in SQLite left "Statement 4/4 failed"
+and nothing else. Both are shown now, the transaction first, since the
+statement's error is also in the results pane and the status line may be
+cut short.
+
 ### 2026-11-22 — MySQL, SQL Server: a session lost inside a transaction is reported
 
 Milestone 25 made Postgres say so when the session is lost with a

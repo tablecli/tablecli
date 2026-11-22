@@ -69,27 +69,26 @@ impl App {
     ///
     /// A transaction that ended without a statement of the user's that
     /// ends one (DDL in MySQL, a cancel in SQLite, an error with
-    /// `XACT_ABORT` in SQL Server) is said in the status line.
+    /// `XACT_ABORT` in SQL Server) is to be said in the status line:
+    /// returns the words for it.
     pub(crate) fn track_transaction(
         &mut self,
         id: SessionId,
         sql: &str,
         result: &Result<tablecli_core::ExecSummary, tablecli_core::Error>,
         server: Option<bool>,
-    ) {
+    ) -> Option<String> {
         let said = transaction_effect(sql);
         let open = match result {
             Err(tablecli_core::Error::TransactionLost(_)) => {
                 // Says so itself.
                 self.transactions.entry(id).or_default().open = false;
-                return;
+                return None;
             }
             Ok(_) => server.or(said),
             Err(_) => server,
         };
-        let Some(open) = open else {
-            return;
-        };
+        let open = open?;
         let dialect = self
             .sessions
             .get(id)
@@ -97,22 +96,23 @@ impl App {
         let tx = self.transactions.entry(id).or_default();
         let ended = tx.open && !open && !may_end_transaction(sql, dialect);
         tx.open = open;
-        if ended {
-            let manual = tx.manual;
-            let name = self
-                .sessions
-                .get(id)
-                .map_or("The server", |s| s.adapter.info().name);
-            self.status = Some(Outcome::Error(format!(
-                "The transaction is no longer open: {name} ended it without a COMMIT or \
-                 ROLLBACK (DDL commits it; a cancel or an error can roll it back). {}",
-                if manual {
-                    "The next run opens a new one"
-                } else {
-                    "Statements commit on their own again"
-                }
-            )));
+        if !ended {
+            return None;
         }
+        let manual = tx.manual;
+        let name = self
+            .sessions
+            .get(id)
+            .map_or("The server", |s| s.adapter.info().name);
+        Some(format!(
+            "The transaction is no longer open: {name} ended it without a COMMIT or \
+             ROLLBACK (DDL commits it; a cancel or an error can roll it back). {}",
+            if manual {
+                "The next run opens a new one"
+            } else {
+                "Statements commit on their own again"
+            }
+        ))
     }
 
     pub(crate) fn transaction_begun(&mut self, id: SessionId) {
@@ -621,6 +621,56 @@ mod tests {
         h.run(&["release a"]).await;
         assert!(!h.open_mark());
         assert!(h.warning().is_none(), "{:?}", h.app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SQLite: a statement that fails and takes the transaction with it (a
+    /// trigger raising `ROLLBACK`), after a result set of the same run. The
+    /// statement's own error goes to the status line too, and must not
+    /// replace the word that the transaction ended.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn the_end_of_a_transaction_is_said_with_the_statements_own_error() {
+        use tablecli_core::ConnectConfig;
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-tx-said-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("tx.db").display().to_string();
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let other = {
+            let mut values = adapter.parse_target(&path).expect("target").values;
+            values.insert("create".into(), "true".into());
+            let config =
+                ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+            adapter.connect(config).await.expect("connect")
+        };
+        rows(&other, "create table t(n integer)").await;
+        rows(
+            &other,
+            "create trigger no_negatives before insert on t when new.n < 0 \
+             begin select raise(rollback, 'negative'); end",
+        )
+        .await;
+        let mut h = Harness::open("sqlite", &path).await;
+        h.run(&[
+            "begin",
+            "insert into t values (1)",
+            "select n from t",
+            "insert into t values (-1)",
+        ])
+        .await;
+        assert!(!h.open_mark(), "{:?}", h.app.status);
+        let said = h.warning().unwrap_or_default();
+        assert!(said.contains("no longer open"), "{:?}", h.app.status);
+        assert!(said.contains("negative"), "{:?}", h.app.status);
+        assert_eq!(
+            rows(&other, "select count(*) from t").await,
+            vec![vec![Value::Int(0)]],
+            "the first insert went with the transaction"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
