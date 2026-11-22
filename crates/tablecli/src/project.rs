@@ -333,15 +333,78 @@ pub(crate) fn queries(dir: &Path, filter: &str) -> Vec<SavedQuery> {
 }
 
 /// Writes `sql` as `queries/<name>.sql` (replacing it).
+///
+/// A project comes from a repository, and saving needs no trust, so the
+/// write never follows a link the repository put there: a `queries` folder
+/// that leads outside the project (`dir`) is refused, and the
+/// file is written as a new temporary file renamed over `<name>.sql`,
+/// which replaces a link of that name instead of writing to its target. A
+/// crash leaves the old query or the new one, never half of one.
 pub(crate) fn save_query(dir: &Path, name: &str, sql: &str) -> Result<PathBuf, String> {
+    let file = file_name(name)?;
     let qdir = queries_dir(dir);
-    std::fs::create_dir_all(&qdir).map_err(|e| e.to_string())?;
-    let path = qdir.join(file_name(name)?);
-    std::fs::write(&path, format!("{}\n", sql.trim_end())).map_err(|e| e.to_string())?;
+    match std::fs::symlink_metadata(&qdir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&qdir).map_err(|e| format!("{}: {e}", qdir.display()))?;
+        }
+        Err(e) => return Err(format!("{}: {e}", qdir.display())),
+        Ok(_) => {}
+    }
+    // Through any link, `queries` must be a folder inside the project.
+    let real = qdir.canonicalize().map_err(|e| {
+        format!(
+            "{} is a link that leads nowhere ({e}); queries are saved only inside the project",
+            qdir.display()
+        )
+    })?;
+    let project = dir
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !real.starts_with(&project) {
+        return Err(format!(
+            "{} leads outside the project (to {}); queries are saved only inside the project",
+            qdir.display(),
+            real.display()
+        ));
+    }
+    if !real.is_dir() {
+        return Err(format!("{} is not a folder", qdir.display()));
+    }
+    let path = qdir.join(&file);
+    write_new_then_rename(&real, &file, format!("{}\n", sql.trim_end()).as_bytes())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
 
-/// Removes `queries/<name>.sql`; `false` if there is no such file.
+/// Writes `bytes` to `<dir>/<file>` through a new temporary file in `dir`
+/// renamed into place: a link at `<file>` is replaced, not followed.
+fn write_new_then_rename(dir: &Path, file: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // A name nobody can have planted a link at: `create_new` refuses an
+    // existing entry (a link included) instead of following it. Not
+    // `*.sql`, so the list never shows it.
+    let tmp = dir.join(format!(
+        ".{file}.{}.{}.tmp",
+        std::process::id(),
+        tablecli_store::new_profile_id()
+    ));
+    let result = (|| {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, dir.join(file))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Removes `queries/<name>.sql`; `false` if there is no such file. A link
+/// of that name is removed itself; what it points to is left alone.
 pub(crate) fn delete_query(dir: &Path, name: &str) -> Result<bool, String> {
     let path = queries_dir(dir).join(file_name(name)?);
     match std::fs::remove_file(path) {
@@ -458,6 +521,150 @@ mod tests {
         .expect("toml");
         let project = open(dir, None).expect("open");
         assert_eq!(project.profiles.list()[0].name, "team db");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A fresh temporary folder (not created), unique to this test run.
+    #[cfg(unix)]
+    fn temp_root(what: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "tablecli-project-{what}-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ))
+    }
+
+    /// A repository can ship `queries/name.sql` as a link to a file outside
+    /// it: saving over that query replaces the link, and the file it
+    /// pointed to is left as it was. Deleting removes the link only.
+    #[cfg(unix)]
+    #[test]
+    fn saving_over_a_linked_query_replaces_the_link() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("link-file");
+        let dir = root.join("repo").join(DIR);
+        let outside = root.join("outside");
+        std::fs::create_dir_all(dir.join("queries")).expect("dirs");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let target = outside.join("victim.txt");
+        std::fs::write(&target, "precious\n").expect("target");
+        let link = dir.join("queries").join("report.sql");
+        symlink(&target, &link).expect("link");
+        // Reading through the link still shows its file.
+        assert_eq!(queries(&dir, "")[0].sql, "precious");
+
+        save_query(&dir, "report", "select 1").expect("save");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("target"),
+            "precious\n",
+            "the link's target is unchanged"
+        );
+        let meta = std::fs::symlink_metadata(&link).expect("meta");
+        assert!(meta.file_type().is_file(), "the link was replaced");
+        assert_eq!(std::fs::read_to_string(&link).expect("saved"), "select 1\n");
+
+        // Delete removes a link, not what it points to.
+        let other = dir.join("queries").join("other.sql");
+        symlink(&target, &other).expect("link");
+        assert!(delete_query(&dir, "other").expect("delete"));
+        assert!(std::fs::symlink_metadata(&other).is_err(), "link gone");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("kept"),
+            "precious\n"
+        );
+
+        // A dangling link and a link to a directory are replaced too.
+        symlink(
+            outside.join("missing.sql"),
+            dir.join("queries").join("gone.sql"),
+        )
+        .expect("link");
+        save_query(&dir, "gone", "select 2").expect("save over a dangling link");
+        assert!(
+            !outside.join("missing.sql").exists(),
+            "nothing created there"
+        );
+        symlink(&outside, dir.join("queries").join("folder.sql")).expect("link");
+        save_query(&dir, "folder", "select 3").expect("save over a link to a folder");
+        assert_eq!(
+            std::fs::read_dir(&outside).expect("outside").count(),
+            1,
+            "nothing written into the linked folder"
+        );
+        // An ordinary file is replaced as before; a folder of that name
+        // makes the save fail and stays.
+        save_query(&dir, "report", "select 4").expect("save over a file");
+        assert_eq!(std::fs::read_to_string(&link).expect("saved"), "select 4\n");
+        std::fs::create_dir(dir.join("queries").join("odd.sql")).expect("folder");
+        assert!(save_query(&dir, "odd", "select 5").is_err());
+        assert!(dir.join("queries").join("odd.sql").is_dir());
+        // No temporary file is left behind.
+        let left: Vec<String> = std::fs::read_dir(dir.join("queries"))
+            .expect("queries")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.ends_with(".sql"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A `queries` folder that is a link out of the project is refused,
+    /// saying why; one that stays inside the project is fine.
+    #[cfg(unix)]
+    #[test]
+    fn a_queries_folder_leading_outside_the_project_is_refused() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("link-dir");
+        let dir = root.join("repo").join(DIR);
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&dir).expect("dirs");
+        std::fs::create_dir_all(&outside).expect("outside");
+        std::fs::write(outside.join("report.sql"), "precious\n").expect("target");
+        symlink(&outside, dir.join("queries")).expect("link");
+
+        let err = save_query(&dir, "report", "select 1").expect_err("refused");
+        assert!(err.contains("outside the project"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(outside.join("report.sql")).expect("target"),
+            "precious\n"
+        );
+        assert!(save_query(&dir, "new", "select 1").is_err());
+        assert!(!outside.join("new.sql").exists());
+
+        // A dangling `queries` link isn't followed (no folder created there).
+        std::fs::remove_file(dir.join("queries")).expect("unlink");
+        symlink(root.join("nowhere"), dir.join("queries")).expect("link");
+        assert!(save_query(&dir, "new", "select 1").is_err());
+        assert!(!root.join("nowhere").exists());
+
+        // A link to a folder inside the project is fine.
+        std::fs::remove_file(dir.join("queries")).expect("unlink");
+        std::fs::create_dir_all(dir.join("shared")).expect("inside");
+        symlink(dir.join("shared"), dir.join("queries")).expect("link");
+        save_query(&dir, "ok", "select 1").expect("inside the project");
+        assert!(dir.join("shared").join("ok.sql").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `.tablecli` itself a link: the project is the folder it leads to
+    /// (that is what is opened, trusted and listed), and saving writes
+    /// into that folder's own `queries`.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_project_folder_saves_into_its_own_queries() {
+        use std::os::unix::fs::symlink;
+        let root = temp_root("link-project");
+        let repo = root.join("repo");
+        let real = root.join("shared").join(DIR);
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(&real).expect("real");
+        symlink(&real, repo.join(DIR)).expect("link");
+        let project = open(repo.join(DIR), None).expect("open");
+        assert_eq!(project.dir, real.canonicalize().expect("canonical"));
+        let path = save_query(&project.dir, "q", "select 1").expect("save");
+        assert_eq!(path, project.dir.join("queries").join("q.sql"));
+        assert!(real.join("queries").join("q.sql").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 

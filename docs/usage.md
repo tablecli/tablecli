@@ -541,7 +541,10 @@ shares through git:
   are only text for the editor and need no trust.
 - `.tablecli/queries/*.sql`: saved queries, one file per query. In a
   project, `:save name` writes `queries/name.sql`, and `L` lists the
-  project's queries first.
+  project's queries first. Saving never writes through a symbolic link:
+  a `name.sql` that is a link is replaced by the saved file (what it
+  pointed to is left as it was), and a `queries` folder that is a link
+  leading outside the project is refused with a message.
 
 ## Where things are stored
 

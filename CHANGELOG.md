@@ -225,6 +225,24 @@ message saying what runs; a run no longer refuses to start during an
 import, it waits. An open transaction doesn't hold the connection between
 runs, and catalog loads don't wait. The trade-offs are in
 [ADR 0003](docs/decisions/0003-async-streaming-execution.md).
+### 2026-11-22 — `:save` in a project doesn't write through a symbolic link
+
+`:save name` in a project wrote `.tablecli/queries/name.sql` with a plain
+write, which follows links. A repository could ship `queries/name.sql` as
+a link to a file outside it, or `queries` itself as a link to another
+folder, and the next save of that query overwrote the link's target.
+Saved queries need no trust, so this worked in a project nobody had
+trusted. Now the query is written to a new temporary file in the folder
+and renamed over `name.sql`: a link of that name is replaced, its target
+is left as it was, and a crash leaves the old query or the new one, never
+half of one. A `queries` folder that leads outside the project (or
+nowhere) is refused, saying why; a link to a folder inside the project
+still works. When `.tablecli` itself is a link, the project is the folder
+it leads to (that is the folder opened, trusted and listed), and saves go
+to that folder's own `queries`. Deleting a query already removed a link
+and not its target; a test now says so. Reading a query through a link
+is unchanged. The user's own saved queries live in `state.db` and are not
+affected.
 
 ### 2026-11-22 — Plan: milestone 26, what the review traced and did not reproduce
 
