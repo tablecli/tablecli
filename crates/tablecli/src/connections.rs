@@ -544,7 +544,11 @@ impl App {
                     let statements = self.tabs[self.tab]
                         .editor
                         .all_statements(tablecli_core::Dialect::DuckDb);
-                    self.run(statements);
+                    // The first creates the file's view: tablecli's own
+                    // statement, run at once, past the write confirmation
+                    // and the read-only check, which are for the user's.
+                    self.startup_setup = statements.first().cloned();
+                    self.run_now(statements);
                     self.set_focus(crate::app::Focus::Results);
                 }
                 self.restore_tabs(id);
@@ -1598,6 +1602,72 @@ mod tests {
             app.status
         );
         assert!(app.startup.is_none());
+    }
+
+    /// Started read-only on a data file, the view tablecli creates to open
+    /// it isn't refused by the read-only check: the file's rows show. The
+    /// user's own statements, that view's text included, still are.
+    #[cfg(feature = "duckdb-plugin")]
+    #[tokio::test]
+    async fn read_only_opens_a_data_file() {
+        static DUCKDB: tablecli_duckdb::DuckDbAdapter = tablecli_duckdb::DuckDbAdapter;
+        let dir = std::env::temp_dir().join(format!("tablecli-ro-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let csv = dir.join("s.csv");
+        std::fs::write(&csv, "a,b\n1,x\n2,y\n").expect("csv");
+        let (startup, name) = crate::registry::data_file_view(csv.to_str().expect("UTF-8 path"))
+            .expect("a data file");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = crate::app::App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        app.read_only = true;
+        app.startup = Some((startup.clone(), name));
+        let parsed = tablecli_core::Adapter::parse_target(&DUCKDB, "duckdb:").expect("target");
+        app.init_connections(Some(super::StartTarget::Adhoc(&DUCKDB, parsed)));
+        // Bounded: a regression fails here instead of hanging.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut wait = async |app: &mut crate::app::App,
+                              what: &str,
+                              done: &dyn Fn(&crate::app::App) -> bool| {
+            while !done(app) {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                match tokio::time::timeout(left, rx.recv()).await {
+                    Ok(Some(msg)) => app.on_msg(msg),
+                    Ok(None) => panic!("channel closed waiting for {what}"),
+                    Err(_) => panic!("timed out waiting for {what}; status: {:?}", app.status),
+                }
+            }
+        };
+        wait(&mut app, "the startup run", &|a| {
+            a.startup.is_none() && a.active.is_some() && a.tabs[a.tab].running.is_none()
+        })
+        .await;
+        assert_eq!(
+            app.tabs[app.tab].results().row_count(),
+            2,
+            "{:?}",
+            app.status
+        );
+        // The user's writes are refused, the view's own text too.
+        let create_view = startup
+            .lines()
+            .next()
+            .expect("a first line")
+            .trim_end_matches(';');
+        for sql in ["create table c as select 1", create_view] {
+            app.run(vec![sql.to_owned()]);
+            assert!(
+                matches!(&app.status, Some(crate::app::Outcome::Error(e)) if e.starts_with("Not run: read-only")),
+                "{sql}: {:?}",
+                app.status
+            );
+            assert!(app.tabs[app.tab].running.is_none());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A test Postgres (`crate::testdb`): another database on the server

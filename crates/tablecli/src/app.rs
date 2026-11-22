@@ -528,6 +528,11 @@ pub(crate) struct App {
     /// Run once the command-line connection connects, in a new tab with
     /// this name: a data file's view (see `registry::data_file_target`).
     pub(crate) startup: Option<(String, String)>,
+    /// The statement of `startup` that creates the data file's view, for
+    /// the one run that opens the file: tablecli's, not the user's, so the
+    /// read-only check lets it through. Taken by the next run, whatever
+    /// becomes of it.
+    pub(crate) startup_setup: Option<String>,
     /// Pane sizes (resizable, remembered in `state.db`).
     pub(crate) layout: Layout,
     /// Border being dragged with the mouse.
@@ -622,6 +627,7 @@ impl App {
             project: None,
             tab_width: 4,
             startup: None,
+            startup_setup: None,
             layout: Layout::default(),
             dragging: None,
             selecting: false,
@@ -3365,6 +3371,8 @@ impl App {
         // What a browse step or preview makes of the tab, if this is its
         // run and it starts; dropped if it doesn't.
         let next = self.tabs[self.tab].next.take();
+        // Only ever this run's, and only for its first statement.
+        let setup = self.startup_setup.take();
         if self.tabs[self.tab].running.is_some() {
             self.status = Some(Outcome::Error(
                 "A query is already running (Esc cancels)".into(),
@@ -3401,8 +3409,11 @@ impl App {
         }
         if self.read_only || session.read_only_option() {
             let dialect = session.adapter.info().dialect;
+            // The view tablecli creates to open a data file isn't checked.
+            let skip = usize::from(setup.is_some() && statements.first() == setup.as_ref());
             if let Some(why) = statements
                 .iter()
+                .skip(skip)
                 .find_map(|s| tablecli_core::read_only_violation(s, dialect))
             {
                 // Nothing runs, not even the statements before it.

@@ -69,6 +69,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — TUI: `--read-only` opens a data file too (completes 25.5)
+
+25.5 let headless mode open a data file under `--read-only` and left the
+TUI: `tablecli --read-only s.csv` started with `Not run: read-only
+connection: CREATE isn't allowed`, and `select * from s` had nothing to
+read. The view that opens the file went through `App::run` like a
+statement the user typed. The run that opens the file now names its
+first statement, the view, in a one-shot field that the next run takes
+whatever becomes of it; the read-only check skips that statement only,
+and only when it is the text tablecli built, so no later run, and no
+other statement of that run, gets past the check. That run also goes
+straight to running, past the write confirmation of a production
+connection, which is for the user's writes too. Only a data file given
+on the command line takes this path: restored tabs only put text back,
+and the Files adapter opens its files without a statement.
+
 ### 2026-11-22 — Read-only: `EXEC('…')` after a read is refused, completing 25.2
 
 Verifying 25.2 on SQL Server 2022 found `select 1 exec('delete from

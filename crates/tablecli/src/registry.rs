@@ -239,7 +239,7 @@ pub(crate) fn data_file_target(
 }
 
 /// The view SQL and name for a data file or glob (see [`data_file_target`]).
-fn data_file_view(target: &str) -> Option<(String, String)> {
+pub(crate) fn data_file_view(target: &str) -> Option<(String, String)> {
     let path = Path::new(target);
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     if !DATA_FILES.contains(&ext.as_str()) {
