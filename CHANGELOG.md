@@ -69,6 +69,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — `BEGIN TRY` and `BEGIN … END` don't open a transaction
+
+Whether a statement opens a transaction was read from its first word:
+any statement starting with `BEGIN` did. In SQL Server `BEGIN TRY … END
+TRY`, `BEGIN … END` and `BEGIN DIALOG` are blocks, so running one showed a
+transaction as open that wasn't, and in Manual mode the next run opened
+none. `BEGIN` now opens a transaction alone or followed by what follows
+it in a transaction statement of some dialect (`WORK`, `TRANSACTION`,
+`TRAN`, `DEFERRED`, `IMMEDIATE`, `EXCLUSIVE`, `ISOLATION LEVEL`, `READ
+ONLY`/`READ WRITE`, `[NOT] DEFERRABLE`, `DISTRIBUTED`); followed by
+anything else it is taken for a block. The Postgres adapter, which uses
+the same rule to know whether it is inside a transaction, sees no
+difference: none of its transaction statements changed. Part of 26.2.
+
 ### 2026-11-22 — Plan: milestone 26, what the review traced and did not reproduce
 
 Milestone 25 left two lists of findings that were read out of the code

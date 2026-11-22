@@ -386,6 +386,12 @@ pub fn destructive(sql: &str, dialect: Dialect) -> Option<String> {
 /// whole transaction, depending on what `name` was given to, which the
 /// text doesn't say: it is taken for a savepoint, the way it is mostly
 /// used (a plain `ROLLBACK` ends the transaction).
+///
+/// `BEGIN` opens a transaction alone or followed by what may follow it as
+/// a transaction statement (`WORK`, `TRANSACTION`, `TRAN`, SQLite's
+/// `DEFERRED`, `IMMEDIATE` and `EXCLUSIVE`, Postgres' modes, SQL Server's
+/// `DISTRIBUTED`). Followed by anything else it is a block, not a
+/// transaction: SQL Server's `BEGIN TRY`, `BEGIN … END` and `BEGIN DIALOG`.
 pub fn transaction_effect(sql: &str) -> Option<bool> {
     let lower = sql.trim_start().to_ascii_lowercase();
     let mut words = lower
@@ -394,7 +400,14 @@ pub fn transaction_effect(sql: &str) -> Option<bool> {
     let first = words.next()?;
     let second = words.next();
     match first {
-        "begin" => Some(true),
+        "begin" => match second {
+            None
+            | Some(
+                "work" | "transaction" | "tran" | "deferred" | "immediate" | "exclusive"
+                | "isolation" | "read" | "not" | "deferrable" | "distributed",
+            ) => Some(true),
+            Some(_) => None,
+        },
         "start" if second == Some("transaction") => Some(true),
         "commit" | "rollback" | "end" | "abort" => {
             let (named, next) = match second {
@@ -432,6 +445,47 @@ mod tests {
         assert_eq!(transaction_effect("end"), Some(false));
         assert_eq!(transaction_effect("select 1"), None);
         assert_eq!(transaction_effect("start replica"), None);
+    }
+
+    /// `BEGIN` as a transaction statement, in every dialect's form, and
+    /// SQL Server's blocks that start with the same word (26.2).
+    #[test]
+    fn begin_opens_a_transaction_and_a_block_does_not() {
+        for sql in [
+            "begin",
+            "BEGIN;",
+            "  begin  ",
+            "begin work",
+            "BEGIN TRANSACTION",
+            "begin transaction isolation level serializable",
+            "BEGIN TRAN",
+            "begin tran t1",
+            "BEGIN TRANSACTION @name WITH MARK 'x'",
+            "BEGIN DISTRIBUTED TRANSACTION",
+            "begin deferred",
+            "BEGIN IMMEDIATE TRANSACTION",
+            "begin exclusive",
+            "BEGIN ISOLATION LEVEL READ COMMITTED",
+            "begin read only",
+            "BEGIN READ WRITE",
+            "begin not deferrable",
+            "BEGIN DEFERRABLE",
+        ] {
+            assert_eq!(transaction_effect(sql), Some(true), "{sql}");
+        }
+        for sql in [
+            "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH",
+            "begin try\n  insert into t values (1)\nend try\nbegin catch\nend catch",
+            "BEGIN SELECT 1 END",
+            "begin\n  update t set a = 1\nend",
+            "BEGIN INSERT INTO t VALUES (1); BEGIN TRANSACTION; END",
+            "BEGIN DIALOG CONVERSATION @h FROM SERVICE s TO SERVICE 't'",
+            "BEGIN CONVERSATION TIMER (@h) TIMEOUT = 60",
+            "begin atomic select 1; end",
+            "begin_date",
+        ] {
+            assert_eq!(transaction_effect(sql), None, "{sql}");
+        }
     }
 
     /// Every way to roll back to a savepoint keeps the transaction open, and
