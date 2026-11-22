@@ -181,6 +181,27 @@ ONLY`/`READ WRITE`, `[NOT] DEFERRABLE`, `DISTRIBUTED`); followed by
 anything else it is taken for a block. The Postgres adapter, which uses
 the same rule to know whether it is inside a transaction, sees no
 difference: none of its transaction statements changed. Part of 26.2.
+### 2026-11-22 — An apply without a transaction says what was applied (26.4)
+
+On a connection without transactions (ClickHouse, DynamoDB, ODBC) an
+apply of grid edits runs its statements one after the other. When a later
+one failed, the status line said "Not applied … the edits are kept", as
+with a transaction, though the earlier statements had been applied and
+stayed; the grid kept every edit as pending, so applying again would have
+repeated them (an `INSERT` twice). A test with SQLite presented as a
+database without transactions reproduced it.
+
+Now the status line says how many changes were made before the failure,
+that they stay, and how many were not made, and the rows are read again,
+so the grid shows the table as it is and nothing is applied twice; the
+changes not made have to be made again. Keeping only those as pending was
+the alternative, but an applied `INSERT` has no key the grid knows and an
+applied `DELETE` would have to leave the grid, so reading again is the
+one answer that is always right. When the first statement fails nothing
+was changed, and the edits stay to be corrected, as with a transaction.
+The review says that the statements run one by one there. With a
+transaction nothing changes.
+
 ### 2026-11-22 — One run at a time on a connection (26.3)
 
 Tabs on the same connection share its session, and each ran on its own.

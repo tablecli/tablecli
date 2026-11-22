@@ -399,6 +399,9 @@ pub(crate) struct Running {
     /// Still waiting for the connection's turn: what has it (`“Query 2”`).
     /// Nothing has been sent; Esc gives up the wait.
     pub(crate) waiting: Option<String>,
+    /// An apply on a connection without transactions: what ran before a
+    /// failure stays.
+    without_transaction: bool,
 }
 
 impl Running {
@@ -891,9 +894,22 @@ impl App {
                 }
                 Err(e) => {
                     let why = format!("statement {}/{} failed: {e}", index + 1, r.total);
-                    self.status = Some(Outcome::Error(format!(
-                        "Not applied: {why}. The edits are kept"
-                    )));
+                    let edits = r.keep_results_until.unwrap_or_default();
+                    self.status = Some(Outcome::Error(match r.without_transaction {
+                        // The re-read runs next and replaces the grid.
+                        true if index > 0 => format!(
+                            "Partly applied: {why}. {index} of {edits} changes were made \
+                             before it and stay (this connection has no transactions); the \
+                             other {} were not: the rows are read again, make those changes \
+                             again",
+                            edits - index
+                        ),
+                        true => format!(
+                            "Not applied, nothing was changed: {why}. The edits are kept: \
+                             correct them and apply again"
+                        ),
+                        false => format!("Not applied: {why}. The edits are kept"),
+                    }));
                     r.apply_error = Some(why);
                 }
             }
@@ -3473,6 +3489,7 @@ impl App {
             keep_results_until: None,
             apply_error: None,
             waiting: Some(what.clone()),
+            without_transaction: false,
         });
         self.status = Some(Outcome::Info(format!(
             "Waiting for {what} to finish on {label} (Esc gives up)"
@@ -3518,9 +3535,18 @@ impl App {
         let connection_label = session.label.clone();
         let profile_id = session.profile_id.clone();
         let adapter_id = session.adapter.info().id;
-        let (statements, keep_results_until, rollback_on_error, one_row_each) = match work {
-            Work::Statements(statements) => (statements, None, false, None),
-            Work::Apply { edits, reread } => self.apply_run(session_id, edits, reread),
+        let (statements, keep_results_until, rollback_on_error, one_row_each, alone) = match work {
+            Work::Statements(statements) => (statements, None, false, None, false),
+            Work::Apply { edits, reread } => {
+                let a = self.apply_run(session_id, edits, reread);
+                (
+                    a.statements,
+                    Some(a.reread_at),
+                    a.rollback_on_error,
+                    Some(a.one_row_each),
+                    a.without_transaction,
+                )
+            }
         };
         self.tabs[ti].next = next;
         self.tabs[ti].start_next(&statements);
@@ -3547,10 +3573,12 @@ impl App {
             keep_results_until,
             apply_error: None,
             waiting: None,
+            without_transaction: alone,
         });
         let spec = RunSpec {
             begin: self.needs_begin(session_id, &statements),
             rollback_on_error,
+            reread_after_partial: keep_results_until.filter(|_| alone),
             one_row_each,
             statements,
             limit: if history { self.limit } else { None },
@@ -3651,6 +3679,18 @@ impl App {
     }
 }
 
+/// The statements of an apply as its run starts (see [`App::apply_run`]).
+pub(crate) struct ApplyRun {
+    pub(crate) statements: Vec<String>,
+    /// The re-read of the rows: the grid and its edits stay until it starts.
+    pub(crate) reread_at: usize,
+    /// The apply opened its transaction: a failure rolls it back at once.
+    pub(crate) rollback_on_error: bool,
+    pub(crate) one_row_each: OneRowEach,
+    /// The connection has no transactions: what ran before a failure stays.
+    pub(crate) without_transaction: bool,
+}
+
 /// What a tab runs.
 #[derive(Debug)]
 pub(crate) enum Work {
@@ -3708,6 +3748,10 @@ struct RunSpec {
     begin: bool,
     /// The statements open their own transaction: `ROLLBACK` after a failure.
     rollback_on_error: bool,
+    /// An apply without a transaction: after a failure past the first
+    /// statement (which then stays done), statement `at`, the re-read of
+    /// the rows, runs anyway.
+    reread_after_partial: Option<usize>,
     /// Statements that fail unless each changes exactly one row.
     one_row_each: Option<OneRowEach>,
 }
@@ -3770,6 +3814,7 @@ async fn run_statements(
         timeout,
         begin,
         rollback_on_error,
+        reread_after_partial,
         one_row_each,
     } = spec;
     let send = |msg: QueryMsg| tx.send(Msg::Query { tab, run, msg }).is_ok();
@@ -3793,7 +3838,10 @@ async fn run_statements(
             }
         }
     }
-    for (index, sql) in statements.iter().enumerate() {
+    let mut next = 0;
+    while let Some(sql) = statements.get(next) {
+        let index = next;
+        next += 1;
         if !send(QueryMsg::Started { index }) {
             return;
         }
@@ -3865,7 +3913,10 @@ async fn run_statements(
                     .map_err(|e| e.to_string());
                 send(QueryMsg::RolledBack(result));
             }
-            break;
+            match reread_after_partial {
+                Some(at) if index > 0 && index < at => next = at,
+                _ => break,
+            }
         }
     }
     send(QueryMsg::Finished);
@@ -4053,6 +4104,7 @@ mod tests {
             keep_results_until: None,
             apply_error: None,
             waiting: None,
+            without_transaction: false,
         });
         let send = |a: &mut App, msg: QueryMsg| a.on_msg(Msg::Query { tab, run: 3, msg });
         let ok = |rows: u64, has_result_set: bool| QueryMsg::StatementDone {
@@ -4194,6 +4246,7 @@ mod tests {
             keep_results_until: None,
             apply_error: None,
             waiting: None,
+            without_transaction: false,
         });
         a.on_statement_done(0, 0, Err(Error::Query("boom".into())), Duration::ZERO);
         assert_eq!(a.tabs[0].error_page(), None, "nothing to page through");
@@ -4646,6 +4699,7 @@ mod timeout_tests {
             timeout: Some(Duration::from_millis(200)),
             begin: false,
             rollback_on_error: false,
+            reread_after_partial: None,
             one_row_each: None,
         };
         tokio::spawn(run_statements(conn, spec, tx, (1, 1)));
@@ -4685,6 +4739,7 @@ mod pg_timeout_tests {
             timeout: Some(Duration::from_millis(300)),
             begin: false,
             rollback_on_error: false,
+            reread_after_partial: None,
             one_row_each: None,
         };
         tokio::spawn(run_statements(conn.clone(), spec, tx, (1, 1)));

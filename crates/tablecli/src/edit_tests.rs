@@ -925,3 +925,133 @@ async fn esc_on_a_waiting_sqlite_run_leaves_the_running_one_alone() {
     app.select_tab(first);
     assert_eq!(shown(&app), ["2000000"], "{:?}", app.status);
 }
+
+/// SQLite as a database without transactions (as ClickHouse, DynamoDB and
+/// ODBC connections are to tablecli): the same files, the capability off.
+struct WithoutTransactions;
+
+static WITHOUT_TRANSACTIONS: tablecli_core::AdapterInfo = tablecli_core::AdapterInfo {
+    id: "sqlite-without-transactions",
+    name: "SQLite without transactions",
+    dialect: tablecli_core::Dialect::Sqlite,
+    capabilities: tablecli_core::Capabilities {
+        cancel: true,
+        ddl: true,
+        transactions: false,
+    },
+    url_schemes: &[],
+    file_extensions: &[],
+};
+
+#[tablecli_core::async_trait]
+impl tablecli_core::Adapter for WithoutTransactions {
+    fn info(&self) -> &'static tablecli_core::AdapterInfo {
+        &WITHOUT_TRANSACTIONS
+    }
+
+    fn options(&self) -> &'static [tablecli_core::OptionSpec] {
+        crate::registry::by_id("sqlite").expect("sqlite").options()
+    }
+
+    fn parse_target(&self, target: &str) -> Option<tablecli_core::ParsedTarget> {
+        crate::registry::by_id("sqlite")?.parse_target(target)
+    }
+
+    async fn connect(&self, config: ConnectConfig) -> tablecli_core::Result<Arc<dyn Connection>> {
+        crate::registry::by_id("sqlite")
+            .expect("sqlite")
+            .connect(config)
+            .await
+    }
+}
+
+/// An app connected to the SQLite file `path` through
+/// [`WithoutTransactions`].
+async fn app_without_transactions(path: &Path) -> (App, UnboundedReceiver<Msg>) {
+    let adapter: &'static dyn tablecli_core::Adapter = &WithoutTransactions;
+    let parsed = adapter
+        .parse_target(&path.display().to_string())
+        .expect("target");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+        adapter, parsed,
+    )));
+    until(&mut app, &mut rx, "the connection", |a| {
+        a.active
+            .and_then(|s| a.sessions.get(s))
+            .is_some_and(|s| s.conn.is_some())
+    })
+    .await;
+    app.dismiss_overlays();
+    (app, rx)
+}
+
+/// 26.4: on a connection without transactions the edits run one by one;
+/// when the second fails, the first stays applied, and the message says
+/// so. The rows are read again (the changes not made are made again by
+/// hand).
+#[tokio::test]
+async fn an_apply_without_a_transaction_says_what_was_applied() {
+    let dir = TempDir::new("edit-no-tx");
+    let path = dir.join("n.db");
+    let conn = open(&path).await;
+    exec(
+        conn.as_ref(),
+        "create table t(id integer primary key, n integer check (n < 10))",
+    )
+    .await;
+    exec(conn.as_ref(), "insert into t values (1, 1), (2, 2), (3, 3)").await;
+    let (mut app, mut rx) = app_without_transactions(&path).await;
+    open_t(&mut app, &mut rx).await;
+    // Row 1: n → 5 (fine); row 2: n → 50 (breaks the check); row 3: n → 6.
+    typing(&mut app, "le\x08\x08\x085\n");
+    typing(&mut app, "je\x08\x08\x0850\n");
+    typing(&mut app, "je\x08\x08\x086\n");
+    typing(&mut app, "w");
+    let review = confirm_text(&app).expect("the review");
+    assert!(review.contains("no transactions"), "{review}");
+    typing(&mut app, "y");
+    idle(&mut app, &mut rx).await;
+
+    assert_eq!(
+        rows(conn.as_ref(), "select id, n from t order by id").await,
+        ["1|5", "2|2", "3|3"],
+        "the first change was made, the others not"
+    );
+    let status = error(&app);
+    assert!(
+        status.starts_with("Partly applied")
+            && status.contains("CHECK")
+            && status.contains("1 of 3 changes were made")
+            && status.contains("the other 2 were not"),
+        "{status}"
+    );
+    assert_eq!(
+        app.tabs[app.tab].results().pending().count(),
+        0,
+        "the rows are read again"
+    );
+    assert_eq!(shown(&app), ["1|5", "2|2", "3|3"]);
+
+    // The first change failing: nothing was made, the edits are kept.
+    typing(&mut app, "g0le\x08\x08\x0870\n");
+    typing(&mut app, "je\x08\x08\x087\n");
+    typing(&mut app, "wy");
+    idle(&mut app, &mut rx).await;
+    let status = error(&app);
+    assert!(
+        status.contains("Not applied, nothing was changed") && status.contains("CHECK"),
+        "{status}"
+    );
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 2);
+    assert_eq!(
+        rows(conn.as_ref(), "select id, n from t order by id").await,
+        ["1|5", "2|2", "3|3"]
+    );
+}

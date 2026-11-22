@@ -294,7 +294,12 @@ impl App {
         if statements.len() > REVIEW_LINES {
             message.push_str(&format!("… and {} more\n", statements.len() - REVIEW_LINES));
         }
-        message.push_str("\nThey run in one transaction; the rows are read again after.");
+        message.push_str(if self.supports_transactions(target.session) {
+            "\nThey run in one transaction; the rows are read again after."
+        } else {
+            "\nThis connection has no transactions: they run one by one, and if one fails, \
+             those before it stay. The rows are read again after."
+        });
         self.push_overlay(Overlay::Confirm {
             message,
             action: ConfirmAction::ApplyEdits {
@@ -375,19 +380,19 @@ impl App {
     /// open (or manual commit opens one), then `reread`. Also where the
     /// results stay until, whether a failure rolls back, and which
     /// statements must each change one row.
+    ///
+    /// Without transactions the edits run one by one: after a failure the
+    /// ones before it stay, so the rows are read again (unless nothing was
+    /// made, when the edits are kept to be corrected).
     pub(crate) fn apply_run(
         &self,
         session: SessionId,
         edits: Vec<String>,
         reread: String,
-    ) -> (
-        Vec<String>,
-        Option<usize>,
-        bool,
-        Option<crate::app::OneRowEach>,
-    ) {
+    ) -> crate::app::ApplyRun {
         let tx = self.tx_state(session);
-        let wrap = !tx.open && !tx.manual && self.supports_transactions(session);
+        let transactions = self.supports_transactions(session);
+        let wrap = !tx.open && !tx.manual && transactions;
         let mut run = Vec::with_capacity(edits.len() + 3);
         if wrap {
             run.push("BEGIN".to_owned());
@@ -403,7 +408,13 @@ impl App {
         }
         let reread_at = run.len();
         run.push(reread);
-        (run, Some(reread_at), wrap, Some(one_row_each))
+        crate::app::ApplyRun {
+            statements: run,
+            reread_at,
+            rollback_on_error: wrap,
+            one_row_each,
+            without_transaction: !transactions,
+        }
     }
 }
 
