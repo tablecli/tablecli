@@ -210,21 +210,13 @@ impl App {
         let project: Vec<Profile> = self
             .project
             .as_ref()
-            .map(|p| p.profiles.list().to_vec())
+            .map(crate::project::Project::connections)
             .unwrap_or_default();
-        let root = self.project.as_ref().map(|p| p.root().to_path_buf());
         let profiles: Vec<Profile> = project
             .into_iter()
             .map(|mut p| {
                 p.options
                     .insert(crate::ui::form::FOLDER.into(), PROJECT_FOLDER.into());
-                // A file path in the project is relative to its root.
-                if let (Some(root), Some(path)) = (&root, p.options.get_mut("path"))
-                    && std::path::Path::new(path.as_str()).is_relative()
-                    && !path.contains(':')
-                {
-                    *path = root.join(&*path).display().to_string();
-                }
                 p
             })
             .chain(

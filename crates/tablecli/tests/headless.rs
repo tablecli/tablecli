@@ -34,9 +34,9 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// A SQLite file with a table `t` holding one row, `(1)`, made through a
-/// saved connection that may create it.
-fn sqlite_file(path: &Path) {
+/// A SQLite file with a table `t` holding one row, `(value)`, made through
+/// a saved connection that may create it.
+fn sqlite_file(path: &Path, value: i64) {
     let home = path.with_extension("home");
     std::fs::create_dir_all(home.join("config")).expect("config dir");
     std::fs::write(
@@ -55,7 +55,7 @@ fn sqlite_file(path: &Path) {
         &[
             "mk",
             "-e",
-            "create table t(a integer); insert into t values (1)",
+            &format!("create table t(a integer); insert into t values ({value})"),
         ],
     );
     assert!(out.status.success(), "{}", stderr(&out));
@@ -81,7 +81,7 @@ fn a_saved_read_only_connection_refuses_writes() {
     let home = root.join("home");
     std::fs::create_dir_all(home.join("config")).expect("config dir");
     let db = root.join("s.db");
-    sqlite_file(&db);
+    sqlite_file(&db, 1);
     std::fs::write(
         home.join("config").join("connections.toml"),
         format!(
@@ -164,7 +164,7 @@ fn a_byte_order_mark_is_dropped() {
     let root = temp_dir("bom");
     let home = root.join("home");
     let db = root.join("s.db");
-    sqlite_file(&db);
+    sqlite_file(&db, 1);
     std::fs::write(root.join("q.sql"), "\u{feff}SELECT a FROM t;\n").expect("sql file");
     let db_arg = db.to_str().expect("a UTF-8 path");
     for read_only in [false, true] {
@@ -205,5 +205,42 @@ fn control_characters_in_column_names_are_escaped() {
     );
     assert!(text.starts_with("a\\x1b[31mRED b\\x07"), "{text:?}");
     assert!(text.contains("x\\x1b[31mRED"), "{text:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A trusted project's connection with a relative SQLite path opens the
+/// project's file with -e, as in the TUI, also from a subfolder that has a
+/// file of the same name.
+#[test]
+fn a_project_path_is_relative_to_the_project() {
+    let root = temp_dir("project-path");
+    let home = root.join("home");
+    let repo = root.join("repo");
+    let sub = repo.join("sub");
+    std::fs::create_dir_all(&sub).expect("dirs");
+    sqlite_file(&repo.join("data.db"), 1);
+    // The decoy, where the working directory would find it.
+    sqlite_file(&sub.join("data.db"), 2);
+    std::fs::create_dir_all(repo.join(".tablecli")).expect("project");
+    std::fs::write(
+        repo.join(".tablecli").join("connections.toml"),
+        "version = 1\n[[connection]]\nid = \"p1\"\nname = \"data\"\nadapter = \"sqlite\"\n\
+         [connection.options]\npath = \"data.db\"\n",
+    )
+    .expect("project file");
+    let out = tablecli(
+        &home,
+        &sub,
+        &[
+            "--trust-project",
+            "data",
+            "--format",
+            "csv",
+            "-e",
+            "select a from t",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "a\n1\n");
     let _ = std::fs::remove_dir_all(&root);
 }

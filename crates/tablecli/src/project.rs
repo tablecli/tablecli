@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tablecli_store::{Profiles, SavedQuery, StateDb};
+use tablecli_store::{Profile, Profiles, SavedQuery, StateDb};
 
 /// The folder name.
 pub(crate) const DIR: &str = ".tablecli";
@@ -110,6 +110,28 @@ impl Project {
     /// The folder holding `.tablecli` (the repository).
     pub(crate) fn root(&self) -> &Path {
         self.dir.parent().unwrap_or(&self.dir)
+    }
+
+    /// The project's connections as they are opened, by the TUI and by
+    /// `-e`/`-f` alike: a relative file `path` (SQLite, DuckDB) is relative
+    /// to the project's root, wherever in it tablecli was started.
+    pub(crate) fn connections(&self) -> Vec<Profile> {
+        let root = self.root();
+        self.profiles
+            .list()
+            .iter()
+            .cloned()
+            .map(|mut p| {
+                // Not `:memory:`, a URL or a Windows drive.
+                if let Some(path) = p.options.get_mut("path")
+                    && Path::new(path.as_str()).is_relative()
+                    && !path.contains(':')
+                {
+                    *path = root.join(&*path).display().to_string();
+                }
+                p
+            })
+            .collect()
     }
 
     /// The user trusts the project as it is now: recorded in `state` (when

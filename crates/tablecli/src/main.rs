@@ -407,7 +407,7 @@ fn main() -> ExitCode {
         let all = project
             .as_ref()
             .filter(|p| p.trusted)
-            .map(|p| p.profiles.list().to_vec())
+            .map(project::Project::connections)
             .into_iter()
             .flatten()
             .chain(profiles.iter().flat_map(|p| p.list().to_vec()))

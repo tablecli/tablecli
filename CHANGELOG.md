@@ -197,6 +197,19 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — Headless: a project connection's relative path is the project's (25.7)
+
+Known since milestone 20: the TUI resolved a project connection's
+relative SQLite or DuckDB `path` against the project's root, `-e` and
+`-f` against the working directory. Started from a subfolder holding a
+file of the same name, headless mode read or wrote that file instead,
+without a word. The resolution now lives in one place,
+`Project::connections`, which the TUI and headless mode both take the
+project's connections from, so they can't drift apart again. The rule
+is the TUI's, unchanged: a relative path that holds no `:` (not
+`:memory:`, a URL or a Windows drive) is joined to the folder that holds
+`.tablecli`.
+
 ### 2026-11-22 — Table format: control characters in column names (25.6)
 
 Headless mode's table format, the default on a terminal, escapes
