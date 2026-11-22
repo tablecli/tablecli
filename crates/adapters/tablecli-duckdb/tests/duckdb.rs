@@ -217,39 +217,195 @@ async fn cancel_interrupts() {
         .expect("usable after cancel");
 }
 
-/// Every DuckDB type, alone, must give a value or an error — never a panic
-/// (a panic in the driver aborts the whole app in release builds).
+/// Every DuckDB type, alone and nested in lists, arrays, structs, maps and
+/// unions, gives a value, never a panic: the driver's own conversion panics
+/// on some (a NULL-typed part, `TIME_NS`), which ends the plugin, or the
+/// whole app when DuckDB is built in.
 #[tokio::test]
 async fn no_type_panics() {
     let conn = memory().await;
+    let one = |sql: &'static str| {
+        let conn = conn.clone();
+        async move {
+            let (_, cols, rows) = run(&conn, sql, None)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(rows.len(), 1, "{sql}");
+            assert_eq!(rows[0].len(), cols.len(), "{sql}");
+            rows[0].clone()
+        }
+    };
+
+    // What the driver could not convert, and what is shown for it.
+    for (sql, shown) in [
+        ("SELECT [NULL]", "[NULL]"),
+        ("SELECT [[NULL]]", "[[NULL]]"),
+        ("SELECT [NULL, NULL]::INTEGER[2]", "[NULL, NULL]"),
+        ("SELECT {'a': NULL}", "{a: NULL}"),
+        ("SELECT [{'a': NULL}]", "[{a: NULL}]"),
+        ("SELECT {'a': [NULL]}", "{a: [NULL]}"),
+        ("SELECT MAP {'k': NULL}", "{k=NULL}"),
+        ("SELECT union_value(n := NULL)", "NULL"),
+        ("SELECT [union_value(n := NULL)]", "[NULL]"),
+        ("SELECT TIME_NS '12:34:56.123456789'", "12:34:56.123456"),
+        ("SELECT [TIME_NS '12:34:56']", "[12:34:56]"),
+        ("SELECT {'t': TIME_NS '01:02:03'}", "{t: 01:02:03}"),
+        ("SELECT '101'::BIT", "101"),
+        ("SELECT ['0'::BIT, '11110000'::BIT]", "[0, 11110000]"),
+        ("SELECT 123::BIGNUM", "123"),
+        ("SELECT -123::BIGNUM", "-123"),
+        ("SELECT 0::BIGNUM", "0"),
+        (
+            "SELECT 1234567890123456789012345678901234567890::BIGNUM",
+            "1234567890123456789012345678901234567890",
+        ),
+        (
+            "SELECT -1234567890123456789012345678901234567890::BIGNUM",
+            "-1234567890123456789012345678901234567890",
+        ),
+        // Arrow gives HUGEINT, UHUGEINT and DECIMAL(38,0) the same shape;
+        // DuckDB's type tells them apart at any depth.
+        (
+            "SELECT [340282366920938463463374607431768211455::UHUGEINT]",
+            "[340282366920938463463374607431768211455]",
+        ),
+        (
+            "SELECT {'h': (-170141183460469231731687303715884105728)::HUGEINT}",
+            "{h: -170141183460469231731687303715884105728}",
+        ),
+        ("SELECT [12.50::DECIMAL(10,2), NULL]", "[12.50, NULL]"),
+        ("SELECT [1::DECIMAL(38,0)]", "[1]"),
+        (
+            "SELECT [uuid '12345678-9abc-def0-1234-56789abcdef0']",
+            "[12345678-9abc-def0-1234-56789abcdef0]",
+        ),
+        ("SELECT ['b'::ENUM('a', 'b')]", "[b]"),
+        (
+            "SELECT [TIMESTAMP_S '2026-11-09 16:15:00']",
+            "[2026-11-09 16:15:00]",
+        ),
+        ("SELECT MAP {[1]: {'x': [NULL]}}", "{[1]={x: [NULL]}}"),
+    ] {
+        let row = one(sql).await;
+        assert_eq!(row[0].to_string(), shown, "{sql}");
+    }
+    assert_eq!(
+        one("SELECT 340282366920938463463374607431768211455::UHUGEINT").await[0],
+        Value::Decimal("340282366920938463463374607431768211455".into())
+    );
+    assert_eq!(
+        one("SELECT [7::UHUGEINT], [7::HUGEINT]").await,
+        vec![
+            Value::List(vec![Value::UInt(7)].into()),
+            Value::List(vec![Value::Int(7)].into())
+        ]
+    );
+    assert_eq!(
+        one("SELECT uuid '12345678-9abc-def0-1234-56789abcdef0'").await[0],
+        Value::Uuid("12345678-9abc-def0-1234-56789abcdef0".into())
+    );
+
+    // A JSON file with NULLs below the top level.
+    let dir = std::env::temp_dir().join(format!("tablecli-duckdb-types-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("nulls.json");
+    std::fs::write(&file, r#"{"a":[null],"b":{"c":null}}"#).expect("file");
+    let (_, _, rows) = run(
+        &conn,
+        &format!("SELECT * FROM read_json('{}')", file.display()),
+        None,
+    )
+    .await
+    .expect("json file");
+    let _ = std::fs::remove_dir_all(&dir);
+    let shown: Vec<String> = rows[0].iter().map(ToString::to_string).collect();
+    assert_eq!(shown, ["[NULL]", "{c: NULL}"]);
+
+    // Every type DuckDB has (`test_all_types()`: the smallest, the largest
+    // and NULL of each), alone and inside every kind of nesting.
+    let (_, cols, _) = run(&conn, "SELECT * FROM test_all_types() LIMIT 0", None)
+        .await
+        .expect("types");
+    assert!(cols.len() > 50, "{cols:?}");
+    for col in &cols {
+        let c = format!("\"{}\"", col.name.replace('"', "\"\""));
+        for expr in [
+            c.clone(),
+            format!("[{c}]"),
+            format!("[[{c}], NULL]"),
+            format!("array_value({c}, {c})"),
+            format!("{{'f': {c}, 'g': NULL}}"),
+            format!("[{{'f': {c}}}]"),
+            format!("MAP {{'k': {c}}}"),
+            format!("MAP {{'k': [{c}]}}"),
+            format!("union_value(u := {c})"),
+            format!("[union_value(u := {c})]"),
+        ] {
+            let sql = format!("SELECT {expr} FROM test_all_types()");
+            let (_, out, rows) = run(&conn, &sql, None)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(rows.len(), 3, "{sql}");
+            assert!(rows.iter().all(|r| r.len() == out.len()), "{sql}");
+        }
+    }
+
+    // Top-level types the driver does read, still read.
     for sql in [
-        "SELECT NULL",
         "SELECT NULL, 1",
-        "SELECT '101'::BIT",
         "SELECT TIMETZ '16:15:00+02'",
-        "SELECT 12345678901234567890123456789::VARINT",
-        "SELECT union_value(num := 2)",
         "SELECT [1, 2]::INTEGER[2]",
-        "SELECT {'a': [1, NULL]}",
-        "SELECT MAP {'k': [1]}",
-        "SELECT 1::UHUGEINT",
-        "SELECT 0.5::FLOAT",
         "SELECT TIMESTAMP_NS '2026-11-09 16:15:00.123456789'",
-        "SELECT TIMESTAMP_S '2026-11-09 16:15:00'",
-        "SELECT 'x'::JSON",
+        r#"SELECT '{"a": 1}'::JSON"#,
         "SELECT []::INTEGER[]",
         "SELECT NULL::STRUCT(a INTEGER)",
+        "SELECT 0.5::FLOAT",
     ] {
-        match run(&conn, sql, None).await {
-            Ok((_, cols, rows)) => {
-                assert_eq!(rows.len(), 1, "{sql}");
-                assert_eq!(rows[0].len(), cols.len(), "{sql}");
-            }
-            Err(e) => eprintln!("{sql}: error (fine): {e}"),
-        }
+        one(sql).await;
     }
     let (_, _, rows) = run(&conn, "SELECT NULL AS nothing, 2", None)
         .await
         .expect("null column");
     assert_eq!(rows[0], vec![Value::Null, Value::Int(2)]);
+
+    // Settings that change the Arrow types DuckDB gives (string and list
+    // views, 64-bit offsets, UUID and HUGEINT as bytes) don't change what
+    // is shown.
+    let conn = memory().await;
+    for set in [
+        "SET produce_arrow_string_view = true",
+        "SET arrow_output_list_view = true",
+        "SET arrow_large_buffer_size = true",
+        "SET arrow_lossless_conversion = true",
+    ] {
+        run(&conn, set, None).await.expect(set);
+    }
+    let (_, _, rows) = run(
+        &conn,
+        "SELECT 'a', [1, NULL], uuid '12345678-9abc-def0-1234-56789abcdef0', \
+                -5::HUGEINT, 340282366920938463463374607431768211455::UHUGEINT, \
+                [NULL], {'a': NULL}, [uuid '12345678-9abc-def0-1234-56789abcdef0']",
+        None,
+    )
+    .await
+    .expect("views");
+    let shown: Vec<String> = rows[0].iter().map(ToString::to_string).collect();
+    assert_eq!(
+        shown,
+        [
+            "a",
+            "[1, NULL]",
+            "12345678-9abc-def0-1234-56789abcdef0",
+            "-5",
+            "340282366920938463463374607431768211455",
+            "[NULL]",
+            "{a: NULL}",
+            "[12345678-9abc-def0-1234-56789abcdef0]"
+        ]
+    );
+    assert_eq!(rows[0][3], Value::Int(-5));
+    let (_, _, rows) = run(&conn, "SELECT * FROM test_all_types()", None)
+        .await
+        .expect("all types with views");
+    assert_eq!(rows.len(), 3);
 }

@@ -69,6 +69,38 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — DuckDB: NULL-typed parts of lists and structs, `TIME_NS` and the rest of the types (25.20)
+
+`select [null]`, `select {'a': null}`, a JSON file holding
+`{"a":[null],"b":{"c":null}}` and any `TIME_NS` value ended the DuckDB
+plugin ("connection closed"), or the whole app with DuckDB built in: the
+driver's row API (`Row::get`) panics on an Arrow type it has no
+conversion for, and the adapter's guard only caught a NULL-typed column
+at the top level. Reading the driver showed more of the same: string and
+list views (`SET produce_arrow_string_view` / `arrow_output_list_view`),
+other interval and dictionary kinds, Decimal256, and invalid UTF-8 all
+end in `unreachable!`, `unimplemented!` or `expect`. The adapter now
+steps DuckDB's Arrow chunks itself (`Statement::step`, still streaming)
+and converts every cell in a new module, `cells.rs`: the Arrow types
+DuckDB gives, decoded; anything else through Arrow's own formatter; and
+what even that can't show, as its type name. Nothing there panics on
+data. Each column carries its DuckDB type tree down to the nested parts,
+which also fixes what Arrow alone can't tell: a UHUGEINT inside a list
+(Arrow gives it the shape of a signed HUGEINT, so a large one came out
+negative), BIT shown as `101` instead of its internal bytes, BIGNUM as
+its digits instead of an encoding, and, with `arrow_lossless_conversion`,
+UUID and HUGEINT as values instead of 16 bytes. Casting in SQL was the
+other way and was rejected: the adapter would have to rewrite the user's
+statement around every column whose type tree holds such a part, and
+statements other than a `SELECT` can't be wrapped. The test that goes
+through the types now runs every column of DuckDB's `test_all_types()`
+alone and inside lists, nested lists, arrays, structs, maps and unions,
+and again with the settings that change the Arrow types. Left as before:
+`TIME_NS` and `TIMESTAMP_NS` are shown to the microsecond like other
+times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
+column is refused by the driver with an error before anything is read.
+See [ADR 0004](docs/decisions/0004-value-representation.md).
+
 ### 2026-11-22 — Plan: milestone 25, what the review before publishing found
 
 A second full review before the repository is made public: six readers,

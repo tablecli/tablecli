@@ -34,3 +34,15 @@ the psql-style output (`BC`, `1 year 2 mons`) stays custom either way,
 `jiff`'s dates stop at year 9999 while Postgres and DuckDB go far beyond
 (so a fallback would remain), and core would pull `jiff` into every
 build, including SQLite-only ones.
+
+## DuckDB values from Arrow (2026-11-22)
+The DuckDB adapter no longer converts through the driver's row API, which
+panics on Arrow types it doesn't know (a NULL-typed list element,
+`TIME_NS`, string views, and others), at any depth. It steps the result's
+Arrow chunks and turns each cell into a `Value` itself, using DuckDB's
+type tree for what Arrow's types leave ambiguous (UHUGEINT, BIT, BIGNUM),
+and Arrow's formatter, as `Other`, for a type it doesn't decode. The cost
+is a few hundred lines that follow Arrow's API rather than the driver's;
+in exchange a new DuckDB type becomes an unformatted cell, not a crash.
+Arrow stays an internal detail of the adapter, which already had it
+through the driver: nothing in core changes.

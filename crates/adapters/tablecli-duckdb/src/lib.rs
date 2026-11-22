@@ -8,19 +8,22 @@
 use std::path::Path;
 use std::sync::Arc;
 
+mod cells;
 mod files;
 mod s3;
 pub use files::FilesAdapter;
 
+use duckdb::arrow::array::Array as _;
 use duckdb::core::LogicalTypeId;
-use duckdb::types::{TimeUnit, Value as DuckValue};
 use duckdb::{AccessMode, Config};
 use tablecli_core::{
     Adapter, AdapterInfo, BlockingConnection, BlockingRowSink, Canceller, Capabilities,
     CatalogEntry, Column, ConnectConfig, Connection, Dialect, Error, ExecSummary, ObjectKind,
-    ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, Value, async_trait,
-    spawn_blocking_connection, temporal,
+    ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, async_trait,
+    spawn_blocking_connection,
 };
+
+use cells::Shape;
 
 /// The DuckDB adapter.
 #[derive(Debug, Clone, Copy, Default)]
@@ -248,56 +251,54 @@ impl BlockingConnection for DuckConnection {
             return Ok(sink.finish((changed > 0).then_some(changed)));
         }
 
-        // Start DuckDB's *streaming* execution, then read it through `Rows`,
-        // which steps the executed result chunk by chunk. `stream_arrow` is
-        // the public entry point that executes in streaming mode; we drop its
-        // Arrow iterator immediately and use the row API for typed values.
+        // Start DuckDB's *streaming* execution, then read the executed
+        // result chunk by chunk with `step`. `stream_arrow` is the public
+        // entry point that executes in streaming mode; we drop its iterator
+        // (which panics on a failed fetch) and step the statement ourselves.
         drop(stmt.stream_arrow([]).map_err(query_error)?);
 
         let names = stmt.column_names();
-        let kinds: Vec<LogicalTypeId> = (0..names.len())
-            .map(|i| stmt.column_logical_type(i).id())
+        let shapes: Vec<Shape> = (0..names.len())
+            .map(|i| Shape::of(&stmt.column_logical_type(i)))
             .collect();
         // INSERT/UPDATE/DELETE without RETURNING produce a single BIGINT
         // "Count" column holding the number of affected rows.
         let is_dml_count =
-            names.len() == 1 && names[0] == "Count" && kinds[0] == LogicalTypeId::Bigint;
+            names.len() == 1 && names[0] == "Count" && shapes[0].id == LogicalTypeId::Bigint;
 
-        let mut rows = stmt.raw_query();
         if is_dml_count {
-            let affected = match rows.next().map_err(query_error)? {
-                Some(row) => row.get::<_, Option<i64>>(0).map_err(query_error)?,
-                None => None,
+            let affected = match stmt.step().map_err(query_error)? {
+                Some(chunk) if !chunk.is_empty() => {
+                    match cells::cell(chunk.column(0).as_ref(), 0, &shapes[0]) {
+                        tablecli_core::Value::Int(n) => u64::try_from(n).ok(),
+                        _ => None,
+                    }
+                }
+                _ => None,
             };
-            return Ok(sink.finish(
-                affected
-                    .and_then(|n| u64::try_from(n).ok())
-                    .filter(|&n| n > 0),
-            ));
+            return Ok(sink.finish(affected.filter(|&n| n > 0)));
         }
 
         sink.set_columns(
             names
                 .iter()
-                .zip(&kinds)
-                .map(|(n, &k)| Column::new(n.clone(), type_label(k)))
+                .zip(&shapes)
+                .map(|(n, s)| Column::new(n.clone(), type_label(s.id)))
                 .collect(),
         );
-        while let Some(row) = rows.next().map_err(query_error)? {
-            let mut values = Vec::with_capacity(names.len());
-            for (i, &kind) in kinds.iter().enumerate() {
-                // An untyped NULL column (`select null`) has no Arrow
-                // representation duckdb-rs can read: it panics instead of
-                // erroring, so never ask it.
-                if kind == LogicalTypeId::SqlNull {
-                    values.push(Value::Null);
-                    continue;
+        // The values are read from Arrow here, not through the driver's
+        // `Row::get`, which panics on types it can't convert (see `cells`).
+        while let Some(chunk) = stmt.step().map_err(query_error)? {
+            for row in 0..chunk.len() {
+                let values = chunk
+                    .columns()
+                    .iter()
+                    .zip(&shapes)
+                    .map(|(column, shape)| cells::cell(column.as_ref(), row, shape))
+                    .collect();
+                if sink.push(values).is_break() {
+                    return Ok(sink.finish(None));
                 }
-                let v: DuckValue = row.get(i).map_err(query_error)?;
-                values.push(convert(v, kind));
-            }
-            if sink.push(values).is_break() {
-                break;
             }
         }
         Ok(sink.finish(None))
@@ -381,89 +382,6 @@ fn type_label(kind: LogicalTypeId) -> String {
         other => return format!("{other:?}").to_lowercase(),
     }
     .to_owned()
-}
-
-fn micros(unit: TimeUnit, v: i64) -> i64 {
-    match unit {
-        TimeUnit::Second => v.saturating_mul(1_000_000),
-        TimeUnit::Millisecond => v.saturating_mul(1_000),
-        TimeUnit::Microsecond => v,
-        TimeUnit::Nanosecond => v / 1_000,
-    }
-}
-
-fn convert(v: DuckValue, kind: LogicalTypeId) -> Value {
-    let tz = kind == LogicalTypeId::TimestampTZ;
-    match v {
-        DuckValue::Null => Value::Null,
-        DuckValue::Boolean(b) => Value::Bool(b),
-        DuckValue::TinyInt(i) => Value::Int(i64::from(i)),
-        DuckValue::SmallInt(i) => Value::Int(i64::from(i)),
-        DuckValue::Int(i) => Value::Int(i64::from(i)),
-        DuckValue::BigInt(i) => Value::Int(i),
-        DuckValue::HugeInt(i) => {
-            i64::try_from(i).map_or_else(|_| Value::Decimal(i.to_string().into()), Value::Int)
-        }
-        DuckValue::UTinyInt(i) => Value::Int(i64::from(i)),
-        DuckValue::USmallInt(i) => Value::Int(i64::from(i)),
-        DuckValue::UInt(i) => Value::Int(i64::from(i)),
-        DuckValue::UBigInt(i) => Value::UInt(i),
-        DuckValue::UHugeInt(i) => {
-            u64::try_from(i).map_or_else(|_| Value::Decimal(i.to_string().into()), Value::UInt)
-        }
-        DuckValue::Float(f) => Value::Float(f64::from(f)),
-        DuckValue::Double(f) => Value::Float(f),
-        DuckValue::Decimal(d) => Value::Decimal(d.to_string().into()),
-        DuckValue::Timestamp(unit, v) => {
-            let s = temporal::format_timestamp(micros(unit, v), tz);
-            if tz {
-                Value::TimestampTz(s.into())
-            } else {
-                Value::Timestamp(s.into())
-            }
-        }
-        DuckValue::Text(s) if kind == LogicalTypeId::Uuid => Value::Uuid(s.into_boxed_str()),
-        DuckValue::Text(s) => Value::Text(s.into_boxed_str()),
-        DuckValue::Blob(b) | DuckValue::Geometry(b) => Value::Bytes(b.into_boxed_slice()),
-        DuckValue::Date32(d) => Value::Date(temporal::format_date(i64::from(d)).into()),
-        DuckValue::Time64(unit, v) => Value::Time(temporal::format_time(micros(unit, v)).into()),
-        DuckValue::Interval {
-            months,
-            days,
-            nanos,
-        } => Value::Interval(temporal::format_interval(months, days, nanos / 1_000).into()),
-        DuckValue::List(items) | DuckValue::Array(items) => Value::List(
-            items
-                .into_iter()
-                .map(|i| convert(i, LogicalTypeId::Any))
-                .collect::<Vec<_>>()
-                .into_boxed_slice(),
-        ),
-        DuckValue::Enum(s) => Value::Text(s.into_boxed_str()),
-        DuckValue::Struct(fields) => {
-            let parts: Vec<String> = fields
-                .iter()
-                .map(|(k, v)| format!("{k}: {}", convert(v.clone(), LogicalTypeId::Any)))
-                .collect();
-            Value::Other(format!("{{{}}}", parts.join(", ")).into())
-        }
-        DuckValue::Map(entries) => {
-            let parts: Vec<String> = entries
-                .iter()
-                .map(|(k, v)| {
-                    format!(
-                        "{}={}",
-                        convert(k.clone(), LogicalTypeId::Any),
-                        convert(v.clone(), LogicalTypeId::Any)
-                    )
-                })
-                .collect();
-            Value::Other(format!("{{{}}}", parts.join(", ")).into())
-        }
-        DuckValue::Union(inner) => convert(*inner, LogicalTypeId::Any),
-        // `Value` is non-exhaustive: show future variants instead of failing.
-        other => Value::Other(format!("{other:?}").into()),
-    }
 }
 
 fn query_error(e: duckdb::Error) -> Error {
