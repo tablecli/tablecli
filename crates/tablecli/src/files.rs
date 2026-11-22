@@ -110,9 +110,11 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         },
         "import" => {
             let arg = arg.ok_or("Which file? e.g. :import sales.csv [table]")?;
-            // The last word is the table when there are two.
+            // The last word is the table (`orders`, `sales.orders`) unless
+            // it ends in a data file's extension: then it is the end of a
+            // file name with a space (`:import my data.csv`).
             let (file, table) = match arg.rsplit_once(char::is_whitespace) {
-                Some((f, t)) if !t.contains(['.', '/']) => {
+                Some((f, t)) if !t.contains(['/', '\\']) && !crate::import::is_data_file(t) => {
                     (f.trim().to_owned(), Some(t.to_owned()))
                 }
                 _ => (arg, None),
@@ -529,6 +531,40 @@ pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `:import file [table]`: the last word is the table unless it is a
+    /// data file's name.
+    #[test]
+    fn import_command_names_the_table() {
+        let import = |file: &str, table: Option<&str>| {
+            Ok(Command::Import {
+                file: file.into(),
+                table: table.map(Into::into),
+            })
+        };
+        assert_eq!(
+            parse_command(":import data.csv sales.orders"),
+            import("data.csv", Some("sales.orders"))
+        );
+        assert_eq!(
+            parse_command(":import data.csv orders"),
+            import("data.csv", Some("orders"))
+        );
+        assert_eq!(
+            parse_command(":import my data.csv"),
+            import("my data.csv", None),
+            "a file name with a space"
+        );
+        assert_eq!(
+            parse_command(":import ~/my exports/q1 sales.JSONL main.sales"),
+            import("~/my exports/q1 sales.JSONL", Some("main.sales"))
+        );
+        assert_eq!(parse_command(":import data.csv"), import("data.csv", None));
+        assert_eq!(
+            parse_command(":import ~/data/v1.2/rows.tsv"),
+            import("~/data/v1.2/rows.tsv", None)
+        );
+    }
 
     #[test]
     fn parses_commands() {

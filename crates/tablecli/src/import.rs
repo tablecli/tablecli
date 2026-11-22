@@ -30,6 +30,11 @@ pub(crate) enum Format {
     Jsonl,
 }
 
+/// `true` when `word` ends in the extension of a file `:import` reads.
+pub(crate) fn is_data_file(word: &str) -> bool {
+    Format::from_path(Path::new(word)).is_some()
+}
+
 impl Format {
     fn from_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -92,14 +97,18 @@ impl ColType {
 }
 
 /// A CSV cell as a value: numbers and booleans when they clearly are, text
-/// otherwise (`007` stays text, so codes keep their zeros); empty is NULL.
+/// otherwise (`007` stays text, so codes keep their zeros, and so does
+/// `+41…`: Rust's parsers take a leading plus, a number doesn't); empty is
+/// NULL. Whether a typed value is used depends on its whole column: see
+/// [`cell_value`].
 fn csv_value(cell: String) -> Value {
     if cell.is_empty() {
         return Value::Null;
     }
     let t = cell.trim();
-    let leading_zero = t.len() > 1 && t.starts_with('0') && !t.starts_with("0.");
-    if !leading_zero && t == cell {
+    let digits = t.strip_prefix('-').unwrap_or(t);
+    let leading_zero = digits.len() > 1 && digits.starts_with('0') && !digits.starts_with("0.");
+    if !leading_zero && !t.starts_with('+') && t == cell {
         if let Ok(i) = t.parse::<i64>() {
             return Value::Int(i);
         }
@@ -115,6 +124,39 @@ fn csv_value(cell: String) -> Value {
         "false" => Value::Bool(false),
         _ => Value::Text(cell.into()),
     }
+}
+
+/// A cell as the file wrote it, for a column that holds text: CSV cells are
+/// text already; JSON numbers and booleans become their JSON text.
+fn as_written(v: Value) -> Value {
+    match v {
+        Value::Bool(b) => Value::Text(b.to_string().into()),
+        Value::Int(i) => Value::Text(i.to_string().into()),
+        // `{:?}` keeps the decimal point (`2.0`), as JSON writes it.
+        Value::Float(x) => Value::Text(format!("{x:?}").into()),
+        other => other,
+    }
+}
+
+/// A cell as it is inserted: as written into a text column (`1.10`, `007`,
+/// `TRUE`, `+41…` unchanged), otherwise typed (CSV cells are guessed by
+/// [`csv_value`]; JSON values are typed by the file).
+fn cell_value(format: Format, as_text: bool, v: Value) -> Value {
+    match (as_text, format, v) {
+        (true, _, v) => as_written(v),
+        (false, Format::Csv | Format::Tsv, Value::Text(s)) => csv_value(s.into()),
+        (false, _, v) => v,
+    }
+}
+
+/// `true` for a declared column type that holds text (`TEXT`,
+/// `varchar(20)`, `character varying`, `NVARCHAR(MAX)`, `CLOB`, `String`),
+/// into which cells go as written.
+fn is_text_type(type_name: &str) -> bool {
+    let t = type_name.to_ascii_lowercase();
+    ["char", "text", "clob", "string"]
+        .iter()
+        .any(|w| t.contains(w))
 }
 
 fn json_value(v: serde_json::Value) -> Value {
@@ -187,7 +229,8 @@ pub(crate) fn csv_record(
 }
 
 /// Calls `row` for each record of the file, after `header` with the column
-/// names. Stops at the first error `row` returns.
+/// names. Stops at the first error `row` returns. CSV and TSV cells come as
+/// text (empty ones as NULL), JSON values typed: see [`cell_value`].
 fn read_file(
     path: &Path,
     format: Format,
@@ -221,7 +264,16 @@ fn read_file(
                         names.len()
                     ));
                 }
-                let mut values: Vec<Value> = record.into_iter().map(csv_value).collect();
+                let mut values: Vec<Value> = record
+                    .into_iter()
+                    .map(|c| {
+                        if c.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::Text(c.into())
+                        }
+                    })
+                    .collect();
                 values.resize(names.len(), Value::Null);
                 row(values)?;
             }
@@ -285,6 +337,9 @@ pub(crate) struct Plan {
     table: String,
     /// Quoted column names in file order.
     columns: Vec<String>,
+    /// Per column: cells go in as written (a text column) rather than
+    /// typed.
+    as_text: Vec<bool>,
     /// `CREATE TABLE`, when the table doesn't exist.
     create: Option<String>,
     rows: u64,
@@ -345,8 +400,8 @@ async fn plan(
                 if types.len() < values.len() {
                     types.resize(values.len(), ColType::Unknown);
                 }
-                for (t, v) in types.iter_mut().zip(&values) {
-                    *t = t.join(ColType::of(v));
+                for (t, v) in types.iter_mut().zip(values) {
+                    *t = t.join(ColType::of(&cell_value(format, false, v)));
                 }
                 rows += 1;
                 Ok(())
@@ -385,11 +440,14 @@ async fn plan(
         Some(s) => format!("{}.{}", dialect.quote_ident(s), dialect.quote_ident(name)),
         None => dialect.quote_ident(name),
     };
-    let (columns, create) = match existing {
+    let (columns, as_text, create) = match existing {
         Some(info) => {
             // Into an existing table: every file column must be one of its
-            // columns (matched ignoring case).
+            // columns (matched ignoring case). A text column takes cells as
+            // written; any other, typed values (the database converts or
+            // refuses what doesn't fit, as it would typed by hand).
             let mut cols = Vec::new();
+            let mut as_text = Vec::new();
             for n in &names {
                 let c = info
                     .columns
@@ -397,8 +455,9 @@ async fn plan(
                     .find(|c| c.name.eq_ignore_ascii_case(n))
                     .ok_or_else(|| format!("{table} has no column {n}"))?;
                 cols.push(dialect.quote_ident(&c.name));
+                as_text.push(is_text_type(&c.type_name));
             }
-            (cols, None)
+            (cols, as_text, None)
         }
         None => {
             let cols: Vec<String> = names.iter().map(|n| dialect.quote_ident(n)).collect();
@@ -408,8 +467,11 @@ async fn plan(
                 .map(|(c, t)| format!("  {c} {}", t.sql(dialect)))
                 .collect::<Vec<_>>()
                 .join(",\n");
+            // A column with any text cell is text, every cell as written.
+            let as_text = types.iter().map(|t| *t == ColType::Text).collect();
             (
                 cols,
+                as_text,
                 Some(format!("CREATE TABLE {quoted_table} (\n{defs}\n)")),
             )
         }
@@ -421,6 +483,7 @@ async fn plan(
         dialect,
         table: quoted_table,
         columns,
+        as_text,
         create,
         rows,
     })
@@ -479,12 +542,16 @@ async fn load(
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelled".to_owned());
             }
+            let rows = batch.len() as u64;
             let values = batch
-                .iter()
+                .into_iter()
                 .map(|r| {
                     let cells = r
-                        .iter()
-                        .map(|v| sql_literal(plan.dialect, v))
+                        .into_iter()
+                        .zip(&plan.as_text)
+                        .map(|(v, as_text)| {
+                            sql_literal(plan.dialect, &cell_value(plan.format, *as_text, v))
+                        })
                         .collect::<Result<Vec<String>, _>>()?;
                     Ok(format!("({})", cells.join(", ")))
                 })
@@ -492,7 +559,7 @@ async fn load(
                 .map_err(|e| e.to_string())?
                 .join(", ");
             exec(conn.as_ref(), &format!("{insert}{values}")).await?;
-            done += batch.len() as u64;
+            done += rows;
             let _ = tx.send(Msg::Status(Outcome::Info(format!(
                 "Importing… {done} of {} rows (Esc stops)",
                 plan.rows
@@ -693,6 +760,15 @@ mod tests {
         assert_eq!(csv_value("".into()), Value::Null);
         assert_eq!(csv_value("TRUE".into()), Value::Bool(true));
         assert_eq!(csv_value(" 5".into()), Value::text(" 5"));
+        assert_eq!(
+            csv_value("+41791234567".into()),
+            Value::text("+41791234567"),
+            "a leading plus is not a number"
+        );
+        assert_eq!(csv_value("+1.5".into()), Value::text("+1.5"));
+        assert_eq!(csv_value("-007".into()), Value::text("-007"));
+        assert_eq!(csv_value("-7".into()), Value::Int(-7));
+        assert_eq!(csv_value("-0.5".into()), Value::Float(-0.5));
         assert_eq!(ColType::Int.join(ColType::Real), ColType::Real);
         assert_eq!(ColType::Int.join(ColType::Text), ColType::Text);
         assert_eq!(ColType::Unknown.join(ColType::Bool), ColType::Bool);
@@ -807,6 +883,180 @@ mod tests {
         p.columns[2] = "\"nope\"".into();
         assert!(load(conn.clone(), p, true, cancel, tx).await.is_err());
         assert_eq!(count("select count(*) from people").await, "900");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A connection to a new SQLite file in a new temp folder.
+    #[cfg(feature = "sqlite")]
+    async fn sqlite_in_temp_dir(name: &str) -> (Arc<dyn Connection>, PathBuf) {
+        use tablecli_core::ConnectConfig;
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-{name}-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&dir.join("i.db").display().to_string())
+            .expect("target");
+        let mut values = parsed.values.clone();
+        values.insert("create".into(), "true".into());
+        let config =
+            ConnectConfig::new(adapter.options(), values, Default::default()).expect("config");
+        (adapter.connect(config).await.expect("connect"), dir)
+    }
+
+    /// Plans and loads `file` into `table` (named after the file if `None`);
+    /// returns the plan's `CREATE TABLE`, if any.
+    #[cfg(feature = "sqlite")]
+    async fn import_file(
+        conn: &Arc<dyn Connection>,
+        file: &Path,
+        table: Option<&str>,
+    ) -> Option<String> {
+        let p = plan(
+            conn.clone(),
+            Dialect::Sqlite,
+            0,
+            file.to_owned(),
+            table.map(Into::into),
+        )
+        .await
+        .expect("plan");
+        let create = p.create.clone();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        load(conn.clone(), p, true, Arc::new(AtomicBool::new(false)), tx)
+            .await
+            .expect("load");
+        create
+    }
+
+    /// Each row of `sql` as `typeof(value):value` texts.
+    #[cfg(feature = "sqlite")]
+    async fn typed_rows(conn: &Arc<dyn Connection>, sql: &str) -> Vec<Vec<String>> {
+        tablecli_core::collect_rows(conn.as_ref(), sql)
+            .await
+            .expect(sql)
+            .iter()
+            .map(|r| r.iter().map(ToString::to_string).collect())
+            .collect()
+    }
+
+    /// A column with one cell that isn't a number is text, and then every
+    /// cell goes in as written; a column of numbers stays numeric.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn text_columns_keep_cells_as_written() {
+        let (conn, dir) = sqlite_in_temp_dir("import-text").await;
+        let csv = dir.join("cells.csv");
+        std::fs::write(
+            &csv,
+            "phone,code,price,flag,v,n\n\
+             +41791234567,007,1.10,TRUE,1.10,1\n\
+             +44,010,2.5,false,TRUE,2\n\
+             ,,,,1E5,\n",
+        )
+        .expect("csv");
+        let create = import_file(&conn, &csv, None).await.expect("new table");
+        for def in [
+            "\"phone\" TEXT",
+            "\"code\" TEXT",
+            "\"price\" REAL",
+            "\"flag\" BOOLEAN",
+            "\"v\" TEXT",
+            "\"n\" INTEGER",
+        ] {
+            assert!(create.contains(def), "{def} in {create}");
+        }
+        let rows = typed_rows(
+            &conn,
+            "select typeof(phone) || ':' || phone, typeof(code) || ':' || code, \
+             typeof(price) || ':' || price, typeof(v) || ':' || v, typeof(n) || ':' || n \
+             from cells order by rowid",
+        )
+        .await;
+        assert_eq!(
+            rows[0],
+            [
+                "text:+41791234567",
+                "text:007",
+                "real:1.1",
+                "text:1.10",
+                "integer:1"
+            ]
+        );
+        assert_eq!(
+            rows[1],
+            ["text:+44", "text:010", "real:2.5", "text:TRUE", "integer:2"]
+        );
+        // Empty cells are NULL, whatever the column.
+        assert_eq!(rows[2], ["NULL", "NULL", "NULL", "text:1E5", "NULL"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Into an existing table: a text column takes cells as written, a
+    /// numeric one typed values.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn existing_text_columns_take_cells_as_written() {
+        let (conn, dir) = sqlite_in_temp_dir("import-existing").await;
+        exec(
+            conn.as_ref(),
+            "create table e(phone varchar(20), v text, n integer, r real)",
+        )
+        .await
+        .expect("create");
+        let csv = dir.join("rows.csv");
+        // Every cell of `v` looks like a number: the table says text.
+        std::fs::write(&csv, "phone,v,n,r\n+41791234567,1.10,5,2.50\n0041,2,6,3\n").expect("csv");
+        assert_eq!(import_file(&conn, &csv, Some("e")).await, None);
+        let rows = typed_rows(
+            &conn,
+            "select typeof(phone) || ':' || phone, typeof(v) || ':' || v, \
+             typeof(n) || ':' || n, typeof(r) || ':' || r from e order by rowid",
+        )
+        .await;
+        assert_eq!(
+            rows,
+            [
+                ["text:+41791234567", "text:1.10", "integer:5", "real:2.5"],
+                ["text:0041", "text:2", "integer:6", "real:3.0"],
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// JSON values are typed by the file; a column of mixed types is text,
+    /// each value as the file wrote it.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn json_columns_of_mixed_types_are_text() {
+        let (conn, dir) = sqlite_in_temp_dir("import-json").await;
+        let jsonl = dir.join("mixed.jsonl");
+        std::fs::write(
+            &jsonl,
+            "{\"a\":1,\"b\":\"x\",\"n\":1.5}\n{\"a\":\"y\",\"b\":true,\"n\":2}\n",
+        )
+        .expect("jsonl");
+        let create = import_file(&conn, &jsonl, None).await.expect("new table");
+        assert!(
+            create.contains("\"a\" TEXT") && create.contains("\"n\" REAL"),
+            "{create}"
+        );
+        let rows = typed_rows(
+            &conn,
+            "select typeof(a) || ':' || a, typeof(b) || ':' || b, typeof(n) || ':' || n \
+             from mixed order by rowid",
+        )
+        .await;
+        assert_eq!(
+            rows,
+            [
+                ["text:1", "text:x", "real:1.5"],
+                ["text:y", "text:true", "real:2.0"],
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

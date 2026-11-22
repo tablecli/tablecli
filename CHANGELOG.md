@@ -594,6 +594,31 @@ a new one doesn't compile until it is numbered there, and the test fails
 until it is drawn. It found nothing else today. Left out: a wide
 character (CJK) in a diagram is still given one column of the drawing,
 so its box's right border is pushed out of line.
+### 2026-11-22 — Import: a text column takes its cells as written; `:import file schema.table` (25.26)
+
+A CSV cell was typed by itself, and the typed value was inserted whatever
+type the column got: `+41791234567` became the number 41791234567 (Rust's
+integer parser accepts a leading plus), `1.10` in a column that also held
+words went in as the number 1.1, `TRUE` as 1; into an existing `TEXT`
+column, SQLite then stored the number's text, `41791234567` and `1.1`.
+Confirmed through `plan()` and the import run on a SQLite file before the
+fix: a column of phone numbers was created `INTEGER`. Now the type is
+decided per column, as before (a column is numeric or boolean when every
+cell is), and the cells follow it: a text column gets every cell as
+written, a numeric one typed values. Into an existing table, a column
+whose declared type is text (`char`, `text`, `clob`, `string` in its
+name, which covers every dialect's names) takes cells as written, any
+other typed ones, so the database converts or refuses as it would by
+hand. A leading plus is no longer a number, and neither is `-007` (a
+leading zero after a minus). JSON values keep the types the file gave
+them; in a text column a number or boolean goes in as JSON writes it
+(`true`, not `1`). And `:import data.csv sales.orders`, as the usage page
+wrote it, took `sales.orders` for part of the file name, because a last
+word holding a dot was never a table: the last word is now the table
+unless it ends in a data file's extension, so `:import my data.csv` still
+reads a file whose name has a space. Left as it was: a numeric column
+reads `1.10` and `1.1` as the same number, which is right for a number.
+
 ### 2026-11-22 — Export: distinct keys and valid JSON in JSON; lists in CSV as JSON arrays (25.25)
 
 Three ways an export said something other than what the result held.

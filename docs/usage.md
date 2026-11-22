@@ -438,14 +438,21 @@ and tables without a primary key can't be edited.
 
 `:import data.csv` loads a file into a table named after it;
 `:import data.csv orders` names the table (`sales.orders` for another
-schema, or another database on SQLite and MySQL). CSV (with a header row), TSV,
-JSON (an array of objects) and JSONL work.
+schema, or another database on SQLite and MySQL). The last word is taken
+for the table unless it ends in `.csv`, `.tsv`, `.json` or `.jsonl`, so
+`:import my data.csv` reads a file whose name has a space. CSV (with a
+header row), TSV, JSON (an array of objects) and JSONL work.
 
-- A new table gets a column per field, typed from the values: integers,
-  decimals, booleans, otherwise text. Codes with leading zeros (`007`) stay
-  text; empty CSV fields are NULL; nested JSON is stored as JSON text.
+- A new table gets a column per field, typed from its values: integers,
+  decimals or booleans when every value is one, otherwise text. A text
+  column takes every value as written: `007`, `+41791234567`, `1.10`,
+  `1E5` and `TRUE` stay as they are (a leading zero or a leading plus is
+  never read as a number). Empty CSV fields are NULL; nested JSON is stored
+  as JSON text, and a JSON number or boolean in a text column as the file
+  wrote it.
 - An existing table takes the rows when every field matches one of its
-  columns (ignoring case).
+  columns (ignoring case). Its text columns (`TEXT`, `VARCHAR`…) take values
+  as written; other columns take them typed.
 - Before anything runs, a confirmation shows the `CREATE TABLE` (or the
   columns) and the row count. Rows go in batches inside one transaction:
   `Esc` stops, and a failure keeps nothing.
