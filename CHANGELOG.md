@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Plan: milestone 26, what the review traced and did not reproduce
+
+Milestone 25 left two lists of findings that were read out of the code
+and never reproduced. Nine of them touch something tablecli promises (a
+transaction shown as open is open, "nothing was changed" is true, the
+trust dialog shows what a project file can do, a save writes only what
+it was asked to, nothing started is left running) and are planned as
+[milestone 26](docs/plans/milestone-26.md). Each starts with reproducing
+it: what can't be reproduced gets no fix, only a note of what was tried.
+The rest stays in the backlog: none of it loses data without saying so.
+
 ### 2026-11-22 — Milestone 25 put together and checked
 
 The six branches of milestone 25 were put on one, and every defect of

@@ -169,6 +169,14 @@ edits sent to another connection than the one shown, transactions ended
 without a word, values shown wrong, crashes on data, and what a first
 reader trips over: see [milestone-25.md](milestone-25.md).
 
+## Milestone 26
+
+What that review traced in the code and did not reproduce, where it
+touches a promise: a transaction lost or ended without a word on MySQL,
+SQL Server and SQLite, two tabs on one connection, what the trust dialog
+doesn't show, saves that overwrite, and processes left running: see
+[milestone-26.md](milestone-26.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
