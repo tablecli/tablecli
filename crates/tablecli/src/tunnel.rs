@@ -139,7 +139,7 @@ pub(crate) fn run_before(
         std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
             .ok()
             .and_then(|mut a| a.next())
-            .is_some_and(|a| TcpStream::connect_timeout(&a, Duration::from_millis(200)).is_ok())
+            .is_some_and(|a| accepts(&a))
     };
     let started = Instant::now();
     loop {
@@ -233,6 +233,20 @@ fn ssh_args(dest: &str, local_port: u16, host: &str, port: u16) -> Vec<String> {
     .collect()
 }
 
+/// Whether something takes connections at `addr`.
+fn accepts(addr: &SocketAddr) -> bool {
+    TcpStream::connect_timeout(addr, Duration::from_millis(200)).is_ok_and(|s| !to_itself(&s))
+}
+
+/// Whether a connection's two ends are the same socket. A connection to a
+/// local port nothing listens on can be given that very port as its own
+/// (the ports of tunnels are in the range the system hands out to outgoing
+/// connections, on macOS in order), and TCP then connects it to itself:
+/// "connected", with nobody there.
+fn to_itself(stream: &TcpStream) -> bool {
+    matches!((stream.local_addr(), stream.peer_addr()), (Ok(here), Ok(there)) if here == there)
+}
+
 /// Starts `ssh` and waits until the local port accepts connections.
 /// Blocking: call from `spawn_blocking`.
 pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> {
@@ -284,7 +298,7 @@ pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> 
                 .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
             return Err(format!("ssh {dest}: {reason}"));
         }
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+        if accepts(&addr) {
             tracing::info!(dest, local_port, "ssh tunnel open");
             return Ok(tunnel);
         }
@@ -425,6 +439,59 @@ impl Connection for Tunneled {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A socket connected to its own address: TCP does that if asked to,
+    /// and the system now and then asks without being told (see
+    /// [`to_itself`]). On `::1` first: macOS refuses it on IPv4. `None`
+    /// where neither is to be had.
+    #[cfg(unix)]
+    async fn connected_to_itself() -> Option<TcpStream> {
+        use std::net::Ipv6Addr;
+        use tokio::net::TcpSocket;
+        for (own, socket) in [
+            (
+                SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+                TcpSocket::new_v6(),
+            ),
+            (
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                TcpSocket::new_v4(),
+            ),
+        ] {
+            let Ok(socket) = socket else { continue };
+            if socket.bind(own).is_err() {
+                continue;
+            }
+            let Ok(own) = socket.local_addr() else {
+                continue;
+            };
+            if let Ok(stream) = socket.connect(own).await {
+                return stream.into_std().ok();
+            }
+        }
+        None
+    }
+
+    /// A connection to itself is told apart from one somebody took, and a
+    /// port is open only when somebody takes the connection.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_connection_to_itself_is_not_an_open_port() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let addr = listener.local_addr().expect("address");
+        let taken = TcpStream::connect(addr).expect("connects");
+        assert!(!to_itself(&taken));
+        assert!(accepts(&addr));
+        drop((taken, listener));
+        assert!(!accepts(&addr), "nobody listens any more");
+
+        let Some(alone) = connected_to_itself().await else {
+            eprintln!("skipping: no socket can be connected to itself here");
+            return;
+        };
+        assert_eq!(alone.peer_addr().ok(), alone.local_addr().ok());
+        assert!(to_itself(&alone));
+    }
 
     #[test]
     fn destinations_cannot_inject_options() {

@@ -78,6 +78,7 @@ rustix = { version = "1", default-features = false, features = ["std", "process"
 
 [dev-dependencies]
 tablecli-testdb.workspace = true
+tokio = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

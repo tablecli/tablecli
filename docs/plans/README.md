@@ -155,6 +155,12 @@ or the shell has the terminal, a test for the tunnel closed when the TUI
 ends, and a MySQL row limit that leaves reads with side effects alone:
 see [milestone-23.md](milestone-23.md).
 
+## Milestone 24
+
+A connection to itself (done): the wait for a port doesn't take one for
+an open port, and opening a Postgres or MySQL connection has a limit on
+its time: see [milestone-24.md](milestone-24.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -202,13 +208,3 @@ is still missing is listed at the end of
   thread (tabs saved synchronously, history filtered per key), import's
   "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
   keys in ODBC connection strings, `cargo deny check` in CI.
-- **A connection to itself:** a connection to a local port nothing listens
-  on, in the range the system hands out to outgoing connections (49152 and
-  up on macOS, where they are handed out in order), now and then gets that
-  port as its own and connects to itself. Seen in the tests (fixed there,
-  2026-11-22). Two places in the program can meet it: `localhost` with a
-  port published on IPv4 only, as Docker does (the Postgres driver then
-  waits for ever in its handshake: a limit on the handshake, or trying the
-  addresses ourselves and refusing a socket whose two ends are the same),
-  and the wait for an SSH tunnel's local port (taken as "open" too early;
-  the same check there).

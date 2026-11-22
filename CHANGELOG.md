@@ -69,6 +69,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — The wait for a port doesn't take a connection to itself for an open port (24.1)
+
+The wait for an SSH tunnel's local port and for the address a
+`run_before` command opens asked "can I connect". A connection to
+itself (see the entry above) said yes with nobody there. A connection
+counts now only when its two ends differ. For the tunnel's own port
+this is a precaution, as measured: it is asked on `127.0.0.1`, where
+macOS refuses such a connection, and on a port of a kind Linux did not
+hand out in 200,000 tries. Plan: [milestone 24](docs/plans/milestone-24.md).
+
 ### 2026-11-22 — Benchmarks measured again, on a quiet machine
 
 The figures in [benchmarks.md](docs/benchmarks.md) and
