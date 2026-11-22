@@ -50,6 +50,9 @@ pub(crate) struct Results {
     pub(crate) statement: usize,
     /// That statement's SQL (to re-run it for a full export).
     pub(crate) sql: String,
+    /// The connection it ran on: with `sql`, what tells a table's rows
+    /// (`crate::structure::Source`) from the same query's rows elsewhere.
+    pub(crate) session: Option<super::catalog::SessionId>,
     /// Geometry of the last render, for mouse hit-testing: the grid area and
     /// the visible columns as (column index, x, width).
     last_area: Rect,

@@ -396,6 +396,30 @@ silent reconnect stays. MySQL and SQL Server reconnect too and weren't
 looked at here. Amends [ADR 0013](docs/decisions/0013-postgres-server-side-cursors.md);
 plan: [milestone 25](docs/plans/milestone-25.md).
 
+### 2026-11-22 — Edits go to the connection the rows came from (25.9)
+
+A tab opened from a table took the shown result for that table's rows
+whenever the result's SQL text was the table's, and statements ran on
+the connection selected in the catalog. Open `t` on one connection, move
+the catalog to another of the same schema (staging and production), run
+the tab again: the grid showed the second connection's rows, and an
+edit of them was reviewed, checked against read-only and the production
+prompt, and applied on the first. Following a key (`o`), the rows that
+reference a row (`O`), `:compare`'s key, the remembered column layout
+and the saved browse state hung on the same test. A result now records
+the connection it ran on, and is a table's rows only when that is the
+table's connection as well as its SQL; every user of the link goes
+through that one test. Such rows can't be edited, and the status line
+says where they came from and that the table must be opened on that
+connection to change them there. Re-linking the tab to the other
+connection was not done: the same text there may name a table of
+another shape, and the user didn't open it. The review now names the
+connection (with its `PROD` or `STAGING` badge), and applying asks what
+running the statements by hand asks on it (`protect.rs`): on production
+a second prompt, after the review. Sorting or filtering a browsed table
+runs on the table's connection, wherever the catalog's cursor is. Plan:
+[milestone 25](docs/plans/milestone-25.md).
+
 ### 2026-11-22 — Plan: milestone 25, what the review before publishing found
 
 A second full review before the repository is made public: six readers,

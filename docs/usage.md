@@ -412,16 +412,21 @@ table's whole primary key among the columns, the grid can change data:
 | `w` | review the generated `UPDATE` / `INSERT` / `DELETE` statements, then apply them |
 
 Changes stay in the grid, coloured, until you review them; nothing is sent
-before. Applying runs them in one transaction (or in the open one, in manual
-commit mode) and reads the rows again. If a statement fails (a constraint,
-a type), the transaction tablecli opened is rolled back at once, nothing is
-changed, and the grid keeps your changes with the error in the status line:
-correct them and press `w` again. In a transaction you opened yourself, the
-failure is left to you (`:rollback`). Running another query in the tab,
-closing it or quitting asks first when changes are not yet applied. Copying
-and exporting take the grid as shown: edited values, added rows, and no rows
-marked for deletion. Read-only connections, views and tables without a
-primary key can't be edited.
+before. The review names the connection they will run on; on one whose
+writes are confirmed ([Production connections](#production-connections)),
+applying asks that too. Rows are the table's only on the connection it was
+opened from: the same query run with the catalog on another connection
+shows that connection's rows, which can't be edited until the table is
+opened there. Applying runs them in one transaction (or in the open one, in
+manual commit mode) and reads the rows again. If a statement fails (a
+constraint, a type), the transaction tablecli opened is rolled back at
+once, nothing is changed, and the grid keeps your changes with the error in
+the status line: correct them and press `w` again. In a transaction you
+opened yourself, the failure is left to you (`:rollback`). Running another
+query in the tab, closing it or quitting asks first when changes are not
+yet applied. Copying and exporting take the grid as shown: edited values,
+added rows, and no rows marked for deletion. Read-only connections, views
+and tables without a primary key can't be edited.
 
 ## Importing a file
 

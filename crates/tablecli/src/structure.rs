@@ -21,7 +21,7 @@ pub(crate) enum StructureThen {
 }
 
 /// The table a tab's results were read from (a preview, an opened table,
-/// a followed key), valid while the result's SQL is `sql`.
+/// a followed key), valid while the result is `sql` run on `session`.
 #[derive(Debug, Clone)]
 pub(crate) struct Source {
     pub(crate) session: SessionId,
@@ -29,6 +29,16 @@ pub(crate) struct Source {
     pub(crate) sql: String,
     /// Set when the tab browses the table on the server (`browse.rs`).
     pub(crate) browse: Option<crate::browse::Browse>,
+}
+
+impl Source {
+    /// Whether `r` holds this table's rows: its SQL, run on its
+    /// connection. The same text run on another connection (the catalog
+    /// moved to staging) is another table's rows, not to be edited,
+    /// followed or remembered as this one's.
+    pub(crate) fn shows(&self, r: &crate::ui::results::Results) -> bool {
+        r.session == Some(self.session) && r.sql.trim() == self.sql
+    }
 }
 
 impl App {
@@ -54,9 +64,31 @@ impl App {
     /// The table the shown result came from, if it still matches.
     pub(crate) fn result_source(&self) -> Option<&Source> {
         let tab = &self.tabs[self.tab];
-        tab.source
-            .as_ref()
-            .filter(|s| tab.results().sql.trim() == s.sql)
+        tab.source.as_ref().filter(|s| s.shows(tab.results()))
+    }
+
+    /// Why the shown result isn't its table's rows although its SQL is the
+    /// table's: it ran on another connection.
+    pub(crate) fn source_elsewhere(&self) -> Option<String> {
+        let tab = &self.tabs[self.tab];
+        let src = tab.source.as_ref()?;
+        let shown = tab.results();
+        let ran_on = shown.session.filter(|&s| s != src.session)?;
+        if shown.sql.trim() != src.sql {
+            return None;
+        }
+        let label = |id: SessionId| {
+            self.sessions
+                .get(id)
+                .map_or_else(String::new, |s| s.label.clone())
+        };
+        Some(format!(
+            "These rows are from \"{}\", not \"{}\" where the table was opened: \
+             open the table on \"{}\" to edit them",
+            label(ran_on),
+            label(src.session),
+            label(ran_on)
+        ))
     }
 
     /// Header marks for the shown result: `PK` and `→ table` per column.

@@ -29,9 +29,10 @@ const REVIEW_LINES: usize = 12;
 impl App {
     /// Whether the shown rows can be edited, and how.
     pub(crate) fn edit_target(&self) -> Result<Target, String> {
-        let src = self
-            .result_source()
-            .ok_or("Edit a table's rows: preview or open a table first")?;
+        let src = self.result_source().ok_or_else(|| {
+            self.source_elsewhere()
+                .unwrap_or_else(|| "Edit a table's rows: preview or open a table first".into())
+        })?;
         let session = self.sessions.get(src.session).ok_or("Not connected")?;
         if self.read_only || session.read_only_option() {
             return Err("Read-only connection: rows can't be edited".into());
@@ -274,10 +275,11 @@ impl App {
             return;
         }
         let mut message = format!(
-            "Apply {} change{} to {}?\n\n",
+            "Apply {} change{} to {} on {}?\n\n",
             statements.len(),
             if statements.len() == 1 { "" } else { "s" },
-            target.table
+            target.table,
+            self.connection_name(target.session)
         );
         for s in statements.iter().take(REVIEW_LINES) {
             message.push_str(s);
@@ -290,10 +292,23 @@ impl App {
         self.push_overlay(Overlay::Confirm {
             message,
             action: ConfirmAction::ApplyEdits {
+                tab: self.tabs[self.tab].id,
                 session: target.session,
                 statements,
+                write_confirmed: false,
             },
         });
+    }
+
+    /// A connection as the review and the write prompt name it: its
+    /// environment badge (`PROD`), if any, and its name.
+    pub(crate) fn connection_name(&self, session: SessionId) -> String {
+        let Some(s) = self.sessions.get(session) else {
+            return String::new();
+        };
+        let env = crate::protect::Env::of(&s.values)
+            .map_or_else(String::new, |e| format!("{} ", e.badge().trim()));
+        format!("{env}{}", s.label)
     }
 
     /// Runs reviewed statements: in a transaction of their own unless one is
@@ -302,10 +317,44 @@ impl App {
     /// statement fails in the transaction opened here, it is rolled back at
     /// once and the edits stay to be corrected. A transaction the user
     /// opened is left to them.
-    pub(crate) fn apply_edits(&mut self, session: SessionId, statements: Vec<String>) {
-        let Some(source) = self.tabs[self.tab].source.clone() else {
+    ///
+    /// First, unless `write_confirmed`, asks what running the statements
+    /// by hand would ask on that connection (`protect.rs`: production).
+    pub(crate) fn apply_edits(
+        &mut self,
+        session: SessionId,
+        statements: Vec<String>,
+        write_confirmed: bool,
+    ) {
+        // The rows reviewed are still the table's rows on `session`.
+        let Some(source) = self
+            .result_source()
+            .filter(|s| s.session == session)
+            .cloned()
+        else {
+            self.status = Some(Outcome::Error(
+                "Not applied: the rows changed since the review".into(),
+            ));
             return;
         };
+        let Some(s) = self.sessions.get(session) else {
+            return;
+        };
+        if !write_confirmed
+            && let Some(why) =
+                crate::protect::needs_confirmation(&s.values, s.adapter.info().dialect, &statements)
+        {
+            self.push_overlay(Overlay::Confirm {
+                message: format!("Run on {}?\n\n{why}", self.connection_name(session)),
+                action: ConfirmAction::ApplyEdits {
+                    tab: self.tabs[self.tab].id,
+                    session,
+                    statements,
+                    write_confirmed: true,
+                },
+            });
+            return;
+        }
         self.active = Some(session);
         let tx = self.tx_state(session);
         let wrap = !tx.open && !tx.manual && self.supports_transactions(session);

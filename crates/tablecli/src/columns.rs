@@ -32,11 +32,7 @@ impl App {
     /// table (called when its columns arrive).
     pub(crate) fn apply_hidden(&mut self, ti: usize) {
         let tab = &self.tabs[ti];
-        let Some(src) = tab
-            .source
-            .as_ref()
-            .filter(|s| tab.results().sql.trim() == s.sql)
-        else {
+        let Some(src) = tab.source.as_ref().filter(|s| s.shows(tab.results())) else {
             return;
         };
         let Some(key) = self

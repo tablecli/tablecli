@@ -340,10 +340,13 @@ pub(crate) enum ConfirmAction {
     DeleteSavedQuery(String),
     /// Load a file into a table (`:import`).
     Import(Box<crate::import::Plan>),
-    /// Apply reviewed edits of the grid.
+    /// Apply reviewed edits of tab `tab`'s grid to `session`; with
+    /// `write_confirmed`, the connection's write prompt was answered too.
     ApplyEdits {
+        tab: u64,
         session: SessionId,
         statements: Vec<String>,
+        write_confirmed: bool,
     },
     /// Run statements the connection asks to confirm (`protect.rs`).
     RunProtected {
@@ -985,18 +988,21 @@ impl App {
                     .is_some_and(Running::keeping_results) => {}
             QueryMsg::Event(ResultEvent::Columns(cols)) => {
                 self.tabs[ti].view = crate::view::View::Grid;
-                let (statement, sql) =
+                let (statement, sql, session) =
                     self.tabs[ti]
                         .running
                         .as_ref()
-                        .map_or((0, String::new()), |r| {
+                        .map_or((0, String::new(), None), |r| {
                             (
                                 r.current,
                                 r.statements.get(r.current).cloned().unwrap_or_default(),
+                                Some(r.session),
                             )
                         });
                 self.tabs[ti].begin_result_set(statement, cols);
-                self.tabs[ti].streaming().sql = sql;
+                let set = self.tabs[ti].streaming();
+                set.sql = sql;
+                set.session = session;
                 self.apply_hidden(ti);
             }
             QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
@@ -2850,9 +2856,15 @@ impl App {
                     ConfirmAction::Import(plan) => self.run_import(*plan),
                     ConfirmAction::DeleteSavedQuery(name) => self.delete_saved_query(&name),
                     ConfirmAction::ApplyEdits {
+                        tab,
                         session,
                         statements,
-                    } => self.apply_edits(session, statements),
+                        write_confirmed,
+                    } => {
+                        if self.tabs[self.tab].id == tab {
+                            self.apply_edits(session, statements, write_confirmed);
+                        }
+                    }
                     ConfirmAction::RunSql { session, sql, .. } => {
                         // Already confirmed in its own dialog.
                         self.active = Some(session);
@@ -3278,10 +3290,12 @@ impl App {
             && let Some(why) =
                 crate::protect::needs_confirmation(&s.values, s.adapter.info().dialect, &statements)
         {
-            let env = crate::protect::Env::of(&s.values)
-                .map_or_else(String::new, |e| format!("{} ", e.badge().trim()));
+            let name = self
+                .active
+                .map(|id| self.connection_name(id))
+                .unwrap_or_default();
             self.push_overlay(Overlay::Confirm {
-                message: format!("Run on {env}{}?\n\n{why}", s.label),
+                message: format!("Run on {name}?\n\n{why}"),
                 action: ConfirmAction::RunProtected {
                     tab: self.tabs[self.tab].id,
                     statements,

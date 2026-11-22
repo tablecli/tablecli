@@ -272,7 +272,7 @@ impl Tab {
         let src = self.source.as_ref()?;
         let browse = src.browse.as_ref()?;
         let shown = self.results();
-        (shown.sql.trim() == src.sql)
+        src.shows(shown)
             .then(|| crate::view::SavedView::browse(&src.path, browse, shown.columns()))
     }
 

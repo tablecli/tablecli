@@ -347,6 +347,8 @@ impl App {
         if let Some(s) = &mut self.tabs[self.tab].source {
             s.browse = Some(browse);
         }
+        // On the table's connection, wherever the catalog's cursor is.
+        self.active = Some(src.session);
         self.run(vec![sql]);
     }
 
@@ -533,7 +535,7 @@ impl App {
         let Some(src) = tab.source.clone() else {
             return;
         };
-        let Some(b) = src.browse.filter(|_| tab.results().sql.trim() == src.sql) else {
+        let Some(b) = src.browse.clone().filter(|_| src.shows(tab.results())) else {
             return;
         };
         let r = tab.results_mut();

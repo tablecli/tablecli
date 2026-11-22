@@ -13,6 +13,8 @@ mod crash;
 mod demo;
 mod docker;
 mod edit;
+#[cfg(test)]
+mod edit_tests;
 mod erd;
 mod explain;
 mod export;
