@@ -69,6 +69,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Postgres and MySQL: opening a connection gives up after 30 seconds (24.2)
+
+A connection to a local port nothing listens on is now and then given
+that port as its own, and TCP connects it to itself (measured: once in
+16,384 on macOS, on `::1` only, which is where `localhost` goes first;
+far more rarely on Linux). The Postgres driver then reads its own
+greeting as the start of a long answer, the MySQL driver waits for a
+greeting nobody sends, and neither has a limit that covers it:
+tokio-postgres' `connect_timeout` ends with the TCP connection,
+mysql_async has none. Both adapters now give up 30 seconds after they
+began, on every connection they open, with `host:port: no answer within
+30 seconds`. The same limit ends the more ordinary cases: a port that is
+open but not the database's, a forwarder with nothing behind it. Thirty
+seconds for name lookup, TCP, TLS and login together is generous, so a
+slow server isn't cut off. Telling such a connection apart at once would
+need the socket, which the drivers open themselves; holding the port so
+it can't be handed out was tried and makes things worse on macOS. Both
+in the plan: [milestone 24](docs/plans/milestone-24.md).
+
 ### 2026-11-22 — The wait for a port doesn't take a connection to itself for an open port (24.1)
 
 The wait for an SSH tunnel's local port and for the address a

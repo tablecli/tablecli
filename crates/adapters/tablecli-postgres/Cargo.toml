@@ -16,13 +16,13 @@ jiff.workspace = true
 postgres-protocol.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
-tokio = { workspace = true, features = ["rt", "sync"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 
 [dev-dependencies]
 tablecli-testdb.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "time"] }
+tokio = { workspace = true, features = ["rt", "macros", "time", "net", "io-util"] }
 
 [lints]
 workspace = true

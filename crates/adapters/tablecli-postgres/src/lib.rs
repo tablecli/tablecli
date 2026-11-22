@@ -224,20 +224,56 @@ async fn transport(mode: SslMode, client: &Client) -> Option<Transport> {
     })
 }
 
+/// How long opening a session may take in all. The driver's own limit
+/// (`connect_timeout`) ends with the TCP connection; after it a peer that
+/// never completes the handshake would be waited for for ever. That is a
+/// port that is open but isn't Postgres', a forwarder with nothing behind
+/// it, or the connection itself: one to a local port nothing listens on
+/// can be given that very port as its own, TCP then connects it to
+/// itself, and the driver reads its own greeting as the start of a very
+/// long answer.
+const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Opens a session and spawns its connection task.
 async fn open(pg: &tokio_postgres::Config, tls: Option<&TlsConnector>) -> Result<Client> {
-    Ok(match tls {
-        None => {
-            let (client, connection) = pg.connect(NoTls).await.map_err(connect_error)?;
-            tokio::spawn(connection);
-            client
+    open_within(pg, tls, CONNECT_WAIT).await
+}
+
+async fn open_within(
+    pg: &tokio_postgres::Config,
+    tls: Option<&TlsConnector>,
+    wait: std::time::Duration,
+) -> Result<Client> {
+    let opening = async {
+        Ok(match tls {
+            None => {
+                let (client, connection) = pg.connect(NoTls).await.map_err(connect_error)?;
+                tokio::spawn(connection);
+                client
+            }
+            Some(tls) => {
+                let (client, connection) = pg.connect(tls.clone()).await.map_err(connect_error)?;
+                tokio::spawn(connection);
+                client
+            }
+        })
+    };
+    match tokio::time::timeout(wait, opening).await {
+        Ok(opened) => opened,
+        Err(_) => {
+            let host = match pg.get_hosts().first() {
+                Some(tokio_postgres::config::Host::Tcp(name)) => name.clone(),
+                #[cfg(unix)]
+                Some(tokio_postgres::config::Host::Unix(path)) => path.display().to_string(),
+                None => String::new(),
+            };
+            let port = pg.get_ports().first().copied().unwrap_or(5432);
+            Err(Error::Connect(format!(
+                "{host}:{port}: no answer within {} seconds",
+                wait.as_secs()
+            )))
         }
-        Some(tls) => {
-            let (client, connection) = pg.connect(tls.clone()).await.map_err(connect_error)?;
-            tokio::spawn(connection);
-            client
-        }
-    })
+    }
 }
 
 struct PgConnection {
@@ -599,6 +635,50 @@ fn pg_message(e: &tokio_postgres::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A peer that sends back what it is sent (what a connection to
+    /// itself is) is given up on, and the error says where and after how
+    /// long. The driver takes its own greeting for the start of an answer
+    /// and would wait for the rest.
+    #[tokio::test]
+    async fn a_peer_that_only_echoes_is_not_waited_for_for_ever() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let echo = tokio::spawn(async move {
+            while let Ok((mut peer, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = [0; 1024];
+                    while let Ok(n) = peer.read(&mut buf).await {
+                        if n == 0 || peer.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let mut pg = tokio_postgres::Config::new();
+        pg.host("127.0.0.1")
+            .port(port)
+            .user("someone")
+            .dbname("app")
+            .ssl_mode(tokio_postgres::config::SslMode::Disable);
+        let started = std::time::Instant::now();
+        let wait = std::time::Duration::from_millis(300);
+        let opening = open_within(&pg, None, wait);
+        let limit = std::time::Duration::from_secs(20);
+        let err = match tokio::time::timeout(limit, opening).await {
+            Err(_) => panic!("waited for an echo"),
+            Ok(Ok(_)) => panic!("connected to an echo"),
+            Ok(Err(e)) => e,
+        };
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        let expected = format!("127.0.0.1:{port}: no answer within ");
+        assert!(err.to_string().contains(&expected), "{err}");
+        echo.abort();
+    }
 
     #[test]
     fn parses_urls_and_keeps_password_secret() {

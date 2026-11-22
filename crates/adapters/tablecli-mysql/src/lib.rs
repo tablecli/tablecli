@@ -225,8 +225,34 @@ async fn connect_with(
     ssl: Option<SslOpts>,
 ) -> std::result::Result<(Conn, Opts), mysql_async::Error> {
     let opts: Opts = base.ssl_opts(ssl).into();
-    let conn = Conn::new(opts.clone()).await?;
+    let conn = open(opts.clone(), CONNECT_WAIT).await?;
     Ok((conn, opts))
+}
+
+/// How long opening a connection may take, from the first packet to the
+/// end of the login. The driver has no limit of its own, and the server
+/// speaks first: a peer that takes the connection and says nothing would
+/// be waited for for ever. That is a port that is open but isn't MySQL's,
+/// a forwarder with nothing behind it, or the connection itself: one to a
+/// local port nothing listens on can be given that very port as its own,
+/// and TCP then connects it to itself.
+const CONNECT_WAIT: Duration = Duration::from_secs(30);
+
+/// Opens a connection, or gives up after `wait`.
+async fn open(opts: Opts, wait: Duration) -> std::result::Result<Conn, mysql_async::Error> {
+    let to = format!("{}:{}", opts.ip_or_hostname(), opts.tcp_port());
+    match tokio::time::timeout(wait, Conn::new(opts)).await {
+        Ok(conn) => conn,
+        // As an I/O error that is not one of those `prefer` takes for "no
+        // TLS here" ([`tls_unavailable`]): it isn't tried again in plain
+        // text.
+        Err(_) => Err(mysql_async::Error::Io(mysql_async::IoError::Io(
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("{to}: no answer within {} seconds", wait.as_secs()),
+            ),
+        ))),
+    }
 }
 
 /// Whether a connection attempt with TLS failed because of TLS: the server
@@ -547,7 +573,11 @@ impl MyConnection {
     async fn with_meta<T>(&self, f: impl AsyncFnOnce(&mut Conn) -> Result<T>) -> Result<T> {
         let mut guard = self.meta.lock().await;
         if guard.is_none() {
-            *guard = Some(Conn::new(self.opts.clone()).await.map_err(connect_error)?);
+            *guard = Some(
+                open(self.opts.clone(), CONNECT_WAIT)
+                    .await
+                    .map_err(connect_error)?,
+            );
         }
         // Taken out while in use, and put back only after success: an
         // error, or this future dropped half-way through a query (a wait
@@ -675,7 +705,9 @@ struct KillQuery {
 #[async_trait]
 impl Cancel for KillQuery {
     async fn cancel(&self) -> Result<()> {
-        let mut conn = Conn::new(self.opts.clone()).await.map_err(connect_error)?;
+        let mut conn = open(self.opts.clone(), CONNECT_WAIT)
+            .await
+            .map_err(connect_error)?;
         conn.query_drop(format!("KILL QUERY {}", self.id))
             .await
             .map_err(query_error)?;
@@ -810,7 +842,16 @@ impl ColKind {
 }
 
 fn connect_error(e: mysql_async::Error) -> Error {
-    Error::Connect(e.to_string())
+    match &e {
+        // A time that ran out ([`open`]'s, or the system's): said as it
+        // is, without the driver's "Input/output error" twice in front.
+        mysql_async::Error::Io(mysql_async::IoError::Io(io))
+            if io.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            Error::Connect(io.to_string())
+        }
+        _ => Error::Connect(e.to_string()),
+    }
 }
 
 /// `ER_QUERY_INTERRUPTED`: the statement was stopped by `KILL QUERY`.
@@ -829,6 +870,41 @@ pub(crate) fn query_error(e: mysql_async::Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A peer that takes the connection and says nothing (what a
+    /// connection to itself is, here: the server speaks first) is given up
+    /// on, and the error says where and after how long.
+    #[tokio::test]
+    async fn a_peer_that_says_nothing_is_not_waited_for_for_ever() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let silent = tokio::spawn(async move {
+            let mut kept = Vec::new();
+            while let Ok((peer, _)) = listener.accept().await {
+                kept.push(peer);
+            }
+        });
+        let opts: Opts = OptsBuilder::default()
+            .ip_or_hostname("127.0.0.1")
+            .tcp_port(port)
+            .prefer_socket(false)
+            .into();
+        let started = Instant::now();
+        let opening = open(opts, Duration::from_millis(300));
+        let err = match tokio::time::timeout(Duration::from_secs(20), opening).await {
+            Err(_) => panic!("waited for a peer that says nothing"),
+            Ok(Ok(_)) => panic!("connected to a peer that says nothing"),
+            Ok(Err(e)) => e,
+        };
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(!tls_unavailable(&err), "not a reason to try plain text");
+        let said = connect_error(err).to_string();
+        let expected = format!("127.0.0.1:{port}: no answer within ");
+        assert!(said.contains(&expected), "{said}");
+        silent.abort();
+    }
 
     #[test]
     fn only_plain_reads_are_capped() {
