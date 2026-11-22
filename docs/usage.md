@@ -99,9 +99,11 @@ checkbox does it for one saved connection. The top bar then says
   they start: `DBCC`, `KILL`, `SHUTDOWN`, `BACKUP`, `RESTORE`, `DENY`,
   `RECONFIGURE`, `DISABLE` / `ENABLE TRIGGER`, `SETUSER`, `WRITETEXT`,
   `UPDATETEXT` and the Service Broker statements (`RECEIVE`, `SEND ON
-  CONVERSATION`, …). A column named like one of them must be written in
-  brackets (`[backup]`) or with its table (`t.backup`), as T-SQL already
-  asks for its reserved words.
+  CONVERSATION`, …), and so is `EXEC('…')` / `EXECUTE (@sql)`, which runs
+  a string as a batch, and `OPENQUERY`, `OPENROWSET` and `OPENDATASOURCE`,
+  which run a query on another server. A column named like one of them
+  must be written in brackets (`[backup]`) or with its table
+  (`t.backup`), as T-SQL already asks for its reserved words.
 
 Which layer holds where:
 

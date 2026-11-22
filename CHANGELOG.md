@@ -69,6 +69,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Read-only: `EXEC('…')` after a read is refused, completing 25.2
+
+Verifying 25.2 on SQL Server 2022 found `select 1 exec('delete from
+dbo.r2')` still ran under `--read-only` and emptied the table. The check
+leaves out a word followed by `(`, so that string functions such as
+`replace(…)` pass, and `exec(` and `execute(` went with them; in T-SQL
+they aren't calls but run a string as a batch (with `AT server`,
+elsewhere). For the SQL Server and ANSI dialects they now count with
+their parenthesis, `EXEC (@sql)` and `EXEC(@a + @b)` included. Each
+writing word followed by `(` was gone through, per dialect: the
+`TSQL_STATEMENTS` words were already counted in any form; `INSERT (`,
+`MERGE (`, `UPDATE (`, `DELETE (` and `TRUNCATE (` can't start a T-SQL
+statement (`UPDATE()` is the trigger function, `insert(` and
+`truncate(` MySQL's string and number functions, which still pass); a
+later `CALL(…)` can't follow a read in MySQL, which needs `;` between
+statements, and a first word is checked whatever follows it; Postgres
+`EXECUTE stmt(1)` has a name between the word and the parenthesis, so
+it was refused already. While there, `OPENQUERY`, `OPENROWSET` and
+`OPENDATASOURCE` were added to the functions refused by name, beside
+`dblink`: they run a query on another server, which can write there.
+`docs/usage.md` says so.
+
 ### 2026-11-22 — SQLite: rows affected doesn't count what triggers did (25.24)
 
 The count after a statement was the difference of `total_changes()`

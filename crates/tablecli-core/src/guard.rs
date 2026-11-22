@@ -109,6 +109,10 @@ const FUNCTIONS: &[&str] = &[
     "nextval",
     "setval",
     "load_extension",
+    // T-SQL: a query run on another server, whatever it does there.
+    "openquery",
+    "openrowset",
+    "opendatasource",
 ];
 
 /// T-SQL statements that write or act on the server, by their first words,
@@ -249,14 +253,21 @@ pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
         return refuse(&s);
     }
     // Bare words, minus function calls (`replace(…)` is a string function).
+    // In T-SQL `EXEC('…')` and `EXECUTE (@sql)` are no calls: they run a
+    // string as a batch, so they count with their parenthesis.
+    let tsql = matches!(dialect, Dialect::SqlServer | Dialect::Ansi);
     let words: Vec<String> = tokens
         .iter()
         .enumerate()
         .filter(|(i, t)| {
+            let text = &sql[t.range.clone()];
             matches!(t.kind, TokenKind::Keyword | TokenKind::Identifier)
                 && tokens
                     .get(i + 1)
                     .is_none_or(|n| &sql[n.range.clone()] != "(")
+                || tsql
+                    && is_word(t)
+                    && (text.eq_ignore_ascii_case("exec") || text.eq_ignore_ascii_case("execute"))
         })
         .map(|(_, t)| sql[t.range.clone()].to_ascii_lowercase())
         .collect();
@@ -662,6 +673,65 @@ mod tests {
             read_only_violation("select backup, kill from t", Dialect::Postgres),
             None
         );
+    }
+
+    /// `EXEC('…')` and `EXECUTE (@sql)` run a string as a batch: a
+    /// statement, not a function call, wherever they appear. Calls that
+    /// reach another server are refused by name. The string functions the
+    /// exemption for `name(` exists for still pass (completes 25.2).
+    #[test]
+    fn exec_with_a_parenthesis_is_refused_after_a_read() {
+        for dialect in [Dialect::SqlServer, Dialect::Ansi] {
+            for (sql, why) in [
+                ("select 1 exec('delete from dbo.r2')", "EXEC"),
+                ("select 1 EXEC ('delete from dbo.r2')", "EXEC"),
+                ("select 1 execute('delete from dbo.r2')", "EXECUTE"),
+                ("set nocount on exec (@sql)", "EXEC"),
+                ("select 1 exec(@a + @b)", "EXEC"),
+                ("select 1 exec('delete from t') at linked", "EXEC"),
+                (
+                    "select * from openquery(srv, 'delete from t')",
+                    "OPENQUERY()",
+                ),
+                (
+                    "select * from openrowset('MSOLEDBSQL', 'x'; 'u'; 'p', 'select 1')",
+                    "OPENROWSET()",
+                ),
+                (
+                    "select * from opendatasource('MSOLEDBSQL', 'x').db.dbo.t",
+                    "OPENDATASOURCE()",
+                ),
+                ("select 1 dbcc(checkident)", "DBCC"),
+            ] {
+                assert_eq!(
+                    read_only_violation(sql, dialect),
+                    Some(format!("read-only connection: {why} isn't allowed")),
+                    "{sql} ({dialect:?})"
+                );
+            }
+            for sql in [
+                "select replace(a, 'x', 'y') from t",
+                "select left(a, 2), right(a, 1) from t",
+                "select 'exec(1)' as s",
+                "select \"exec\" from t",
+            ] {
+                assert_eq!(
+                    read_only_violation(sql, dialect),
+                    None,
+                    "{sql} ({dialect:?})"
+                );
+            }
+        }
+        // MySQL's string functions named like writes still pass.
+        for sql in [
+            "select insert('abc', 1, 1, 'x')",
+            "select truncate(1.5, 0)",
+            "select replace('a', 'a', 'b')",
+        ] {
+            assert_eq!(read_only_violation(sql, Dialect::MySql), None, "{sql}");
+        }
+        // Postgres `EXECUTE stmt(1)` as a later word was refused already.
+        assert!(read_only_violation("explain analyze execute s(1)", Dialect::Postgres).is_some());
     }
 
     #[test]

@@ -100,6 +100,23 @@ async fn a_statement_after_a_read_without_semicolon_is_refused() {
         "2",
         "identity unchanged"
     );
+    // `EXEC('…')` runs its string as a batch: no function call.
+    for (sql, word) in [
+        (format!("select 1 exec('delete from {table}')"), "EXEC"),
+        (
+            format!("select 1 execute ('delete from {table}')"),
+            "EXECUTE",
+        ),
+    ] {
+        let why = run_read_only(&ro, &sql).await.expect_err("refused");
+        assert_eq!(
+            why,
+            format!("read-only connection: {word} isn't allowed"),
+            "{sql}"
+        );
+    }
+    let left = rows(&conn, &format!("SELECT count(*) FROM {table}")).await;
+    assert_eq!(left[0][0], Value::Int(1), "the row is still there");
     // A read still runs.
     run_read_only(&ro, &format!("select count(*) as [backup] from {table}"))
         .await
