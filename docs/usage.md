@@ -157,6 +157,25 @@ A command that finishes by itself (like `docker compose up -d`) is fine as
 long as the port is open afterwards. It runs before an SSH tunnel, if both
 are set.
 
+The command ends with the connection, and with tablecli however it ends:
+quitting, a signal (`SIGTERM`, `SIGHUP`, `SIGINT`), its terminal closed,
+or a crash. On Unix it runs in a process group of its own, and the whole
+group is stopped, so a pipeline (`a | b`), a list (`a && b`) or something
+it started in the background ends too: asked with `SIGTERM`, killed half a
+second later if still running.
+
+- A command that has finished by itself by the time the port answers
+  (`docker compose up -d`) isn't stopped: what it left running stays, as
+  it would from a shell.
+- The command has no terminal: it can't ask anything (a passphrase, a
+  confirmation). One that tries is stopped and the connection fails with
+  `wants to read from the terminal`; use an agent or a key without a
+  passphrase.
+- When tablecli itself is killed with `SIGKILL` (`kill -9`, or the system
+  running out of memory) nothing can stop the command, which keeps
+  running, also after the terminal closes: stop it by hand.
+- On Windows only the command (`cmd /C`) is stopped, not what it started.
+
 ### Docker
 
 The connections list (`c`) also shows databases running in local Docker
@@ -246,7 +265,9 @@ tablecli --ssh prod-jump mysql://app@10.0.3.7/app   # a Host from ~/.ssh/config
 tablecli runs your system `ssh -N -L` to forward a local port to the
 database's host and port, so your `~/.ssh/config` (users, ports,
 `ProxyJump`), keys and agent all apply. The tunnel closes with the
-connection, and when tablecli ends, also by a signal.
+connection, and when tablecli ends, also by a signal or a crash; on Unix
+what `ssh` started (a `ProxyCommand`) closes with it. Only `kill -9` of
+tablecli leaves `ssh` running.
 
 - `ssh` can't ask questions while tablecli owns the terminal: use a key or
   the agent, and connect once with plain `ssh` first so the host key is

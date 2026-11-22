@@ -6,13 +6,21 @@
 //! The tunnel lives as long as the connection: [`connect`] wraps the
 //! adapter's connection, and dropping it stops `ssh`. [`close_all`] stops
 //! every tunnel still running when tablecli exits, also those whose
-//! connection a task still holds (a running statement, a signal).
+//! connection a task still holds (a running statement, a signal), and
+//! [`close_all_now`] does it from the panic hook.
+//!
+//! On Unix each process (`ssh`, the shell running a before-connect
+//! command) leads a process group of its own, and the whole group is
+//! stopped: what it started (a pipeline's other commands, `ssh`'s
+//! `ProxyCommand`) ends with it. It is asked first (`SIGTERM`), and
+//! killed a moment later if still there. Elsewhere the process itself is
+//! killed, as before.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 use tablecli_core::secrecy::SecretString;
@@ -33,6 +41,12 @@ pub(crate) const BEFORE_OPTION: &str = "before_connect";
 /// How long `ssh` gets to log in and open the forward.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a process asked to end gets before it is killed.
+const STOP_GRACE: Duration = Duration::from_millis(500);
+
+/// The same in the panic hook, where the crash report waits for it.
+const CRASH_GRACE: Duration = Duration::from_millis(200);
+
 /// Whether connections of `adapter` can go through a tunnel: it has a
 /// `host` and a `port` option.
 pub(crate) fn supports(adapter: &dyn Adapter) -> bool {
@@ -47,44 +61,261 @@ pub(crate) fn supports(adapter: &dyn Adapter) -> bool {
 /// when dropped.
 #[derive(Debug)]
 pub(crate) struct Tunnel {
-    child: Arc<Mutex<Child>>,
+    process: Arc<Process>,
     pub(crate) local_port: u16,
 }
 
+/// A process tablecli started and stops.
+#[derive(Debug)]
+struct Process {
+    /// Its id; on Unix also the id of the process group it leads.
+    id: u32,
+    state: Mutex<State>,
+}
+
+#[derive(Debug)]
+struct State {
+    child: Child,
+    stage: Stage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Running,
+    /// Asked to end (`SIGTERM` to its group).
+    Asked,
+    /// Nothing left to stop: stopped, or it ended by itself before it was
+    /// kept (a command like `docker compose up -d`, whose group is left
+    /// alone: what it put in the background is meant to stay).
+    Done,
+}
+
 /// Every tunnel's process, for [`close_all`].
-static RUNNING: Mutex<Vec<Weak<Mutex<Child>>>> = Mutex::new(Vec::new());
+static RUNNING: Mutex<Vec<Weak<Process>>> = Mutex::new(Vec::new());
 
 impl Tunnel {
     /// Takes charge of `child`, which is stopped when the tunnel is dropped
     /// or by [`close_all`].
     fn new(child: Child, local_port: u16) -> Self {
-        let child = Arc::new(Mutex::new(child));
+        let process = Arc::new(Process {
+            id: child.id(),
+            state: Mutex::new(State {
+                child,
+                stage: Stage::Running,
+            }),
+        });
         let mut running = RUNNING.lock().unwrap_or_else(PoisonError::into_inner);
         running.retain(|c| c.strong_count() > 0);
-        running.push(Arc::downgrade(&child));
-        Self { child, local_port }
+        running.push(Arc::downgrade(&process));
+        Self {
+            process,
+            local_port,
+        }
     }
 
-    /// The process's exit status, if it has finished.
+    /// The process's exit status, if it has finished. It then counts as
+    /// ended by itself: its group is not stopped.
     fn try_wait(&self) -> Option<std::process::ExitStatus> {
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        child.try_wait().ok().flatten()
+        let mut state = self.process.lock();
+        let status = state.child.try_wait().ok().flatten();
+        if status.is_some() {
+            state.stage = Stage::Done;
+        }
+        status
+    }
+}
+
+impl Process {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The state if nobody else holds it (the panic hook may run while
+    /// another thread does, or on the thread that does).
+    fn try_lock(&self) -> Option<MutexGuard<'_, State>> {
+        match self.state.try_lock() {
+            Ok(state) => Some(state),
+            Err(TryLockError::Poisoned(p)) => Some(p.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 }
 
 /// Stops every tunnel's process still running (on exit: a task may still
 /// hold a connection, and its drop wouldn't run before the process ends).
+/// All are asked at once and get the same grace.
 pub(crate) fn close_all() {
     let running = std::mem::take(&mut *RUNNING.lock().unwrap_or_else(PoisonError::into_inner));
-    for child in running.iter().filter_map(Weak::upgrade) {
-        stop(&child);
+    let processes: Vec<_> = running.iter().filter_map(Weak::upgrade).collect();
+    for p in &processes {
+        ask(p.id, &mut p.lock());
+    }
+    let deadline = Instant::now() + STOP_GRACE;
+    for p in &processes {
+        finish(p.id, &mut p.lock(), deadline);
     }
 }
 
-fn stop(child: &Mutex<Child>) {
-    let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
-    let _ = child.kill();
-    let _ = child.wait();
+/// [`close_all`] for the panic hook: waits for no lock (the panicking
+/// thread may hold one, or another thread that is never coming back), so
+/// it can't hang, and panics nowhere. A process whose state another thread
+/// holds (it is being stopped there) is signalled by its id.
+pub(crate) fn close_all_now() {
+    stop_now(&take_now(&RUNNING));
+}
+
+/// What `running` holds, taken without waiting more than a moment for its
+/// lock (also when poisoned); nothing when it stays held.
+fn take_now(running: &Mutex<Vec<Weak<Process>>>) -> Vec<Arc<Process>> {
+    for _ in 0..50 {
+        let taken = match running.try_lock() {
+            Ok(mut r) => std::mem::take(&mut *r),
+            Err(TryLockError::Poisoned(p)) => std::mem::take(&mut *p.into_inner()),
+            // Held only for a push or a sweep: soon free, unless by this
+            // thread, which then can't be helped.
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+        };
+        return taken.iter().filter_map(Weak::upgrade).collect();
+    }
+    Vec::new()
+}
+
+/// Stops `processes` within [`CRASH_GRACE`], waiting for no lock.
+fn stop_now(processes: &[Arc<Process>]) {
+    for p in processes {
+        match p.try_lock() {
+            Some(mut state) => ask(p.id, &mut state),
+            None => signal_group(p.id, Signal::Term),
+        }
+    }
+    let deadline = Instant::now() + CRASH_GRACE;
+    for p in processes {
+        match p.try_lock() {
+            Some(mut state) => finish(p.id, &mut state, deadline),
+            None => {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                signal_group(p.id, Signal::Kill);
+            }
+        }
+    }
+}
+
+/// Stops one process: asks, waits [`STOP_GRACE`] at most, kills.
+fn stop(process: &Process) {
+    let mut state = process.lock();
+    ask(process.id, &mut state);
+    finish(process.id, &mut state, Instant::now() + STOP_GRACE);
+}
+
+#[derive(Clone, Copy)]
+enum Signal {
+    Term,
+    Kill,
+}
+
+/// Asks a running process (its group) to end.
+fn ask(id: u32, state: &mut State) {
+    if state.stage == Stage::Running {
+        signal_group(id, Signal::Term);
+        state.stage = Stage::Asked;
+    }
+}
+
+/// Waits until the process and its group have ended, until `deadline` at
+/// most, then kills what is left and collects the process's exit.
+fn finish(id: u32, state: &mut State, deadline: Instant) {
+    if state.stage == Stage::Done {
+        return;
+    }
+    // Nothing was asked where there are no groups: no point waiting.
+    if cfg!(unix) {
+        while !(state.child.try_wait().is_ok_and(|s| s.is_some()) && group_gone(id))
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Until here the group's id was taken: by its leader, not yet
+        // collected, or by the rest of the group, just seen. A group gone
+        // in the instant since and its id given to a new one is the one
+        // case this can't rule out.
+        if !group_gone(id) {
+            signal_group(id, Signal::Kill);
+        }
+    }
+    let _ = state.child.kill();
+    let _ = state.child.wait();
+    state.stage = Stage::Done;
+}
+
+/// Sends `signal` to the process group `id` (Unix); a stopped member is
+/// continued, so that it gets a `SIGTERM` now.
+#[cfg(unix)]
+fn signal_group(id: u32, signal: Signal) {
+    use rustix::process::{Pid, Signal as S, kill_process_group};
+    // `Pid::INIT` would mean every process there is: never a child's.
+    let Some(pid) = i32::try_from(id)
+        .ok()
+        .and_then(Pid::from_raw)
+        .filter(|p| *p != Pid::INIT)
+    else {
+        return;
+    };
+    match signal {
+        Signal::Term => {
+            let _ = kill_process_group(pid, S::TERM);
+            let _ = kill_process_group(pid, S::CONT);
+        }
+        Signal::Kill => {
+            let _ = kill_process_group(pid, S::KILL);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn signal_group(_id: u32, _signal: Signal) {}
+
+/// Whether nothing is left in the process group `id` (always, where there
+/// are no groups).
+#[cfg(unix)]
+fn group_gone(id: u32) -> bool {
+    use rustix::process::{Pid, test_kill_process_group};
+    i32::try_from(id)
+        .ok()
+        .and_then(Pid::from_raw)
+        .is_none_or(|pid| test_kill_process_group(pid).is_err())
+}
+
+#[cfg(not(unix))]
+fn group_gone(_id: u32) -> bool {
+    true
+}
+
+/// Whether the child `id` is stopped: in a group of its own it is not the
+/// terminal's foreground, and the system stops it when it reads from the
+/// terminal (`SIGTTIN`) or changes its settings (`SIGTTOU`), as a prompt
+/// for a password does. Only the child itself is seen, not what it runs.
+/// Its exit is left to be collected by [`Child`].
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn stopped_by_the_terminal(id: u32) -> bool {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let Some(pid) = i32::try_from(id).ok().and_then(Pid::from_raw) else {
+        return false;
+    };
+    waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::STOPPED | WaitIdOptions::NOHANG,
+    )
+    .ok()
+    .flatten()
+    .is_some_and(|s| s.stopped())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn stopped_by_the_terminal(_id: u32) -> bool {
+    false
 }
 
 /// Runs `cmd` through the shell and waits until `host:port` accepts
@@ -156,6 +387,13 @@ pub(crate) fn run_before(
                 .map_or_else(|| status.to_string(), |l| l.trim().to_owned());
             return Err(format!("“{cmd}”: {reason}"));
         }
+        if stopped_by_the_terminal(tunnel.process.id) {
+            // Dropping the tunnel stops the command.
+            return Err(format!(
+                "“{cmd}” wants to read from the terminal: a command run before connecting \
+                 can't ask anything"
+            ));
+        }
         if reachable() {
             tracing::info!(port, "before-connect command ready");
             return Ok((Some(tunnel), host, port));
@@ -176,7 +414,12 @@ trait SpawnQuiet {
 }
 
 impl SpawnQuiet for Command {
+    /// Starts the command without the terminal (stderr is collected for
+    /// the error message), on Unix in a process group of its own, so that
+    /// it can be stopped with everything it starts.
     fn spawn_quiet(&mut self) -> std::io::Result<Child> {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(self, 0);
         self.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -186,7 +429,7 @@ impl SpawnQuiet for Command {
 
 impl Drop for Tunnel {
     fn drop(&mut self) {
-        stop(&self.child);
+        stop(&self.process);
     }
 }
 
@@ -258,10 +501,7 @@ pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> 
         .port();
     let mut child = Command::new("ssh")
         .args(ssh_args(dest, local_port, host, port))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+        .spawn_quiet()
         .map_err(|e| format!("could not start ssh: {e}"))?;
     // Collect stderr for the error message (and so ssh never blocks on it).
     let stderr = Arc::new(Mutex::new(String::new()));
@@ -483,6 +723,13 @@ mod tests {
         assert!(!to_itself(&taken));
         assert!(accepts(&addr));
         drop((taken, listener));
+        // A process another test starts at the moment the listener is made
+        // can be given it (on macOS a new socket is marked not to be
+        // inherited a moment after it is made) and keeps it while it runs.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while accepts(&addr) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
         assert!(!accepts(&addr), "nobody listens any more");
 
         let Some(alone) = connected_to_itself().await else {
@@ -601,5 +848,192 @@ mod tests {
         // A failing command reports why.
         let err = run_before("echo nope >&2; exit 3", "127.0.0.1", 1).expect_err("fails");
         assert!(err.contains("nope"), "{err}");
+    }
+
+    /// The panic hook's stop waits for no lock: not for the list of
+    /// processes held by the thread that panicked (or poisoned), nor for a
+    /// process another thread is stopping, which is signalled by its id.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_from_the_panic_hook_waits_for_no_lock() {
+        let list: Mutex<Vec<Weak<Process>>> = Mutex::new(Vec::new());
+        let held = list.lock().expect("not poisoned");
+        let started = Instant::now();
+        assert!(take_now(&list).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        drop(held);
+
+        let spawn = || {
+            let child = Command::new("sh")
+                .args(["-c", "sleep 300 | sleep 300"])
+                .spawn_quiet()
+                .expect("sh runs");
+            let id = child.id();
+            Arc::new(Process {
+                id,
+                state: Mutex::new(State {
+                    child,
+                    stage: Stage::Running,
+                }),
+            })
+        };
+        let free = spawn();
+        let busy = spawn();
+        // Poisoned by a panic while held: still taken.
+        let _ = std::panic::catch_unwind(|| {
+            let mut l = list.lock().expect("not poisoned");
+            l.push(Arc::downgrade(&free));
+            l.push(Arc::downgrade(&busy));
+            panic!("poisons the list");
+        });
+        assert!(list.is_poisoned());
+        let taken = take_now(&list);
+        assert_eq!(taken.len(), 2);
+
+        let state = busy.lock();
+        let started = Instant::now();
+        stop_now(&taken);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // Killed, the group's last members are collected by the system, a
+        // moment later on a busy machine.
+        let gone = |id| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !group_gone(id) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            group_gone(id)
+        };
+        assert!(gone(free.id), "the free one is stopped");
+        assert_eq!(free.lock().stage, Stage::Done);
+        // The busy one was killed by its id; its leader waits to be
+        // collected by whoever holds it.
+        drop(state);
+        let mut state = busy.lock();
+        assert!(state.child.wait().is_ok());
+        assert!(gone(busy.id), "the busy one is stopped too");
+    }
+
+    /// A command seen to end by itself (one that is then not kept, like
+    /// `docker compose up -d`) is not stopped: what it put in the
+    /// background stays, as before.
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_ended_by_itself_keeps_its_background() {
+        let dir =
+            std::env::temp_dir().join(format!("tablecli-before-ended-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("pids");
+        let cmd = format!(
+            "sh -c 'echo $$ >> {}; exec sleep 300' >/dev/null 2>&1 & exit 0",
+            file.display()
+        );
+        let child = Command::new("sh")
+            .args(["-c", &cmd])
+            .spawn_quiet()
+            .expect("sh runs");
+        let tunnel = Tunnel::new(child, 0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while (tunnel.try_wait().is_none() || pids_in(&file).is_empty())
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(tunnel);
+        let pids = pids_in(&file);
+        let stayed = pids.len() == 1 && still_there(pids[0], Duration::from_millis(300));
+        for pid in &pids {
+            let _ = rustix::process::kill_process(*pid, rustix::process::Signal::KILL);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(stayed, "{pids:?}");
+    }
+
+    /// A command the system stops, as it stops one that reads from the
+    /// terminal from outside the foreground (`SIGTTIN`), is reported at
+    /// once rather than waited for, and stopped.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_command_stopped_by_the_terminal_is_reported_at_once() {
+        let started = Instant::now();
+        // Port 1 on this machine: nothing answers there.
+        let err = run_before("kill -TTIN $$; exit 0", "127.0.0.1", 1).expect_err("stopped");
+        assert!(err.contains("wants to read from the terminal"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// The processes a test's command wrote to `file`, one per line.
+    #[cfg(unix)]
+    fn pids_in(file: &std::path::Path) -> Vec<rustix::process::Pid> {
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
+            .filter_map(rustix::process::Pid::from_raw)
+            .collect()
+    }
+
+    /// Whether process `pid` is still there within `limit` (an orphan's
+    /// end is collected by the system, not at once).
+    #[cfg(unix)]
+    fn still_there(pid: rustix::process::Pid, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        while rustix::process::test_kill_process(pid).is_ok() {
+            if Instant::now() > deadline {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// A command that starts more than one process (a pipeline, `a && b`,
+    /// a child in the background): stopping it stops all of them, not the
+    /// shell alone, whose children would otherwise keep running (and keep
+    /// their port).
+    #[cfg(unix)]
+    #[test]
+    fn stopping_a_command_stops_what_it_started() {
+        // Something takes connections at the address, so the command is
+        // kept running as soon as it has started its processes.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let dir =
+            std::env::temp_dir().join(format!("tablecli-before-group-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        // Each `sleep` says which process it is before it starts.
+        let file = dir.join("pids");
+        let sleeper = format!("sh -c 'echo $$ >> {}; exec sleep 300'", file.display());
+        let mut failed = Vec::new();
+        for (cmd, started) in [
+            (format!("{sleeper} | {sleeper}"), 2),
+            (format!("true && {sleeper} && true"), 1),
+            (format!("{sleeper} & {sleeper}; wait"), 2),
+            // Asked to end, a shell that ignores it is killed.
+            (format!("trap '' TERM; {sleeper} & wait; wait"), 1),
+        ] {
+            let _ = std::fs::remove_file(&file);
+            let (keep, _, _) = run_before(&cmd, "127.0.0.1", port).expect("runs");
+            let tunnel = keep.expect("still running");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while pids_in(&file).len() < started && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let pids = pids_in(&file);
+            assert_eq!(pids.len(), started, "{cmd}: not started");
+            drop(tunnel);
+            let left: Vec<_> = pids
+                .into_iter()
+                .filter(|p| still_there(*p, Duration::from_secs(3)))
+                .collect();
+            // Nothing is left behind, also when the test fails.
+            for pid in &left {
+                let _ = rustix::process::kill_process(*pid, rustix::process::Signal::KILL);
+            }
+            if !left.is_empty() {
+                failed.push(format!("{cmd}: still running: {left:?}"));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failed.is_empty(), "{failed:#?}");
     }
 }

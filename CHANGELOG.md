@@ -339,6 +339,47 @@ to that folder's own `queries`. Deleting a query already removed a link
 and not its target; a test now says so. Reading a query through a link
 is unchanged. The user's own saved queries live in `state.db` and are not
 affected.
+### 2026-11-22 — What `before_connect` and `ssh` started ends with tablecli (26.8)
+
+A `before_connect` command runs through `sh -c`, and stopping it killed
+the shell only: with `sleep 300 | sleep 300`, `a && b` or a child in the
+background, the shell's children kept running (and kept their port)
+after the connection closed, after quitting and after `SIGTERM`; `ssh`
+left its `ProxyCommand` behind the same way. And the release build
+aborts on a panic, so nothing was dropped: a crash left every tunnel and
+command running. All of it was seen before the fix, from a terminal and
+as a test.
+
+On Unix the command, and `ssh`, now run in a process group of their own
+(`process_group(0)`), and the whole group is stopped: asked with
+`SIGTERM` (and `SIGCONT`, for a member that is stopped), killed with
+`SIGKILL` if anything is left half a second later. On exit every group
+is asked at once and they share that half second. The signals go
+through `rustix`, already a dependency, without `unsafe`. The panic
+hook stops everything before it restores the terminal and writes the
+report, waiting for no lock (`try_lock`; a list or a process held
+elsewhere, or poisoned, can't hang it) and giving the groups a fifth of
+a second; it does so wherever a panic aborts, and on the main thread in
+a build that unwinds, where a task's panic is caught and tablecli goes
+on. `-e`/`-f` get the same in front of the default panic report. The
+hidden `--crash` flag can now panic later, on the UI's thread or in a
+task (`--crash=main:3`, `--crash=worker:3`), so that this can be tried
+with a connection open.
+
+What a group of its own changes: the command is no longer in the
+terminal's foreground, so it can't read from the terminal. In the TUI it
+never could in practice (stdin is `/dev/null` and tablecli owns the
+terminal), but with `-e`/`-f` a command that asked for a passphrase on
+`/dev/tty` used to work and is now stopped by the system; tablecli sees
+the stop and fails at once with `wants to read from the terminal`
+rather than after the 20 s wait. The group also no longer gets the
+terminal's hang-up by itself, only through tablecli, which handles
+`SIGHUP`. A command that finished by itself by the time the port
+answered (`docker compose up -d`, or one that starts something in the
+background and returns) is left alone, as before. `kill -9` of tablecli
+can't be covered, and `docs/usage.md` says so. Windows keeps stopping
+the process itself: `cmd /C` has the same shape, but no code that was
+never run there was added.
 
 ### 2026-11-22 — Plan: milestone 26, what the review traced and did not reproduce
 

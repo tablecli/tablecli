@@ -173,14 +173,40 @@ pub(crate) fn reset() {
     let _ = err.flush();
 }
 
-/// Restores the terminal before the panic is reported, so the message is
-/// readable and the shell usable, then writes a crash report
+/// Stops the processes tablecli started (tunnels, before-connect
+/// commands), restores the terminal before the panic is reported, so the
+/// message is readable and the shell usable, then writes a crash report
 /// ([`crate::crash`]). Installed before the terminal enters TUI mode.
 fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
+        if panic_ends_tablecli() {
+            crate::tunnel::close_all_now();
+        }
         restore();
         crate::crash::report(info);
     }));
+}
+
+/// For `-e`/`-f`, which keep the default report: stops the processes
+/// tablecli started, then reports as before.
+pub(crate) fn install_headless_panic_hook() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if panic_ends_tablecli() {
+            crate::tunnel::close_all_now();
+        }
+        report(info);
+    }));
+}
+
+/// Whether the panic being reported ends tablecli: always where a panic
+/// aborts (release builds, `panic = "abort"`: nothing is dropped and no
+/// code after the panic runs, so the hook is the last chance to stop
+/// anything), and on the main thread. Elsewhere, in a build that unwinds,
+/// the runtime catches a task's panic and tablecli goes on, with its
+/// connections.
+fn panic_ends_tablecli() -> bool {
+    cfg!(panic = "abort") || std::thread::current().name() == Some("main")
 }
 
 /// Opens `url` with the desktop's opener (`open`, `xdg-open`, `start`),

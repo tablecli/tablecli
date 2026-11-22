@@ -263,3 +263,8 @@ those places.
   ([ADR 0018](decisions/0018-transport-security-defaults.md)).
 - **Terminal hygiene.** Draws to stderr, restores the terminal from a panic hook,
   ignores key-release events.
+- **Processes it starts.** An `ssh` tunnel or a before-connect command
+  (`tunnel.rs`) runs, on Unix, in a process group of its own and is stopped
+  as a group (`SIGTERM`, then `SIGKILL`): when its connection is dropped,
+  on exit, and from the panic hook, since a release build aborts on a
+  panic and drops nothing.

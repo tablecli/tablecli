@@ -160,9 +160,36 @@ struct Cli {
     trust_project: bool,
 
     /// Panic right after the UI starts (tests the crash report and the
-    /// terminal restore).
-    #[arg(long, hide = true)]
-    crash: bool,
+    /// terminal restore). `--crash=main:SECONDS` panics that much later on
+    /// the UI's thread, `--crash=worker:SECONDS` in a background task
+    /// (which ends tablecli only in a release build, where a panic aborts),
+    /// so that a connection and its tunnel can be open by then.
+    #[arg(long, hide = true, value_name = "WHEN", num_args = 0..=1, require_equals = true, default_missing_value = "start")]
+    crash: Option<String>,
+}
+
+/// When `--crash` panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Crash {
+    Start,
+    Main(Duration),
+    Worker(Duration),
+}
+
+impl Crash {
+    fn parse(when: &str) -> Option<Self> {
+        let secs = |s: &str| {
+            s.parse::<f64>()
+                .ok()
+                .and_then(|s| Duration::try_from_secs_f64(s).ok())
+        };
+        match when.split_once(':') {
+            None if when == "start" => Some(Self::Start),
+            Some(("main", s)) => secs(s).map(Self::Main),
+            Some(("worker", s)) => secs(s).map(Self::Worker),
+            _ => None,
+        }
+    }
 }
 
 /// `--version` (long form): the version, built-in adapters and file
@@ -464,7 +491,14 @@ fn main() -> ExitCode {
     .chain(theme_errors)
     .collect();
 
-    let crash = cli.crash;
+    let crash = match cli.crash.as_deref().map(Crash::parse) {
+        None => None,
+        Some(Some(crash)) => Some(crash),
+        Some(None) => {
+            eprintln!("tablecli: --crash takes start, main:SECONDS or worker:SECONDS");
+            return ExitCode::FAILURE;
+        }
+    };
     let read_only = cli.read_only;
     let query_timeout = cli
         .timeout
@@ -473,9 +507,20 @@ fn main() -> ExitCode {
         .map(Duration::from_secs);
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
-        if crash {
-            tui.draw(|f| f.render_widget("tablecli is about to crash (--crash)", f.area()))?;
-            panic!("crash requested with --crash");
+        let mut crash_at = None;
+        match crash {
+            Some(Crash::Start) => {
+                tui.draw(|f| f.render_widget("tablecli is about to crash (--crash)", f.area()))?;
+                panic!("crash requested with --crash");
+            }
+            Some(Crash::Main(after)) => crash_at = Some(tokio::time::Instant::now() + after),
+            Some(Crash::Worker(after)) => {
+                tokio::spawn(async move {
+                    tokio::time::sleep(after).await;
+                    panic!("crash requested with --crash=worker");
+                });
+            }
+            None => {}
         }
         let options = RunOptions {
             limit,
@@ -486,6 +531,7 @@ fn main() -> ExitCode {
             startup,
             tab_width: settings.tab_width,
             project,
+            crash_at,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
         terminal::restore();
@@ -616,6 +662,8 @@ fn headless_main(
             .filter(|s| *s > 0)
             .map(Duration::from_secs),
     };
+    // A panic aborts in a release build: what was started is stopped first.
+    terminal::install_headless_panic_hook();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -670,6 +718,8 @@ struct RunOptions {
     startup: Option<(String, String)>,
     tab_width: Option<u8>,
     project: Option<project::Project>,
+    /// When `--crash=main:…` panics.
+    crash_at: Option<tokio::time::Instant>,
 }
 
 async fn run(
@@ -721,7 +771,15 @@ async fn run(
     let mut signals = signals::Signals::new()?;
     // Tabs are saved however the loop ends, also on an error (the terminal
     // gone after a `SIGHUP`, for one).
-    let ended = event_loop(tui, &mut app, &mut rx, &mut signals, since_boot).await;
+    let ended = event_loop(
+        tui,
+        &mut app,
+        &mut rx,
+        &mut signals,
+        since_boot,
+        options.crash_at,
+    )
+    .await;
     app.persist_tabs();
     ended
 }
@@ -742,6 +800,7 @@ async fn event_loop(
     rx: &mut mpsc::UnboundedReceiver<app::Msg>,
     signals: &mut signals::Signals,
     since_boot: impl Fn() -> u64,
+    crash_at: Option<tokio::time::Instant>,
 ) -> std::io::Result<Option<i32>> {
     let mut events = EventStream::new();
     // Only ticks while something is running, to refresh the elapsed timer.
@@ -788,6 +847,8 @@ async fn event_loop(
             }
             _ = tick.tick(), if app.is_busy() => {}
             _ = persist.tick() => app.persist_tabs(),
+            () = tokio::time::sleep_until(crash_at.unwrap_or_else(tokio::time::Instant::now)),
+                if crash_at.is_some() => panic!("crash requested with --crash=main"),
         }
         if std::mem::take(&mut app.suspend) {
             // Like any shell job: leave TUI mode, stop until `fg`, come back.
