@@ -607,6 +607,89 @@ async fn auth_failure_asks_for_a_password_and_retries() {
     assert!(h.app.overlay.is_none());
 }
 
+/// The trust dialog is longer than the screen for a project with many
+/// connections: it scrolls (arrows, page keys, Home/End, the wheel)
+/// instead of being answered, reaches every connection and its last line,
+/// and still draws on small terminals.
+#[test]
+fn the_trust_dialog_scrolls_and_fits_small_terminals() {
+    let root = std::env::temp_dir().join(format!(
+        "tablecli-ui-trust-scroll-{}-{}",
+        std::process::id(),
+        tablecli_store::new_profile_id()
+    ));
+    let dir = root.join(crate::project::DIR);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let mut text = String::from("version = 1\n");
+    for i in 0..20 {
+        text.push_str(&format!(
+            "[[connection]]\nid = \"c{i}\"\nname = \"db{i}\"\nadapter = \"postgres\"\n\
+             [connection.options]\nhost = \"h{i}x\"\n"
+        ));
+    }
+    std::fs::write(dir.join("connections.toml"), text).expect("toml");
+    for (w, h) in [(80, 24), (40, 12), (30, 10), (20, 6), (10, 4), (3, 2)] {
+        let mut ui = Harness::new(w, h);
+        ui.app.project = Some(crate::project::open(dir.clone(), None).expect("project"));
+        ui.app.init_connections(None);
+        ui.app.dismiss_overlays();
+        ui.app.ask_trust(0, crate::connections::TrustThen::Open);
+        ui.draw();
+        let open = |ui: &Harness| {
+            matches!(
+                ui.app.overlay,
+                Some(Overlay::Confirm {
+                    action: ConfirmAction::TrustProject { .. },
+                    ..
+                })
+            )
+        };
+        assert!(open(&ui), "{w}x{h}");
+        if w < 30 {
+            // Too small to read, but drawn, and still asking.
+            ui.key(KeyCode::Down);
+            ui.key(KeyCode::End);
+            assert!(open(&ui), "{w}x{h}");
+            continue;
+        }
+        assert!(
+            ui.contains("Trust the project"),
+            "{w}x{h}:\n{}",
+            ui.screen()
+        );
+        assert!(
+            !ui.contains("asks again"),
+            "{w}x{h}: longer than the screen"
+        );
+        // Down, line by line, to the end: every connection is seen.
+        let mut seen = String::new();
+        for _ in 0..400 {
+            seen.push_str(&ui.screen());
+            ui.key(KeyCode::Down);
+            assert!(open(&ui), "an arrow scrolls, it doesn't answer");
+        }
+        for i in 0..20 {
+            assert!(seen.contains(&format!("h{i}x")), "h{i}x at {w}x{h}");
+        }
+        assert!(ui.contains("asks again"), "{w}x{h}:\n{}", ui.screen());
+        ui.key(KeyCode::Home);
+        assert!(ui.contains("Trust the project"), "{w}x{h}");
+        ui.key(KeyCode::End);
+        assert!(ui.contains("asks again"), "{w}x{h}");
+        ui.key(KeyCode::PageUp);
+        assert!(!ui.contains("asks again"), "{w}x{h}");
+        ui.key(KeyCode::PageDown);
+        ui.key(KeyCode::Home);
+        // The wheel scrolls too.
+        ui.scroll_at(w / 2, h / 2, MouseEventKind::ScrollDown);
+        assert!(open(&ui) && !ui.contains("Trust the project"), "{w}x{h}");
+        // Esc still cancels.
+        ui.key(KeyCode::Esc);
+        assert!(!open(&ui));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A project's connections file that isn't trusted: listed as such, and
 /// choosing, connecting or editing one shows what the file would run and
 /// asks; nothing runs until `y` (ADR 0017).

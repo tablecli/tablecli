@@ -389,8 +389,39 @@ impl App {
         }
         self.push_overlay(Overlay::Confirm {
             message,
-            action: ConfirmAction::TrustProject { session: id, then },
+            action: ConfirmAction::TrustProject {
+                session: id,
+                then,
+                scroll: 0,
+            },
         });
+    }
+
+    /// The arrows, page keys, Home/End (and the wheel, which sends arrows)
+    /// scroll the trust dialog instead of answering it: its review can be
+    /// longer than the screen, and all of it should be readable before
+    /// `y`. The drawing keeps the scroll within the text. Returns whether
+    /// the key was used.
+    pub(crate) fn scroll_trust_review(&mut self, key: &crossterm::event::KeyEvent) -> bool {
+        let Some(Overlay::Confirm {
+            action: ConfirmAction::TrustProject { scroll, .. },
+            ..
+        }) = &mut self.overlay
+        else {
+            return false;
+        };
+        use crossterm::event::KeyCode;
+        const PAGE: u16 = 10;
+        *scroll = match key.code {
+            KeyCode::Up => scroll.saturating_sub(1),
+            KeyCode::Down => scroll.saturating_add(1),
+            KeyCode::PageUp => scroll.saturating_sub(PAGE),
+            KeyCode::PageDown => scroll.saturating_add(PAGE),
+            KeyCode::Home => 0,
+            KeyCode::End => u16::MAX,
+            _ => return false,
+        };
+        true
     }
 
     /// The user trusts the project: recorded, then `then` goes ahead.

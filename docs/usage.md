@@ -523,19 +523,26 @@ shares through git:
   `${env:NAME}`. A relative SQLite or DuckDB `path`
   is relative to the repository.
 - **Trust.** A project's connections can run commands on your machine (a
-  `password_command`, **Run before connecting**) and read environment
-  variables, and a repository you cloned isn't your own file. So they're
-  used only once you trust the project, and again whenever its
-  `connections.toml` changes (a `git pull` that edits it asks again).
-  Until then they're listed as *not trusted*: choosing one (or editing,
-  or expanding it in the catalog) shows the project's folder, every
-  command its file would run and every environment variable it reads, and
-  asks; nothing connects or runs before you press `y`. `tablecli "name"`
+  `password_command`, **Run before connecting**), load files their
+  settings name (an ODBC `Driver=` library is code that runs), read
+  environment variables, and send your credentials to a host of the
+  file's choosing (a server address, an S3 or DynamoDB `endpoint`). A
+  repository you cloned isn't your own file. So they're used only once
+  you trust the project, and again whenever its `connections.toml`
+  changes (a `git pull` that edits it asks again). Until then they're
+  listed as *not trusted*: choosing one (or editing, or expanding it in
+  the catalog) shows the project's folder, every command its file would
+  run, every file its settings name (with whether it is inside the
+  project), every environment variable it reads, and every connection
+  with its adapter and all its settings as written; a password in the
+  file is never shown. The dialog scrolls (arrows, `PgUp`/`PgDn`,
+  `Home`/`End`, the wheel); nothing connects or runs before you press
+  `y`. `tablecli "name"`
   and `-e`/`-f` refuse an untrusted project's connection with an error
   that names the project, also when you have a connection of that name
   yourself (inside a project, a name is the project's); `--trust-project`
   trusts the project found from the current directory as it is, for
-  scripts and CI. Trust is kept in
+  scripts and CI, without showing anything: read the file first. Trust is kept in
   `state.db`, per folder and file content. When tablecli itself saves a
   connection to a trusted project's file, it stays trusted. If the file
   changed on disk since tablecli read it (a `git pull`), saving or

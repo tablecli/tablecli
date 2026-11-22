@@ -274,6 +274,15 @@ impl Screen {
                     verb: "Drop",
                 },
             },
+            // The trust dialog wraps and scrolls its text: another path.
+            Overlay::Confirm {
+                message: NASTY.repeat(40),
+                action: ConfirmAction::TrustProject {
+                    session: 0,
+                    then: crate::connections::TrustThen::Open,
+                    scroll: 3,
+                },
+            },
             Overlay::RenameTab {
                 tab: self.app.tabs[0].id,
                 text: NASTY.into(),

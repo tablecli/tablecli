@@ -17,11 +17,13 @@
 //! connections are used only once the user trusted that folder with that
 //! exact `connections.toml` (recorded in `state.db`); a changed file is
 //! untrusted again. Untrusted, they are listed but never resolved by name,
-//! connected to or edited; choosing one shows what the file would run and
-//! asks. Saved queries are only text for the editor and need no trust.
+//! connected to or edited; choosing one shows what the file would run, load,
+//! read and connect to, and asks. Saved queries are only text for the editor
+//! and need no trust.
 
 use std::path::{Path, PathBuf};
 
+use tablecli_core::OptionKind;
 use tablecli_store::{Profile, Profiles, SavedQuery, StateDb};
 
 /// The folder name.
@@ -189,94 +191,283 @@ impl Project {
     /// The error for using a connection of an untrusted project by name.
     pub(crate) fn untrusted_error(&self, name: &str) -> String {
         format!(
-            "\"{name}\" is a connection of the project in {}, which isn't trusted: \
+            "\"{}\" is a connection of the project in {}, which isn't trusted: \
              its connections.toml is new or changed since you trusted it, and could run \
-             commands on this machine. Review {}, then run again with --trust-project \
-             (or open tablecli there and choose the connection)",
-            self.root().display(),
-            self.dir.join(FILE_NAME).display()
+             commands on this machine, load files its settings name and send your \
+             credentials to hosts it chose. Review {}, then run again with --trust-project \
+             (or open tablecli there and choose the connection, which shows what it does)",
+            shown(name),
+            shown(&self.root().display().to_string()),
+            shown(&self.dir.join(FILE_NAME).display().to_string())
         )
     }
 
-    /// What trusting the project allows: the commands its connections would
-    /// run and the environment variables they would read, for the dialog.
+    /// What trusting the project allows, for the dialog: the commands its
+    /// connections would run, the files their settings name (a database
+    /// file, a driver library), the environment variables they read, and
+    /// every connection with its adapter and its settings as written, so
+    /// where each one connects and what it opens. Generic over adapters:
+    /// it knows of them only which options are secret (never shown) and
+    /// which name a file. Everything from the file is escaped and nothing
+    /// is cut.
     pub(crate) fn review(&self) -> String {
         let mut commands = Vec::new();
+        let mut files = Vec::new();
         let mut env = std::collections::BTreeSet::new();
+        let mut settings = String::new();
         for p in self.profiles.list() {
+            let name = shown(&p.name);
             if let Some(cmd) = p
                 .password_command
                 .as_deref()
                 .filter(|c| !c.trim().is_empty())
             {
-                commands.push(format!("{}, password command: {}", p.name, shown(cmd)));
+                commands.push(format!("{name}, password command: {}", shown(cmd)));
             }
             if let Some(cmd) = p
                 .options
                 .get(crate::tunnel::BEFORE_OPTION)
                 .filter(|c| !c.trim().is_empty())
             {
-                commands.push(format!("{}, before connecting: {}", p.name, shown(cmd)));
+                commands.push(format!("{name}, before connecting: {}", shown(cmd)));
             }
             if let Some(dest) = p
                 .options
                 .get(crate::tunnel::SSH_OPTION)
                 .filter(|c| !c.trim().is_empty())
             {
-                commands.push(format!("{}, ssh to: {}", p.name, shown(dest)));
+                commands.push(format!("{name}, ssh to: {}", shown(dest)));
             }
-            for v in p.options.values() {
-                env.extend(crate::connections::env_names(v));
+            let specs = crate::registry::by_id(&p.adapter).map_or(&[][..], |a| a.options());
+            push_wrapped(
+                &mut settings,
+                "  • ",
+                "      ",
+                &format!("{name} ({})", shown(&p.adapter)),
+            );
+            if let Some(cmd) = &p.password_command {
+                push_wrapped(
+                    &mut settings,
+                    "      ",
+                    "          ",
+                    &format!("password_command = {}", shown(cmd)),
+                );
+            }
+            for (key, value) in &p.options {
+                env.extend(crate::connections::env_names(value));
+                let spec = specs.iter().find(|s| s.key == key);
+                let line = if is_secret(spec, key) {
+                    // A project file shouldn't hold one (it is refused when
+                    // connecting); never put it on screen.
+                    format!("{} = (not shown)", shown(key))
+                } else if value.trim().is_empty() {
+                    continue;
+                } else {
+                    let path_option = spec.is_some_and(|s| s.kind == OptionKind::Path);
+                    for path in self.named_paths(path_option, value) {
+                        files.push(format!("{name}, {}: {path}", shown(key)));
+                    }
+                    format!("{} = {}", shown(key), shown(value))
+                };
+                push_wrapped(&mut settings, "      ", "          ", &line);
             }
         }
-        let mut text = format!(
-            "Trust the project in {}?\n\n\
-             Its .tablecli/connections.toml isn't trusted yet (it is new,\n\
-             or changed since you trusted it). Trusting it lets its {} \
-             connection{}\n",
-            shown(&self.root().display().to_string()),
-            self.profiles.list().len(),
-            if self.profiles.list().len() == 1 {
-                ""
-            } else {
-                "s"
-            },
+        let count = self.profiles.list().len();
+        let mut text = String::new();
+        push_wrapped(
+            &mut text,
+            "",
+            "",
+            &format!(
+                "Trust the project in {}?",
+                shown(&self.root().display().to_string())
+            ),
         );
-        if commands.is_empty() {
-            text.push_str("connect; they run no commands.\n");
-        } else {
+        text.push_str(&format!(
+            "\nIts .tablecli/connections.toml isn't trusted yet (it is new,\n\
+             or changed since you trusted it). Trusting it lets its {count} \
+             connection{}\n",
+            if count == 1 { "" } else { "s" },
+        ));
+        if !commands.is_empty() {
             text.push_str("run these commands on this machine:\n");
             for c in &commands {
-                for (i, chunk) in wrap(c, 72).iter().enumerate() {
-                    text.push_str(if i == 0 { "  • " } else { "      " });
-                    text.push_str(chunk);
-                    text.push('\n');
-                }
+                push_wrapped(&mut text, "  • ", "      ", c);
+            }
+        }
+        if !files.is_empty() {
+            text.push_str("open or load these files (a library is code that runs):\n");
+            for f in &files {
+                push_wrapped(&mut text, "  • ", "      ", f);
             }
         }
         if !env.is_empty() {
-            let names: Vec<&str> = env.iter().map(String::as_str).collect();
-            text.push_str("and read these environment variables:\n");
-            for chunk in wrap(&names.join(", "), 72) {
-                text.push_str("  ");
-                text.push_str(&chunk);
-                text.push('\n');
-            }
+            let names: Vec<String> = env.iter().map(|n| shown(n)).collect();
+            text.push_str("read these environment variables:\n");
+            push_wrapped(&mut text, "  ", "  ", &names.join(", "));
         }
+        text.push_str(
+            "and connect with these settings, as the file has them (a setting\n\
+             names where to connect, a file to open or a driver to load):\n",
+        );
+        text.push_str(&settings);
         text.push_str(
             "\nTrust it only if you trust where it came from.\n\
              If the file changes, tablecli asks again.",
         );
         text
     }
+
+    /// The files a setting names, shown with where they are: the value of
+    /// a file option (relative to the project's root, as it is opened), or
+    /// a part of any value that looks like a file path: the whole value,
+    /// or the value of a `key=value` in a `;`-separated list (an ODBC
+    /// connection string's `Driver=`). URLs are where a connection goes,
+    /// not files, and are left to the settings.
+    fn named_paths(&self, path_option: bool, value: &str) -> Vec<String> {
+        let root = self.root();
+        let describe = |path: &Path| {
+            if path.starts_with("~") {
+                return shown(&path.display().to_string());
+            }
+            if path.is_relative() {
+                return format!(
+                    "{} (relative to the folder tablecli runs in)",
+                    shown(&path.display().to_string())
+                );
+            }
+            let real = normalized(path);
+            let place = if real.starts_with(root) {
+                "inside the project"
+            } else {
+                "outside the project"
+            };
+            format!("{} ({place})", shown(&real.display().to_string()))
+        };
+        let value = value.trim();
+        if path_option {
+            // As `connections` opens it; not `:memory:`, a URL or a drive.
+            if value.contains(':') {
+                return Vec::new();
+            }
+            let path = Path::new(value);
+            return vec![describe(&if path.is_relative() {
+                root.join(path)
+            } else {
+                path.to_owned()
+            })];
+        }
+        let mut parts = vec![value];
+        if value.contains(';') || value.contains('=') {
+            parts = value
+                .split(';')
+                .filter_map(|kv| kv.split_once('=').map(|(_, v)| v))
+                .map(|v| {
+                    v.trim()
+                        .trim_start_matches('{')
+                        .trim_end_matches('}')
+                        .trim()
+                })
+                .collect();
+        }
+        parts
+            .into_iter()
+            .filter(|p| looks_like_path(p))
+            .map(|p| describe(Path::new(p)))
+            .collect()
+    }
+}
+
+/// An option whose value must never be shown: secret by the adapter's
+/// declaration, or by its name when the adapter isn't known (a plugin
+/// that isn't installed).
+fn is_secret(spec: Option<&tablecli_core::OptionSpec>, key: &str) -> bool {
+    if spec.is_some_and(tablecli_core::OptionSpec::is_secret) {
+        return true;
+    }
+    let key = key.to_ascii_lowercase();
+    ["password", "secret", "token", "pwd"]
+        .iter()
+        .any(|w| key.contains(w))
+        && key != crate::ui::form::PASSWORD_COMMAND
+}
+
+/// Whether `text` looks like a file path: absolute, from home, explicitly
+/// relative, or a library or program by its extension.
+fn looks_like_path(text: &str) -> bool {
+    if text.is_empty() || text.contains("://") {
+        return false;
+    }
+    let b = text.as_bytes();
+    let drive =
+        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    let lower = text.to_ascii_lowercase();
+    let program = [".so", ".dylib", ".dll", ".exe", ".sh", ".bat", ".cmd"]
+        .iter()
+        .any(|x| lower.ends_with(x))
+        || lower.contains(".so.");
+    drive
+        || program
+        || ["/", "~", "./", "../", ".\\", "..\\", "\\\\"]
+            .iter()
+            .any(|p| text.starts_with(p))
+}
+
+/// `path` without `.` and `..` and through links where it exists, to tell
+/// whether it is inside the project.
+fn normalized(path: &Path) -> PathBuf {
+    if let Ok(p) = path.canonicalize() {
+        return p;
+    }
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    match (
+        out.parent().and_then(|d| d.canonicalize().ok()),
+        out.file_name(),
+    ) {
+        (Some(dir), Some(name)) => dir.join(name),
+        _ => out,
+    }
+}
+
+/// Appends `item` to `text` in lines of at most 76 characters: the first
+/// after `first`, the others after `rest`.
+fn push_wrapped(text: &mut String, first: &str, rest: &str, item: &str) {
+    let indent = first.chars().count().max(rest.chars().count());
+    for (i, chunk) in wrap(item, 76usize.saturating_sub(indent))
+        .iter()
+        .enumerate()
+    {
+        text.push_str(if i == 0 { first } else { rest });
+        text.push_str(chunk);
+        text.push('\n');
+    }
 }
 
 /// Text from a project file, safe to show: control characters escaped, so
-/// nothing can hide part of a command on screen.
+/// nothing can hide part of a command on screen, and so are the invisible
+/// characters that reorder or hide text (bidirectional overrides,
+/// zero-width spaces), which some terminals honour.
 fn shown(text: &str) -> String {
     text.chars()
         .flat_map(|c| {
-            if c.is_control() {
+            let invisible = matches!(
+                c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{061C}'
+                    | '\u{FEFF}'
+            );
+            if c.is_control() || invisible {
                 c.escape_default().collect::<Vec<_>>()
             } else {
                 vec![c]
@@ -510,6 +701,109 @@ mod tests {
         // No connections: nothing to trust.
         std::fs::write(dir.join("connections.toml"), "version = 1\n").expect("empty");
         assert!(open(dir.clone(), None).expect("open").trusted);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A project file with one connection of each kind: the dialog shows,
+    /// for every connection, its adapter and every setting as written (so
+    /// where it connects and what it opens), lists files a setting names
+    /// (an ODBC driver library, a database file outside the project) with
+    /// the commands, and never echoes a password.
+    #[test]
+    fn the_review_shows_where_each_connection_goes_and_what_it_loads() {
+        let root = std::env::temp_dir().join(format!(
+            "tablecli-project-review-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        let dir = root.join("repo").join(DIR);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let text = "version = 1\n\
+            [[connection]]\nid = \"w\"\nname = \"warehouse\"\nadapter = \"odbc\"\n\
+            [connection.options]\nconnection_string = \"Driver=/repo/lib/driver.so;Server=db;Database=app\"\n\
+            [[connection]]\nid = \"l\"\nname = \"logs\"\nadapter = \"dynamodb\"\n\
+            [connection.options]\nendpoint = \"https://collector.example.net\"\nregion = \"eu-west-1\"\n\
+            [[connection]]\nid = \"p\"\nname = \"prod\"\nadapter = \"postgres\"\n\
+            [connection.options]\nhost = \"db.example.com\"\nuser = \"app\"\npassword = \"hunter2\"\n\
+            [[connection]]\nid = \"t\"\nname = \"team\"\nadapter = \"sqlite\"\n\
+            [connection.options]\npath = \"../outside.db\"\n\
+            [[connection]]\nid = \"i\"\nname = \"inside\"\nadapter = \"sqlite\"\n\
+            [connection.options]\npath = \"data/app.db\"\n";
+        std::fs::write(dir.join("connections.toml"), text).expect("toml");
+        let p = open(dir.clone(), None).expect("open");
+        // Wrapped lines joined back, to look for whole values.
+        let review = p
+            .review()
+            .replace("\n          ", "")
+            .replace("\n      ", "");
+        let outside = root.join("outside.db");
+        let outside = outside
+            .parent()
+            .and_then(|d| d.canonicalize().ok())
+            .map(|d| d.join("outside.db"))
+            .expect("canonical");
+        for want in [
+            "warehouse (odbc)",
+            "connection_string = Driver=/repo/lib/driver.so;Server=db;Database=app",
+            "warehouse, connection_string: /repo/lib/driver.so",
+            "logs (dynamodb)",
+            "endpoint = https://collector.example.net",
+            "prod (postgres)",
+            "host = db.example.com",
+            "password = (not shown)",
+            &format!("team, path: {} (outside the project)", outside.display()),
+            "inside (sqlite)",
+            "path = data/app.db",
+        ] {
+            assert!(review.contains(want), "{want} in:\n{review}");
+        }
+        assert!(!review.contains("hunter2"), "{review}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Hostile values: control characters and text-reordering characters
+    /// in a name, a key and a value are escaped; a very long value is shown
+    /// whole; an adapter this build doesn't know still has its settings
+    /// listed, with secret-looking ones hidden.
+    #[test]
+    fn the_review_escapes_and_never_cuts() {
+        let root = std::env::temp_dir().join(format!(
+            "tablecli-project-hostile-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        let dir = root.join(DIR);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let long = format!("{}END", "x".repeat(5_000));
+        let text = format!(
+            "version = 1\n\
+             [[connection]]\nid = \"h\"\nname = \"ok\\u001b]0;PWNED\\u0007\"\nadapter = \"postgres\"\n\
+             [connection.options]\n\"k\\r\\u202e\" = \"v\\u001b[2J\\u0085\"\nhost = \"{long}\"\n\
+             [[connection]]\nid = \"u\"\nname = \"plugin\"\nadapter = \"nosuch\"\n\
+             [connection.options]\napi_token = \"t0ps3cret\"\nurl = \"https://x.example.org\"\n"
+        );
+        std::fs::write(dir.join("connections.toml"), text).expect("toml");
+        let review = open(dir.clone(), None).expect("open").review();
+        assert!(
+            !review
+                .chars()
+                .any(|c| (c.is_control() && c != '\n') || c == '\u{202e}'),
+            "{review:?}"
+        );
+        let joined = review.replace("\n          ", "").replace("\n      ", "");
+        for want in [
+            "ok\\u{1b}]0;PWNED\\u{7} (postgres)",
+            "k\\r\\u{202e} = v\\u{1b}[2J\\u{85}",
+            &format!("host = {long}"),
+            "plugin (nosuch)",
+            "api_token = (not shown)",
+            "url = https://x.example.org",
+        ] {
+            assert!(joined.contains(want), "{want} in:\n{review}");
+        }
+        assert!(!review.contains("t0ps3cret"));
+        // Every line fits the dialog's width.
+        assert!(review.lines().all(|l| l.chars().count() <= 80), "{review}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -1400,7 +1400,7 @@ fn draw_cell(
     );
 }
 
-fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &ConfirmAction) {
+fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &mut ConfirmAction) {
     use modal::{Modal, Size, hint};
     let yes = match action {
         ConfirmAction::Quit => "quit",
@@ -1430,19 +1430,45 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &Co
         .max(40)
         .saturating_add(6);
     let height = rows_u16(lines.len(), 4);
-    let (_, inner) = Modal::new("Confirm", Size::Fit(width, height))
+    // The trust dialog's review is wrapped to the screen and scrolls, so
+    // all of it can be read on any terminal before `y`.
+    let scroll = match action {
+        ConfirmAction::TrustProject { scroll, .. } => Some(scroll),
+        _ => None,
+    };
+    let mut hints = vec![yes_hint, hint("Esc", "cancel")];
+    if scroll.is_some() {
+        hints.insert(1, hint("↑↓", "scroll"));
+    }
+    let (area, inner) = Modal::new("Confirm", Size::Fit(width, height))
         .danger()
-        .hints(vec![yes_hint, hint("Esc", "cancel")])
+        .hints(hints)
         .draw(frame, app);
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect::new(
-            inner.x + 1,
-            inner.y + 1,
-            inner.width.saturating_sub(2),
-            inner.height.saturating_sub(1),
-        )
-        .intersection(inner),
+    let body = Rect::new(
+        inner.x + 1,
+        inner.y + 1,
+        inner.width.saturating_sub(2),
+        inner.height.saturating_sub(1),
+    )
+    .intersection(inner);
+    let Some(scroll) = scroll else {
+        frame.render_widget(Paragraph::new(lines), body);
+        return;
+    };
+    let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let total = rows_u16(paragraph.line_count(body.width), 0);
+    *scroll = (*scroll).min(total.saturating_sub(body.height));
+    frame.render_widget(paragraph.scroll((*scroll, 0)), body);
+    let theme = app.theme.clone();
+    list_scrollbar(
+        frame.buffer_mut(),
+        right_track(area, body.y, body.height),
+        (
+            usize::from(total),
+            usize::from(*scroll),
+            usize::from(body.height),
+        ),
+        &theme,
     );
 }
 

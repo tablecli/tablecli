@@ -369,6 +369,8 @@ pub(crate) enum ConfirmAction {
     TrustProject {
         session: SessionId,
         then: crate::connections::TrustThen,
+        /// First line of the review shown (it scrolls).
+        scroll: u16,
     },
     CloseTab(u64),
     Quit,
@@ -2894,6 +2896,9 @@ impl App {
             }
             return;
         }
+        if self.scroll_trust_review(&key) {
+            return;
+        }
         if let Some(Overlay::Confirm { action, .. }) = &self.overlay {
             let action = action.clone();
             // Back to whatever was underneath (e.g. the connections list).
@@ -2915,7 +2920,7 @@ impl App {
                 match action {
                     ConfirmAction::DeleteSession(id) => self.delete_session(id),
                     ConfirmAction::ForgetRecent(r) => self.forget_recent(&r),
-                    ConfirmAction::TrustProject { session, then } => {
+                    ConfirmAction::TrustProject { session, then, .. } => {
                         self.trust_project(session, then);
                     }
                     ConfirmAction::Quit => self.should_quit = true,

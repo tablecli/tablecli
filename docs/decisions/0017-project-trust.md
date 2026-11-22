@@ -117,3 +117,29 @@ new version, the next time it is opened in the project. The connections
 already listed stay as they were reviewed for the rest of the run. The
 user's own `connections.toml` is merged instead: the save applies its
 one change to the file as it is, under a lock.
+
+## Amended 2026-11-22 (milestone 26.5)
+
+The dialog listed commands, SSH destinations and environment variables,
+but a connection file can make this machine do more than that: an ODBC
+connection string's `Driver=` names a library that is loaded into the
+plugin process (code from the repository, run), and a server address or
+an S3 or DynamoDB `endpoint` decides where the user's credentials and
+queries are sent. The dialog now also lists every connection with its
+adapter and every setting as the file has it, and, next to the
+commands, every file a setting names, with whether it is inside the
+project. It stays generic over adapters: it asks an adapter only which
+options are secret (their values are never shown; for an adapter this
+build doesn't have, options named like a password, secret or token) and
+which name a file; other files are recognised by their form (an
+absolute or explicitly relative path, or a library or program by its
+extension), in a whole value or in a `key=value;` list. The dialog
+scrolls, and its text escapes control characters and the invisible
+characters that reorder text. `--trust-project` still trusts without
+showing anything; its help now says so and what trusting allows.
+
+Considered: a new piece of option metadata ("this option can load
+code"), set by the ODBC adapter. It would have to travel through the
+plugin protocol (ODBC ships as a plugin) and would still not cover a
+plugin that doesn't set it; listing every setting covers every adapter
+and plugin as it is.

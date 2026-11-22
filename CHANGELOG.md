@@ -225,6 +225,29 @@ message saying what runs; a run no longer refuses to start during an
 import, it waits. An open transaction doesn't hold the connection between
 runs, and catalog loads don't wait. The trade-offs are in
 [ADR 0003](docs/decisions/0003-async-streaming-execution.md).
+### 2026-11-22 — The trust dialog shows what a connection loads and where it connects
+
+The dialog before a project's connections are used listed the commands
+they run and the environment variables they read. A connection file can
+do more: an ODBC connection string with `Driver=/path/to/library` loads
+that library into the plugin process (shown by hand: a library whose
+constructor writes a file did, after `--trust-project`), an `endpoint`
+that isn't the service's own sends signed requests to a host the file
+chose, and nothing showed where any connection connects. The dialog now
+lists every connection with its adapter and all its settings as written
+(passwords never shown), and, with the commands, every file a setting
+names, whether a database file, a socket or a driver library, with
+whether it is inside the project. It is generic over adapters: it uses
+only what adapters already declare (which options are secret, which
+name a file) and recognises other paths by their form, so a new adapter
+or plugin needs nothing. Its text is wrapped to the screen and scrolls
+with the arrows, page keys, Home/End and the wheel, so all of it can be
+read on a small terminal before `y`; control characters and the
+invisible characters that reorder text are escaped, also in connection
+names, which weren't before. `--trust-project`'s help says what
+trusting allows and that nothing is shown first. See the amendment to
+[ADR 0017](docs/decisions/0017-project-trust.md).
+
 ### 2026-11-22 — Saving connections keeps what was written to the file meanwhile
 
 The connections file was read at start and written whole at every save,

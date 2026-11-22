@@ -151,8 +151,11 @@ struct Cli {
 
     /// Trust the project in the current directory (its
     /// `.tablecli/connections.toml` as it is now), so its connections may
-    /// run their commands and be opened by name, also with -e/-f. Asked
-    /// again when the file changes.
+    /// run their commands, open or load the files their settings name,
+    /// connect where they say, and be opened by name, also with -e/-f.
+    /// Nothing is shown first: read the file (or choose one of its
+    /// connections in tablecli, which shows all that). Asked again when
+    /// the file changes.
     #[arg(long)]
     trust_project: bool,
 
