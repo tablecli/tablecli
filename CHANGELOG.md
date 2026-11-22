@@ -69,6 +69,39 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Connections say whether a transaction is open
+
+A connection can now say whether a transaction is open on its session
+after the statement it just ran, failed or not
+(`Connection::transaction_open`, `None` by default: the connection can't
+tell). It answers from what it learned while the statement ran, without
+asking the server again when asked. Whether a transaction is open has so
+far been worked out from the words of the statements, and the server
+doesn't always agree: SQLite rolls the whole transaction back when an
+`INSERT`, `UPDATE` or `DELETE` in it is cancelled, MySQL commits it before
+DDL, SQL Server keeps one open after the first `COMMIT` of two nested
+`BEGIN TRANSACTION`s, ends it on `ROLLBACK TRANSACTION name` with the
+transaction's name, and on an error with `XACT_ABORT ON`.
+
+- SQLite answers from its autocommit state, at no cost.
+- MySQL answers from the status flags the server sends with each reply,
+  at no cost after a statement that succeeded. An error reply carries no
+  flags, so after a failed statement it asks with `SHOW COUNT(*)
+  WARNINGS`: one round trip, and unlike `DO 0` it leaves the error for a
+  `SHOW WARNINGS` of the user's.
+- SQL Server answers from `@@TRANCOUNT`. After a statement without a
+  result set it was already asked for `@@ROWCOUNT`, and both now come in
+  that one query: no extra round trip. After a statement with a result
+  set, and after a failed one, it costs one more round trip. Measured on a
+  local SQL Server 2022 container (2,000 statements each, four rounds):
+  `SELECT 1` went from 0.43 ms to 0.85–0.93 ms a statement, an `UPDATE`
+  stayed at 0.76–0.94 ms (0.85–0.87 ms before, within the noise). Over a
+  network a read costs one more network round trip.
+
+DuckDB, Postgres (whose driver doesn't expose the server's transaction
+status) and plugins don't say; for them the words decide as before. Part
+of 26.2; the application uses it in the next change.
+
 ### 2026-11-22 — `BEGIN TRY` and `BEGIN … END` don't open a transaction
 
 Whether a statement opens a transaction was read from its first word:

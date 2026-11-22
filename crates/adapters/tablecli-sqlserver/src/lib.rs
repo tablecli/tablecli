@@ -23,7 +23,7 @@ use futures_util::TryStreamExt;
 use tablecli_core::{
     Adapter, AdapterInfo, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig, Connection,
     Dialect, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget,
-    Result, RowSink, ServerUrl, Value, async_trait, secrecy::SecretString,
+    Result, RowSink, ServerUrl, TransactionFlag, Value, async_trait, secrecy::SecretString,
 };
 use tablecli_core::{Encryption, Transport};
 use tiberius::{AuthMethod, Client, ColumnType, EncryptionLevel, QueryItem};
@@ -214,6 +214,7 @@ impl Adapter for SqlServerAdapter {
             exec: Mutex::new(Some(exec)),
             meta: Mutex::new(None),
             running: Arc::new(std::sync::Mutex::new(None)),
+            transaction: TransactionFlag::default(),
         }))
     }
 }
@@ -314,6 +315,9 @@ struct MsConnection {
     meta: Mutex<Option<Tds>>,
     /// Wakes the running statement to cancel it.
     running: Arc<std::sync::Mutex<Option<Arc<Notify>>>>,
+    /// Whether a transaction is open on the session that runs statements
+    /// (`@@TRANCOUNT` after the last one).
+    transaction: TransactionFlag,
 }
 
 /// The error when cancelling left the session out of step.
@@ -413,19 +417,37 @@ async fn stream(
     Ok(shown.is_some())
 }
 
-/// `@@ROWCOUNT` of the statement just run, when it touched rows.
+/// `@@ROWCOUNT` of the statement just run, when it touched rows, and
+/// whether a transaction is open after it (`@@TRANCOUNT`), in one round
+/// trip.
 async fn rows_affected(
     client: &mut Tds,
-) -> std::result::Result<Option<u64>, tiberius::error::Error> {
+) -> std::result::Result<(Option<u64>, bool), tiberius::error::Error> {
     let row = client
-        .simple_query("SELECT CAST(@@ROWCOUNT AS bigint)")
+        .simple_query("SELECT CAST(@@ROWCOUNT AS bigint), @@TRANCOUNT")
         .await?
         .into_row()
         .await?;
-    Ok(row
+    let affected = row
+        .as_ref()
         .and_then(|r| r.get::<i64, _>(0))
         .and_then(|n| u64::try_from(n).ok())
-        .filter(|n| *n > 0))
+        .filter(|n| *n > 0);
+    let open = row.and_then(|r| r.get::<i32, _>(1)).is_some_and(|n| n > 0);
+    Ok((affected, open))
+}
+
+/// Whether a transaction is open on the session (`@@TRANCOUNT`): a batch
+/// can open, end or keep one whatever its words say (`BEGIN TRY`, nested
+/// `BEGIN TRANSACTION`, `ROLLBACK TRANSACTION name`, an error with
+/// `XACT_ABORT ON`).
+async fn transaction_open(client: &mut Tds) -> std::result::Result<bool, tiberius::error::Error> {
+    let row = client
+        .simple_query("SELECT @@TRANCOUNT")
+        .await?
+        .into_row()
+        .await?;
+    Ok(row.and_then(|r| r.get::<i32, _>(0)).is_some_and(|n| n > 0))
 }
 
 /// Sends `sql` and reads its whole reply, keeping the showplan documents
@@ -487,7 +509,7 @@ impl Connection for MsConnection {
         }
         let work = async {
             match stream(client, &sql, &mut sink).await {
-                Ok(true) => Ok(None),
+                Ok(true) => Ok((None, transaction_open(client).await?)),
                 Ok(false) => rows_affected(client).await,
                 Err(e) => Err(e),
             }
@@ -510,22 +532,48 @@ impl Connection for MsConnection {
             // is dropped and the next statement opens a new one.
             let ack = tokio::time::timeout(CONNECT_TIMEOUT, client.cancel_query()).await;
             return match ack {
-                Ok(Ok(())) => Err(Error::Cancelled),
+                Ok(Ok(())) => {
+                    self.transaction.set(transaction_open(client).await.ok());
+                    Err(Error::Cancelled)
+                }
                 Ok(Err(_)) | Err(_) => {
                     *guard = None;
+                    self.transaction.set(Some(false));
                     Err(Error::Query(CANCEL_RESET.into()))
                 }
             };
         };
         match result {
-            Ok(affected) => Ok(sink.finish(affected).await),
+            Ok((affected, open)) => {
+                self.transaction.set(Some(open));
+                Ok(sink.finish(affected).await)
+            }
             Err(e) => {
-                if !session_ok(&e) {
+                if session_ok(&e) {
+                    // An error can end the transaction (`XACT_ABORT ON`,
+                    // a deadlock, severity 16 in a trigger) or not.
+                    match transaction_open(client).await {
+                        Ok(open) => self.transaction.set(Some(open)),
+                        Err(asking) => {
+                            if !session_ok(&asking) {
+                                *guard = None;
+                            }
+                            self.transaction.set(None);
+                        }
+                    }
+                } else {
+                    // The next statement runs on a new session, which has
+                    // no transaction.
                     *guard = None;
+                    self.transaction.set(Some(false));
                 }
                 Err(query_error(&e))
             }
         }
+    }
+
+    fn transaction_open(&self) -> Option<bool> {
+        self.transaction.get()
     }
 
     /// Showplan XML on the user's session (so temporary tables and `USE`

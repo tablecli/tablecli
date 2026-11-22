@@ -358,6 +358,14 @@ impl BlockingConnection for SqliteConnection {
         Ok(ddl.map(|s| format!("{s};")))
     }
 
+    /// SQLite knows without asking: outside a transaction a connection is
+    /// in autocommit mode. That also covers a transaction SQLite ended by
+    /// itself (a cancelled `INSERT`, `UPDATE` or `DELETE`, some errors such
+    /// as `SQLITE_FULL`, roll the whole of it back).
+    fn transaction_open(&self) -> Option<bool> {
+        Some(!self.conn.is_autocommit())
+    }
+
     fn canceller(&self) -> Option<Canceller> {
         let handle = self.conn.get_interrupt_handle();
         Some(Canceller::from_fn(move || handle.interrupt()))

@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use async_trait::async_trait;
 
@@ -126,6 +127,22 @@ pub trait Connection: Send + Sync {
         Ok(None)
     }
 
+    /// Whether a transaction is open on the session that runs statements,
+    /// as the session said after the last statement it ran, whether that
+    /// statement succeeded, failed or was cancelled. The server can end a
+    /// transaction without a `COMMIT` or `ROLLBACK` (DDL in MySQL, a cancel
+    /// in SQLite, an error with `XACT_ABORT` in SQL Server) and keep one
+    /// open after a statement that looks like an end (a nested `COMMIT`);
+    /// the application believes this over the text of the statements.
+    ///
+    /// `None`: the connection can't tell; the application then goes by the
+    /// statements' text ([`crate::transaction_effect`]). Called right after
+    /// each statement, so it must be cheap and must not wait: return what
+    /// was learned while the statement ran, not ask the server now.
+    fn transaction_open(&self) -> Option<bool> {
+        None
+    }
+
     /// A handle that cancels the currently running statement from any task.
     fn canceller(&self) -> Option<Canceller> {
         None
@@ -143,6 +160,37 @@ pub trait Connection: Send + Sync {
     /// Closes the connection gracefully. Dropping it must also be safe.
     async fn close(&self) -> Result<()> {
         Ok(())
+    }
+}
+
+/// What a connection last learned of its session's transaction, kept
+/// where [`Connection::transaction_open`] can read it without waiting:
+/// set while a statement runs, read from any thread.
+#[derive(Debug, Default)]
+pub struct TransactionFlag(AtomicU8);
+
+impl TransactionFlag {
+    const UNKNOWN: u8 = 0;
+    const CLOSED: u8 = 1;
+    const OPEN: u8 = 2;
+
+    /// Records what the session said (`None`: it didn't say).
+    pub fn set(&self, open: Option<bool>) {
+        let v = match open {
+            None => Self::UNKNOWN,
+            Some(false) => Self::CLOSED,
+            Some(true) => Self::OPEN,
+        };
+        self.0.store(v, Ordering::SeqCst);
+    }
+
+    /// What was recorded last, for [`Connection::transaction_open`].
+    pub fn get(&self) -> Option<bool> {
+        match self.0.load(Ordering::SeqCst) {
+            Self::OPEN => Some(true),
+            Self::CLOSED => Some(false),
+            _ => None,
+        }
     }
 }
 

@@ -64,6 +64,7 @@ async fn sqlserver() {
     types_and_dml(&conn).await;
     limits_and_result_sets(&conn).await;
     errors_and_transactions(&conn).await;
+    transaction_state(&conn).await;
     encryption(&db.url).await;
     go_batches(&conn).await;
     plans(&conn).await;
@@ -226,6 +227,69 @@ async fn errors_and_transactions(conn: &Arc<dyn Connection>) {
     )
     .await;
     assert_eq!(rows, vec![vec![Value::Int(0)]]);
+}
+
+/// The connection says whether a transaction is open after each batch,
+/// from `@@TRANCOUNT`, whatever the batch's words say (26.2).
+async fn transaction_state(conn: &Arc<dyn Connection>) {
+    let open = || conn.transaction_open();
+    ok(conn, "SELECT 1").await;
+    assert_eq!(open(), Some(false));
+    ok(
+        conn,
+        "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH",
+    )
+    .await;
+    assert_eq!(open(), Some(false), "BEGIN TRY");
+    ok(conn, "BEGIN UPDATE dbo.t SET name = name WHERE 1 = 0 END").await;
+    assert_eq!(open(), Some(false), "BEGIN … END");
+    ok(conn, "BEGIN TRANSACTION").await;
+    assert_eq!(open(), Some(true));
+    ok(conn, "BEGIN TRANSACTION").await;
+    ok(conn, "COMMIT").await;
+    assert_eq!(open(), Some(true), "one of two committed");
+    ok(conn, "SELECT name FROM dbo.t").await;
+    assert_eq!(open(), Some(true), "after a result set");
+    ok(conn, "COMMIT").await;
+    assert_eq!(open(), Some(false));
+    ok(conn, "BEGIN TRANSACTION t1").await;
+    ok(conn, "SAVE TRANSACTION sp1").await;
+    ok(conn, "ROLLBACK TRANSACTION sp1").await;
+    assert_eq!(open(), Some(true), "rolled back to a savepoint");
+    ok(conn, "ROLLBACK TRANSACTION t1").await;
+    assert_eq!(open(), Some(false), "the transaction's own name");
+    // A batch that opens one in a block.
+    ok(
+        conn,
+        "BEGIN TRY BEGIN TRANSACTION END TRY BEGIN CATCH END CATCH",
+    )
+    .await;
+    assert_eq!(open(), Some(true));
+    ok(conn, "ROLLBACK").await;
+
+    // An error keeps the transaction, or with `XACT_ABORT ON` ends it.
+    ok(conn, "BEGIN TRANSACTION").await;
+    run(conn, "SELECT * FROM nope", None)
+        .await
+        .expect_err("missing table");
+    assert_eq!(open(), Some(true));
+    run(conn, "SELECT 1 / 0", None)
+        .await
+        .expect_err("divide by zero");
+    assert_eq!(open(), Some(true));
+    ok(conn, "SET XACT_ABORT ON").await;
+    run(conn, "SELECT 1 / 0", None)
+        .await
+        .expect_err("divide by zero");
+    assert_eq!(open(), Some(false), "XACT_ABORT rolled it back");
+    ok(conn, "SET XACT_ABORT OFF").await;
+    // Implicit transactions: the first statement that writes opens one.
+    ok(conn, "SET IMPLICIT_TRANSACTIONS ON").await;
+    ok(conn, "INSERT INTO dbo.t (name) VALUES (N'implicit')").await;
+    assert_eq!(open(), Some(true));
+    ok(conn, "ROLLBACK").await;
+    ok(conn, "SET IMPLICIT_TRANSACTIONS OFF").await;
+    assert_eq!(open(), Some(false));
 }
 
 async fn encryption(url: &str) {

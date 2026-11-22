@@ -272,3 +272,51 @@ async fn rows_affected_is_the_statements_own_count() {
     assert!(s.truncated);
     assert_eq!(s.rows_affected, Some(3));
 }
+
+/// The connection says whether a transaction is open after each statement,
+/// also when SQLite ended one by itself: a cancelled INSERT inside a
+/// transaction rolls all of it back (26.2).
+#[tokio::test]
+async fn says_whether_a_transaction_is_open() {
+    let conn = memory().await;
+    let open = || conn.transaction_open();
+    run(&conn, "SELECT 1", None).await.expect("select");
+    assert_eq!(open(), Some(false));
+    run(&conn, "BEGIN", None).await.expect("begin");
+    assert_eq!(open(), Some(true));
+    run(&conn, "SELECT * FROM nope", None)
+        .await
+        .expect_err("an error keeps the transaction");
+    assert_eq!(open(), Some(true));
+    run(&conn, "COMMIT", None).await.expect("commit");
+    assert_eq!(open(), Some(false));
+    // A savepoint outside a transaction opens one; its release ends it.
+    run(&conn, "SAVEPOINT a", None).await.expect("savepoint");
+    assert_eq!(open(), Some(true));
+    run(&conn, "RELEASE a", None).await.expect("release");
+    assert_eq!(open(), Some(false));
+
+    run(&conn, "BEGIN IMMEDIATE", None).await.expect("begin");
+    run(&conn, "INSERT INTO users (email) VALUES ('d@x.dev')", None)
+        .await
+        .expect("insert");
+    let canceller = conn.canceller().expect("sqlite can cancel");
+    let long = "INSERT INTO users (email) WITH RECURSIVE c(x) AS \
+                (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT 'e' || x FROM c";
+    let task = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, long, None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("stops after cancel")
+        .expect("task");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!(open(), Some(false), "SQLite rolled the transaction back");
+    let (_, _, rows) = run(&conn, "SELECT count(*) FROM users", None)
+        .await
+        .expect("count");
+    assert_eq!(rows, vec![vec![Value::Int(3)]], "nothing of it is left");
+}

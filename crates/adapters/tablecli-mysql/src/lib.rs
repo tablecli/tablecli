@@ -17,14 +17,14 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use mysql_async::consts::{ColumnFlags, ColumnType};
+use mysql_async::consts::{ColumnFlags, ColumnType, StatusFlags};
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts, OptsBuilder, SslOpts, Value as MyValue};
 use tablecli_core::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
     Connection, Dialect, Encryption, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec,
-    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Token, TokenKind, Transport, Value,
-    async_trait, secrecy::SecretString, tokenize,
+    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Token, TokenKind, TransactionFlag,
+    Transport, Value, async_trait, secrecy::SecretString, tokenize,
 };
 use tokio::sync::Mutex;
 
@@ -203,6 +203,7 @@ impl Adapter for MySqlAdapter {
             opts,
             exec_id,
             encryption,
+            transaction: TransactionFlag::default(),
         }))
     }
 }
@@ -287,6 +288,9 @@ struct MyConnection {
     exec_id: u32,
     /// How the session is protected (with `prefer`, whether TLS was taken).
     encryption: Encryption,
+    /// Whether a transaction is open on the session that runs statements,
+    /// after the last one ([`Exec::transaction_open`]).
+    transaction: TransactionFlag,
 }
 
 /// The names (in lower case) of the server's stored functions that may
@@ -321,6 +325,10 @@ const CHANGING_FUNCTIONS: &str = "SELECT DISTINCT LOWER(ROUTINE_NAME) \
      FROM information_schema.ROUTINES \
      WHERE ROUTINE_TYPE = 'FUNCTION' \
        AND SQL_DATA_ACCESS NOT IN ('NO SQL', 'READS SQL DATA')";
+
+/// A statement that changes nothing, not even the warnings of the one
+/// before, and whose reply carries the session's status flags.
+const ASK_STATUS: &str = "SHOW COUNT(*) WARNINGS";
 
 /// The session running user statements, and what the adapter knows of it.
 struct Exec {
@@ -563,6 +571,25 @@ impl Exec {
         Ok(())
     }
 
+    /// Whether a transaction is open, from the status flags the server
+    /// sends with every reply (no round trip). An error reply has none, and
+    /// the driver forgets those of the reply before: after a failed
+    /// statement the server is asked with `SHOW COUNT(*) WARNINGS`, a
+    /// diagnostic statement, which unlike `DO 0` keeps the error for a
+    /// `SHOW WARNINGS` of the user's.
+    async fn transaction_open(&mut self, failed: bool) -> Option<bool> {
+        if failed {
+            if self.conn.is_disconnected() {
+                return None;
+            }
+            self.conn.query_drop(ASK_STATUS).await.ok()?;
+        }
+        self.conn.last_ok_packet().map(|ok| {
+            ok.status_flags()
+                .contains(StatusFlags::SERVER_STATUS_IN_TRANS)
+        })
+    }
+
     async fn set(&mut self, want: SelectLimit) -> Result<()> {
         if let Some(stmt) = want.statement() {
             self.conn.query_drop(stmt).await.map_err(query_error)?;
@@ -634,8 +661,48 @@ impl MyConnection {
 
 #[async_trait]
 impl Connection for MyConnection {
-    async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+    async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
         let mut exec = self.exec.lock().await;
+        let result = self.run(&mut exec, sql, sink).await;
+        let open = exec.transaction_open(result.is_err()).await;
+        self.transaction.set(open);
+        result
+    }
+
+    fn transaction_open(&self) -> Option<bool> {
+        self.transaction.get()
+    }
+
+    async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        let parent = parent.clone();
+        self.with_meta(async move |conn| catalog::children(conn, &parent).await)
+            .await
+    }
+
+    async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
+        let path = path.clone();
+        self.with_meta(async move |conn| catalog::ddl(conn, &path).await)
+            .await
+    }
+
+    fn transport(&self) -> Option<Transport> {
+        Some(Transport {
+            encryption: self.encryption,
+            fix: "TLS: Verify full (tls=verify-full)",
+        })
+    }
+
+    fn canceller(&self) -> Option<Canceller> {
+        Some(Canceller::new(KillQuery {
+            opts: self.opts.clone(),
+            id: self.exec_id,
+        }))
+    }
+}
+
+impl MyConnection {
+    /// Runs `sql` on the session, streaming its first result set into `sink`.
+    async fn run(&self, exec: &mut Exec, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
         exec.prepare(sql, sink.limit(), self).await?;
         let mut result = exec.conn.query_iter(sql).await.map_err(query_error)?;
         let columns = result.columns_ref().to_vec();
@@ -670,32 +737,6 @@ impl Connection for MyConnection {
         // is still read.
         result.drop_result().await.map_err(query_error)?;
         Ok(sink.finish(None).await)
-    }
-
-    async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
-        let parent = parent.clone();
-        self.with_meta(async move |conn| catalog::children(conn, &parent).await)
-            .await
-    }
-
-    async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
-        let path = path.clone();
-        self.with_meta(async move |conn| catalog::ddl(conn, &path).await)
-            .await
-    }
-
-    fn transport(&self) -> Option<Transport> {
-        Some(Transport {
-            encryption: self.encryption,
-            fix: "TLS: Verify full (tls=verify-full)",
-        })
-    }
-
-    fn canceller(&self) -> Option<Canceller> {
-        Some(Canceller::new(KillQuery {
-            opts: self.opts.clone(),
-            id: self.exec_id,
-        }))
     }
 }
 

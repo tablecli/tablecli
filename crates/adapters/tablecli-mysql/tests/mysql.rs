@@ -741,3 +741,67 @@ async fn prefer_reports_tls_and_never_retries_after_an_auth_error() {
         assert!(after - before <= 2);
     }
 }
+
+/// The connection says whether a transaction is open after each statement,
+/// from the server's status flags: also after DDL, which commits the open
+/// transaction, and after an error, whose warnings stay for the user's
+/// `SHOW WARNINGS` (26.2).
+#[tokio::test]
+async fn says_whether_a_transaction_is_open() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let schema = fresh_db(&conn, "tx_state").await;
+    let t = format!("{schema}.t");
+    let open = || conn.transaction_open();
+    run(
+        &conn,
+        &format!("CREATE TABLE {t} (n INT PRIMARY KEY)"),
+        None,
+    )
+    .await
+    .expect("create");
+    assert_eq!(open(), Some(false));
+    run(&conn, "START TRANSACTION", None).await.expect("begin");
+    assert_eq!(open(), Some(true));
+    // (Without a row limit: setting `sql_select_limit` back for the
+    // `SHOW WARNINGS` below would clear the warnings itself.)
+    run(&conn, &format!("SELECT * FROM {t}"), None)
+        .await
+        .expect("a read");
+    assert_eq!(open(), Some(true), "after a result set");
+    run(&conn, &format!("INSERT INTO {t} VALUES (1)"), None)
+        .await
+        .expect("insert");
+    let err = run(&conn, &format!("INSERT INTO {t} VALUES (1)"), None)
+        .await
+        .expect_err("duplicate");
+    assert!(err.to_string().contains("1062"), "{err}");
+    assert_eq!(open(), Some(true), "an error keeps the transaction");
+    let (_, _, warnings) = run(&conn, "SHOW WARNINGS", None).await.expect("warnings");
+    assert!(
+        warnings.iter().any(|w| w.get(1) == Some(&Value::Int(1062))),
+        "the error is still there: {warnings:?}"
+    );
+    run(&conn, &format!("CREATE TABLE {t}2 (n INT)"), None)
+        .await
+        .expect("DDL");
+    assert_eq!(open(), Some(false), "DDL committed the transaction");
+    run(&conn, "BEGIN", None).await.expect("begin");
+    run(&conn, "COMMIT AND CHAIN", None).await.expect("chain");
+    assert_eq!(open(), Some(true));
+    run(&conn, "ROLLBACK", None).await.expect("rollback");
+    assert_eq!(open(), Some(false));
+    // With autocommit off, a statement that reads a table opens one.
+    run(&conn, "SET autocommit = 0", None).await.expect("off");
+    run(&conn, &format!("SELECT * FROM {t}"), None)
+        .await
+        .expect("a read");
+    assert_eq!(open(), Some(true));
+    run(&conn, "ROLLBACK", None).await.expect("rollback");
+    run(&conn, "SET autocommit = 1", None).await.expect("on");
+    assert_eq!(open(), Some(false));
+    run(&conn, &format!("DROP DATABASE {schema}"), None)
+        .await
+        .expect("cleanup");
+}

@@ -13,7 +13,7 @@ use std::thread;
 use async_trait::async_trait;
 use tokio::sync::oneshot;
 
-use crate::adapter::{Canceller, Connection};
+use crate::adapter::{Canceller, Connection, TransactionFlag};
 use crate::catalog::{CatalogEntry, ObjectPath};
 use crate::error::{Error, Result};
 use crate::sink::{BlockingRowSink, ExecSummary, RowSink};
@@ -31,6 +31,12 @@ pub trait BlockingConnection: 'static {
     /// See [`Connection::ddl`].
     fn ddl(&mut self, _path: &ObjectPath) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// See [`Connection::transaction_open`]. Asked on the worker thread
+    /// after each statement; the answer is kept for the async side.
+    fn transaction_open(&self) -> Option<bool> {
+        None
     }
 
     /// A thread-safe handle that interrupts the running statement. Called once,
@@ -66,6 +72,8 @@ where
 {
     let (cmd_tx, cmd_rx) = std_mpsc::channel::<Command>();
     let (ready_tx, ready_rx) = oneshot::channel::<Result<Option<Canceller>>>();
+    let transaction = Arc::new(TransactionFlag::default());
+    let told = transaction.clone();
 
     thread::Builder::new()
         .name(format!("tablecli-{name}"))
@@ -84,7 +92,11 @@ where
             while let Ok(cmd) = cmd_rx.recv() {
                 match cmd {
                     Command::Execute { sql, sink, reply } => {
-                        let _ = reply.send(conn.execute(&sql, sink));
+                        let result = conn.execute(&sql, sink);
+                        // Before the reply, so it is there when the
+                        // statement's caller asks.
+                        told.set(conn.transaction_open());
+                        let _ = reply.send(result);
                     }
                     Command::Children { path, reply } => {
                         let _ = reply.send(conn.children(&path));
@@ -101,12 +113,15 @@ where
     Ok(Arc::new(BlockingBridge {
         tx: cmd_tx,
         canceller,
+        transaction,
     }))
 }
 
 struct BlockingBridge {
     tx: std_mpsc::Sender<Command>,
     canceller: Option<Canceller>,
+    /// What the connection said after the last statement.
+    transaction: Arc<TransactionFlag>,
 }
 
 impl BlockingBridge {
@@ -134,6 +149,10 @@ impl Connection for BlockingBridge {
     async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
         let path = path.clone();
         self.call(|reply| Command::Ddl { path, reply }).await
+    }
+
+    fn transaction_open(&self) -> Option<bool> {
+        self.transaction.get()
     }
 
     fn canceller(&self) -> Option<Canceller> {
@@ -212,6 +231,67 @@ mod tests {
         let children = conn.children(&ObjectPath::root()).await.expect("children");
         assert_eq!(children[0].name, "t2", "state persists across calls");
         assert!(conn.ddl(&ObjectPath::root()).await.expect("ddl").is_none());
+    }
+
+    /// Says a transaction is open after `begin` until `end`, failed or not.
+    struct Tracked {
+        open: bool,
+    }
+
+    impl BlockingConnection for Tracked {
+        fn execute(&mut self, sql: &str, sink: BlockingRowSink) -> Result<ExecSummary> {
+            match sql {
+                "begin" => self.open = true,
+                "end" => {
+                    self.open = false;
+                    return Err(Error::query("ended, and failed"));
+                }
+                _ => {}
+            }
+            Ok(sink.finish(None))
+        }
+
+        fn children(&mut self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+            Ok(Vec::new())
+        }
+
+        fn transaction_open(&self) -> Option<bool> {
+            Some(self.open)
+        }
+    }
+
+    /// What the connection says after a statement is there as soon as the
+    /// statement returns; unknown before the first and by default.
+    #[tokio::test]
+    async fn the_transaction_state_follows_each_statement() {
+        let conn = spawn_blocking_connection("test", || Ok(Tracked { open: false }))
+            .await
+            .expect("open");
+        assert_eq!(conn.transaction_open(), None);
+        conn.execute("begin", RowSink::channel(None).0)
+            .await
+            .expect("begin");
+        assert_eq!(conn.transaction_open(), Some(true));
+        conn.execute("select", RowSink::channel(None).0)
+            .await
+            .expect("select");
+        assert_eq!(conn.transaction_open(), Some(true));
+        conn.execute("end", RowSink::channel(None).0)
+            .await
+            .expect_err("fails");
+        assert_eq!(conn.transaction_open(), Some(false));
+
+        let fake = spawn_blocking_connection("test", || {
+            Ok(Fake {
+                calls: Rc::new(Cell::new(0)),
+            })
+        })
+        .await
+        .expect("open");
+        fake.execute("select", RowSink::channel(Some(1)).0)
+            .await
+            .expect("select");
+        assert_eq!(fake.transaction_open(), None, "doesn't say");
     }
 
     #[tokio::test]
