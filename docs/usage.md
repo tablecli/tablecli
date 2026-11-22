@@ -92,7 +92,15 @@ checkbox does it for one saved connection. The top bar then says
   (`set_config`, `pg_terminate_backend`, `pg_cancel_backend`, `lo_import`,
   `lo_export`, `lo_unlink`, `dblink`, `dblink_exec`, `nextval`, `setval`,
   `load_extension`, …); and MySQL executable comments (`/*! … */`,
-  `/*M! … */`), in every dialect.
+  `/*M! … */`), in every dialect. On SQL Server and ODBC, where T-SQL runs
+  a statement that follows another without `;` (`SELECT 1 DBCC …`), the
+  T-SQL statements that write or act on the server are refused wherever
+  they start: `DBCC`, `KILL`, `SHUTDOWN`, `BACKUP`, `RESTORE`, `DENY`,
+  `RECONFIGURE`, `DISABLE` / `ENABLE TRIGGER`, `SETUSER`, `WRITETEXT`,
+  `UPDATETEXT` and the Service Broker statements (`RECEIVE`, `SEND ON
+  CONVERSATION`, …). A column named like one of them must be written in
+  brackets (`[backup]`) or with its table (`t.backup`), as T-SQL already
+  asks for its reserved words.
 
 Which layer holds where:
 

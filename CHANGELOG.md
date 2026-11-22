@@ -197,6 +197,29 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — Read-only: T-SQL statements that follow without a semicolon are refused (25.2)
+
+T-SQL runs a statement that follows another in the same batch without
+`;`, and the read-only check looked at the first word and then for words
+that write: `DBCC`, `KILL`, `SHUTDOWN`, `BACKUP`, `RESTORE`, `DENY`,
+`RECONFIGURE` and `DISABLE` / `ENABLE TRIGGER` weren't among them. On SQL
+Server 2022 with `--read-only`, `select 1 dbcc checkident('dbo.r2',
+reseed, 500)` ran and moved the table's identity. On a standalone SQL
+Server, ODBC and plugins that check is the only protection. Those
+statements, with `SETUSER`, `WRITETEXT`, `UPDATETEXT` and the Service
+Broker ones (`RECEIVE`, `SEND ON CONVERSATION`, `END CONVERSATION`, …),
+are now refused wherever they start, for the SQL Server and ANSI dialects
+(an ODBC connection may reach SQL Server). A word next to a `.` is part
+of a qualified name and a quoted one is a name, so `t.backup` and
+`[backup]` still read; a bare `backup` is refused, which costs nothing on
+SQL Server, where these words are reserved and must be quoted to be names
+anyway. `DISABLE`, `ENABLE`, `SEND` and `END` aren't reserved, so they
+count only with the words that make them a statement (`DISABLE
+TRIGGER`), and a column named `send` passes. Postgres, MySQL and the
+other dialects keep reading these words as names: they have no such
+statements, or a server-side mode that catches them. `docs/usage.md`
+lists them.
+
 ### 2026-11-22 — MySQL: `--` starts a comment only before whitespace (25.1)
 
 In MySQL and MariaDB `--` is a comment only when whitespace or a control

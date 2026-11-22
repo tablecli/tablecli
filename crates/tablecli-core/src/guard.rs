@@ -6,7 +6,7 @@
 //! escape hatches such as `BEGIN READ WRITE`.
 
 use crate::dialect::Dialect;
-use crate::tokens::{TokenKind, tokenize};
+use crate::tokens::{Token, TokenKind, tokenize};
 
 /// Option key set to `true` when a connection must not change anything.
 /// SQLite and DuckDB open the file read-only; server adapters make the
@@ -111,6 +111,66 @@ const FUNCTIONS: &[&str] = &[
     "load_extension",
 ];
 
+/// T-SQL statements that write or act on the server, by their first words,
+/// none of them in [`WRITES`]. A batch may run one right after another
+/// statement without `;` (`SELECT 1 DBCC CHECKIDENT(…)`), so they are
+/// refused wherever they start. Most of these words are reserved in T-SQL
+/// and so can't be bare names; those that aren't (`DISABLE`, `SEND`, …)
+/// count only with the words that make them a statement.
+const TSQL_STATEMENTS: &[&[&str]] = &[
+    &["backup"],
+    &["restore"],
+    &["dbcc"],
+    &["kill"],
+    &["shutdown"],
+    &["deny"],
+    &["reconfigure"],
+    &["setuser"],
+    &["writetext"],
+    &["updatetext"],
+    &["receive"],
+    &["disable", "trigger"],
+    &["enable", "trigger"],
+    &["send", "on", "conversation"],
+    &["end", "conversation"],
+    &["move", "conversation"],
+    &["begin", "dialog"],
+    &["begin", "conversation"],
+];
+
+fn is_word(t: &Token) -> bool {
+    matches!(
+        t.kind,
+        TokenKind::Keyword | TokenKind::Identifier | TokenKind::Function | TokenKind::Type
+    )
+}
+
+/// The first of [`TSQL_STATEMENTS`] in `tokens` (no whitespace or
+/// comments), as its words in upper case. A word next to a `.` is part of a
+/// qualified name (`t.backup`, `dbo.kill`), not a statement.
+fn tsql_statement(sql: &str, tokens: &[Token]) -> Option<String> {
+    let text = |i: usize| tokens.get(i).map(|t| &sql[t.range.clone()]);
+    let word = |i: usize| {
+        tokens
+            .get(i)
+            .filter(|t| is_word(t))
+            .map(|t| sql[t.range.clone()].to_ascii_lowercase())
+    };
+    (0..tokens.len()).find_map(|i| {
+        if i.checked_sub(1).and_then(text) == Some(".") || text(i + 1) == Some(".") {
+            return None;
+        }
+        TSQL_STATEMENTS
+            .iter()
+            .find(|rule| {
+                rule.iter()
+                    .enumerate()
+                    .all(|(k, w)| word(i + k).as_deref() == Some(*w))
+            })
+            .map(|rule| rule.join(" "))
+    })
+}
+
 /// Why `sql` may not run on a read-only connection, or `None` if it only
 /// reads. Conservative: a read that uses a listed word as a bare name is
 /// refused too.
@@ -122,7 +182,11 @@ const FUNCTIONS: &[&str] = &[
 /// (`/*! … */`, `/*M! … */`), which are code and refused in every dialect
 /// (an ODBC or plugin connection may reach MySQL). A few functions that lift
 /// the mode or act outside the database (`set_config`, `dblink`, …) are
-/// refused by name. Other functions with side effects, such as one defined
+/// refused by name. In SQL Server and ANSI SQL (an ODBC connection may reach
+/// SQL Server), the T-SQL statements that write or act on the server and
+/// aren't in the list of writing words (`DBCC`, `KILL`, `BACKUP`, …) are
+/// refused wherever they start, since T-SQL runs a statement that follows
+/// another without `;`. Other functions with side effects, such as one defined
 /// in the database, can't be seen here; the database's own read-only mode
 /// catches those where it has one.
 pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
@@ -149,12 +213,6 @@ pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
         .into_iter()
         .filter(|t| !matches!(t.kind, TokenKind::Whitespace | TokenKind::Comment))
         .collect();
-    let is_word = |t: &crate::tokens::Token| {
-        matches!(
-            t.kind,
-            TokenKind::Keyword | TokenKind::Identifier | TokenKind::Function | TokenKind::Type
-        )
-    };
     // The first word, whatever follows it; only parentheses (and empty
     // statements' `;`) may come first.
     let lead = tokens.iter().find(|t| {
@@ -182,6 +240,13 @@ pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
         FUNCTIONS.contains(&name.as_str()).then_some(name)
     }) {
         return refuse(&format!("{f}()"));
+    }
+    // T-SQL statements that may follow a read without `;`. ODBC may reach
+    // SQL Server, so the ANSI dialect is checked too.
+    if matches!(dialect, Dialect::SqlServer | Dialect::Ansi)
+        && let Some(s) = tsql_statement(sql, &tokens)
+    {
+        return refuse(&s);
     }
     // Bare words, minus function calls (`replace(…)` is a string function).
     let words: Vec<String> = tokens
@@ -475,6 +540,63 @@ mod tests {
         );
         assert!(read_only_violation("select 5--3", Dialect::MySql).is_none());
         assert!(read_only_violation("select 1 -- delete\n", Dialect::MySql).is_none());
+    }
+
+    /// T-SQL: a statement may follow another without `;`. Those that write
+    /// or act on the server are refused wherever they start (25.2).
+    #[test]
+    fn tsql_statements_after_a_read_are_refused() {
+        let statements = [
+            ("dbcc checkident('dbo.r2', reseed, 500)", "DBCC"),
+            ("kill 53", "KILL"),
+            ("shutdown with nowait", "SHUTDOWN"),
+            ("backup database app to disk = 'x.bak'", "BACKUP"),
+            ("restore database app from disk = 'x.bak'", "RESTORE"),
+            ("disable trigger tr on dbo.t", "DISABLE TRIGGER"),
+            ("enable trigger all on database", "ENABLE TRIGGER"),
+            ("deny select on dbo.t to public", "DENY"),
+            ("reconfigure", "RECONFIGURE"),
+            ("RECONFIGURE WITH OVERRIDE", "RECONFIGURE"),
+            ("setuser 'guest'", "SETUSER"),
+            ("writetext dbo.t.c @p 'x'", "WRITETEXT"),
+            ("updatetext dbo.t.c @p 0 null 'x'", "UPDATETEXT"),
+            ("receive top (1) * from dbo.q", "RECEIVE"),
+            ("send on conversation @h ('x')", "SEND ON CONVERSATION"),
+            ("end conversation @h", "END CONVERSATION"),
+        ];
+        for (statement, word) in statements {
+            for lead in ["select 1", "set nocount on", "SELECT * FROM t WHERE a = 1"] {
+                for dialect in [Dialect::SqlServer, Dialect::Ansi] {
+                    let sql = format!("{lead} {statement}");
+                    assert_eq!(
+                        read_only_violation(&sql, dialect),
+                        Some(format!("read-only connection: {word} isn't allowed")),
+                        "{sql} ({dialect:?})"
+                    );
+                }
+            }
+        }
+        // Reads that only name such a word pass: quoted, qualified, a
+        // string, a comment, a common word that starts no statement here.
+        for sql in [
+            "select [backup], [kill] from t",
+            "select \"dbcc\" from t",
+            "select t.backup, s.restore from t join s on t.id = s.id",
+            "select * from dbo.kill",
+            "select 'dbcc checkident' as s",
+            "select 1 -- kill 53",
+            "select disable, enable from t",
+            "select send from t",
+            "select * from t join u send on t.id = send.id",
+        ] {
+            assert_eq!(read_only_violation(sql, Dialect::SqlServer), None, "{sql}");
+        }
+        // Other dialects have no such statements: Postgres reads them as
+        // names.
+        assert_eq!(
+            read_only_violation("select backup, kill from t", Dialect::Postgres),
+            None
+        );
     }
 
     #[test]
