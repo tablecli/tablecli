@@ -960,18 +960,25 @@ impl Results {
         if pos < self.col_offset {
             self.col_offset = pos;
         }
-        // Move the column window right until the selected column fits.
-        while self.col_offset < pos {
-            let used: u16 = (self.col_offset..=pos)
-                .map(|p| self.column_at(p))
-                .filter(|&i| !self.is_hidden(i))
-                .map(|i| self.widths.get(i).copied().unwrap_or(0) + COL_GAP)
-                .sum();
-            if used <= width + COL_GAP {
+        // The leftmost window start from which the selected column still
+        // fits, walking left from it: only what fits on screen is summed
+        // (in `usize`; 1,700 columns of 40 overflow 16 bits).
+        let room = usize::from(width) + usize::from(COL_GAP);
+        let mut used = 0usize;
+        let mut first = pos;
+        for p in (self.col_offset..=pos).rev() {
+            let i = self.column_at(p);
+            if self.is_hidden(i) {
+                first = p;
+                continue;
+            }
+            used += usize::from(self.widths.get(i).copied().unwrap_or(0) + COL_GAP);
+            if used > room && p < pos {
                 break;
             }
-            self.col_offset += 1;
+            first = p;
         }
+        self.col_offset = first;
     }
 }
 

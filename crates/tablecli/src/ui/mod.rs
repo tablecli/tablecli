@@ -15,6 +15,8 @@ pub(crate) mod menu_list;
 pub(crate) mod modal;
 pub(crate) mod results;
 pub(crate) mod rowview;
+#[cfg(test)]
+mod size_tests;
 pub(crate) mod tabstrip;
 #[cfg(test)]
 mod tests;
@@ -670,7 +672,9 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     // The status message keeps up to ~55% of the bar; hints that don't fit
     // in the rest are dropped from the pane's end, keeping the last two
     // (Keys, Quit) so help stays one key away.
-    let status_w = (Line::from(left.clone()).width() as u16).min(area.width * 55 / 100);
+    let status_w = u16::try_from(Line::from(left.clone()).width())
+        .unwrap_or(u16::MAX)
+        .min(u16::try_from(u32::from(area.width) * 55 / 100).unwrap_or(u16::MAX));
     let budget = area.width.saturating_sub(status_w + 1);
     let total = |h: &[(&str, &str, Option<crate::actions::Action>)]| {
         h.iter().map(|(k, l, _)| hint_width(l, k) + 2).sum::<u16>() + 1

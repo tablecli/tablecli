@@ -478,6 +478,25 @@ running the statements by hand asks on it (`protect.rs`): on production
 a second prompt, after the review. Sorting or filtering a browsed table
 runs on the table's connection, wherever the catalog's cursor is. Plan:
 [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — Results: many wide columns (25.16)
+
+1,700 columns with 40-character names, `$` in the grid: a debug build
+panicked, a release build showed columns far from the selected one. To
+keep the selected column on screen, the grid summed the widths from the
+window's first column to it in 16 bits, which 71,400 columns of text
+overflow; it also did that sum once per column it moved the window by.
+Now it walks left from the selected column, summing in `usize` only what
+fits on screen, and starts the window at the last column that still
+fits: correct for any number of columns, and the work per frame is the
+width of the screen, not the number of columns. The same kind of sum was
+in two other places, both fixed: the status bar gave its message 55% of
+the width computed in 16 bits, which overflowed on a terminal wider
+than 1,191 columns, and a tab whose name is wider than 65,535 columns
+overflowed the tab bar's arithmetic (now saturating). Tests: the 1,700
+columns with `$`, `0`, moves by one and by many, and a jump, at 120 and
+30 columns; a 2,000-column terminal's status bar; a tab named with
+70,000 characters.
+
 ### 2026-11-22 — Editor: lines and rows past 65,535 (25.15)
 
 One pasted line of 70,042 characters (a dump's `INSERT` is longer), then

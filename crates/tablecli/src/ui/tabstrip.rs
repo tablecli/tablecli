@@ -72,7 +72,7 @@ const ADD_W: u16 = 3;
 impl TabStrip<'_> {
     /// Columns a tab takes: its label, its `×` and the gap after it.
     fn step(&self, label: &TabLabel) -> u16 {
-        label.width() + if self.close { 3 } else { 1 }
+        label.width().saturating_add(if self.close { 3 } else { 1 })
     }
 
     /// The `N ›` marker for `rest` hidden tabs.
@@ -131,7 +131,7 @@ impl TabStrip<'_> {
             // remain after it (else just `+`).
             let add = if self.add { ADD_W } else { 0 };
             let tail = if rest > 1 { marker_w + 1 + add } else { add };
-            if x + self.step(label) + tail > area.right() && i > start {
+            if x.saturating_add(self.step(label)).saturating_add(tail) > area.right() && i > start {
                 buf.set_stringn(x, y, &marker, usize::from(marker_w), theme.button);
                 hits.push((Rect::new(x, y, marker_w, 1), StripHit::Reveal(i)));
                 x += marker_w + 1;
@@ -146,7 +146,7 @@ impl TabStrip<'_> {
             buf.set_stringn(x, y, &label.text, room, style);
             let shown = w.min(area.right().saturating_sub(x));
             hits.push((Rect::new(x, y, shown, 1), StripHit::Select(i)));
-            if self.close && x + w + 2 <= area.right() {
+            if self.close && x.saturating_add(w).saturating_add(2) <= area.right() {
                 buf.set_stringn(x + w, y, "× ", 2, style);
                 // Listed first so it wins over the label's area.
                 hits.insert(0, (Rect::new(x + w, y, 2, 1), StripHit::Close(i)));
