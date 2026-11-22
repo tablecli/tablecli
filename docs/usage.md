@@ -395,7 +395,9 @@ server, so its size doesn't matter:
   editing rows keeps working. These steps aren't added to history.
 
 Results of queries you write yourself keep sorting and filtering the loaded
-rows in memory.
+rows in memory. A column sorts as numbers when every value in it is one
+(text such as `nan` or `inf` is a word, not a number), else as text
+ignoring case; NULL goes last and NaN just before it, in both directions.
 
 ## Editing rows
 

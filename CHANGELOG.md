@@ -478,6 +478,27 @@ running the statements by hand asks on it (`protect.rs`): on production
 a second prompt, after the review. Sorting or filtering a browsed table
 runs on the table's connection, wherever the catalog's cursor is. Plan:
 [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — Sorting a column that holds NaN (25.14)
+
+`s` on a column where every third value was the text `nan` aborted the
+app: Rust reads `nan` as a float, NaN compares to nothing, the
+comparison fell back to "equal" for it, which isn't a total order, and
+the standard sort panics when it finds that out. A NaN float from
+Postgres or DuckDB took the same path. The sort now has an order that
+is total: values, then NaN, then NULL, NaN and NULL in that place in
+both directions (NaN is "not a value" much as NULL is, so it gets one
+place too rather than moving with the direction as in Postgres, where
+it is the largest number). Text is a number only when written as one
+(digits, sign, point, exponent), so `nan`, `inf` and `infinity` in a
+text column are words and the column sorts as text; a typed number
+stays one, and a Postgres NUMERIC `NaN` sorts as NaN. The filter's
+`col > 5` reads numbers the same way. Tests: NaN and infinities sorted
+both ways, and a property test over mixed values (numbers, NaN,
+infinities, NULL, numbers as text, words) that checks the comparison is
+antisymmetric and transitive on every pair and triple, and that sorting
+gives every row once in an order that doesn't depend on the input's.
+Usage describes the order.
+
 ### 2026-11-22 — ER diagram: control characters never reach the terminal (25.13)
 
 A SQLite table named `a<ESC>]0;PWNED<BEL>b` and `:erd`: the sequence
