@@ -79,15 +79,22 @@ impl<W: Write> Writer<W> {
     /// Starts the file: the header line for CSV/TSV, `[` for JSON.
     pub(crate) fn new(mut out: W, format: Format, columns: &[Column]) -> io::Result<Self> {
         let columns: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
-        match format {
+        let columns = match format {
             Format::Csv | Format::Tsv => {
+                // A header may repeat a name; nothing collides in CSV.
                 let sep = if format == Format::Csv { "," } else { "\t" };
                 let header: Vec<String> = columns.iter().map(|c| field(c, format)).collect();
                 writeln!(out, "{}", header.join(sep))?;
+                columns
             }
-            Format::Json => out.write_all(b"[")?,
-            Format::Jsonl | Format::Parquet => {}
-        }
+            Format::Json | Format::Jsonl | Format::Parquet => {
+                if format == Format::Json {
+                    out.write_all(b"[")?;
+                }
+                // Keys of one object must differ, or a reader keeps one.
+                unique_names(columns)
+            }
+        };
         Ok(Self {
             out,
             format,
@@ -160,7 +167,33 @@ impl<W: Write> Writer<W> {
     }
 }
 
-/// A value as text for CSV/TSV: NULL is empty, bytes are full hex.
+/// Column names made distinct for the keys of a JSON object: the first of
+/// a name keeps it, the next ones get `_2`, `_3`… skipping any name another
+/// column already has (`id, id, id_2` → `id, id_3, id_2`). The same columns
+/// always get the same names.
+fn unique_names(names: Vec<String>) -> Vec<String> {
+    let taken: std::collections::HashSet<String> = names.iter().cloned().collect();
+    let mut used = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .map(|name| {
+            if used.insert(name.clone()) {
+                return name;
+            }
+            let mut n = 2u64;
+            loop {
+                let candidate = format!("{name}_{n}");
+                if !taken.contains(&candidate) && used.insert(candidate.clone()) {
+                    return candidate;
+                }
+                n += 1;
+            }
+        })
+        .collect()
+}
+
+/// A value as text for CSV/TSV: NULL is empty, bytes are full hex, a list
+/// is a JSON array (in full, its elements kept apart and typed).
 fn plain_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
@@ -170,6 +203,11 @@ fn plain_text(v: &Value) -> String {
             for byte in b.iter() {
                 s.push_str(&format!("{byte:02x}"));
             }
+            s
+        }
+        Value::List(_) => {
+            let mut s = String::new();
+            json_value(&mut s, v);
             s
         }
         other => other.to_string(),
@@ -210,8 +248,8 @@ fn json_string(out: &mut String, s: &str) {
 }
 
 /// A value as JSON: numbers and booleans as themselves (NaN and infinities
-/// as strings, which JSON can't represent), JSON documents embedded as is,
-/// lists as arrays, everything else as a string.
+/// as strings, which JSON can't represent), valid JSON documents embedded
+/// (on one line), lists as arrays, everything else as a string.
 fn json_value(out: &mut String, v: &Value) {
     match v {
         Value::Null => out.push_str("null"),
@@ -219,8 +257,11 @@ fn json_value(out: &mut String, v: &Value) {
         Value::Int(i) => out.push_str(&i.to_string()),
         Value::UInt(u) => out.push_str(&u.to_string()),
         Value::Float(x) if x.is_finite() => out.push_str(&x.to_string()),
-        Value::Json(s) if crate::ui::json::pretty(s).is_some() || is_json_scalar(s) => {
-            out.push_str(s.trim());
+        Value::Json(s) if is_valid_json(s) => {
+            // Valid JSON has no raw line breaks inside strings, so these are
+            // whitespace between tokens: a space keeps a JSON Lines record
+            // on its line.
+            out.push_str(&s.trim().replace(['\n', '\r'], " "));
         }
         Value::List(items) => {
             out.push('[');
@@ -236,13 +277,11 @@ fn json_value(out: &mut String, v: &Value) {
     }
 }
 
-/// `true` for JSON scalars a `json` column can hold (`1`, `"a"`, `true`,
-/// `null`), checked loosely: anything else is written as a string.
-fn is_json_scalar(s: &str) -> bool {
-    let s = s.trim();
-    matches!(s, "true" | "false" | "null")
-        || (s.len() >= 2 && s.starts_with('"') && s.ends_with('"'))
-        || (!s.is_empty() && s.parse::<f64>().is_ok_and(f64::is_finite))
+/// `true` when `s` is one whole JSON value, by a real parser: a `json`
+/// column may hold text that isn't (SQLite doesn't check), and that is
+/// written as a string instead.
+fn is_valid_json(s: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
 }
 
 /// Whether `sql` only reads, so re-running it for a full export is safe.
@@ -782,6 +821,216 @@ mod tests {
         let w = Writer::new(&mut out, Format::Json, &cols(&["a"])).expect("w");
         w.finish().expect("finish");
         assert_eq!(out, b"[]\n");
+    }
+
+    /// Writes `rows` of `columns` in `format` and returns the text.
+    fn export_rows(format: Format, columns: &[&str], rows: &[Row]) -> String {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out, format, &cols(columns)).expect("w");
+        w.write_rows(rows).expect("rows");
+        w.finish().expect("finish");
+        String::from_utf8(out).expect("utf8")
+    }
+
+    /// Every line of JSON Lines output, parsed.
+    fn parse_jsonl(text: &str) -> Vec<serde_json::Map<String, serde_json::Value>> {
+        text.lines()
+            .map(|line| match serde_json::from_str(line) {
+                Ok(serde_json::Value::Object(o)) => o,
+                other => panic!("not an object: {line} ({other:?})"),
+            })
+            .collect()
+    }
+
+    /// CSV output read back with the importer's RFC 4180 reader.
+    fn parse_csv(text: &str, sep: u8) -> Vec<Vec<String>> {
+        let mut input = std::io::Cursor::new(text.as_bytes());
+        let mut records = Vec::new();
+        while let Some(r) = crate::import::csv_record(&mut input, sep).expect("io") {
+            records.push(r);
+        }
+        records
+    }
+
+    /// The keys of each object, in the order written (serde_json's map
+    /// sorts them, so they are read from the text).
+    fn keys_in_order(line: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        let mut de = serde_json::Deserializer::from_str(line);
+        struct Keys<'a>(&'a mut Vec<String>);
+        impl<'de> serde::de::Visitor<'de> for Keys<'_> {
+            type Value = ();
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+                while let Some((k, _)) = map.next_entry::<String, serde::de::IgnoredAny>()? {
+                    self.0.push(k);
+                }
+                Ok(())
+            }
+        }
+        serde::Deserializer::deserialize_map(&mut de, Keys(&mut keys)).expect("object");
+        keys
+    }
+
+    #[test]
+    fn repeated_column_names_get_distinct_keys() {
+        // `id` twice, and a real column already called `id_2`.
+        let names = ["id", "name", "id", "id_2", "id", "name"];
+        let row: Row = (1..=6).map(Value::Int).collect::<Vec<_>>().into();
+        let jsonl = export_rows(Format::Jsonl, &names, std::slice::from_ref(&row));
+        let line = jsonl.lines().next().expect("a line");
+        assert_eq!(
+            keys_in_order(line),
+            ["id", "name", "id_3", "id_2", "id_4", "name_2"],
+            "{line}"
+        );
+        let objects = parse_jsonl(&jsonl);
+        assert_eq!(objects[0].len(), 6, "no value lost: {line}");
+        assert_eq!(objects[0]["id_3"], 3);
+        assert_eq!(objects[0]["id_2"], 4, "the real id_2 keeps its name");
+        let json: serde_json::Value =
+            serde_json::from_str(&export_rows(Format::Json, &names, &[row])).expect("json");
+        assert_eq!(json[0].as_object().map(|o| o.len()), Some(6));
+        // CSV keeps the header as the database named it.
+        assert_eq!(
+            export_rows(Format::Csv, &["id", "id"], &[]),
+            "id,id\n",
+            "CSV has no keys to collide"
+        );
+    }
+
+    #[test]
+    fn invalid_json_documents_are_written_as_strings() {
+        let docs = [
+            ("{a: 1}", None),
+            ("\"a\"b\"", None),
+            ("[1, 2", None),
+            ("{} {}", None),
+            ("NaN", None),
+            ("", None),
+            ("{\"k\":\n 1}", Some(serde_json::json!({"k": 1}))),
+            ("[1, \"x\"]", Some(serde_json::json!([1, "x"]))),
+            ("\"ok\"", Some(serde_json::json!("ok"))),
+            (" 12 ", Some(serde_json::json!(12))),
+            ("null", Some(serde_json::Value::Null)),
+        ];
+        let rows: Vec<Row> = docs
+            .iter()
+            .map(|(d, _)| vec![Value::Json((*d).into())].into())
+            .collect();
+        let jsonl = export_rows(Format::Jsonl, &["doc"], &rows);
+        let objects = parse_jsonl(&jsonl);
+        assert_eq!(objects.len(), docs.len(), "one line per row:\n{jsonl}");
+        for ((text, valid), object) in docs.iter().zip(&objects) {
+            let expected = valid
+                .clone()
+                .unwrap_or_else(|| serde_json::Value::String((*text).into()));
+            assert_eq!(object["doc"], expected, "{text:?}");
+        }
+        let json: serde_json::Value =
+            serde_json::from_str(&export_rows(Format::Json, &["doc"], &rows)).expect("json");
+        assert_eq!(json[0]["doc"], "{a: 1}");
+    }
+
+    #[test]
+    fn lists_in_csv_and_tsv_are_json_arrays() {
+        let list = |items: Vec<Value>| Value::List(items.into_boxed_slice());
+        let rows: Vec<Row> = vec![
+            vec![list(vec![Value::text("a, b"), Value::text("c")])].into(),
+            vec![list(vec![
+                Value::text("a"),
+                Value::text("b"),
+                Value::text("c"),
+            ])]
+            .into(),
+            vec![list(vec![Value::Int(1), Value::Null, Value::text("NULL")])].into(),
+            vec![list(vec![Value::from(vec![0xab_u8; 100])])].into(),
+            vec![list(vec![Value::text("tab\there\nline")])].into(),
+        ];
+        let expected = [
+            serde_json::json!(["a, b", "c"]),
+            serde_json::json!(["a", "b", "c"]),
+            serde_json::json!([1, null, "NULL"]),
+            serde_json::json!([format!("\\x{}", "ab".repeat(100))]),
+            serde_json::json!(["tab\there\nline"]),
+        ];
+        for (format, sep) in [(Format::Csv, b','), (Format::Tsv, b'\t')] {
+            let text = export_rows(format, &["l"], &rows);
+            let records = parse_csv(&text, sep);
+            assert_eq!(records.len(), rows.len() + 1, "{text}");
+            for (record, want) in records[1..].iter().zip(&expected) {
+                let got: serde_json::Value = serde_json::from_str(&record[0])
+                    .unwrap_or_else(|e| panic!("{format:?}: {:?}: {e}", record[0]));
+                assert_eq!(&got, want, "{format:?}");
+            }
+        }
+    }
+
+    /// Each format read back with a parser: what was written is what was
+    /// in the rows.
+    #[test]
+    fn every_format_reads_back() {
+        let names = ["id", "name", "x", "doc", "tags"];
+        let rows: Vec<Row> = vec![
+            vec![
+                Value::Int(1),
+                Value::text("Ada, \"the\" first"),
+                Value::Null,
+                Value::Json(r#"{"a":[1,2]}"#.into()),
+                Value::List(vec![Value::text("p, q")].into_boxed_slice()),
+            ]
+            .into(),
+            vec![
+                Value::Float(2.5),
+                Value::text(" padded "),
+                Value::Bool(true),
+                Value::Json("{not json".into()),
+                Value::List(Box::new([])),
+            ]
+            .into(),
+        ];
+        // CSV: RFC 4180, NULL as an empty field.
+        let csv = parse_csv(&export_rows(Format::Csv, &names, &rows), b',');
+        assert_eq!(csv[0], names);
+        assert_eq!(
+            csv[1],
+            [
+                "1",
+                "Ada, \"the\" first",
+                "",
+                r#"{"a":[1,2]}"#,
+                r#"["p, q"]"#
+            ]
+        );
+        assert_eq!(csv[2], ["2.5", " padded ", "true", "{not json", "[]"]);
+        // TSV: no quoting, one record per line.
+        let tsv = export_rows(Format::Tsv, &names, &rows);
+        let tsv: Vec<Vec<&str>> = tsv.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(
+            tsv[1],
+            [
+                "1",
+                "Ada, \"the\" first",
+                "",
+                r#"{"a":[1,2]}"#,
+                r#"["p, q"]"#
+            ]
+        );
+        // JSON and JSON Lines: the same objects.
+        let want = serde_json::json!([
+            {"id": 1, "name": "Ada, \"the\" first", "x": null, "doc": {"a": [1, 2]}, "tags": ["p, q"]},
+            {"id": 2.5, "name": " padded ", "x": true, "doc": "{not json", "tags": []},
+        ]);
+        let json: serde_json::Value =
+            serde_json::from_str(&export_rows(Format::Json, &names, &rows)).expect("json");
+        assert_eq!(json, want);
+        let jsonl: Vec<serde_json::Value> = parse_jsonl(&export_rows(Format::Jsonl, &names, &rows))
+            .into_iter()
+            .map(serde_json::Value::Object)
+            .collect();
+        assert_eq!(serde_json::Value::Array(jsonl), want);
     }
 
     #[test]

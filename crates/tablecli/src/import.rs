@@ -134,7 +134,10 @@ fn json_value(v: serde_json::Value) -> Value {
 
 /// Reads one CSV record (RFC 4180: quotes, doubled quotes, newlines inside
 /// quotes, CRLF). `None` at the end of the input.
-fn csv_record(input: &mut impl BufRead, sep: u8) -> std::io::Result<Option<Vec<String>>> {
+pub(crate) fn csv_record(
+    input: &mut impl BufRead,
+    sep: u8,
+) -> std::io::Result<Option<Vec<String>>> {
     let mut fields = Vec::new();
     let mut field = Vec::new();
     let mut quoted = false;

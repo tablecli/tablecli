@@ -459,6 +459,14 @@ extension picks the format: `.csv` (RFC 4180), `.tsv`, `.json` (an array of
 objects, with numbers, booleans, nulls and JSON documents kept as such) or
 `.jsonl` (one object per line). Existing files are never overwritten.
 
+- In JSON and JSON Lines, columns of the same name get distinct keys: the
+  first keeps its name, the next get `_2`, `_3`…, skipping a name another
+  column already has (`id, id, id_2` → `id, id_3, id_2`). CSV and TSV
+  headers keep the names as they are.
+- A JSON column's value is embedded as JSON only when it is valid JSON;
+  otherwise it is written as a string.
+- A list (an array column) is a JSON array in every format, in full.
+
 If the result was cut off by the row limit or the memory cap, a plain read
 (`SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`) runs again with no limit and
 streams straight to the file, so exports aren't bounded by memory. A

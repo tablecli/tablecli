@@ -594,6 +594,32 @@ a new one doesn't compile until it is numbered there, and the test fails
 until it is drawn. It found nothing else today. Left out: a wide
 character (CJK) in a diagram is still given one column of the drawing,
 so its box's right border is pushed out of line.
+### 2026-11-22 — Export: distinct keys and valid JSON in JSON; lists in CSV as JSON arrays (25.25)
+
+Three ways an export said something other than what the result held.
+`select 1 as id, 'a' as name, 2 as id` in JSON or JSON Lines wrote
+`{"id":1,"name":"a","id":2}`, and a JSON reader keeps one of the two;
+the Parquet export, which goes through JSON Lines, failed outright
+(DuckDB refuses a duplicate key). A `json` column was embedded as it
+stood whenever its brackets balanced, so a SQLite `json` column holding
+`{a: 1}` or `"a"b"` made the line unreadable, and a valid document
+written over several lines broke a JSON Lines record across lines. In
+CSV and TSV a list went through the grid's display form: `['a, b','c']`
+and `['a','b','c']` both came out as `[a, b, c]`, a NULL element as the
+text `NULL`, and bytes inside a list were cut at 64. Now the keys of a
+JSON object are made distinct: the first column of a name keeps it, the
+next get `_2`, `_3`…, skipping a name another column already has (`id,
+id, id_2` gives `id, id_3, id_2`), so the names depend only on the
+columns and never collide. A JSON document is embedded only when
+`serde_json` (already a dependency) parses it whole, with its line
+breaks turned into spaces; anything else is written as a JSON string.
+A list in CSV and TSV is written as a JSON array, in full, its elements
+typed and NULL as `null`; copying a list cell to the clipboard, which
+shares that code, gives the same array. CSV and TSV headers keep the names as the
+database gave them, repeated or not: a header has no keys to collide,
+and renaming would make the file differ from the query. The tests read
+every format back with a parser (serde_json, and the importer's
+RFC 4180 reader for CSV) instead of comparing strings only.
 
 ### 2026-11-22 — Plan: milestone 25, what the review before publishing found
 
