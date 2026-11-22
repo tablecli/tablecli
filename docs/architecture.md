@@ -45,7 +45,9 @@ crates/
 registry adds plugins found in `$TABLECLI_PLUGIN_PATH`, `<config>/plugins` and
 next to the binary. `tablecli_plugin::host::PluginAdapter` implements `Adapter`,
 so the rest of the app can't tell a plugin from a built-in. DuckDB and ODBC
-ship this way.
+are plugins: the DuckDB plugin is in the release downloads; the ODBC one is
+not (it links unixODBC, which most systems lack) and is built by whoever
+wants it (`--features odbc-plugin`, see [usage](usage.md#odbc)).
 
 **Dependency rule.** `tablecli-core` depends on no driver and no UI crate.
 Adapters depend on core plus their driver. Only the binary knows about ratatui.

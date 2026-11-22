@@ -26,7 +26,7 @@ static INFO: AdapterInfo = AdapterInfo {
     id: "mydb",                       // used in profiles and on the CLI
     name: "MyDB",
     dialect: Dialect::Ansi,           // quoting + statement splitting
-    capabilities: Capabilities { cancel: true, ddl: false },
+    capabilities: Capabilities { cancel: true, ddl: false, transactions: false },
     url_schemes: &["mydb"],
     file_extensions: &[],
 };
@@ -126,6 +126,10 @@ parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
 - `ddl(path)`: definition text; set `capabilities.ddl = true`.
 - `canceller()`: a `Canceller` that interrupts the running statement; set
   `capabilities.cancel = true`.
+- Set `capabilities.transactions = true` when every statement of a
+  connection runs on one session that understands `BEGIN`, `COMMIT` and
+  `ROLLBACK`: the app then offers manual-commit mode and wraps imports and
+  edits in a transaction.
 - `plan(sql, analyze)`: the query plan as documents in the database's own
   format, only when it can't come from one `EXPLAIN` statement (SQL Server's
   showplan XML); the app then needs a reader for that format in

@@ -44,7 +44,8 @@ The code and history are intended to be published. Therefore:
 ```sh
 cargo build                                   # debug build, all default adapters
 cargo run -- path/to/file.db                  # run against a SQLite file
-cargo test --workspace                        # unit + integration tests
+cargo test --workspace                        # unit + integration tests (needs unixODBC, below)
+cargo test --workspace --exclude tablecli-odbc  # the same without unixODBC
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo deny check                              # dependencies: advisories, licences, sources (deny.toml)
@@ -61,6 +62,15 @@ otherwise they are skipped (the SQL Server image is amd64 only: emulated,
 and slower to start, on Apple silicon).
 `TABLECLI_TEST_CONTAINERS=0` turns containers off, `=1` requires them. Keychain tests are `#[ignore]`d; run them
 locally with `cargo test -p tablecli-store -- --ignored`.
+
+The ODBC adapter (`tablecli-odbc`, a workspace member) links unixODBC:
+`brew install unixodbc` on macOS, `sudo apt-get install unixodbc-dev` on
+Debian and Ubuntu (Windows has ODBC built in), or leave the crate out with
+`--exclude tablecli-odbc`. Its database tests run when
+`TABLECLI_TEST_ODBC_CONNECTION` (a connection string without the password)
+and `TABLECLI_TEST_ODBC_PASSWORD` are set, as CI does with psqlODBC
+(`odbc-postgresql`) against a Postgres service; the plugin binary's tests
+are `cargo test -p tablecli --features odbc-plugin --test odbc_plugin`.
 
 ## Rules of the house
 

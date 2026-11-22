@@ -1523,10 +1523,12 @@ mod tests {
             "invalid configuration: remove PWD= from the connection string and use the Password field"
         ));
     }
-    use tablecli_core::secrecy::ExposeSecret;
-
+    /// The commands are shell commands (`printf`, `>&2`, `true`); Windows
+    /// runs them with `cmd`, where they mean something else.
+    #[cfg(unix)]
     #[test]
     fn password_command_output_and_errors() {
+        use tablecli_core::secrecy::ExposeSecret;
         let ok = run_password_command("printf 's3cret\\nignored'").expect("runs");
         assert_eq!(ok.expose_secret(), "s3cret", "first line only");
         let err = run_password_command("echo leaked >&2; exit 3").expect_err("fails");

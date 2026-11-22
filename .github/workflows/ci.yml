@@ -20,6 +20,11 @@ env:
   # Fail instead of skipping when Docker is unavailable.
   TABLECLI_TEST_CONTAINERS: "1"
 
+# The jobs only read the repository (caches and artifacts use the runner's
+# own token, not these permissions).
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest

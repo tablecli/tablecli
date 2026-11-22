@@ -10,6 +10,19 @@ welcome. For questions and ideas, start a
 You need Rust 1.92 or newer. Docker is optional (it runs the server
 integration tests).
 
+`cargo test --workspace` also builds the ODBC adapter (`tablecli-odbc`),
+which links unixODBC. Install it first:
+
+```sh
+brew install unixodbc                    # macOS
+sudo apt-get install unixodbc-dev        # Debian, Ubuntu
+```
+
+(Windows has ODBC built in.) Or leave that crate out:
+`cargo test --workspace --exclude tablecli-odbc`. Its tests that reach a
+database run only when `TABLECLI_TEST_ODBC_CONNECTION` is set; see
+[CLAUDE.md](CLAUDE.md#commands).
+
 ```sh
 git clone https://github.com/tgdn/tablecli && cd tablecli
 cargo run -- path/to/file.db          # run against a SQLite file

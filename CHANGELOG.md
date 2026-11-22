@@ -594,6 +594,32 @@ a new one doesn't compile until it is numbered there, and the test fails
 until it is drawn. It found nothing else today. Left out: a wide
 character (CJK) in a diagram is still given one column of the drawing,
 so its box's right border is pushed out of line.
+### 2026-11-22 — First day: unixODBC for the tests, the adapter example, workflow permissions, a Unix-only test (25.28)
+
+Five things a new contributor or the first public CI run would trip on.
+`cargo test --workspace` builds the ODBC adapter, which links unixODBC,
+and neither `CONTRIBUTING.md` nor the commands in `CLAUDE.md` said so: a
+first run on a machine without it ended in a link error. Both now give
+the packages CI installs (`unixodbc` from Homebrew on macOS,
+`unixodbc-dev` on Debian and Ubuntu) and the way to leave the crate out,
+`cargo test --workspace --exclude tablecli-odbc` (checked with `cargo
+tree`: nothing else in the workspace then pulls in ODBC), and `CLAUDE.md`
+names the variables that turn on the ODBC database tests. The
+`Capabilities` example in `docs/adapters.md` lacked the `transactions`
+field and didn't compile; it has it now, with a line on when to set it.
+`docs/architecture.md` said DuckDB and ODBC "ship" as plugins; the ODBC
+plugin is in no download and is built by whoever wants it, which it now
+says. `ci.yml` and `nix.yml` had no `permissions:` block, so their token
+had the repository's default rights; both now set `contents: read` at
+the top, which every job needs and no job exceeds (checkout, toolchain,
+cache and artifact upload; the cache and artifact actions use the
+runner's own token). And `password_command_output_and_errors` runs shell
+commands (`printf`, `>&2`, `true`) that `cmd` reads differently, so it is
+now `cfg(unix)`, its import moved inside it so Windows builds don't warn
+about an unused one. The workflows are skipped on every push while the
+repository is private, so the YAML was checked by parsing it, not by a
+run, and the Windows test change was not compiled for Windows here.
+
 ### 2026-11-22 — `state.db`: processes opening it at the same moment all succeed (25.27)
 
 Two tablecli processes starting together could fail to open `state.db`,

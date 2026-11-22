@@ -12,6 +12,11 @@ on:
     paths: [flake.nix, flake.lock, .github/workflows/nix.yml]
   workflow_dispatch:
 
+# The jobs only read the repository (caches and artifacts use the runner's
+# own token, not these permissions).
+permissions:
+  contents: read
+
 jobs:
   build:
     name: nix build (${{ matrix.os }})
