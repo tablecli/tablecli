@@ -404,7 +404,7 @@ table's whole primary key among the columns, the grid can change data:
 
 | Key | Does |
 |---|---|
-| `e` | edit the cell (`Ctrl+N` sets NULL, `Ctrl+E` edits a long value in `$EDITOR`) |
+| `e` | edit the cell (`Ctrl+N` sets NULL, `Ctrl+E` edits a long value in `$EDITOR`); a number typed in a numeric column is written exactly as typed, and Enter on unchanged text changes nothing; binary values aren't edited as text (an `UPDATE` in the editor changes them) |
 | `a` | add a row (cells left empty get the column's default) |
 | `D` | duplicate the row as a new one, without its primary key |
 | `d` | mark the selected rows for deletion (again: unmark) |

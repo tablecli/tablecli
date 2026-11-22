@@ -185,14 +185,49 @@ async fn app_with(
     (app, rx, ids)
 }
 
+/// An app connected to the SQLite file `path` given on the command line.
+async fn app_on(path: &Path) -> (App, UnboundedReceiver<Msg>) {
+    app_on_target("sqlite", &path.display().to_string()).await
+}
+
+/// An app connected to `target` (a URL or a path) given on the command
+/// line, with adapter `adapter`.
+async fn app_on_target(adapter: &str, target: &str) -> (App, UnboundedReceiver<Msg>) {
+    let adapter = crate::registry::by_id(adapter).expect("adapter");
+    let parsed = adapter.parse_target(target).expect("target");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+        adapter, parsed,
+    )));
+    until(&mut app, &mut rx, "the connection", |a| {
+        a.active
+            .and_then(|s| a.sessions.get(s))
+            .is_some_and(|s| s.conn.is_some())
+    })
+    .await;
+    app.dismiss_overlays();
+    (app, rx)
+}
+
 /// Opens table `t` of the connected session in a tab, as `Enter` on it in
 /// the catalog does, and waits for its rows and keys.
 async fn open_t(app: &mut App, rx: &mut UnboundedReceiver<Msg>) {
+    open_table(app, rx, table_t()).await;
+}
+
+/// [`open_t`] for the table at `path`.
+async fn open_table(app: &mut App, rx: &mut UnboundedReceiver<Msg>, path: ObjectPath) {
     let session = app.active.expect("connected");
-    app.open_path_in_tab(session, table_t(), "t".into());
+    app.open_path_in_tab(session, path.clone(), "t".into());
     idle(app, rx).await;
     until(app, rx, "the table's keys", |a| {
-        a.structure(session, &table_t()).is_some()
+        a.structure(session, &path).is_some()
     })
     .await;
 }
@@ -349,4 +384,135 @@ async fn applying_edits_on_production_asks_first() {
         ["1|two"]
     );
     assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+}
+
+/// 25.10: a number typed into a numeric cell reaches the SQL digit for
+/// digit, not through a 64-bit float.
+#[tokio::test]
+async fn a_typed_number_is_written_as_typed() {
+    let dir = TempDir::new("edit-number");
+    let path = dir.join("n.db");
+    let conn = open(&path).await;
+    exec(
+        conn.as_ref(),
+        "create table t(id integer primary key, d decimal(30,10), n numeric)",
+    )
+    .await;
+    exec(conn.as_ref(), "insert into t values (1, 1.5, 2)").await;
+    let (mut app, mut rx) = app_on(&path).await;
+    open_t(&mut app, &mut rx).await;
+    typing(&mut app, "le\x08\x08\x08123456789.123456789\n");
+    typing(&mut app, "le\x08\x0812345678901234567890\n");
+    typing(&mut app, "w");
+    let review = confirm_text(&app).expect("the review");
+    assert!(
+        review.contains(
+            "SET \"d\" = 123456789.123456789, \"n\" = 12345678901234567890 WHERE \"id\" = 1"
+        ),
+        "{review}"
+    );
+    typing(&mut app, "\x1b");
+    // Text that isn't a number stays quoted.
+    typing(
+        &mut app,
+        "e\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x081 or 1=1\nw",
+    );
+    let review = confirm_text(&app).expect("the review");
+    assert!(review.contains("\"n\" = '1 or 1=1'"), "{review}");
+}
+
+/// 25.10: opening a cell and pressing Enter without a change changes
+/// nothing: a decimal isn't turned into another number, and a BLOB isn't
+/// replaced by its display text; a BLOB can't be edited in the cell, and
+/// stays a BLOB when another column of its row is applied.
+#[tokio::test]
+async fn enter_without_a_change_leaves_no_edit() {
+    let dir = TempDir::new("edit-unchanged");
+    let path = dir.join("u.db");
+    let conn = open(&path).await;
+    exec(
+        conn.as_ref(),
+        "create table t(id integer primary key, d decimal(30,10), b blob, name text)",
+    )
+    .await;
+    exec(
+        conn.as_ref(),
+        "insert into t values (1, 0.1, X'00010203', 'one')",
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&path).await;
+    open_t(&mut app, &mut rx).await;
+    // The decimal: opened, Enter.
+    typing(&mut app, "le\n");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    // The BLOB: opening it says how to change it instead.
+    typing(&mut app, "le");
+    assert!(
+        !matches!(app.overlay, Some(Overlay::EditCell { .. })),
+        "a binary value opened as text"
+    );
+    let status = error(&app);
+    assert!(status.contains("UPDATE"), "{status}");
+    typing(&mut app, "\n\x1b");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    // Another column of the row, applied: the BLOB is untouched.
+    typing(&mut app, "le\x08\x08\x08uno\nwy");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        rows(conn.as_ref(), "select typeof(b), hex(b), name from t").await,
+        ["blob|00010203|uno"],
+        "{:?}",
+        app.status
+    );
+}
+
+/// 25.10: Postgres sends a `numeric` as its exact text: opened and left,
+/// it is no change; typed, it is written as typed.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn a_postgres_decimal_is_kept_exactly() {
+    let Some((db, other)) = crate::testdb::postgres().await else {
+        return;
+    };
+    let schema = format!("tablecli_edit_decimal_{}", std::process::id());
+    exec(
+        other.as_ref(),
+        &format!("drop schema if exists {schema} cascade"),
+    )
+    .await;
+    exec(other.as_ref(), &format!("create schema {schema}")).await;
+    exec(
+        other.as_ref(),
+        &format!("create table {schema}.t(id int primary key, d numeric(30,10))"),
+    )
+    .await;
+    exec(
+        other.as_ref(),
+        &format!("insert into {schema}.t values (1, 1.5)"),
+    )
+    .await;
+    let (mut app, mut rx) = app_on_target("postgres", &db.url).await;
+    let path = ObjectPath::root()
+        .child(ObjectKind::Schema, &schema)
+        .child(ObjectKind::Table, "t");
+    open_table(&mut app, &mut rx, path).await;
+    assert_eq!(shown(&app), ["1|1.5000000000"]);
+    typing(&mut app, "le\n");
+    assert_eq!(
+        app.tabs[app.tab].results().pending().count(),
+        0,
+        "Enter without a change"
+    );
+    typing(
+        &mut app,
+        "e\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08123456789.123456789\nwy",
+    );
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        rows(other.as_ref(), &format!("select d::text from {schema}.t")).await,
+        ["123456789.1234567890"],
+        "{:?}",
+        app.status
+    );
+    exec(other.as_ref(), &format!("drop schema {schema} cascade")).await;
 }

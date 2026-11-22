@@ -395,6 +395,25 @@ since the transaction is gone either way. Outside a transaction the
 silent reconnect stays. MySQL and SQL Server reconnect too and weren't
 looked at here. Amends [ADR 0013](docs/decisions/0013-postgres-server-side-cursors.md);
 plan: [milestone 25](docs/plans/milestone-25.md).
+### 2026-11-22 — A typed number is kept exactly; a BLOB cell isn't replaced by its display text (25.10)
+
+A number typed into a numeric cell went through a 64-bit float:
+`123456789.123456789` was written `123456789.12345679`, and
+`12345678901234567890` became `12345678901234567000`. Opening a cell and
+pressing Enter without a change typed its display text back in, so a
+Postgres `numeric` (sent as its exact text, `1.5000000000`) became a
+float and a pending change, and a BLOB became the text `\x00010203` (in
+SQLite, `typeof` then said `text`). Now an integer that fits 64 bits is
+still an integer, and any other plain decimal number (an optional sign,
+digits with one point, an optional exponent) is kept as the text typed
+and written unquoted as it is; everything else stays text and is quoted,
+so nothing that isn't a number reaches the SQL bare. Enter on text that
+is the value's own display changes nothing. A binary value isn't opened
+in the cell editor at all, and the status line says to change it with an
+`UPDATE` in the editor: its display is cut short after a few hundred
+bytes, so it can't be taken back as the bytes, and hex is no way to edit
+binary data. A NULL in a binary column can still be given text, as
+before. Plan: [milestone 25](docs/plans/milestone-25.md).
 
 ### 2026-11-22 — Edits go to the connection the rows came from (25.9)
 

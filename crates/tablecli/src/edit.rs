@@ -91,6 +91,15 @@ impl App {
         let Some(value) = self.tabs[self.tab].results().selected_value() else {
             return;
         };
+        // Its text is a display, cut short past a few hundred bytes: given
+        // back, it would replace the bytes with that text.
+        if matches!(value, Value::Bytes(_)) {
+            self.status = Some(Outcome::Error(
+                "A binary value can't be edited as text: change it with an UPDATE in the editor"
+                    .into(),
+            ));
+            return;
+        }
         let text = if value.is_null() {
             String::new()
         } else {
@@ -123,14 +132,11 @@ impl App {
             // Ctrl+E: edit a long value in $EDITOR.
             KeyCode::Char('e') if ctrl => self.request_external_edit(),
             KeyCode::Enter => {
-                let value = if *null && text.is_empty() {
-                    Value::Null
-                } else {
-                    let r = self.tabs[self.tab].results();
-                    typed(r, text)
-                };
+                let value = entered(self.tabs[self.tab].results(), text, *null);
                 self.close_overlay();
-                self.tabs[self.tab].results_mut().set_cell(value);
+                if let Some(value) = value {
+                    self.tabs[self.tab].results_mut().set_cell(value);
+                }
             }
             _ => {
                 if crate::keys::edit_line(text, &key) {
@@ -373,23 +379,58 @@ impl App {
     }
 }
 
+/// What Enter in the cell editor puts in the selected cell: `None` when
+/// nothing changed (NULL left NULL, or the text is the value's own display,
+/// which for a decimal or a float isn't always the value typed back).
+pub(crate) fn entered(r: &Results, text: &str, null: bool) -> Option<Value> {
+    let current = r.selected_value()?;
+    if null && text.is_empty() {
+        return (!current.is_null()).then_some(Value::Null);
+    }
+    if !current.is_null() && text == current.to_string() {
+        return None;
+    }
+    Some(typed(r, text))
+}
+
 /// Text typed into a cell, as a value: numbers stay numbers when the
-/// column holds numbers.
+/// column holds numbers, written as typed (a decimal never goes through a
+/// float); anything else is text, quoted when written.
 fn typed(r: &Results, text: &str) -> Value {
     let numeric = r.selected_value().is_some_and(Value::is_numeric)
         || r.selected_column()
             .is_some_and(|c| crate::ui::results::is_numeric_type(&c.type_name));
     if numeric {
-        if let Ok(i) = text.trim().parse::<i64>() {
+        let t = text.trim();
+        if let Ok(i) = t.parse::<i64>() {
             return Value::Int(i);
         }
-        if let Ok(f) = text.trim().parse::<f64>()
-            && f.is_finite()
-        {
-            return Value::Float(f);
+        if let Some(n) = number_literal(t) {
+            return Value::Decimal(n.into());
         }
     }
     Value::text(text)
+}
+
+/// `t` when it is a plain decimal number, which SQL takes unquoted in
+/// every dialect: an optional `-` (a `+` is dropped), digits with at most
+/// one `.` (at least one digit), an optional exponent (`e`, an optional
+/// sign, digits). Nothing else, so nothing else is written unquoted.
+fn number_literal(t: &str) -> Option<&str> {
+    let t = t.strip_prefix('+').unwrap_or(t);
+    let unsigned = t.strip_prefix('-').unwrap_or(t);
+    let (mantissa, exponent) = match unsigned.find(['e', 'E']) {
+        Some(i) => (&unsigned[..i], Some(&unsigned[i + 1..])),
+        None => (unsigned, None),
+    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    let mantissa_ok = digits(int) && digits(frac) && !(int.is_empty() && frac.is_empty());
+    let exponent_ok = exponent.is_none_or(|e| {
+        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
+        !e.is_empty() && digits(e)
+    });
+    (mantissa_ok && exponent_ok).then_some(t)
 }
 
 /// A value in text that is copied, not run (rows as `INSERT`s): where the
@@ -499,6 +540,29 @@ mod tests {
     };
 
     use crate::app::{App, Msg, Overlay};
+
+    #[test]
+    fn only_plain_numbers_are_written_unquoted() {
+        use super::number_literal;
+        for (typed, written) in [
+            ("123456789.123456789", "123456789.123456789"),
+            ("12345678901234567890", "12345678901234567890"),
+            ("-0.5", "-0.5"),
+            ("+7", "7"),
+            (".5", ".5"),
+            ("5.", "5."),
+            ("1e-7", "1e-7"),
+            ("2E+10", "2E+10"),
+        ] {
+            assert_eq!(number_literal(typed), Some(written), "{typed}");
+        }
+        for text in [
+            "", "-", ".", "+", "1e", "e5", "1.2.3", "--1", "1 or 1=1", "1;", "0x1f", "NaN", "inf",
+            "1_000", "１", "1e5x", "- 1",
+        ] {
+            assert_eq!(number_literal(text), None, "{text}");
+        }
+    }
 
     async fn exec(conn: &dyn Connection, sql: &str) {
         let (sink, _rx) = RowSink::channel(None);
