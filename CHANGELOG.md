@@ -197,6 +197,29 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — MySQL: `--` starts a comment only before whitespace (25.1)
+
+In MySQL and MariaDB `--` is a comment only when whitespace or a control
+character follows it, or the text ends; `5--3` is 5 minus minus 3. The
+splitter, the tokenizer and so the formatter, the editor's colours and
+the read-only check took every `--` for a comment to the end of the line.
+`select 5--3; select 2` printed 5 and never ran `select 2`; worse, under
+`--read-only`, `select 1 --1; set session transaction read write; delete
+… ` followed by a line break was one statement to tablecli whose words
+after `--1` went unseen, passed the check, and the server, which accepts
+several statements in one text, ran all three. One function now says
+where a line comment starts, with the MySQL rule, and the splitter and
+the tokenizer both use it. The tokenizer also no longer lets a run of
+operator characters swallow the start of a comment (`1=-- c` in any
+dialect, `*/*`), and never makes `--` one operator token: the formatter
+writes `- -` between two minus signs, where `-- ` would have turned code
+into a comment. Tested against MySQL 8.4 and MariaDB 11, whose lexers
+agree. The second line of defence the plan asked for, a connection that
+refuses several statements in one text, isn't available: mysql_async
+asks the server for the multi-statement capability unconditionally and
+has no option to leave it out, nor a public way to send
+`COM_SET_OPTION` afterwards; tablecli sends one statement at a time
+either way, so the splitter is what has to be right.
 
 ### 2026-11-22 — Plan: milestone 25, what the review before publishing found
 

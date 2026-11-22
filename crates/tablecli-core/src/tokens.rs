@@ -404,7 +404,7 @@ pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
                 .position(|c| !c.is_ascii_whitespace())
                 .map_or(bytes.len(), |p| i + p);
             (end, TokenKind::Whitespace)
-        } else if b == b'-' && next == Some(b'-') || b == b'#' && dialect.hash_comments() {
+        } else if crate::dialect::line_comment_at(bytes, i, dialect) {
             let end = bytes[i..]
                 .iter()
                 .position(|&c| c == b'\n')
@@ -492,12 +492,19 @@ pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
         ) {
             (i + 1, TokenKind::Punctuation)
         } else {
-            // Operators: group consecutive operator characters (`<>`, `::`, `||`).
-            let end = bytes[i..]
-                .iter()
-                .position(|c| !b"+-*/<>=~!%^&|:".contains(c))
-                .map_or(bytes.len(), |p| i + p)
-                .max(i + 1);
+            // Operators: group consecutive operator characters (`<>`, `::`,
+            // `||`), up to where a comment starts. `--` is never one
+            // operator: in MySQL, where it may be two minus signs, a
+            // formatter that writes `- -` keeps it code, `--` and a space
+            // would be a comment.
+            let end = (i + 1..bytes.len())
+                .find(|&j| {
+                    !b"+-*/<>=~!%^&|:".contains(&bytes[j])
+                        || bytes[j] == b'-' && bytes[j - 1] == b'-'
+                        || bytes[j] == b'/' && bytes.get(j + 1) == Some(&b'*')
+                        || crate::dialect::line_comment_at(bytes, j, dialect)
+                })
+                .unwrap_or(bytes.len());
             // Keep UTF-8 boundaries intact for unexpected non-ASCII bytes.
             let mut end = end;
             while !sql.is_char_boundary(end) {
@@ -616,6 +623,47 @@ mod tests {
             }
             assert_eq!(pos, sql.len());
         }
+    }
+
+    /// MySQL: `--` is a comment only before whitespace, a control character
+    /// or the end; an operator never swallows the start of a comment.
+    #[test]
+    fn double_dash_and_operators() {
+        assert_eq!(
+            kinds("select 5--3", Dialect::MySql),
+            vec![
+                ("select", Keyword),
+                ("5", Number),
+                ("-", Operator),
+                ("-", Operator),
+                ("3", Number)
+            ]
+        );
+        assert_eq!(
+            kinds("select 1 -- c", Dialect::MySql),
+            vec![("select", Keyword), ("1", Number), ("-- c", Comment)]
+        );
+        assert_eq!(
+            kinds("select 1 --", Dialect::MySql),
+            vec![("select", Keyword), ("1", Number), ("--", Comment)]
+        );
+        assert_eq!(
+            kinds("select 5--3", Dialect::Postgres),
+            vec![("select", Keyword), ("5", Number), ("--3", Comment)]
+        );
+        assert_eq!(
+            kinds("select 1=-- c", Dialect::Ansi),
+            vec![
+                ("select", Keyword),
+                ("1", Number),
+                ("=", Operator),
+                ("-- c", Comment)
+            ]
+        );
+        assert_eq!(
+            kinds("1*/* c */", Dialect::Ansi),
+            vec![("1", Number), ("*", Operator), ("/* c */", Comment)]
+        );
     }
 
     #[test]

@@ -451,6 +451,32 @@ mod tests {
         }
     }
 
+    /// MySQL: `--` before something other than whitespace is two minus
+    /// signs, so what follows it is code (25.1).
+    #[test]
+    fn mysql_double_dash_hides_nothing() {
+        let sql =
+            "select 1 --1; set session transaction read write; delete from r2.t where 1\n or 1";
+        assert!(read_only_violation(sql, Dialect::MySql).is_some());
+        let refused: Vec<String> = crate::dialect::split_statements(sql, Dialect::MySql)
+            .iter()
+            .filter_map(|s| read_only_violation(s.text(sql), Dialect::MySql))
+            .collect();
+        assert_eq!(
+            refused,
+            vec![
+                "read-only connection: SET … TRANSACTION isn't allowed",
+                "read-only connection: DELETE isn't allowed"
+            ]
+        );
+        assert!(
+            read_only_violation("SET @a = 1 --1, transaction_read_only = 0", Dialect::MySql)
+                .is_some()
+        );
+        assert!(read_only_violation("select 5--3", Dialect::MySql).is_none());
+        assert!(read_only_violation("select 1 -- delete\n", Dialect::MySql).is_none());
+    }
+
     #[test]
     fn writes_are_refused() {
         for sql in [

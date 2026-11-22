@@ -216,7 +216,7 @@ pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
             continue;
         }
         // Comments do not count as code.
-        if b == b'-' && next == Some(b'-') || b == b'#' && dialect.hash_comments() {
+        if line_comment_at(bytes, i, dialect) {
             i = skip_line(bytes, i);
             line_blank = true;
             continue;
@@ -452,6 +452,22 @@ impl Body {
     }
 }
 
+/// Whether a line comment starts at `i`: `--`, or `#` in MySQL. In MySQL
+/// and MariaDB `--` starts one only before whitespace, a control character
+/// or the end of the text, as their lexers have it: `5--3` is 5 minus minus
+/// 3, and `1 --1` is 1 minus minus 1.
+pub(crate) fn line_comment_at(bytes: &[u8], i: usize, dialect: Dialect) -> bool {
+    match bytes.get(i) {
+        Some(b'-') => {
+            bytes.get(i + 1) == Some(&b'-')
+                && (dialect != Dialect::MySql
+                    || bytes.get(i + 2).is_none_or(|&b| b <= b' ' || b == 0x7f))
+        }
+        Some(b'#') => dialect.hash_comments(),
+        _ => false,
+    }
+}
+
 fn skip_line(bytes: &[u8], i: usize) -> usize {
     bytes[i..]
         .iter()
@@ -607,6 +623,43 @@ mod tests {
         );
     }
 
+    /// In MySQL and MariaDB `--` starts a comment only before whitespace, a
+    /// control character or the end of the text; `5--3` is 5 minus minus 3.
+    #[test]
+    fn mysql_double_dash_needs_whitespace() {
+        assert_eq!(
+            texts("select 5--3; select 2", Dialect::MySql),
+            vec!["select 5--3", "select 2"]
+        );
+        assert_eq!(
+            texts(
+                "select 1 --1; set session transaction read write; delete from r2.t where 1\n or 1",
+                Dialect::MySql
+            ),
+            vec![
+                "select 1 --1",
+                "set session transaction read write",
+                "delete from r2.t where 1\n or 1"
+            ]
+        );
+        // Comments: before a space, a tab, a line break, another control
+        // character, or at the end.
+        for sql in [
+            "select 1 -- x; y\n; select 2",
+            "select 1 --\tx; y\n; select 2",
+            "select 1 --\n; select 2",
+            "select 1 --\x01; y\n; select 2",
+        ] {
+            assert_eq!(texts(sql, Dialect::MySql).len(), 2, "{sql:?}");
+        }
+        assert_eq!(texts("select 1 --", Dialect::MySql), vec!["select 1"]);
+        // Everywhere else `--` always starts a comment.
+        assert_eq!(
+            texts("select 5--3; select 2", Dialect::Postgres),
+            vec!["select 5"]
+        );
+    }
+
     #[test]
     fn mysql_double_quotes_take_backslashes() {
         assert_eq!(
@@ -663,6 +716,10 @@ mod tests {
             ),
             ("select `a;b`, [c;d] from t; select 2", Dialect::Sqlite, 2),
             ("select 1 # x; y\n; select 2", Dialect::MySql, 2),
+            ("select 5--3; select 2 -- x;\n", Dialect::MySql, 2),
+            ("select 1 --1; select 2", Dialect::MySql, 2),
+            ("select 1=-- x;\n1; select 2", Dialect::Ansi, 2),
+            ("select 1*/* x; */2; select 2", Dialect::Ansi, 2),
             ("select [a;b]; select 2", Dialect::SqlServer, 2),
             (
                 "create trigger t after insert on a begin select ';'; select 1; end; select 2",

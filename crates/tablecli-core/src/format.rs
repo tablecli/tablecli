@@ -509,6 +509,29 @@ mod tests {
         );
     }
 
+    /// MySQL `5--3` is a subtraction: formatting it must not write `-- 3`,
+    /// a comment (25.1).
+    #[test]
+    fn mysql_double_minus_stays_code() {
+        for sql in ["select 5--3", "select 1 --1, 2", "select (--3)"] {
+            let out = format_sql(sql, Dialect::MySql);
+            assert!(
+                tokenize(&out, Dialect::MySql)
+                    .iter()
+                    .all(|t| t.kind != TokenKind::Comment),
+                "{sql:?} → {out:?}"
+            );
+            let code = |s: &str| -> Vec<String> {
+                tokenize(s, Dialect::MySql)
+                    .into_iter()
+                    .filter(|t| t.kind != TokenKind::Whitespace)
+                    .map(|t| s[t.range].to_ascii_uppercase())
+                    .collect()
+            };
+            assert_eq!(code(sql), code(&out), "{sql:?} → {out:?}");
+        }
+    }
+
     #[test]
     fn never_loses_tokens() {
         for sql in [
