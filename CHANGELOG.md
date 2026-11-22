@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Milestone 25 put together and checked
+
+The six branches of milestone 25 were put on one, and every defect of
+the plan was run again on the combined code, on real servers where it
+had been seen on one. That found two things the first round had not
+finished, each fixed in a commit of its own: `EXEC('…')` still ran on a
+read-only SQL Server connection (a word before a parenthesis was taken
+for a function), and the TUI still refused its own view when opening a
+data file read-only. The plan now says what was built differently from
+what was planned and why, what was checked afterwards, and what goes to
+the backlog: the findings that were traced and not reproduced, and what
+was seen while fixing. Plan: [milestone 25](docs/plans/milestone-25.md).
+
 ### 2026-11-22 — TUI: `--read-only` opens a data file too (completes 25.5)
 
 25.5 let headless mode open a data file under `--read-only` and left the

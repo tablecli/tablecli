@@ -12,34 +12,34 @@ be checked the same way.
 
 | # | Task | Status |
 |---|---|---|
-| 25.1 | MySQL: `--` starts a comment only before whitespace | Open |
-| 25.2 | Read-only: T-SQL statements that follow without `;` | Open |
-| 25.3 | Headless: a saved connection's read-only setting is enforced | Open |
-| 25.4 | `ROLLBACK … TO SAVEPOINT` in all its forms keeps the transaction open | Open |
-| 25.5 | `--read-only` with a data file; a byte-order mark in a `-f` file | Open |
-| 25.6 | Table format: control characters in column names | Open |
-| 25.7 | Headless: a project connection's relative path | Open |
-| 25.8 | `--help` names `--paths` | Open |
-| 25.9 | Edits go to the connection the rows came from | Open |
-| 25.10 | A typed number is kept exactly; a BLOB cell isn't replaced by its display text | Open |
-| 25.11 | An apply that changes no row, or more than one, says so | Open |
-| 25.12 | Sort or filter with unapplied edits: declining leaves the tab as it was | Open |
-| 25.13 | ER diagram: control characters never reach the terminal | Open |
-| 25.14 | Sorting a column that holds NaN | Open |
-| 25.15 | Editor: lines and rows past 65,535 | Open |
-| 25.16 | Results: many wide columns | Open |
-| 25.17 | Popups on short terminals | Open |
-| 25.18 | Postgres: a session lost inside a transaction is reported | Open |
-| 25.19 | Postgres: types without a decoder are shown as Postgres writes them | Open |
-| 25.20 | DuckDB: NULL-typed parts of lists and structs, `TIME_NS` | Open |
-| 25.21 | DuckDB: a result is told from a row count by the statement, not a column name | Open |
-| 25.22 | ClickHouse: bytes that aren't UTF-8; integers wider than 64 bits | Open |
-| 25.23 | DynamoDB: a first page without items | Open |
-| 25.24 | SQLite: rows affected doesn't count what triggers did | Open |
-| 25.25 | Export: columns of the same name and invalid JSON in JSON; lists in CSV | Open |
-| 25.26 | Import: text stays as written; `:import file schema.table` | Open |
-| 25.27 | `state.db`: two processes opening it at the same moment | Open |
-| 25.28 | First day: contributing without unixODBC, the adapter example, workflow permissions, a Unix-only test | Open |
+| 25.1 | MySQL: `--` starts a comment only before whitespace | Done |
+| 25.2 | Read-only: T-SQL statements that follow without `;` | Done |
+| 25.3 | Headless: a saved connection's read-only setting is enforced | Done |
+| 25.4 | `ROLLBACK … TO SAVEPOINT` in all its forms keeps the transaction open | Done |
+| 25.5 | `--read-only` with a data file; a byte-order mark in a `-f` file | Done |
+| 25.6 | Table format: control characters in column names | Done |
+| 25.7 | Headless: a project connection's relative path | Done |
+| 25.8 | `--help` names `--paths` | Done |
+| 25.9 | Edits go to the connection the rows came from | Done |
+| 25.10 | A typed number is kept exactly; a BLOB cell isn't replaced by its display text | Done |
+| 25.11 | An apply that changes no row, or more than one, says so | Done |
+| 25.12 | Sort or filter with unapplied edits: declining leaves the tab as it was | Done |
+| 25.13 | ER diagram: control characters never reach the terminal | Done |
+| 25.14 | Sorting a column that holds NaN | Done |
+| 25.15 | Editor: lines and rows past 65,535 | Done |
+| 25.16 | Results: many wide columns | Done |
+| 25.17 | Popups on short terminals | Done |
+| 25.18 | Postgres: a session lost inside a transaction is reported | Done |
+| 25.19 | Postgres: types without a decoder are shown as Postgres writes them | Done |
+| 25.20 | DuckDB: NULL-typed parts of lists and structs, `TIME_NS` | Done |
+| 25.21 | DuckDB: a result is told from a row count by the statement, not a column name | Done |
+| 25.22 | ClickHouse: bytes that aren't UTF-8; integers wider than 64 bits | Done |
+| 25.23 | DynamoDB: a first page without items | Done |
+| 25.24 | SQLite: rows affected doesn't count what triggers did | Done |
+| 25.25 | Export: columns of the same name and invalid JSON in JSON; lists in CSV | Done |
+| 25.26 | Import: text stays as written; `:import file schema.table` | Done |
+| 25.27 | `state.db`: two processes opening it at the same moment | Done |
+| 25.28 | First day: contributing without unixODBC, the adapter example, workflow permissions, a Unix-only test | Done |
 
 ## Guard, lexing and headless mode
 
@@ -481,6 +481,82 @@ at once: all succeed.
 - `connections.rs`: `password_command_output_and_errors` runs Unix
   commands and has no `cfg(unix)`: it would fail the first Windows run.
 
+## Built
+
+Six people worked in parallel, one per section, each on a branch of their
+own; the 28 commits were then put together, and two more followed from
+checking them. Where the work differed from the plan:
+
+- **25.1** The second line of defence is not to be had: the MySQL driver
+  always asks for several statements in one text and offers no way to
+  leave that out. The lexing is what protects. It also found that a run
+  of operator characters swallowed a comment that began inside it
+  (`1=-- c`), in every dialect.
+- **25.2** was not complete as first built. Checking it on a server,
+  `select 1 exec('delete from dbo.r2')` still ran: a word followed by a
+  parenthesis is taken for a function call, so that `replace(…)` passes,
+  and `EXEC(…)` went with it. A second commit refuses `EXEC(` and
+  `EXECUTE(` in the SQL Server and ANSI dialects, and `OPENQUERY`,
+  `OPENROWSET` and `OPENDATASOURCE` by name.
+- **25.4** SQL Server's `ROLLBACK TRANSACTION name` is taken to name a
+  savepoint (the transaction stays open): its usual use, and the other
+  reading would nest a transaction that `:commit` doesn't end.
+- **25.5** Past the check, DuckDB itself refuses an in-memory database
+  in read-only mode: it is opened without, and tablecli's check is what
+  protects it, as the usage page already said. The TUI needed its own
+  fix (a second commit): the view tablecli creates at the start is let
+  through once, by its exact text.
+- **25.9** A tab whose rows came from another connection refuses to edit
+  them and says where the table was opened; it does not edit the
+  connection shown, where the same text may be another table. Sorting
+  and filtering a browsed table run on the table's connection.
+- **25.10** A binary value is not opened in the cell editor (its display
+  is cut short, so the bytes can't be taken back from it); the message
+  says to use an `UPDATE`.
+- **25.11** MySQL counted only rows whose value differed, so an update
+  to an equal value looked like a lost row. The connection now asks for
+  rows matched, which also changes what "N rows affected" says after a
+  hand-written `UPDATE` on MySQL: as Postgres and SQLite count.
+- **25.15** Line edits are exact everywhere. Find refuses a match past
+  column 65,535 inside a line, with a message. The text widget itself
+  still draws such lines oddly.
+- **25.18** A new kind of error, "transaction lost", which also travels
+  over the plugin protocol. A session lost during `COMMIT` says that it
+  is not known whether the transaction was committed.
+- **25.19** A statement with such a column is run as `WITH q AS
+  (statement) SELECT col, col::text … FROM q`, decided after it is
+  prepared and before it runs, so nothing runs twice; what can't be
+  nested falls back to the simple query protocol.
+- **25.20** The adapter no longer uses the driver's row conversion,
+  which has more panics than the two seen; it reads the Arrow chunks
+  itself. The output of a million-row export is byte for byte what it
+  was, in the same time.
+- **25.21** DuckDB's own parser is asked whether the statement is a
+  query (the driver keeps the statement's type to itself).
+- **25.22** A String that isn't UTF-8 is shown as bytes: it is mostly a
+  hash, and marking the invalid parts would destroy it.
+- **25.25** A repeated name gets `_2`, `_3`, skipping names another
+  column has. CSV and TSV headers keep the database's names.
+- **25.27** The plan's fix was not enough: two connections switching a
+  new file to WAL are answered "busy" at once, without the timeout. The
+  switch is retried for the length of the timeout.
+- **25.28** The workflow files were parsed, not run (workflows are
+  skipped while the repository is private); the Unix-only test was not
+  compiled for Windows.
+
+Checked after putting it together, on the combined code:
+
+- every "Seen" above run again, on SQLite, DuckDB, Postgres 17, MySQL
+  8.4, SQL Server 2022 and ClickHouse 25.8, and in a pseudo-terminal
+  with a release build for 25.13, 25.14 and 25.17;
+- nine more ways around the MySQL comment rule and eight around `EXEC`,
+  all refused, the tables untouched;
+- three fixes switched off again to see their tests fail (25.1: five
+  tests, 25.2: one, 25.13: four), and 25.9's by taking the connection
+  out of the comparison;
+- that a one-row update on a table with a trigger counts one row on SQL
+  Server, Postgres and SQLite, so 25.11 doesn't refuse edits there.
+
 ## Not in this milestone
 
 Found in the same review, traced in the code and not reproduced, or
@@ -513,6 +589,29 @@ small. They go to the backlog as a list when this milestone is merged:
   Parquet export's temporary file, `| head` printing "Broken pipe".
 - `flake.lock` is not committed. The README's install commands use
   `releases/latest`, which exists once a release is not a pre-release.
+
+Seen while fixing, also for the backlog:
+
+- MySQL and SQL Server reconnect after a closed connection like Postgres
+  did, and may lose an open transaction without a word (25.18 gives them
+  an error to return).
+- Applying edits on a connection without transactions says "Not
+  applied" when a later statement fails, though the earlier ones were
+  applied.
+- `transaction_effect` takes T-SQL `BEGIN TRY` and `BEGIN … END` for a
+  transaction, and doesn't count nested `BEGIN TRAN`.
+- The editor's comment toggle takes a MySQL line starting with `--1` for
+  a comment.
+- Import: a file with a repeated header name fails with the database's
+  error; whether an existing column is text is told from its type's
+  name.
+- ClickHouse: a table whose name isn't UTF-8 is listed and can't be
+  opened. DuckDB: `TIMETZ` loses its offset, `TIME_NS` its last three
+  digits.
+- In CSV a list is a JSON array and a struct is still in its display
+  form.
+- Postgres: a statement ending in `; -- comment` doesn't take the cursor
+  path.
 
 Not code: the commits replaced by the history rewrite are still served by
 the hosting site by hash, with the workflow runs of that time. Publishing

@@ -163,7 +163,8 @@ its time: see [milestone-24.md](milestone-24.md).
 
 ## Milestone 25
 
-What a second review before publishing found: ways past read-only mode,
+What a second review before publishing found (done): ways past read-only
+mode,
 edits sent to another connection than the one shown, transactions ended
 without a word, values shown wrong, crashes on data, and what a first
 reader trips over: see [milestone-25.md](milestone-25.md).
@@ -204,6 +205,13 @@ is still missing is listed at the end of
 - **ER diagram:** labels or cardinality on the lines, a DOT export
   (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).
+- **From the review before publishing** (milestone 25): what was traced
+  and not reproduced, what is small, and what was seen while fixing, as
+  two lists at the end of [milestone-25.md](milestone-25.md). First among
+  them: one run per session, so two tabs can't break each other's
+  transaction; MySQL and SQL Server telling when a reconnect lost a
+  transaction; a save of connections that doesn't overwrite another
+  instance's.
 - **A dialect per connection:** ODBC is `Ansi` whatever database is behind
   it, so a text with a backslash can't be written there (milestone 21) and
   SQL Server over ODBC gets no bracket names. A connection should be able

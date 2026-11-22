@@ -233,7 +233,7 @@ These go to the backlog in [README.md](README.md):
   configuration; it runs locally for now).
 - Headless (`-e`, `-f`) resolves a project connection's relative SQLite
   or DuckDB `path` against the working directory, not the repository as
-  the TUI does.
+  the TUI does. (Fixed in milestone 25, task 25.7.)
 - The DuckDB plugin test `the_files_adapter_lists_a_folder_and_reads_its_files`
   fails on a loaded machine: a debug plugin can take over a second to
   start, past the 500 ms `DESCRIBE_TIMEOUT`, and the label falls back.
