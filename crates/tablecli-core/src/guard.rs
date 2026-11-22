@@ -367,6 +367,14 @@ pub fn destructive(sql: &str, dialect: Dialect) -> Option<String> {
 
 /// What a statement does to the transaction: opens it (`Some(true)`),
 /// ends it (`Some(false)`) or neither.
+///
+/// `ROLLBACK [WORK | TRANSACTION] TO [SAVEPOINT] x` keeps the transaction
+/// open; `COMMIT`, `ROLLBACK`, `END` or `ABORT` `… AND CHAIN` ends one and
+/// opens the next, so it leaves one open (`AND NO CHAIN` doesn't). In SQL
+/// Server `ROLLBACK TRAN[SACTION] name` rolls back to a savepoint or the
+/// whole transaction, depending on what `name` was given to, which the
+/// text doesn't say: it is taken for a savepoint, the way it is mostly
+/// used (a plain `ROLLBACK` ends the transaction).
 pub fn transaction_effect(sql: &str) -> Option<bool> {
     let lower = sql.trim_start().to_ascii_lowercase();
     let mut words = lower
@@ -377,9 +385,21 @@ pub fn transaction_effect(sql: &str) -> Option<bool> {
     match first {
         "begin" => Some(true),
         "start" if second == Some("transaction") => Some(true),
-        // `ROLLBACK TO SAVEPOINT x` keeps the transaction open.
-        "rollback" | "abort" if second == Some("to") => None,
-        "commit" | "rollback" | "end" | "abort" => Some(false),
+        "commit" | "rollback" | "end" | "abort" => {
+            let (named, next) = match second {
+                Some("work") => (false, words.next()),
+                Some("transaction" | "tran") => (true, words.next()),
+                other => (false, other),
+            };
+            let rollback = matches!(first, "rollback" | "abort");
+            match next {
+                Some("to") if rollback => None,
+                Some("and") => Some(words.next() == Some("chain")),
+                // MySQL's `ROLLBACK [NO] RELEASE` ends it.
+                Some(w) if named && first == "rollback" && !matches!(w, "release" | "no") => None,
+                _ => Some(false),
+            }
+        }
         _ => None,
     }
 }
@@ -401,6 +421,51 @@ mod tests {
         assert_eq!(transaction_effect("end"), Some(false));
         assert_eq!(transaction_effect("select 1"), None);
         assert_eq!(transaction_effect("start replica"), None);
+    }
+
+    /// Every way to roll back to a savepoint keeps the transaction open, and
+    /// a chained end opens the next one (25.4).
+    #[test]
+    fn savepoints_and_chains() {
+        for sql in [
+            "rollback to a",
+            "ROLLBACK TO SAVEPOINT a",
+            "ROLLBACK TRANSACTION TO SAVEPOINT a",
+            "rollback work to savepoint a",
+            "rollback transaction to a",
+            "abort to savepoint a",
+            // SQL Server: a name after `ROLLBACK TRAN[SACTION]` is taken
+            // for a savepoint's.
+            "ROLLBACK TRANSACTION sp1",
+            "rollback tran @name",
+        ] {
+            assert_eq!(transaction_effect(sql), None, "{sql}");
+        }
+        for sql in [
+            "COMMIT AND CHAIN",
+            "commit work and chain",
+            "ROLLBACK AND CHAIN",
+            "rollback transaction and chain",
+            "end and chain",
+            "abort work and chain",
+        ] {
+            assert_eq!(transaction_effect(sql), Some(true), "{sql}");
+        }
+        for sql in [
+            "commit and no chain",
+            "ROLLBACK AND NO CHAIN",
+            "rollback work",
+            "rollback transaction",
+            "ROLLBACK TRAN",
+            "commit transaction",
+            "commit tran t1",
+            "rollback release",
+            "rollback work no release",
+            "end transaction",
+            "abort",
+        ] {
+            assert_eq!(transaction_effect(sql), Some(false), "{sql}");
+        }
     }
 
     fn allowed(sql: &str) -> bool {

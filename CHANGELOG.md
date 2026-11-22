@@ -197,6 +197,28 @@ and again with the settings that change the Arrow types. Left as before:
 times; `TIMETZ` arrives through Arrow without its offset; a `VARIANT`
 column is refused by the driver with an error before anything is read.
 See [ADR 0004](docs/decisions/0004-value-representation.md).
+### 2026-11-22 — `ROLLBACK … TO SAVEPOINT` in all its forms keeps the transaction open (25.4)
+
+`transaction_effect`, which tells what a statement does to the
+transaction, knew `ROLLBACK TO` but took `ROLLBACK TRANSACTION TO
+SAVEPOINT a` and `ROLLBACK WORK TO SAVEPOINT a` for the end of the
+transaction, and `COMMIT AND CHAIN` and `ROLLBACK AND CHAIN` too. The
+Postgres adapter then ran the next row-limited `SELECT` in its form for
+"no transaction open", whose closing `COMMIT` committed the user's
+transaction: on Postgres 17 with `--limit 5`, `BEGIN; INSERT …; SAVEPOINT
+a; INSERT …; ROLLBACK TRANSACTION TO SAVEPOINT a; SELECT …; ROLLBACK`
+left the first row in the table. The transaction indicator was wrong the
+same way. An optional `WORK` or `TRANSACTION` is now skipped before
+looking for `TO`, and `AND CHAIN` (not `AND NO CHAIN`) after `COMMIT`,
+`ROLLBACK`, `END` or `ABORT` leaves a transaction open. SQL Server's
+`ROLLBACK TRAN[SACTION] name` rolls back to a savepoint or the whole
+transaction depending on what the name was given to, which the text
+doesn't say; it is taken for a savepoint, the way it is mostly used (a
+plain `ROLLBACK` ends a transaction). Taken the other way, a rollback to
+a savepoint would make Manual mode open a second, nested transaction
+that `:commit` wouldn't commit. Nested `BEGIN TRAN` counts in SQL Server
+are still not followed.
+
 ### 2026-11-22 — Read-only: T-SQL statements that follow without a semicolon are refused (25.2)
 
 T-SQL runs a statement that follows another in the same batch without
