@@ -238,11 +238,14 @@ impl Server {
     /// lines skipped).
     fn rows(&self, sql: &str) -> Result<Vec<Vec<serde_json::Value>>> {
         let response = self.send(sql, None)?;
-        let reader = BufReader::new(response.into_body().into_reader());
+        let mut lines = Lines::new(response.into_body().into_reader());
         let mut out = Vec::new();
-        for (i, line) in reader.lines().enumerate() {
-            let line = line.map_err(|e| Error::query(e.to_string()))?;
-            if i < 2 || line.is_empty() {
+        let mut i = 0;
+        // Names in the catalog are text, but ClickHouse allows any bytes in
+        // them: what isn't UTF-8 is marked.
+        while let Some(line) = lines.next_lossy()? {
+            i += 1;
+            if i <= 2 || line.is_empty() {
                 continue;
             }
             match serde_json::from_str::<Vec<serde_json::Value>>(&line) {
@@ -251,6 +254,45 @@ impl Server {
             }
         }
         Ok(out)
+    }
+}
+
+/// The lines of a response body, as bytes: a ClickHouse `String` is
+/// written as the bytes it holds, which need not be UTF-8.
+struct Lines<R> {
+    reader: BufReader<R>,
+    buf: Vec<u8>,
+}
+
+impl<R: Read> Lines<R> {
+    fn new(reader: R) -> Self {
+        Self {
+            reader: BufReader::new(reader),
+            buf: Vec::new(),
+        }
+    }
+
+    /// The next line without its line ending.
+    fn next(&mut self) -> Result<Option<&[u8]>> {
+        self.buf.clear();
+        let n = self
+            .reader
+            .read_until(b'\n', &mut self.buf)
+            .map_err(|e| Error::query(e.to_string()))?;
+        if n == 0 {
+            return Ok(None);
+        }
+        let mut line = self.buf.as_slice();
+        line = line.strip_suffix(b"\n").unwrap_or(line);
+        line = line.strip_suffix(b"\r").unwrap_or(line);
+        Ok(Some(line))
+    }
+
+    /// The next line as text, with what isn't UTF-8 marked.
+    fn next_lossy(&mut self) -> Result<Option<String>> {
+        Ok(self
+            .next()?
+            .map(|l| String::from_utf8_lossy(l).into_owned()))
     }
 }
 
@@ -325,14 +367,16 @@ fn execute(
                     .or_else(|| n.as_u64())
             })
         });
-    let reader = BufReader::new(response.into_body().into_reader());
+    let mut lines = Lines::new(response.into_body().into_reader());
     let mut names: Option<Vec<String>> = None;
     let mut types: Vec<String> = Vec::new();
     // The statement chose its own FORMAT: show its lines as text.
     let mut raw = false;
-    for line in reader.lines() {
-        let line = line.map_err(|e| Error::query(e.to_string()))?;
+    while let Some(bytes) = lines.next()? {
+        // Names, types, and anything that isn't a row, as text.
+        let text = || String::from_utf8_lossy(bytes);
         if names.is_none() {
+            let line = text();
             match serde_json::from_str::<Vec<String>>(&line) {
                 Ok(n) => names = Some(n),
                 Err(_) if line.starts_with("Code: ") => return Err(server_error(&line)),
@@ -348,13 +392,14 @@ fn execute(
             continue;
         }
         if raw {
-            if sink.push(vec![Value::text(line)]).is_break() {
+            if sink.push(vec![Value::text(text())]).is_break() {
                 break;
             }
             continue;
         }
         if types.is_empty() {
-            types = serde_json::from_str::<Vec<String>>(&line).map_err(|_| server_error(&line))?;
+            types =
+                serde_json::from_str::<Vec<String>>(&text()).map_err(|_| server_error(&text()))?;
             let cols = names
                 .iter()
                 .flatten()
@@ -364,15 +409,14 @@ fn execute(
             sink.set_columns(cols);
             continue;
         }
-        if let Some(e) = exception(&line) {
+        if let Some(e) = exception(&text()) {
             return Err(server_error(&e));
         }
-        let row: Vec<serde_json::Value> = match serde_json::from_str(&line) {
-            Ok(r) => r,
+        let Some(cells) = value::cells(bytes) else {
             // An error after rows started arrives in the body.
-            Err(_) => return Err(server_error(&line)),
+            return Err(server_error(&text()));
         };
-        let values = row
+        let values = cells
             .into_iter()
             .zip(&types)
             .map(|(v, t)| value::convert(v, t))

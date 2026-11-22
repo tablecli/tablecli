@@ -271,3 +271,117 @@ async fn literals_with_backslashes_stay_inside_their_string() {
         .await
         .expect("drop");
 }
+
+/// A String that isn't UTF-8 (a hash, say) is shown as its bytes, with the
+/// rest of the result; integers wider than 64 bits keep every digit, alone
+/// and inside arrays, tuples, maps, `Nullable` and `LowCardinality`.
+#[tokio::test]
+async fn bytes_that_are_not_text_and_wide_integers() {
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let conn = connect_url(&db.url, false).await;
+
+    let (_, cols, rows) = run(
+        &conn,
+        "SELECT number, MD5(toString(number)) AS h, toString(number) AS s, \
+                unhex('ff00') AS b, 'héllo' AS t, [unhex('fe'), 'ok'] AS a \
+         FROM numbers(3)",
+        None,
+    )
+    .await
+    .expect("bytes");
+    assert_eq!(cols[1].type_name, "FixedString(16)");
+    assert_eq!(rows.len(), 3);
+    // md5('0') = cfcd208495d565ef66e7dff9f98764da
+    assert_eq!(
+        rows[0][1],
+        Value::Bytes(
+            [
+                0xcf, 0xcd, 0x20, 0x84, 0x95, 0xd5, 0x65, 0xef, 0x66, 0xe7, 0xdf, 0xf9, 0xf9, 0x87,
+                0x64, 0xda
+            ]
+            .into()
+        )
+    );
+    assert_eq!(rows[2][2], Value::text("2"));
+    assert_eq!(rows[0][3], Value::Bytes([0xff, 0x00].into()));
+    assert_eq!(rows[0][4], Value::text("héllo"));
+    // Inside a container the invalid part is marked.
+    assert_eq!(rows[0][5], Value::Json("[\"\u{fffd}\",\"ok\"]".into()));
+
+    const I128_MAX: &str = "170141183460469231731687303715884105727";
+    const I128_MIN: &str = "-170141183460469231731687303715884105728";
+    const U128_MAX: &str = "340282366920938463463374607431768211455";
+    const U256_MAX: &str =
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+    const I256_MIN: &str =
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968";
+    let (_, _, rows) = run(
+        &conn,
+        &format!(
+            "SELECT toInt128('{I128_MAX}'), toUInt256('{U256_MAX}'), \
+                    [toInt128('{I128_MIN}'), 0], tuple(toUInt128('{U128_MAX}'), 'x'), \
+                    map('k', toInt256('{I256_MIN}')), \
+                    CAST(toInt128('{I128_MAX}') AS Nullable(Int128)), \
+                    CAST(toUInt128('{U128_MAX}') AS LowCardinality(Nullable(UInt128))), \
+                    [CAST(toInt256('{I256_MIN}') AS Nullable(Int256)), NULL], \
+                    toInt64(-9223372036854775808), toUInt64(18446744073709551615), \
+                    [toUInt64(18446744073709551615)], \
+                    toDecimal128('1.5', 30), \
+                    toDecimal256('-12345678901234567890123456789012345678901234567890.5', 1), \
+                    [toDecimal128('1.5', 2)], toUInt8(7) \
+             SETTINGS allow_suspicious_low_cardinality_types = 1"
+        ),
+        None,
+    )
+    .await
+    .expect("wide integers");
+    let r = &rows[0];
+    assert_eq!(r[0], Value::Decimal(I128_MAX.into()));
+    assert_eq!(r[1], Value::Decimal(U256_MAX.into()));
+    assert_eq!(r[2], Value::Json(format!("[{I128_MIN},0]").into()));
+    assert_eq!(r[3], Value::Json(format!("[{U128_MAX},\"x\"]").into()));
+    assert_eq!(r[4], Value::Json(format!("{{\"k\":{I256_MIN}}}").into()));
+    assert_eq!(r[5], Value::Decimal(I128_MAX.into()));
+    assert_eq!(r[6], Value::Decimal(U128_MAX.into()));
+    assert_eq!(r[7], Value::Json(format!("[{I256_MIN},null]").into()));
+    assert_eq!(r[8], Value::Int(i64::MIN));
+    assert_eq!(r[9], Value::UInt(u64::MAX));
+    assert_eq!(r[10], Value::Json("[18446744073709551615]".into()));
+    assert_eq!(
+        r[11],
+        Value::Decimal("1.500000000000000000000000000000".into())
+    );
+    assert_eq!(
+        r[12],
+        Value::Decimal("-12345678901234567890123456789012345678901234567890.5".into())
+    );
+    assert_eq!(r[13], Value::Json("[\"1.50\"]".into()));
+    assert_eq!(r[14], Value::Int(7));
+
+    // The catalog reads names that aren't UTF-8, marked.
+    let name = format!("tablecli_bytes_{}", std::process::id());
+    run(
+        &conn,
+        &format!("CREATE DATABASE IF NOT EXISTS {name}"),
+        None,
+    )
+    .await
+    .expect("db");
+    run(
+        &conn,
+        &format!("CREATE TABLE {name}.`bad\\xFFname` (s String) ENGINE = Memory"),
+        None,
+    )
+    .await
+    .expect("table");
+    let tables = conn
+        .children(&ObjectPath::root().child(ObjectKind::Database, &name))
+        .await
+        .expect("tables");
+    assert_eq!(tables[0].name, "bad\u{fffd}name");
+    run(&conn, &format!("DROP DATABASE {name}"), None)
+        .await
+        .expect("cleanup");
+}

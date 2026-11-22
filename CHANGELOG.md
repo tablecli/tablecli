@@ -69,6 +69,42 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — ClickHouse: Strings that aren't UTF-8, and integers wider than 64 bits (25.22)
+
+`SELECT number, MD5(toString(number)) FROM numbers(3)` failed as a whole
+with "stream did not contain valid UTF-8": ClickHouse writes a `String`
+(or `FixedString`) as the bytes it holds, and the adapter read the
+response as lines of text. And `toInt128(...)` at its maximum showed
+`170141183460469230000000000000000000000`: with
+`output_format_json_quote_64bit_integers=0` the server writes integers of
+128 and 256 bits as bare numbers, which `serde_json` reads as `f64`.
+The adapter now reads lines as bytes and splits a row into its cells'
+raw text itself (a small scanner for the one array ClickHouse writes per
+row), so `serde_json` no longer sees cells. A `String` whose bytes are
+UTF-8 is text, as before; one whose bytes aren't is shown as bytes
+(`\xcfcd20…`), and the rest of the row and result with it. A number
+keeps the digits the server wrote: a wide integer is shown in full,
+arrays, tuples and maps are the server's own JSON text, so the wide
+integers inside them keep every digit too. Showing such a String as text
+with the invalid parts marked (U+FFFD, also what
+`output_format_json_validate_utf8` would do on the server) was the other
+way: it reads well for text with one stray byte, but it destroys a hash
+or any binary value, which is what a String that isn't UTF-8 mostly
+holds, while bytes lose nothing and export as bytes. Inside an array,
+tuple or map, and in the catalog (names may hold any bytes in
+ClickHouse), the parts that aren't UTF-8 are marked, since those are
+shown as text. Quoting the 64-bit integers instead
+(`output_format_json_quote_64bit_integers=1`) would have kept the digits
+at the top level only by turning every number in a container into a
+quoted string; enabling `serde_json`'s `arbitrary_precision` would have
+changed number handling for the whole workspace. The unit test now feeds
+lines as a ClickHouse 25.8 server writes them (the Int128 case had used a
+quoted string the server doesn't send with these settings); the
+integration test runs both statements, wide integers inside `Array`,
+`Tuple`, `Map`, `Nullable` and `LowCardinality`, `Decimal128` and
+`Decimal256`, `Int64` and `UInt64` at their limits, and a table whose
+name isn't UTF-8. See [ADR 0011](docs/decisions/0011-clickhouse-over-http.md).
+
 ### 2026-11-22 — DuckDB: a result is told from a row count by the statement, not a column name (25.21)
 
 DuckDB answers an `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `COPY` with
