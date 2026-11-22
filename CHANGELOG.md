@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — Plan: milestone 25, what the review before publishing found
+
+A second full review before the repository is made public: six readers,
+one per area (core and store, the binary outside the UI, editing and
+application state, the screen, the SQL adapters, the other adapters with
+the documents and workflows), and every serious finding reproduced on the
+real program or a real server before it went into the plan. Twenty-eight
+tasks, each to be one commit with a test that fails without the fix;
+what was traced but not reproduced, or is small, is listed at the end of
+the plan for the backlog. Plan: [milestone 25](docs/plans/milestone-25.md).
+
 ### 2026-11-22 — Dependencies: `url` 2.5.9
 
 `cargo deny check` began to fail on an advisory published for `url` 2.5.8

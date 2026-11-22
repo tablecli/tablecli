@@ -161,6 +161,13 @@ A connection to itself (done): the wait for a port doesn't take one for
 an open port, and opening a Postgres or MySQL connection has a limit on
 its time: see [milestone-24.md](milestone-24.md).
 
+## Milestone 25
+
+What a second review before publishing found: ways past read-only mode,
+edits sent to another connection than the one shown, transactions ended
+without a word, values shown wrong, crashes on data, and what a first
+reader trips over: see [milestone-25.md](milestone-25.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
