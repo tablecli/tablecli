@@ -747,4 +747,66 @@ mod tests {
         );
         rows(&other, &format!("DROP TABLE {t}")).await;
     }
+
+    /// MySQL: a session ended by the server inside a Manual-mode
+    /// transaction. The next run fails saying so, the mark is cleared, and
+    /// the run after opens a new transaction on a new session (26.1).
+    #[cfg(feature = "mysql")]
+    #[tokio::test]
+    async fn mysql_a_lost_session_ends_the_open_transaction() {
+        let Some((db, other)) = crate::testdb::mysql().await else {
+            return;
+        };
+        let schema = format!("tablecli_tx_lost_{}", std::process::id());
+        rows(&other, &format!("DROP DATABASE IF EXISTS {schema}")).await;
+        rows(&other, &format!("CREATE DATABASE {schema}")).await;
+        rows(&other, &format!("CREATE TABLE {schema}.t (n INT)")).await;
+        // Its own default database tells its sessions from other tests'.
+        let url = db.url.replacen("/mysql?", &format!("/{schema}?"), 1);
+        assert_ne!(url, db.url, "the test URL names the mysql database");
+        let mut h = Harness::open("mysql", &url).await;
+        h.app.toggle_transaction_mode();
+        h.run(&[&format!("INSERT INTO {schema}.t VALUES (1)")])
+            .await;
+        assert!(h.open_mark(), "{:?}", h.app.status);
+        let ids = rows(
+            &other,
+            &format!(
+                "SELECT trx_mysql_thread_id FROM information_schema.INNODB_TRX \
+                 WHERE trx_mysql_thread_id IN \
+                 (SELECT ID FROM information_schema.PROCESSLIST WHERE DB = '{schema}')"
+            ),
+        )
+        .await;
+        let [row] = ids.as_slice() else {
+            panic!("one session in a transaction: {ids:?}");
+        };
+        rows(&other, &format!("KILL {}", row[0])).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+
+        h.run(&[&format!("INSERT INTO {schema}.t VALUES (2)")])
+            .await;
+        let shown = h.shown().unwrap_or_default();
+        assert!(shown.contains("session was lost"), "{shown}");
+        assert!(!h.open_mark(), "the mark is cleared");
+        assert!(h.app.open_transactions().is_empty());
+        assert!(
+            rows(&other, &format!("SELECT n FROM {schema}.t"))
+                .await
+                .is_empty(),
+            "nothing of the transaction"
+        );
+
+        h.run(&[&format!("INSERT INTO {schema}.t VALUES (3)")])
+            .await;
+        assert!(h.open_mark(), "a new transaction: {:?}", h.shown());
+        h.app.end_transaction(true);
+        h.pump().await;
+        assert!(!h.open_mark());
+        assert_eq!(
+            rows(&other, &format!("SELECT n FROM {schema}.t")).await,
+            vec![vec![Value::Int(3)]]
+        );
+        rows(&other, &format!("DROP DATABASE {schema}")).await;
+    }
 }

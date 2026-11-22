@@ -211,3 +211,23 @@ Consequences:
   functions (UDFs). Those stop at the limit, as in 22.1.
 - `FOUND_ROWS()` after a capped read still counts the rows up to the
   limit.
+
+## Amended (2026-11-22): a new session when the old one is closed
+
+The MySQL adapter kept one session for statements for its whole life: once
+the server closed it (`KILL`, `wait_timeout`, a restart), every later
+statement failed until the connection was opened again by hand. It now
+opens a new session for the statement after the one that found the old
+one closed (milestone 26). The new session has the server's default
+`sql_select_limit`, and the adapter's record of it starts over; a session
+setting of the user's (`USE`, `SET`, a temporary table) is gone with the
+old session, as in the `mysql` client's reconnect. A transaction open on
+the old session is reported with `Error::TransactionLost` by the
+statement that finds out; a statement not yet sent when the session was
+found closed (only `sql_select_limit` had been set) runs on the new
+session when no transaction was open, and isn't run when one was.
+`KILL QUERY` names the new session.
+
+Rejected: retrying the statement that met the closed session (it may have
+run); a `COM_PING` before each statement to find a closed session before
+sending anything (a round trip a statement).

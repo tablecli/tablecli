@@ -71,6 +71,7 @@ async fn sqlserver() {
     catalog_and_ddl(&conn, &name).await;
     structure(&conn, &name).await;
     cancel(&conn).await;
+    lost_session(&db.url).await;
     read_only(&db.url).await;
 
     ok(&conn, "USE master").await;
@@ -681,4 +682,161 @@ async fn read_only(url: &str) {
             "{sql} refused"
         );
     }
+}
+
+/// The id of the session that runs statements.
+async fn spid(conn: &Arc<dyn Connection>) -> i64 {
+    let (_, _, rows) = ok(conn, "SELECT CAST(@@SPID AS bigint)").await;
+    match rows[0][0] {
+        Value::Int(n) => n,
+        ref other => panic!("@@SPID: {other:?}"),
+    }
+}
+
+/// What tells one session from the next (a session id is reused at once).
+async fn connection_id(conn: &Arc<dyn Connection>) -> String {
+    let (_, _, rows) = ok(
+        conn,
+        "SELECT CAST(connection_id AS nvarchar(36)) FROM sys.dm_exec_connections \
+         WHERE session_id = @@SPID",
+    )
+    .await;
+    rows[0][0].to_string()
+}
+
+/// Ends the session `id` from `other` and waits, within a bound, until the
+/// server no longer lists it.
+async fn kill(other: &Arc<dyn Connection>, id: i64) {
+    use std::time::{Duration, Instant};
+    ok(other, &format!("KILL {id}")).await;
+    let gone = format!("SELECT COUNT(*) FROM sys.dm_exec_sessions WHERE session_id = {id}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let (_, _, rows) = ok(other, &gone).await;
+        if rows[0][0] == Value::Int(0) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "session {id} still there");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+}
+
+/// The message of a statement that met a session lost inside a transaction.
+fn is_transaction_lost(err: &Error) -> bool {
+    let msg = err.to_string();
+    matches!(err, Error::TransactionLost(_))
+        && (msg.contains("session was lost") || msg.contains("reopened"))
+        && msg.contains("rolled back")
+}
+
+/// A session ended inside a transaction (`KILL` here; a failover or the
+/// network does the same) is reported by the statement that finds out,
+/// which isn't run again; nothing of the transaction is committed, and the
+/// statement after runs on a new session outside any transaction (26.1).
+async fn lost_session(url: &str) {
+    use std::time::Duration;
+    let conn = connect_to(url, &[]).await.expect("connect");
+    let other = connect_to(url, &[]).await.expect("second connection");
+    let t = format!("tempdb.dbo.tablecli_lost_{}", std::process::id());
+    ok(&other, &format!("DROP TABLE IF EXISTS {t}")).await;
+    ok(&other, &format!("CREATE TABLE {t} (n int)")).await;
+    let seen = async || ok(&other, &format!("SELECT n FROM {t} ORDER BY n")).await.2;
+
+    ok(&conn, "BEGIN TRANSACTION").await;
+    ok(&conn, &format!("INSERT INTO {t} VALUES (1)")).await;
+    let before = connection_id(&conn).await;
+    kill(&other, spid(&conn).await).await;
+    let err = run(&conn, &format!("INSERT INTO {t} VALUES (2)"), None)
+        .await
+        .expect_err("the transaction is gone");
+    assert!(is_transaction_lost(&err), "{err}");
+    assert_eq!(conn.transaction_open(), Some(false));
+    assert_ne!(connection_id(&conn).await, before, "a new session");
+    assert!(seen().await.is_empty(), "nothing of the transaction");
+    ok(&conn, &format!("INSERT INTO {t} VALUES (3)")).await;
+    assert_eq!(seen().await, vec![vec![Value::Int(3)]], "autocommit again");
+
+    // Lost before `COMMIT`: whether it committed is not known.
+    ok(&conn, "BEGIN TRANSACTION").await;
+    ok(&conn, &format!("INSERT INTO {t} VALUES (4)")).await;
+    kill(&other, spid(&conn).await).await;
+    let err = run(&conn, "COMMIT", None)
+        .await
+        .expect_err("the session is gone");
+    assert!(matches!(err, Error::TransactionLost(_)), "{err:?}");
+    assert!(err.to_string().contains("not known"), "{err}");
+    assert_eq!(seen().await, vec![vec![Value::Int(3)]]);
+
+    // Lost while a statement inside the transaction runs.
+    ok(&conn, "BEGIN TRANSACTION").await;
+    ok(&conn, &format!("INSERT INTO {t} VALUES (5)")).await;
+    let before = spid(&conn).await;
+    let waiting = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, "WAITFOR DELAY '00:00:30'", None).await })
+    };
+    let busy = format!(
+        "SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id = {before} \
+         AND wait_type = 'WAITFOR'"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while ok(&other, &busy).await.2[0][0] != Value::Int(1) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "WAITFOR never started"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    kill(&other, before).await;
+    let err = tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .expect("the statement returned")
+        .expect("task")
+        .expect_err("its session ended");
+    assert!(is_transaction_lost(&err), "{err}");
+    assert_eq!(seen().await, vec![vec![Value::Int(3)]]);
+
+    // A cancel inside a transaction: either the acknowledgement was read
+    // and the transaction is still open, or the session was dropped and
+    // the error says the transaction went with it.
+    ok(&conn, "BEGIN TRANSACTION").await;
+    ok(&conn, &format!("INSERT INTO {t} VALUES (6)")).await;
+    let canceller = conn.canceller().expect("cancel");
+    let waiting = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, "WAITFOR DELAY '00:00:30'", None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .expect("stops")
+        .expect("task");
+    match &result {
+        Err(Error::Cancelled) => {
+            assert_eq!(conn.transaction_open(), Some(true));
+            ok(&conn, "ROLLBACK").await;
+        }
+        Err(e @ Error::TransactionLost(_)) => {
+            assert!(is_transaction_lost(e), "{e}");
+            assert_eq!(conn.transaction_open(), Some(false));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(seen().await, vec![vec![Value::Int(3)]]);
+
+    // Outside a transaction the session is replaced without a word: the
+    // statement that meets the closed one fails with its own error, and
+    // the next runs on a new session.
+    let before = connection_id(&conn).await;
+    kill(&other, spid(&conn).await).await;
+    let err = run(&conn, &format!("INSERT INTO {t} VALUES (7)"), None)
+        .await
+        .expect_err("met the closed session");
+    assert!(matches!(err, Error::Query(_)), "{err:?}");
+    ok(&conn, &format!("INSERT INTO {t} VALUES (8)")).await;
+    assert_ne!(connection_id(&conn).await, before);
+    assert_eq!(seen().await, vec![vec![Value::Int(3)], vec![Value::Int(8)]]);
+    ok(&other, &format!("DROP TABLE {t}")).await;
 }

@@ -101,3 +101,32 @@ attention: that would cost the session on every truncated query.
 - Cancel stops runaway statements but loses session state; manual-commit
   users get the rollback spelled out in the error.
 - No Windows (NTLM/Kerberos) or Entra ID authentication yet.
+
+## Amended (2026-11-22): the transaction state, and a session lost in one
+
+The adapter now asks `@@TRANCOUNT` after each statement (milestone 26),
+so the application's "transaction open" mark follows the server: a T-SQL
+batch can open, keep or end a transaction whatever its words say (`BEGIN
+TRY`, nested `BEGIN TRANSACTION`, `ROLLBACK TRANSACTION name`, an error
+with `XACT_ABORT ON`). After a statement without a result set it comes
+with the `@@ROWCOUNT` query the adapter already sent; after a statement
+with a result set, and after a failed one, it is one more round trip
+(about 0.4 ms on a local server; one network round trip over a network).
+
+Rejected: reading the transaction descriptor the server sends in its
+`ENVCHANGE` tokens (free, but tiberius keeps it private); appending
+`SELECT @@TRANCOUNT` to the user's batch (an extra result set, skipped by
+a batch-aborting error, and it changes `@@ROWCOUNT`); skipping the query
+after a plain `SELECT` (a `SELECT` opens a transaction with
+`IMPLICIT_TRANSACTIONS ON`, which can come from the server's `user
+options`).
+
+Knowing the state also decides what a dropped session reports. A session
+dropped with a transaction open (an I/O or protocol error, a cancel whose
+acknowledgement wasn't read) fails the statement with
+`Error::TransactionLost`, so the application clears its mark; before, the
+cancel said so only in the text of an ordinary error, and after an I/O
+error the next statements ran on a new session, each committing on its
+own, with nothing said. A session dropped where no statement could say so
+(a plan) is reported by the next statement, which isn't run. Outside a
+transaction the new session is opened without a word, as before.

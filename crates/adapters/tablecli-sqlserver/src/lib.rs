@@ -10,6 +10,11 @@
 //! the user's open transaction. Query plans come from showplan XML on the
 //! user's session (`Connection::plan`).
 //!
+//! A session broken by an I/O or protocol error, or by a cancel whose
+//! acknowledgement wasn't read, is dropped and the next statement opens a
+//! new one. If a transaction was open on it, it is gone: the statement that
+//! finds out fails with [`Error::TransactionLost`].
+//!
 //! See ADR 0012 for the driver, TLS and read-only choices.
 
 mod catalog;
@@ -208,13 +213,16 @@ impl Adapter for SqlServerAdapter {
                 "Trust server certificate off (trustServerCertificate=false)"
             },
         };
+        let transaction = TransactionFlag::default();
+        // A new session has no transaction.
+        transaction.set(Some(false));
         Ok(Arc::new(MsConnection {
             transport,
             config: tds,
             exec: Mutex::new(Some(exec)),
             meta: Mutex::new(None),
             running: Arc::new(std::sync::Mutex::new(None)),
-            transaction: TransactionFlag::default(),
+            transaction,
         }))
     }
 }
@@ -316,13 +324,19 @@ struct MsConnection {
     /// Wakes the running statement to cancel it.
     running: Arc<std::sync::Mutex<Option<Arc<Notify>>>>,
     /// Whether a transaction is open on the session that runs statements
-    /// (`@@TRANCOUNT` after the last one).
+    /// (`@@TRANCOUNT` after the last one). `None` when that couldn't be
+    /// learned: a session lost then may have had one.
     transaction: TransactionFlag,
 }
 
 /// The error when cancelling left the session out of step.
 const CANCEL_RESET: &str = "query cancelled; the SQL Server session was reopened, so its \
-     temporary tables, settings and any open transaction (rolled back) are gone";
+     temporary tables and settings are gone";
+
+/// The same, with a transaction open.
+const CANCEL_RESET_IN_TRANSACTION: &str = "query cancelled; the SQL Server session was \
+     reopened, so the open transaction was rolled back (nothing of it was committed), and its \
+     temporary tables and settings are gone";
 
 /// How long a catalog query waits for a lock (held by someone's open
 /// transaction) before failing, in milliseconds.
@@ -499,10 +513,18 @@ impl Connection for MsConnection {
         let mut guard = self.exec.lock().await;
         if guard.is_none() {
             *guard = Some(open(&self.config).await?);
+            // A session dropped where nothing could say so (a plan) may
+            // have had a transaction: said now, and nothing runs before.
+            let lost = self.transaction.get() != Some(false);
+            self.transaction.set(Some(false));
+            if lost {
+                return Err(Error::transaction_lost_before());
+            }
         }
         let Some(client) = guard.as_mut() else {
             return Err(Error::Closed);
         };
+        let in_tx = self.transaction.get() != Some(false);
         let stop = Arc::new(Notify::new());
         if let Ok(mut running) = self.running.lock() {
             *running = Some(stop.clone());
@@ -539,7 +561,11 @@ impl Connection for MsConnection {
                 Ok(Err(_)) | Err(_) => {
                     *guard = None;
                     self.transaction.set(Some(false));
-                    Err(Error::Query(CANCEL_RESET.into()))
+                    if in_tx {
+                        Err(Error::TransactionLost(CANCEL_RESET_IN_TRANSACTION.into()))
+                    } else {
+                        Err(Error::Query(CANCEL_RESET.into()))
+                    }
                 }
             };
         };
@@ -549,25 +575,35 @@ impl Connection for MsConnection {
                 Ok(sink.finish(affected).await)
             }
             Err(e) => {
-                if session_ok(&e) {
+                let broken = if session_ok(&e) {
                     // An error can end the transaction (`XACT_ABORT ON`,
                     // a deadlock, severity 16 in a trigger) or not.
                     match transaction_open(client).await {
-                        Ok(open) => self.transaction.set(Some(open)),
+                        Ok(open) => {
+                            self.transaction.set(Some(open));
+                            false
+                        }
                         Err(asking) => {
-                            if !session_ok(&asking) {
-                                *guard = None;
-                            }
                             self.transaction.set(None);
+                            !session_ok(&asking)
                         }
                     }
                 } else {
-                    // The next statement runs on a new session, which has
-                    // no transaction.
-                    *guard = None;
-                    self.transaction.set(Some(false));
+                    true
+                };
+                if !broken {
+                    return Err(query_error(&e));
                 }
-                Err(query_error(&e))
+                // The next statement runs on a new session, which has no
+                // transaction. It can't be known whether this one ran, so
+                // it isn't run again.
+                *guard = None;
+                self.transaction.set(Some(false));
+                if in_tx {
+                    Err(Error::transaction_lost_during(&sql, &error_text(&e)))
+                } else {
+                    Err(query_error(&e))
+                }
             }
         }
     }

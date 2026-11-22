@@ -5,6 +5,12 @@
 //! Catalog queries and cancellation (`KILL QUERY`) use a separate, lazily
 //! opened connection so browsing never waits behind a long query.
 //!
+//! When the session that runs statements is closed (`KILL`, `wait_timeout`,
+//! a restart, the network), the statement that finds out fails and the
+//! next one runs on a new session. If a transaction was open on the closed
+//! session, it is gone: the statement that finds out fails with
+//! [`Error::TransactionLost`] (and one that wasn't sent yet isn't run).
+//!
 //! A plain read run with a row limit gets `sql_select_limit` set to the
 //! limit plus one on its session, so the server stops there instead of
 //! sending the rest of the result (ADR 0019). A read that shows it changes
@@ -15,6 +21,7 @@ mod catalog;
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use mysql_async::consts::{ColumnFlags, ColumnType, StatusFlags};
@@ -192,18 +199,22 @@ impl Adapter for MySqlAdapter {
                 Err(e) => return Err(connect_error(e)),
             },
         };
-        let exec_id = exec.id();
+        let exec_id = Arc::new(AtomicU32::new(exec.id()));
+        let transaction = TransactionFlag::default();
+        // A new session has no transaction.
+        transaction.set(Some(false));
         Ok(Arc::new(MyConnection {
             exec: Mutex::new(Exec {
                 conn: exec,
                 select_limit: SelectLimit::Default,
+                gone: false,
             }),
             meta: Mutex::new(None),
             functions: Mutex::new(None),
             opts,
             exec_id,
             encryption,
-            transaction: TransactionFlag::default(),
+            transaction,
         }))
     }
 }
@@ -285,11 +296,14 @@ struct MyConnection {
     /// The stored functions that may change something, as last read.
     functions: Mutex<Option<Functions>>,
     opts: Opts,
-    exec_id: u32,
+    /// The id of the session that runs statements, for `KILL QUERY` (a new
+    /// session has another).
+    exec_id: Arc<AtomicU32>,
     /// How the session is protected (with `prefer`, whether TLS was taken).
     encryption: Encryption,
     /// Whether a transaction is open on the session that runs statements,
-    /// after the last one ([`Exec::transaction_open`]).
+    /// after the last one ([`Exec::transaction_open`]). `None` when that
+    /// couldn't be learned: a session lost then may have had one.
     transaction: TransactionFlag,
 }
 
@@ -336,6 +350,9 @@ struct Exec {
     /// The session's `sql_select_limit`, as the adapter last set it, so an
     /// unchanged limit costs no round trip.
     select_limit: SelectLimit,
+    /// The server said it ends the session ([`ends_session`]); the driver
+    /// marks one it found closed itself.
+    gone: bool,
 }
 
 /// The session's `sql_select_limit`, which caps the rows a top-level
@@ -592,9 +609,32 @@ impl Exec {
 
     async fn set(&mut self, want: SelectLimit) -> Result<()> {
         if let Some(stmt) = want.statement() {
-            self.conn.query_drop(stmt).await.map_err(query_error)?;
+            if let Err(e) = self.conn.query_drop(stmt).await {
+                self.gone |= ends_session(&e);
+                return Err(query_error(e));
+            }
             self.select_limit = want;
         }
+        Ok(())
+    }
+
+    /// Whether the session is closed: the driver found it closed (an I/O
+    /// error), or the server said it closes it.
+    fn ended(&self) -> bool {
+        self.gone || self.conn.is_disconnected()
+    }
+
+    /// Replaces the closed session with a new one, which has none of the
+    /// old one's settings (the adapter's included) or transaction.
+    async fn reopen(&mut self, owner: &MyConnection) -> Result<()> {
+        let conn = open(owner.opts.clone(), CONNECT_WAIT)
+            .await
+            .map_err(connect_error)?;
+        owner.exec_id.store(conn.id(), Ordering::SeqCst);
+        self.conn = conn;
+        self.select_limit = SelectLimit::Default;
+        self.gone = false;
+        owner.transaction.set(Some(false));
         Ok(())
     }
 }
@@ -662,11 +702,69 @@ impl MyConnection {
 #[async_trait]
 impl Connection for MyConnection {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
-        let mut exec = self.exec.lock().await;
-        let result = self.run(&mut exec, sql, sink).await;
-        let open = exec.transaction_open(result.is_err()).await;
-        self.transaction.set(open);
-        result
+        let mut guard = self.exec.lock().await;
+        let exec = &mut *guard;
+        let mut fresh = false;
+        loop {
+            if exec.ended() {
+                // The statement that found the session closed has failed
+                // already. If the transaction it may have had wasn't
+                // reported then, it is now, and nothing runs before.
+                let lost = self.transaction.get() != Some(false);
+                exec.reopen(self).await?;
+                fresh = true;
+                if lost {
+                    return Err(Error::transaction_lost_before());
+                }
+            }
+            let in_tx = self.transaction.get() != Some(false);
+            match exec.prepare(sql, sink.limit(), self).await {
+                Ok(()) => break,
+                Err(e) if !exec.ended() => return Err(e),
+                Err(_) if in_tx => {
+                    self.transaction.set(Some(false));
+                    return Err(Error::transaction_lost_before());
+                }
+                Err(e) if fresh => return Err(e),
+                // Nothing of the statement was sent: it runs on a new
+                // session.
+                Err(_) => {}
+            }
+        }
+        let in_tx = self.transaction.get() != Some(false);
+        let result = query(&mut exec.conn, sql, sink).await;
+        if let Err(e) = &result {
+            exec.gone |= ends_session(e);
+        }
+        if !exec.ended() {
+            let open = exec.transaction_open(result.is_err()).await;
+            if !exec.ended() {
+                self.transaction.set(open);
+                return result.map_err(query_error);
+            }
+        }
+        // The session ended during the statement (or right after it, while
+        // asking whether a transaction is open). It can't be known whether
+        // the statement ran, so it isn't run again.
+        match result {
+            Err(e) if in_tx => {
+                self.transaction.set(Some(false));
+                Err(Error::transaction_lost_during(sql, &error_text(&e)))
+            }
+            Err(e) => {
+                self.transaction.set(Some(false));
+                Err(query_error(e))
+            }
+            // Ran, and the session closed after it. If a transaction may
+            // have been open, the flag still says so and the next
+            // statement reports it.
+            Ok(summary) => {
+                if !in_tx {
+                    self.transaction.set(Some(false));
+                }
+                Ok(summary)
+            }
+        }
     }
 
     fn transaction_open(&self) -> Option<bool> {
@@ -695,56 +793,57 @@ impl Connection for MyConnection {
     fn canceller(&self) -> Option<Canceller> {
         Some(Canceller::new(KillQuery {
             opts: self.opts.clone(),
-            id: self.exec_id,
+            id: self.exec_id.clone(),
         }))
     }
 }
 
-impl MyConnection {
-    /// Runs `sql` on the session, streaming its first result set into `sink`.
-    async fn run(&self, exec: &mut Exec, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
-        exec.prepare(sql, sink.limit(), self).await?;
-        let mut result = exec.conn.query_iter(sql).await.map_err(query_error)?;
-        let columns = result.columns_ref().to_vec();
-        if columns.is_empty() {
-            let affected = result.affected_rows();
-            result.drop_result().await.map_err(query_error)?;
-            return Ok(sink.finish((affected > 0).then_some(affected)).await);
-        }
-        let kinds: Vec<ColKind> = columns.iter().map(ColKind::of).collect();
-        sink.set_columns(
-            columns
-                .iter()
-                .zip(&kinds)
-                .map(|(c, k)| Column::new(c.name_str(), k.label))
-                .collect(),
-        );
-        while let Some(row) = result.next().await.map_err(query_error)? {
-            let values = row
-                .unwrap()
-                .into_iter()
-                .zip(&kinds)
-                .map(|(v, k)| k.convert(v))
-                .collect();
-            if sink.push(values).await.is_break() {
-                break;
-            }
-        }
-        // Drains remaining rows and any further result sets (CALL ...).
-        // With `sql_select_limit` set, a plain read has at most one row
-        // more than the limit, so there is nothing left to read; the rest
-        // of what a procedure, a locking read or a `SELECT … LIMIT` sends
-        // is still read.
-        result.drop_result().await.map_err(query_error)?;
-        Ok(sink.finish(None).await)
+/// Runs `sql` on `conn`, streaming its first result set into `sink`.
+async fn query(
+    conn: &mut Conn,
+    sql: &str,
+    mut sink: RowSink,
+) -> std::result::Result<ExecSummary, mysql_async::Error> {
+    let mut result = conn.query_iter(sql).await?;
+    let columns = result.columns_ref().to_vec();
+    if columns.is_empty() {
+        let affected = result.affected_rows();
+        result.drop_result().await?;
+        return Ok(sink.finish((affected > 0).then_some(affected)).await);
     }
+    let kinds: Vec<ColKind> = columns.iter().map(ColKind::of).collect();
+    sink.set_columns(
+        columns
+            .iter()
+            .zip(&kinds)
+            .map(|(c, k)| Column::new(c.name_str(), k.label))
+            .collect(),
+    );
+    while let Some(row) = result.next().await? {
+        let values = row
+            .unwrap()
+            .into_iter()
+            .zip(&kinds)
+            .map(|(v, k)| k.convert(v))
+            .collect();
+        if sink.push(values).await.is_break() {
+            break;
+        }
+    }
+    // Drains remaining rows and any further result sets (CALL ...).
+    // With `sql_select_limit` set, a plain read has at most one row
+    // more than the limit, so there is nothing left to read; the rest
+    // of what a procedure, a locking read or a `SELECT … LIMIT` sends
+    // is still read.
+    result.drop_result().await?;
+    Ok(sink.finish(None).await)
 }
 
 /// Cancels by issuing `KILL QUERY <id>` from a fresh connection (the running
 /// one is busy). This interrupts the statement but keeps the session.
 struct KillQuery {
     opts: Opts,
-    id: u32,
+    id: Arc<AtomicU32>,
 }
 
 #[async_trait]
@@ -753,7 +852,8 @@ impl Cancel for KillQuery {
         let mut conn = open(self.opts.clone(), CONNECT_WAIT)
             .await
             .map_err(connect_error)?;
-        conn.query_drop(format!("KILL QUERY {}", self.id))
+        let id = self.id.load(Ordering::SeqCst);
+        conn.query_drop(format!("KILL QUERY {id}"))
             .await
             .map_err(query_error)?;
         let _ = conn.disconnect().await;
@@ -905,11 +1005,30 @@ const ER_QUERY_INTERRUPTED: u16 = 1317;
 pub(crate) fn query_error(e: mysql_async::Error) -> Error {
     match &e {
         mysql_async::Error::Server(s) if s.code == ER_QUERY_INTERRUPTED => Error::Cancelled,
-        mysql_async::Error::Server(s) => {
-            Error::Query(format!("ERROR {} ({}): {}", s.code, s.state, s.message))
-        }
-        _ => Error::Query(e.to_string()),
+        _ => Error::Query(error_text(&e)),
     }
+}
+
+/// `ERROR 1146 (42S02): Table 'x.y' doesn't exist` for server errors, the
+/// driver's message otherwise.
+fn error_text(e: &mysql_async::Error) -> String {
+    match e {
+        mysql_async::Error::Server(s) => {
+            format!("ERROR {} ({}): {}", s.code, s.state, s.message)
+        }
+        _ => e.to_string(),
+    }
+}
+
+/// Server errors that end the session: `ER_SERVER_SHUTDOWN`,
+/// `ER_CONNECTION_KILLED` (MariaDB's `KILL`), `ER_SESSION_WAS_KILLED`,
+/// `ER_CLIENT_INTERACTION_TIMEOUT` (MySQL's `wait_timeout`). Errors that
+/// aren't the server's (I/O, protocol) leave the driver's connection
+/// marked closed by themselves.
+const ENDS_SESSION: &[u16] = &[1053, 1927, 3169, 4031];
+
+fn ends_session(e: &mysql_async::Error) -> bool {
+    matches!(e, mysql_async::Error::Server(s) if ENDS_SESSION.contains(&s.code))
 }
 
 #[cfg(test)]

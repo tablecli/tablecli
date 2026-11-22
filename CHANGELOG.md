@@ -69,6 +69,34 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-22 — MySQL, SQL Server: a session lost inside a transaction is reported
+
+Milestone 25 made Postgres say so when the session is lost with a
+transaction open. Seen before this change, on MySQL 8.4 and SQL Server
+2022: `BEGIN`, an `INSERT`, then another session ends this one with
+`KILL`. On MySQL the next statement failed with "connection closed" and
+so did every statement after it, for good, while the transaction mark
+stayed. On SQL Server the next statement failed with an I/O error, the
+one after ran on a new session and committed on its own, the `COMMIT`
+failed with "no corresponding BEGIN TRANSACTION", and the mark stayed;
+a cancel that cost the session said the transaction was gone, but as an
+ordinary error, so the mark stayed too.
+
+Now both work as Postgres does: the statement that finds the session
+lost with a transaction open fails with `TransactionLost`, saying the
+transaction was rolled back and nothing of it committed (or, lost during
+a `COMMIT`, that it isn't known whether it committed); the mark is
+cleared, and the next statement runs on a new session. A statement that
+wasn't sent yet isn't run. Without a transaction open the statement that
+meets the closed session fails with its own error and the next one runs
+on a new session, without a word: MySQL now opens a new session at all
+(and `KILL QUERY` names it), so a server restart or `wait_timeout` no
+longer leaves the connection failing until it is opened again by hand.
+The core gives adapters the two messages
+(`Error::transaction_lost_before`, `Error::transaction_lost_during`).
+See the amendments to [ADR 0012](docs/decisions/0012-sqlserver-driver.md)
+and [ADR 0019](docs/decisions/0019-row-limit-on-the-server.md).
+
 ### 2026-11-22 — The "transaction open" mark follows the server where the server says
 
 The mark of an open transaction (and Manual mode, which opens a
