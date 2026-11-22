@@ -193,12 +193,22 @@ async fn app_on(path: &Path) -> (App, UnboundedReceiver<Msg>) {
 /// An app connected to `target` (a URL or a path) given on the command
 /// line, with adapter `adapter`.
 async fn app_on_target(adapter: &str, target: &str) -> (App, UnboundedReceiver<Msg>) {
+    app_limited(adapter, target, None).await
+}
+
+/// [`app_on_target`], with the row limit `limit` (`--limit`) for queries
+/// run from the editor.
+async fn app_limited(
+    adapter: &str,
+    target: &str,
+    limit: Option<u64>,
+) -> (App, UnboundedReceiver<Msg>) {
     let adapter = crate::registry::by_id(adapter).expect("adapter");
     let parsed = adapter.parse_target(target).expect("target");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(
         tx,
-        None,
+        limit,
         None,
         Arc::new(tablecli_store::MemoryStore::default()),
     );
@@ -742,4 +752,176 @@ async fn declining_a_preview_over_unapplied_edits_leaves_the_tab_as_it_was() {
     typing(&mut app, "w");
     let review = confirm_text(&app).unwrap_or_else(|| panic!("no review: {:?}", app.status));
     assert!(review.contains("SET \"name\" = 'uno'"), "{review}");
+}
+
+/// Every tab is idle.
+fn all_idle(app: &App) -> bool {
+    app.tabs.iter().all(|t| t.running.is_none())
+}
+
+/// A connection of its own to the test Postgres at `url`.
+#[cfg(feature = "postgres")]
+async fn pg_connect(url: &str) -> Arc<dyn Connection> {
+    let adapter = crate::registry::by_id("postgres").expect("postgres");
+    let parsed = adapter.parse_target(url).expect("url");
+    let config =
+        ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
+    adapter.connect(config).await.expect("connect")
+}
+
+/// Waits until a session of the test Postgres waits for a lock.
+#[cfg(feature = "postgres")]
+async fn until_blocked(watcher: &dyn Connection) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let waiting = rows(
+            watcher,
+            "select count(*) from pg_stat_activity where wait_event_type = 'Lock' \
+             and datname = current_database()",
+        )
+        .await;
+        if waiting.first().is_some_and(|n| n != "0") {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no session waits for the lock");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// 26.3: two tabs on one Postgres connection share its one session. Tab 2
+/// runs a query (Postgres wraps it in a cursor, inside a `BEGIN … COMMIT`
+/// of its own) that a third connection holds still; tab 1 applies two
+/// edits meanwhile, the second of which breaks a check. All of tab 1's
+/// edits are applied or none, and the message says which: the apply waits
+/// for tab 2's run to end. (Before, tab 2's `COMMIT` often committed the
+/// first edit, and the message said nothing was changed.) The runtime has
+/// several threads, as the application's does: the interleaving that
+/// commits depends on it.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_apply_and_a_run_in_another_tab_take_turns_on_one_postgres_session() {
+    let Some((db, other)) = crate::testdb::postgres().await else {
+        return;
+    };
+    let schema = format!("tablecli_turns_{}", std::process::id());
+    for sql in [
+        format!("drop schema if exists {schema} cascade"),
+        format!("create schema {schema}"),
+        format!("create table {schema}.t(id int primary key, n int check (n < 10))"),
+        format!("insert into {schema}.t values (1, 1), (2, 2)"),
+        format!("create table {schema}.gate(id int primary key)"),
+        format!("insert into {schema}.gate values (1)"),
+    ] {
+        exec(other.as_ref(), &sql).await;
+    }
+    let watcher = pg_connect(&db.url).await;
+    // A row limit, as the application has by default: Postgres reads a
+    // query run from the editor through a cursor.
+    let (mut app, mut rx) = app_limited("postgres", &db.url, Some(1000)).await;
+    let path = ObjectPath::root()
+        .child(ObjectKind::Schema, &schema)
+        .child(ObjectKind::Table, "t");
+    open_table(&mut app, &mut rx, path).await;
+    let first = app.tab;
+    // Row 1: n → 5 (fine); row 2: n → 50 (breaks the check).
+    typing(&mut app, "le\x08\x08\x085\n");
+    typing(&mut app, "je\x08\x08\x0850\n");
+    assert_eq!(app.tabs[first].results().pending().count(), 2);
+
+    // A third connection holds the gate's row; tab 2 waits for it.
+    exec(other.as_ref(), "begin").await;
+    exec(
+        other.as_ref(),
+        &format!("select id from {schema}.gate for update"),
+    )
+    .await;
+    app.new_tab(None);
+    let second = app.tab;
+    app.run(vec![format!("select id from {schema}.gate for update")]);
+    assert!(app.tabs[second].running.is_some(), "{:?}", app.status);
+    until_blocked(watcher.as_ref()).await;
+
+    // Tab 1 applies its edits while tab 2's query is held.
+    app.select_tab(first);
+    app.set_focus(Focus::Results);
+    typing(&mut app, "w");
+    assert!(confirm_text(&app).is_some(), "{:?}", app.status);
+    typing(&mut app, "y");
+    // It waits for its turn, and says so; nothing of it is sent.
+    assert!(
+        app.tabs[first]
+            .running
+            .as_ref()
+            .is_some_and(|r| r.waiting.is_some()),
+        "{:?}",
+        app.status
+    );
+    let soon = Instant::now() + Duration::from_millis(500);
+    while let Ok(Some(msg)) =
+        tokio::time::timeout(soon.saturating_duration_since(Instant::now()), rx.recv()).await
+    {
+        app.on_msg(msg);
+    }
+    assert!(
+        app.tabs[first]
+            .running
+            .as_ref()
+            .is_some_and(|r| r.waiting.is_some()),
+        "still waiting"
+    );
+    exec(other.as_ref(), "commit").await;
+    until(&mut app, &mut rx, "both tabs to finish", all_idle).await;
+
+    let status = error(&app);
+    let stored = rows(
+        other.as_ref(),
+        &format!("select id, n from {schema}.t order by id"),
+    )
+    .await;
+    assert_eq!(
+        stored,
+        ["1|1", "2|2"],
+        "an edit was committed; the status line says: {status}"
+    );
+    assert!(
+        status.contains("Not applied, nothing was changed") && status.contains("check"),
+        "{status}"
+    );
+    assert_eq!(app.tabs[first].results().pending().count(), 2);
+    exec(other.as_ref(), &format!("drop schema {schema} cascade")).await;
+}
+
+/// 26.3: on SQLite (whose adapter already runs one statement at a time),
+/// Esc in a tab whose run waits for the connection gives up the wait; it
+/// used to cancel the other tab's statement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn esc_on_a_waiting_sqlite_run_leaves_the_running_one_alone() {
+    let dir = TempDir::new("turns-esc");
+    let path = dir.join("e.db");
+    let _ = open(&path).await;
+    let (mut app, mut rx) = app_on(&path).await;
+    let first = app.tab;
+    app.run(vec![
+        "with recursive c(n) as (select 1 union all select n + 1 from c where n < 2000000) \
+         select count(*) from c"
+            .into(),
+    ]);
+    let second = app.new_tab(None);
+    app.run(vec!["select 1".into()]);
+    assert!(
+        app.tabs[second]
+            .running
+            .as_ref()
+            .is_some_and(|r| r.waiting.is_some()),
+        "{:?}",
+        app.status
+    );
+    app.cancel();
+    assert!(app.tabs[second].running.is_none());
+    until(&mut app, &mut rx, "the first tab's count", |a| {
+        a.tabs[first].running.is_none()
+    })
+    .await;
+    app.select_tab(first);
+    assert_eq!(shown(&app), ["2000000"], "{:?}", app.status);
 }

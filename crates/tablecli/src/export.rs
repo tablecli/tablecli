@@ -398,6 +398,8 @@ pub(crate) fn to_text(format: CopyFormat, columns: &[Column], rows: &[Row]) -> S
 pub(crate) struct Job {
     pub(crate) path: PathBuf,
     handle: tokio::task::AbortHandle,
+    /// The connection it runs the statement again on, whose turn it has.
+    session: Option<crate::ui::catalog::SessionId>,
 }
 
 impl App {
@@ -471,20 +473,32 @@ impl App {
         let tab = &self.tabs[self.tab];
         let set = tab.results();
         let truncated = set.summary.as_ref().is_some_and(|s| s.truncated);
-        let conn = tab
-            .session
+        let session = tab.session;
+        let conn = session
             .and_then(|id| self.sessions.get(id))
             .and_then(|s| s.conn.clone());
+        let rerun = conn.is_some()
+            && truncated
+            && !set.is_viewed()
+            && set.pending().count() == 0
+            && is_read_only(&set.sql);
+        // Running the statement again takes the connection's turn: not in
+        // the middle of another tab's run.
+        if rerun && let Some(why) = session.and_then(|id| self.busy_with(id)) {
+            self.status = Some(Outcome::Error(format!(
+                "Not exported: {why}; export when it ends"
+            )));
+            return;
+        }
+        let tab = &self.tabs[self.tab];
+        let set = tab.results();
         let tx = self.tx.clone();
         let target = path.clone();
+        let mut holds = None;
         let handle = match conn {
             // A sorted, filtered or edited grid exports what it shows.
-            Some(conn)
-                if truncated
-                    && !set.is_viewed()
-                    && set.pending().count() == 0
-                    && is_read_only(&set.sql) =>
-            {
+            Some(conn) if rerun => {
+                holds = session;
                 let sql = set.sql.clone();
                 self.status = Some(Outcome::Info(format!(
                     "Exporting every row to {}… (Esc cancels)",
@@ -521,9 +535,13 @@ impl App {
                 })
             }
         };
+        if let Some(id) = holds {
+            self.take_turn(id, crate::app::Holder::Export);
+        }
         self.export = Some(Job {
             path,
             handle: handle.abort_handle(),
+            session: holds,
         });
     }
 
@@ -531,6 +549,9 @@ impl App {
     pub(crate) fn cancel_export(&mut self) {
         if let Some(job) = self.export.take() {
             job.handle.abort();
+            if let Some(id) = job.session {
+                self.release_turn(id, crate::app::Holder::Export);
+            }
             let _ = std::fs::remove_file(&job.path);
             self.status = Some(Outcome::Info("Export cancelled".into()));
         }
@@ -540,7 +561,9 @@ impl App {
         if self.export.as_ref().is_none_or(|j| j.path != path) {
             return; // cancelled
         }
-        self.export = None;
+        if let Some(id) = self.export.take().and_then(|j| j.session) {
+            self.release_turn(id, crate::app::Holder::Export);
+        }
         self.status = Some(match result {
             Ok((n, true)) => Outcome::Info(format!(
                 "Exported {n} row{} to {}",

@@ -220,6 +220,13 @@ those places.
 - **Sessions.** Every saved profile and ad-hoc target is a session with a
   stable id and a catalog root; it connects on first expand. Connection
   management lives in `connections.rs`, the form in `ui/form.rs`.
+- **One run at a time on a session.** Tabs on one session share its
+  connection. `App::turns` records what has each session's turn (a tab's
+  run until its `Finished` message, an import, an export, a plan); a run
+  asked for meanwhile waits in `App::queued` and starts, deciding then
+  whether it opens a transaction, when the turn is given back
+  (`App::release_turn`). Catalog loads don't take a turn
+  ([ADR 0003](decisions/0003-async-streaming-execution.md)).
 - **Editor highlighting** is an overlay: `ratatui-textarea` renders, then the
   visible cells' foreground colours are patched from `tokenize`. The tokens
   are kept and made again only when the text or the dialect changes (the

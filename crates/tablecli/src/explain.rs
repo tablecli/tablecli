@@ -316,11 +316,22 @@ impl App {
             self.status = Some(Outcome::Error(e));
             return;
         }
+        // The plan runs on the connection's session (with ANALYZE, the
+        // statement itself): not in the middle of another tab's run.
+        if let Some(why) = self.busy_with(id) {
+            self.status = Some(Outcome::Error(format!("Not explained: {why}")));
+            return;
+        }
+        self.take_turn(id, crate::app::Holder::Explain);
         self.status = Some(Outcome::Info("Explaining…".into()));
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let result = fetch_plan(conn.as_ref(), dialect, &sql, analyze).await;
-            let _ = tx.send(Msg::Explained { analyze, result });
+            let _ = tx.send(Msg::Explained {
+                session: id,
+                analyze,
+                result,
+            });
         });
     }
 

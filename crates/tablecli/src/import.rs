@@ -585,7 +585,6 @@ async fn load(
 /// A running import.
 #[derive(Debug)]
 pub(crate) struct ImportJob {
-    pub(crate) session: SessionId,
     cancel: Arc<AtomicBool>,
 }
 
@@ -613,6 +612,12 @@ impl App {
             self.status = Some(Outcome::Error(
                 "A transaction is open: :commit or :rollback first".into(),
             ));
+            return;
+        }
+        if let Some(why) = self.busy_with(id) {
+            self.status = Some(Outcome::Error(format!(
+                "Not imported: {why}; import when it ends"
+            )));
             return;
         }
         let Some(conn) = session.conn.clone() else {
@@ -672,10 +677,17 @@ impl App {
         let Some(conn) = session.conn.clone() else {
             return;
         };
+        // Asked while the connection was free; it may not be any more.
+        if let Some(why) = self.busy_with(plan.session) {
+            self.status = Some(Outcome::Error(format!(
+                "Not imported: {why}; import when it ends"
+            )));
+            return;
+        }
         let transactions = session.adapter.info().capabilities.transactions;
         let cancel = Arc::new(AtomicBool::new(false));
+        self.take_turn(plan.session, crate::app::Holder::Import);
         self.import = Some(ImportJob {
-            session: plan.session,
             cancel: cancel.clone(),
         });
         let tx = self.tx.clone();
@@ -698,6 +710,7 @@ impl App {
         result: Result<u64, String>,
     ) {
         self.import = None;
+        self.release_turn(session, crate::app::Holder::Import);
         self.status = Some(match result {
             Ok(n) => Outcome::Info(format!(
                 "Imported {n} row{} into {table}",

@@ -329,10 +329,10 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         return;
     }
     // No result set yet: a hint.
-    let hint = if app.tabs[app.tab].running.is_some() {
-        "Running…"
-    } else {
-        "Run a query to see results here."
+    let hint = match &app.tabs[app.tab].running {
+        Some(r) if r.waiting.is_some() => "Waiting for the connection…",
+        Some(_) => "Running…",
+        None => "Run a query to see results here.",
     };
     frame.render_widget(
         Paragraph::new(hint)
@@ -604,7 +604,17 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         left.push(Span::styled(" MANUAL COMMIT ", theme.badge_normal));
         left.push(Span::raw(" "));
     }
-    if let Some(r) = &app.tabs[app.tab].running {
+    if let Some(r) = &app.tabs[app.tab].running
+        && let Some(what) = &r.waiting
+    {
+        left.push(Span::styled(
+            format!(
+                "⏳ waiting for {what} {} — Esc gives up",
+                fmt_duration(r.started.elapsed())
+            ),
+            theme.accent,
+        ));
+    } else if let Some(r) = &app.tabs[app.tab].running {
         let progress = if r.total > 1 {
             format!("statement {}/{} ", r.current + 1, r.total)
         } else {

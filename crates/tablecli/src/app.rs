@@ -164,6 +164,7 @@ pub(crate) enum Msg {
     },
     /// A query plan is ready (or failed).
     Explained {
+        session: SessionId,
         analyze: bool,
         result: Result<String, String>,
     },
@@ -395,6 +396,9 @@ pub(crate) struct Running {
     pub(crate) keep_results_until: Option<usize>,
     /// Why an apply failed, completed when its rollback is reported.
     apply_error: Option<String>,
+    /// Still waiting for the connection's turn: what has it (`“Query 2”`).
+    /// Nothing has been sent; Esc gives up the wait.
+    pub(crate) waiting: Option<String>,
 }
 
 impl Running {
@@ -603,6 +607,11 @@ pub(crate) struct App {
     pub(crate) rss: Option<(Instant, u64)>,
     /// Global counter for query runs (unique across tabs).
     next_run_id: u64,
+    /// What has each connection's turn: one run, apply, import, export or
+    /// plan at a time per connection (26.3).
+    pub(crate) turns: HashMap<SessionId, Holder>,
+    /// Runs waiting for their connection's turn, oldest first.
+    queued: Vec<Queued>,
     pub(crate) should_quit: bool,
 }
 
@@ -667,6 +676,8 @@ impl App {
             keymap: crate::keymap::Keymap::default(),
             rss: None,
             next_run_id: 0,
+            turns: HashMap::new(),
+            queued: Vec::new(),
             should_quit: false,
         };
         app.new_tab(None);
@@ -733,12 +744,25 @@ impl App {
             }
             Msg::Status(outcome) => self.status = Some(outcome),
             Msg::Query { tab, run, msg } => {
+                let finished = matches!(msg, QueryMsg::Finished);
                 // Route to the tab that ran it; drop messages from older runs
                 // or closed tabs.
                 if let Some(ti) = self.tab_index(tab)
                     && self.tabs[ti].run_id == run
                 {
                     self.on_query_msg(ti, msg);
+                }
+                // The run is over (its tab may be closed): the next one on
+                // its connection may start.
+                if finished {
+                    let holder = Holder::Run { tab, run };
+                    if let Some(session) = self
+                        .turns
+                        .iter()
+                        .find_map(|(s, h)| (*h == holder).then_some(*s))
+                    {
+                        self.release_turn(session, holder);
+                    }
                 }
             }
             Msg::CatalogLoaded {
@@ -779,7 +803,14 @@ impl App {
             }
             Msg::Exported { path, result } => self.on_exported(&path, result),
             Msg::ImportPlanned(result) => self.on_import_planned(*result),
-            Msg::Explained { analyze, result } => self.on_explained(analyze, result),
+            Msg::Explained {
+                session,
+                analyze,
+                result,
+            } => {
+                self.release_turn(session, Holder::Explain);
+                self.on_explained(analyze, result);
+            }
             Msg::Counted {
                 tab,
                 filter,
@@ -3357,30 +3388,24 @@ impl App {
 
     /// Runs `statements` in the current tab, replacing its results.
     pub(crate) fn run_now(&mut self, statements: Vec<String>) {
-        self.run_with(statements, None, false, None);
+        self.run_work(Work::Statements(statements));
     }
 
-    /// [`Self::run_now`], for applying edits: the results stay until the
-    /// statement at `keep_results_until` starts, with `rollback_on_error`
-    /// a failure runs `ROLLBACK` at once (the run opened the transaction),
-    /// and the statements `one_row_each` names fail unless each changes
-    /// exactly one row.
-    pub(crate) fn run_with(
-        &mut self,
-        statements: Vec<String>,
-        keep_results_until: Option<usize>,
-        rollback_on_error: bool,
-        one_row_each: Option<OneRowEach>,
-    ) {
+    /// Runs `work` in the current tab on the active connection: at once if
+    /// the connection is free, else when its turn comes (one run at a time
+    /// on a connection, 26.3). The tab changes only when the run starts.
+    pub(crate) fn run_work(&mut self, work: Work) {
         // What a browse step or preview makes of the tab, if this is its
         // run and it starts; dropped if it doesn't.
         let next = self.tabs[self.tab].next.take();
         // Only ever this run's, and only for its first statement.
         let setup = self.startup_setup.take();
-        if self.tabs[self.tab].running.is_some() {
-            self.status = Some(Outcome::Error(
-                "A query is already running (Esc cancels)".into(),
-            ));
+        if let Some(r) = &self.tabs[self.tab].running {
+            self.status = Some(Outcome::Error(if r.waiting.is_some() {
+                "This tab's run is waiting for its turn (Esc gives up)".into()
+            } else {
+                "A query is already running (Esc cancels)".into()
+            }));
             return;
         }
         let (Some(session_id), Some(session)) = (self.active, self.session()) else {
@@ -3389,26 +3414,16 @@ impl App {
             ));
             return;
         };
-        let Some(conn) = session.conn.clone() else {
+        if session.conn.is_none() {
             self.status = Some(Outcome::Error(format!(
                 "{} is not connected — expand it in the catalog (F2)",
                 session.label
             )));
             return;
-        };
+        }
+        let statements = work.statements();
         if statements.is_empty() {
             self.status = Some(Outcome::Error("Nothing to run".into()));
-            return;
-        }
-        // An import owns its connection's transaction until it ends.
-        if self
-            .import
-            .as_ref()
-            .is_some_and(|j| j.session == session_id)
-        {
-            self.status = Some(Outcome::Error(
-                "An import is running on this connection (Esc stops it)".into(),
-            ));
             return;
         }
         if self.read_only || session.read_only_option() {
@@ -3425,23 +3440,99 @@ impl App {
                 return;
             }
         }
+        let label = session.label.clone();
+        self.next_run_id += 1;
+        let run = self.next_run_id;
+        let tab = self.tabs[self.tab].id;
+        self.tabs[self.tab].run_id = run;
+        self.tabs[self.tab].session = Some(session_id);
+        let queued = Queued {
+            tab,
+            run,
+            session: session_id,
+            work,
+            next,
+        };
+        let Some(holder) = self.turns.get(&session_id).copied() else {
+            self.start_run(queued);
+            return;
+        };
+        let what = self.holder_name(holder);
+        self.tabs[self.tab].running = Some(Running {
+            history: false,
+            started: Instant::now(),
+            canceller: None,
+            total: 1,
+            current: 0,
+            session: session_id,
+            schema_changed: false,
+            statements: Vec::new(),
+            connection_label: label.clone(),
+            profile_id: None,
+            adapter_id: "",
+            keep_results_until: None,
+            apply_error: None,
+            waiting: Some(what.clone()),
+        });
+        self.status = Some(Outcome::Info(format!(
+            "Waiting for {what} to finish on {label} (Esc gives up)"
+        )));
+        self.queued.push(queued);
+    }
+
+    /// Starts a run whose connection is free: decides now whether it opens
+    /// a transaction (the state may have changed while it waited), takes
+    /// the connection's turn and sends the statements.
+    fn start_run(&mut self, queued: Queued) {
+        let Queued {
+            tab,
+            run,
+            session: session_id,
+            work,
+            next,
+        } = queued;
+        // Its tab was closed, or it gave up waiting.
+        let Some(ti) = self
+            .tab_index(tab)
+            .filter(|&ti| self.tabs[ti].run_id == run)
+        else {
+            return;
+        };
+        let Some(session) = self.sessions.get(session_id).filter(|s| !s.removed) else {
+            self.tabs[ti].running = None;
+            self.tabs[ti].show_message(
+                crate::view::Tone::Error,
+                "Not run: the connection was closed while the run waited",
+            );
+            return;
+        };
+        let Some(conn) = session.conn.clone() else {
+            let message = format!(
+                "Not run: {} was disconnected while the run waited",
+                session.label
+            );
+            self.tabs[ti].running = None;
+            self.tabs[ti].show_message(crate::view::Tone::Error, message);
+            return;
+        };
         let connection_label = session.label.clone();
         let profile_id = session.profile_id.clone();
         let adapter_id = session.adapter.info().id;
-        self.next_run_id += 1;
-        let run_id = self.next_run_id;
-        let tab_id = self.tabs[self.tab].id;
-        self.tabs[self.tab].next = next;
-        self.tabs[self.tab].start_next(&statements);
-        self.tabs[self.tab].run_id = run_id;
-        self.tabs[self.tab].session = Some(session_id);
+        let (statements, keep_results_until, rollback_on_error, one_row_each) = match work {
+            Work::Statements(statements) => (statements, None, false, None),
+            Work::Apply { edits, reread } => self.apply_run(session_id, edits, reread),
+        };
+        self.tabs[ti].next = next;
+        self.tabs[ti].start_next(&statements);
         if keep_results_until.is_none() {
-            self.tabs[self.tab].clear_results();
+            self.tabs[ti].clear_results();
         }
-        self.status = None;
+        if ti == self.tab {
+            self.status = None;
+        }
         // A browse page: not in history, and its SQL has its own LIMIT.
-        let history = !std::mem::take(&mut self.tabs[self.tab].quiet);
-        self.tabs[self.tab].running = Some(Running {
+        let history = !std::mem::take(&mut self.tabs[ti].quiet);
+        self.tabs[ti].running = Some(Running {
             history,
             started: Instant::now(),
             canceller: conn.canceller(),
@@ -3455,6 +3546,7 @@ impl App {
             adapter_id,
             keep_results_until,
             apply_error: None,
+            waiting: None,
         });
         let spec = RunSpec {
             begin: self.needs_begin(session_id, &statements),
@@ -3465,15 +3557,74 @@ impl App {
             max_bytes: self.max_result_bytes,
             timeout: self.query_timeout,
         };
-        tokio::spawn(run_statements(
-            conn,
-            spec,
-            self.tx.clone(),
-            (tab_id, run_id),
-        ));
+        self.turns.insert(session_id, Holder::Run { tab, run });
+        tokio::spawn(run_statements(conn, spec, self.tx.clone(), (tab, run)));
+    }
+
+    /// What has a connection's turn, as the waiting tab names it.
+    fn holder_name(&self, holder: Holder) -> String {
+        match holder {
+            Holder::Run { tab, .. } => self.tab_index(tab).map_or_else(
+                || "a closed tab's run".to_owned(),
+                |ti| format!("“{}”", self.tabs[ti].name),
+            ),
+            Holder::Import => "an import".into(),
+            Holder::Export => "an export".into(),
+            Holder::Explain => "a query plan".into(),
+        }
+    }
+
+    /// Why `session` can't be given to something else now (an import, an
+    /// export, a plan), or `None` when it is free.
+    pub(crate) fn busy_with(&self, session: SessionId) -> Option<String> {
+        self.turns
+            .get(&session)
+            .map(|h| format!("{} is running on this connection", self.holder_name(*h)))
+    }
+
+    /// Gives `session`'s turn to `holder` (an import, an export, a plan),
+    /// which must give it back with [`App::release_turn`].
+    pub(crate) fn take_turn(&mut self, session: SessionId, holder: Holder) {
+        self.turns.insert(session, holder);
+    }
+
+    /// `holder` is done with `session`: the oldest run waiting for it starts.
+    pub(crate) fn release_turn(&mut self, session: SessionId, holder: Holder) {
+        if self.turns.get(&session) != Some(&holder) {
+            return;
+        }
+        self.turns.remove(&session);
+        while !self.turns.contains_key(&session)
+            && let Some(i) = self.queued.iter().position(|q| q.session == session)
+        {
+            let queued = self.queued.remove(i);
+            self.start_run(queued);
+        }
+    }
+
+    /// Esc on a tab whose run waits for its turn: it gives up, nothing ran,
+    /// and the run that has the connection goes on.
+    fn give_up_waiting(&mut self, ti: usize) {
+        let tab = self.tabs[ti].id;
+        self.queued.retain(|q| q.tab != tab);
+        self.tabs[ti].running = None;
+        self.status = Some(Outcome::Info("Gave up waiting: nothing ran".into()));
+    }
+
+    /// A tab is closed: its run, if it waits, never starts.
+    pub(crate) fn forget_queued(&mut self, tab: u64) {
+        self.queued.retain(|q| q.tab != tab);
     }
 
     pub(crate) fn cancel(&mut self) {
+        if self.tabs[self.tab]
+            .running
+            .as_ref()
+            .is_some_and(|r| r.waiting.is_some())
+        {
+            self.give_up_waiting(self.tab);
+            return;
+        }
         if self.tabs[self.tab].running.is_none() && self.cancel_import() {
             return;
         }
@@ -3498,6 +3649,52 @@ impl App {
             }
         }
     }
+}
+
+/// What a tab runs.
+#[derive(Debug)]
+pub(crate) enum Work {
+    /// Statements, as given.
+    Statements(Vec<String>),
+    /// Reviewed grid edits, then `reread` (the rows read again). Whether
+    /// they get a transaction of their own is decided when the run starts
+    /// (see [`App::apply_run`]).
+    Apply { edits: Vec<String>, reread: String },
+}
+
+impl Work {
+    /// The statements as reviewed (an apply's edits).
+    fn statements(&self) -> &[String] {
+        match self {
+            Self::Statements(s) => s,
+            Self::Apply { edits, .. } => edits,
+        }
+    }
+}
+
+/// What has a connection's turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Holder {
+    /// Run `run` of tab `tab` (ids), until its `Finished` message, even if
+    /// the tab is closed meanwhile.
+    Run {
+        tab: u64,
+        run: u64,
+    },
+    Import,
+    Export,
+    Explain,
+}
+
+/// A run waiting for its connection's turn.
+#[derive(Debug)]
+struct Queued {
+    tab: u64,
+    run: u64,
+    session: SessionId,
+    work: Work,
+    /// What the tab becomes once the run starts (see [`crate::tabs::NextRun`]).
+    next: Option<crate::tabs::NextRun>,
 }
 
 /// What a run executes, and its limits.
@@ -3855,6 +4052,7 @@ mod tests {
             adapter_id: "sqlite",
             keep_results_until: None,
             apply_error: None,
+            waiting: None,
         });
         let send = |a: &mut App, msg: QueryMsg| a.on_msg(Msg::Query { tab, run: 3, msg });
         let ok = |rows: u64, has_result_set: bool| QueryMsg::StatementDone {
@@ -3995,6 +4193,7 @@ mod tests {
             adapter_id: "sqlite",
             keep_results_until: None,
             apply_error: None,
+            waiting: None,
         });
         a.on_statement_done(0, 0, Err(Error::Query("boom".into())), Duration::ZERO);
         assert_eq!(a.tabs[0].error_page(), None, "nothing to page through");

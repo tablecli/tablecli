@@ -362,25 +362,48 @@ impl App {
             return;
         }
         self.active = Some(session);
+        // Reading the rows again refreshes the grid (and drops the edits).
+        self.run_work(crate::app::Work::Apply {
+            edits: statements,
+            reread: source.sql.clone(),
+        });
+    }
+
+    /// The statements of an apply of `edits` on `session`, as its run
+    /// starts (it may have waited for its turn, and a transaction opened
+    /// meanwhile): `BEGIN`, the edits, `COMMIT` unless a transaction is
+    /// open (or manual commit opens one), then `reread`. Also where the
+    /// results stay until, whether a failure rolls back, and which
+    /// statements must each change one row.
+    pub(crate) fn apply_run(
+        &self,
+        session: SessionId,
+        edits: Vec<String>,
+        reread: String,
+    ) -> (
+        Vec<String>,
+        Option<usize>,
+        bool,
+        Option<crate::app::OneRowEach>,
+    ) {
         let tx = self.tx_state(session);
         let wrap = !tx.open && !tx.manual && self.supports_transactions(session);
-        let mut run = Vec::with_capacity(statements.len() + 3);
+        let mut run = Vec::with_capacity(edits.len() + 3);
         if wrap {
             run.push("BEGIN".to_owned());
         }
         let first = run.len();
         let one_row_each = crate::app::OneRowEach {
-            statements: first..first + statements.len(),
+            statements: first..first + edits.len(),
             missing_count_is_zero: self.supports_transactions(session),
         };
-        run.extend(statements);
+        run.extend(edits);
         if wrap {
             run.push("COMMIT".to_owned());
         }
-        // Reading the rows again refreshes the grid (and drops the edits).
-        let reread = run.len();
-        run.push(source.sql.clone());
-        self.run_with(run, Some(reread), wrap, Some(one_row_each));
+        let reread_at = run.len();
+        run.push(reread);
+        (run, Some(reread_at), wrap, Some(one_row_each))
     }
 }
 

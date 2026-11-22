@@ -561,7 +561,10 @@ impl App {
                 self.closed_tabs.remove(0);
             }
         }
-        // Stop a query that would otherwise stream into nowhere.
+        // A run waiting for its turn never starts.
+        self.forget_queued(tab.id);
+        // Stop a query that would otherwise stream into nowhere (a waiting
+        // one has no canceller: the run that has the turn is left alone).
         if let Some(c) = tab.running.and_then(|r| r.canceller) {
             tokio::spawn(async move {
                 let _ = c.cancel().await;
@@ -786,5 +789,356 @@ mod view_state_tests {
         tab.pending_view = Some(diagram());
         tab.clear_results();
         assert_eq!(tab.snapshot(true).view, None);
+    }
+}
+
+/// One run at a time on a connection (26.3), against connections that
+/// record what they run and hold a statement still until told.
+#[cfg(test)]
+mod turns {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use tablecli_core::{
+        Canceller, CatalogEntry, Connection, ExecSummary, ObjectPath, Result, RowSink,
+    };
+    use tokio::sync::{Semaphore, mpsc::UnboundedReceiver};
+
+    use crate::app::{App, Msg, Outcome, Session};
+
+    /// What a [`Gate`] connection did, shared with the test.
+    #[derive(Clone)]
+    struct Log {
+        ran: Arc<Mutex<Vec<String>>>,
+        cancels: Arc<AtomicUsize>,
+        /// A statement containing `hold` takes a permit before it returns.
+        release: Arc<Semaphore>,
+    }
+
+    impl Default for Log {
+        fn default() -> Self {
+            Self {
+                ran: Arc::default(),
+                cancels: Arc::default(),
+                release: Arc::new(Semaphore::new(0)),
+            }
+        }
+    }
+
+    impl Log {
+        fn ran(&self) -> Vec<String> {
+            // Never poisoned: nothing panics while holding it.
+            self.ran.lock().expect("log").clone()
+        }
+
+        fn cancels(&self) -> usize {
+            self.cancels.load(Ordering::SeqCst)
+        }
+
+        fn release(&self) {
+            self.release.add_permits(1);
+        }
+    }
+
+    struct Gate(Log);
+
+    #[tablecli_core::async_trait]
+    impl Connection for Gate {
+        async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
+            self.0.ran.lock().expect("log").push(sql.to_owned());
+            if sql.contains("hold") {
+                // The semaphore is never closed.
+                self.0.release.acquire().await.expect("open").forget();
+            }
+            Ok(sink.finish(Some(1)).await)
+        }
+
+        async fn children(&self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+            Ok(Vec::new())
+        }
+
+        fn canceller(&self) -> Option<Canceller> {
+            Some(Canceller::new(Cancels(self.0.clone())))
+        }
+    }
+
+    /// Cancelling ends the held statement.
+    struct Cancels(Log);
+
+    #[tablecli_core::async_trait]
+    impl tablecli_core::Cancel for Cancels {
+        async fn cancel(&self) -> Result<()> {
+            self.0.cancels.fetch_add(1, Ordering::SeqCst);
+            self.0.release();
+            Ok(())
+        }
+    }
+
+    /// An app with `n` connections (SQLite's, as far as the app can tell),
+    /// the first one active.
+    fn app_with(n: usize) -> (App, UnboundedReceiver<Msg>, Vec<Log>) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        let mut logs = Vec::new();
+        for i in 0..n {
+            let log = Log::default();
+            app.sessions.push(Session {
+                adapter: crate::registry::by_id("sqlite").expect("sqlite"),
+                label: format!("db{i}"),
+                profile_id: None,
+                values: tablecli_core::OptionValues::new(),
+                adhoc_secrets: std::collections::BTreeMap::new(),
+                conn: Some(Arc::new(Gate(log.clone()))),
+                connecting: false,
+                removed: false,
+                tabs_restored: true,
+                prefetched: 0,
+                prefetched_all: false,
+                password_command: None,
+                secrets_of: None,
+            });
+            logs.push(log);
+        }
+        app.active = Some(0);
+        app.tabs[0].session = Some(0);
+        (app, rx, logs)
+    }
+
+    /// Hands the app its messages until `done` holds.
+    async fn until(app: &mut App, rx: &mut UnboundedReceiver<Msg>, done: impl Fn(&App) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done(app) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, rx.recv()).await {
+                Ok(Some(msg)) => app.on_msg(msg),
+                _ => panic!("timed out; status: {:?}", app.status),
+            }
+        }
+    }
+
+    /// Hands the app its messages for a moment.
+    async fn settle(app: &mut App, rx: &mut UnboundedReceiver<Msg>) {
+        while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await
+        {
+            app.on_msg(msg);
+        }
+    }
+
+    fn waiting(app: &App, ti: usize) -> bool {
+        app.tabs[ti]
+            .running
+            .as_ref()
+            .is_some_and(|r| r.waiting.is_some())
+    }
+
+    fn running(app: &App, ti: usize) -> bool {
+        app.tabs[ti]
+            .running
+            .as_ref()
+            .is_some_and(|r| r.waiting.is_none())
+    }
+
+    fn idle(app: &App) -> bool {
+        app.tabs.iter().all(|t| t.running.is_none())
+    }
+
+    #[tokio::test]
+    async fn a_waiting_run_starts_when_the_first_ends() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["hold one".into()]);
+        let first = app.tab;
+        let second = app.new_tab(None);
+        app.tabs[second].editor.set_text("kept until it starts");
+        app.run(vec!["two".into()]);
+        settle(&mut app, &mut rx).await;
+        assert!(running(&app, first));
+        assert!(waiting(&app, second), "{:?}", app.status);
+        assert!(
+            matches!(&app.status, Some(Outcome::Info(m))
+                if m.contains("Waiting for “Query 1”") && m.contains("Esc gives up")),
+            "{:?}",
+            app.status
+        );
+        assert_eq!(logs[0].ran(), ["hold one"], "nothing of it was sent");
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["hold one", "two"]);
+        assert!(app.turns.is_empty(), "the connection is free again");
+    }
+
+    #[tokio::test]
+    async fn esc_on_a_waiting_run_leaves_the_running_one_alone() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["hold".into()]);
+        let first = app.tab;
+        let second = app.new_tab(None);
+        app.run(vec!["never".into()]);
+        assert!(waiting(&app, second));
+        app.cancel();
+        assert!(app.tabs[second].running.is_none());
+        assert_eq!(
+            app.status,
+            Some(Outcome::Info("Gave up waiting: nothing ran".into()))
+        );
+        settle(&mut app, &mut rx).await;
+        assert!(running(&app, first), "the other tab still runs");
+        assert_eq!(logs[0].cancels(), 0, "its statement wasn't cancelled");
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["hold"]);
+        // The tab can run again.
+        app.select_tab(second);
+        app.run(vec!["now".into()]);
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["hold", "now"]);
+    }
+
+    #[tokio::test]
+    async fn a_run_on_another_connection_does_not_wait() {
+        let (mut app, mut rx, logs) = app_with(2);
+        app.run(vec!["hold".into()]);
+        let first = app.tab;
+        app.active = Some(1);
+        let second = app.new_tab(None);
+        app.run(vec!["elsewhere".into()]);
+        assert!(!waiting(&app, second));
+        until(&mut app, &mut rx, |a| a.tabs[second].running.is_none()).await;
+        assert_eq!(logs[1].ran(), ["elsewhere"]);
+        assert!(running(&app, first));
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+    }
+
+    /// Closing a waiting tab runs nothing and cancels nothing; closing the
+    /// running one cancels its statement, and the next waiting run starts
+    /// once that run has ended.
+    #[tokio::test]
+    async fn closing_the_waiting_tab_or_the_running_one() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["hold".into()]);
+        let first_id = app.tabs[app.tab].id;
+        app.new_tab(None);
+        let second_id = app.tabs[app.tab].id;
+        app.run(vec!["closed before its turn".into()]);
+        app.new_tab(None);
+        let third_id = app.tabs[app.tab].id;
+        app.run(vec!["third".into()]);
+        app.close_tab_id(second_id);
+        settle(&mut app, &mut rx).await;
+        assert_eq!(logs[0].cancels(), 0);
+        assert_eq!(logs[0].ran(), ["hold"]);
+        app.close_tab_id(first_id);
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].cancels(), 1, "the closed tab's statement");
+        assert_eq!(logs[0].ran(), ["hold", "third"]);
+        assert!(app.tab_index(third_id).is_some());
+    }
+
+    /// A run waiting on a connection that is closed meanwhile doesn't start:
+    /// its tab says why.
+    #[tokio::test]
+    async fn a_run_waiting_on_a_closed_connection_says_so() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["hold".into()]);
+        let second = app.new_tab(None);
+        app.run(vec!["after".into()]);
+        app.disconnect(0);
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["hold"]);
+        let text = app.tabs[second].view.message_text().unwrap_or_default();
+        assert!(text.starts_with("Not run"), "{text}");
+    }
+
+    /// In Manual mode, a run queued before the first one's transaction was
+    /// known to be open runs inside it: whether to open one is decided when
+    /// a run starts, not when it is asked for. An open transaction doesn't
+    /// hold the connection between runs.
+    #[tokio::test]
+    async fn manual_mode_opens_one_transaction_for_two_tabs() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.transactions.entry(0).or_default().manual = true;
+        app.run(vec!["hold".into()]);
+        let second = app.new_tab(None);
+        app.run(vec!["two".into()]);
+        assert!(waiting(&app, second));
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["BEGIN", "hold", "two"]);
+        assert!(app.tx_state(0).open);
+        // Nothing runs, the transaction is open: a run doesn't wait.
+        app.run(vec!["three".into()]);
+        assert!(running(&app, second));
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["BEGIN", "hold", "two", "three"]);
+    }
+
+    /// `:commit` in another tab while a run is inside its transaction waits
+    /// for the run to end: it doesn't commit half of it.
+    #[tokio::test]
+    async fn a_commit_from_another_tab_waits_for_the_run() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["BEGIN".into(), "hold".into(), "last".into()]);
+        until(&mut app, &mut rx, |a| a.tx_state(0).open).await;
+        let second = app.new_tab(None);
+        app.end_transaction(true);
+        assert!(waiting(&app, second), "{:?}", app.status);
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["BEGIN", "hold", "last", "COMMIT"]);
+        assert!(!app.tx_state(0).open);
+    }
+
+    /// The query timeout counts from when a statement starts: the wait
+    /// isn't part of it.
+    #[tokio::test]
+    async fn the_wait_is_not_part_of_the_query_timeout() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["hold".into()]);
+        app.query_timeout = Some(Duration::from_millis(200));
+        let second = app.new_tab(None);
+        app.run(vec!["quick".into()]);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        settle(&mut app, &mut rx).await;
+        assert!(waiting(&app, second));
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["hold", "quick"]);
+        assert_eq!(logs[0].cancels(), 0);
+        let text = app.tabs[second].view.message_text().unwrap_or_default();
+        assert!(text.contains("1 row affected"), "{text}");
+    }
+
+    /// An import and a plan don't start in the middle of a run: they say
+    /// what runs.
+    #[tokio::test]
+    async fn an_import_or_a_plan_is_refused_while_a_run_has_the_turn() {
+        let (mut app, mut rx, logs) = app_with(1);
+        app.run(vec!["hold".into()]);
+        app.new_tab(None);
+        app.start_import("data.csv", None);
+        assert!(
+            matches!(&app.status, Some(Outcome::Error(m))
+                if m.starts_with("Not imported: “Query 1” is running")),
+            "{:?}",
+            app.status
+        );
+        app.tabs[app.tab].editor.set_text("select 1");
+        app.explain(false);
+        assert!(
+            matches!(&app.status, Some(Outcome::Error(m))
+                if m.starts_with("Not explained: “Query 1” is running")),
+            "{:?}",
+            app.status
+        );
+        logs[0].release();
+        until(&mut app, &mut rx, idle).await;
+        assert_eq!(logs[0].ran(), ["hold"]);
     }
 }

@@ -844,11 +844,12 @@ mod tests {
         assert_eq!(app.tabs[app.tab].name, "orders");
         let sql = app.tabs[app.tab].editor.text();
         assert!(sql.contains("orders"), "{sql}");
-        // Running a query in the tab replaces the drawing.
+        // Running a query in the tab replaces the drawing (once it starts:
+        // the new tab's rows may still be loading on the connection).
         app.select_tab(diagram_tab);
         app.run(vec!["select 1".into()]);
-        assert!(app.tabs[app.tab].view.diagram().is_none());
         pump(&mut app, &mut rx).await;
+        assert!(app.tabs[app.tab].view.diagram().is_none());
 
         // `:erd name …` draws only those tables; `name+` adds the tables
         // linked to it; an unknown name says so.

@@ -181,6 +181,29 @@ ONLY`/`READ WRITE`, `[NOT] DEFERRABLE`, `DISTRIBUTED`); followed by
 anything else it is taken for a block. The Postgres adapter, which uses
 the same rule to know whether it is inside a transaction, sees no
 difference: none of its transaction statements changed. Part of 26.2.
+### 2026-11-22 — One run at a time on a connection (26.3)
+
+Tabs on the same connection share its session, and each ran on its own.
+On Postgres, a query run in one tab (read through a cursor inside a
+`BEGIN … COMMIT` of its own) while another tab applied grid edits
+committed the first edits; a later edit failed, the rollback rolled back
+nothing, and the message said nothing had been changed. A test reproduced
+it on a multi-threaded runtime, as the application runs. On MySQL and
+SQLite, `Esc` in the second tab cancelled the first tab's statement.
+
+A connection now runs one thing at a time: a run (with the `BEGIN` it
+opens and the `ROLLBACK` after a failure), an apply, an import, an export
+that reads the rows again, a plan. A run asked for while another has the
+connection waits for its turn: its tab shows it, the status bar says what
+it waits for, and nothing of it is sent. `Esc` (or closing the tab) gives
+up the wait and leaves the other run alone. Whether a waiting run opens a
+transaction is decided when it starts, since another tab may have opened
+one meanwhile. The query timeout doesn't count the wait. An import, an
+export or a plan asked for while the connection is busy is refused with a
+message saying what runs; a run no longer refuses to start during an
+import, it waits. An open transaction doesn't hold the connection between
+runs, and catalog loads don't wait. The trade-offs are in
+[ADR 0003](docs/decisions/0003-async-streaming-execution.md).
 
 ### 2026-11-22 — Plan: milestone 26, what the review traced and did not reproduce
 
