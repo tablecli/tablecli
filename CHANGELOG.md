@@ -69,6 +69,12 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-30 — cargo-deny check added to CI
+
+The Linux CI job now runs `EmbarkStudios/cargo-deny-action@v2` (`cargo deny
+check`) on every push and pull request to verify dependency advisories,
+licences, bans and sources against `deny.toml`.
+
 ### 2026-11-30 — Workspace crates carry versions for packaging
 
 Each publishable workspace dependency in `Cargo.toml` now declares its

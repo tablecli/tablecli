@@ -49,6 +49,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y unixodbc-dev odbc-postgresql
       - name: fmt
         run: cargo fmt --all -- --check
+      - name: deny
+        uses: EmbarkStudios/cargo-deny-action@v2
       - name: clippy
         run: cargo clippy --workspace --all-targets
       - name: test (Postgres, MySQL 8.4, ClickHouse and DynamoDB Local in containers)
