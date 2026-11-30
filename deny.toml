@@ -46,10 +46,10 @@ allow = [
 [bans]
 # Two versions of a crate cost build time and size, not correctness.
 multiple-versions = "allow"
-# The workspace's own crates depend on each other by path, without a
-# version, which this check counts as a wildcard. They get versions when
-# the crates are published (milestone 19.5); then this can be "deny".
-wildcards = "allow"
+# All publishable workspace crates carry versions alongside their paths;
+# `tablecli-testdb` is a `publish = false` dev-dependency by path only.
+wildcards = "deny"
+allow-wildcard-paths = true
 
 [sources]
 # crates.io only: no git or alternative-registry dependencies.

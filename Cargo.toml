@@ -12,17 +12,17 @@ homepage = "https://github.com/tgdn/tablecli"
 authors = ["Thomas Gak-Deluen and tablecli contributors"]
 
 [workspace.dependencies]
-tablecli-core = { path = "crates/tablecli-core" }
-tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb" }
-tablecli-dynamodb = { path = "crates/adapters/tablecli-dynamodb" }
-tablecli-mysql = { path = "crates/adapters/tablecli-mysql" }
-tablecli-clickhouse = { path = "crates/adapters/tablecli-clickhouse" }
-tablecli-odbc = { path = "crates/adapters/tablecli-odbc" }
-tablecli-postgres = { path = "crates/adapters/tablecli-postgres" }
-tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite" }
-tablecli-sqlserver = { path = "crates/adapters/tablecli-sqlserver" }
-tablecli-store = { path = "crates/tablecli-store" }
-tablecli-plugin = { path = "crates/tablecli-plugin" }
+tablecli-core = { path = "crates/tablecli-core", version = "0.1.0-rc.3" }
+tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb", version = "0.1.0-rc.3" }
+tablecli-dynamodb = { path = "crates/adapters/tablecli-dynamodb", version = "0.1.0-rc.3" }
+tablecli-mysql = { path = "crates/adapters/tablecli-mysql", version = "0.1.0-rc.3" }
+tablecli-clickhouse = { path = "crates/adapters/tablecli-clickhouse", version = "0.1.0-rc.3" }
+tablecli-odbc = { path = "crates/adapters/tablecli-odbc", version = "0.1.0-rc.3" }
+tablecli-postgres = { path = "crates/adapters/tablecli-postgres", version = "0.1.0-rc.3" }
+tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite", version = "0.1.0-rc.3" }
+tablecli-sqlserver = { path = "crates/adapters/tablecli-sqlserver", version = "0.1.0-rc.3" }
+tablecli-store = { path = "crates/tablecli-store", version = "0.1.0-rc.3" }
+tablecli-plugin = { path = "crates/tablecli-plugin", version = "0.1.0-rc.3" }
 tablecli-testdb = { path = "crates/tablecli-testdb" }
 
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

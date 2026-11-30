@@ -69,9 +69,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-30 — Workspace crates carry versions for packaging
 
-
-
+Each publishable workspace dependency in `Cargo.toml` now declares its
+version alongside its `path`, so `cargo package` succeeds across the whole
+workspace in preparation for publishing to crates.io (`19.5`).
+`tablecli-testdb` (`publish = false`, used only as a dev-dependency) stays
+path-only, and `deny.toml` tightens `wildcards` from `"allow"` to `"deny"`
+with `allow-wildcard-paths = true` for that dev-dependency.
 
 ### 2026-11-23 — Milestone 26 put together and checked
 
