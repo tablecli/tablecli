@@ -91,6 +91,8 @@ install, delete `tablecli-duckdb`: everything else works.
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.sh | sh
 # Homebrew (macOS, Linux)
 brew install tgdn/tap/tablecli
+# Nix (macOS, Linux)
+nix run github:tgdn/tablecli
 # Windows (PowerShell)
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
 ```

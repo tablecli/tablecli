@@ -18,7 +18,9 @@ Notes:
 
 - When the repository goes public (the owner's switch): turn on private
   vulnerability reporting (Settings → Code security), which SECURITY.md
-  points to; GitHub offers it only for public repositories.
+  points to; GitHub offers it only for public repositories. Enable GitHub
+  Discussions, re-enable `macos-latest` in `.github/workflows/nix.yml` (once
+  minutes are free), and let CI run without `[skip ci]` to close 19.4.
 
 - The owner checks S3 with a real bucket before 0.1.0; otherwise the
   README marks S3 support as new.

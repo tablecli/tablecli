@@ -9,7 +9,7 @@ features.
 | 14.1 | SQL Server: `GO` batch separator, EXPLAIN (estimated plan), a smaller binary (no second TLS crypto library) | Planned |
 | 14.2 | Plugins: a slow first start (macOS scanning a new binary) doesn't fail the probe | Done |
 | 14.3 | Postgres: `timestamptz` shown in the session time zone | Done |
-| 14.4 | Release candidate 0.1.0-rc.3 (on the maintainer's signal) | Planned |
+| 14.4 | Release candidate 0.1.0-rc.3 (on the maintainer's signal) | Done |
 | 14.5 | Compare two result sets: rows only in one, rows that differ | Done |
 | 14.6 | Export to Parquet | Done |
 | 14.7 | Reorder columns, remembered per table (with hiding, 12.5) | Done |

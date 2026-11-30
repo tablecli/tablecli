@@ -69,6 +69,13 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-11-30 — README Nix install and plan statuses updated for going public
+
+`README.md` now lists `nix run github:tgdn/tablecli` under Install (`19.4`),
+`docs/plans/milestone-14.md` marks `0.1.0-rc.3` (14.4) as Done, and
+`docs/plans/milestone-19.md` lists the GitHub repository steps to run once
+the repository is switched to public.
+
 ### 2026-11-30 — cargo-deny check added to CI
 
 The Linux CI job now runs `EmbarkStudios/cargo-deny-action@v2` (`cargo deny
