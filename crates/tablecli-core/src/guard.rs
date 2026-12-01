@@ -85,29 +85,123 @@ const MODE_CHANGES: &[&str] = &[
     "read_only",
 ];
 
-/// Functions that lift read-only mode, write, or act outside the database
-/// (signal other sessions, read and write server files, reach other
-/// servers), refused wherever they are called.
+/// Functions refused wherever they are called, because calling one
+/// changes something a read-only transaction doesn't protect, or isn't
+/// seen as a write by its first word: a setting, the server's state or
+/// its files, another session, a sequence, a large object, statistics, or
+/// another server.
+///
+/// The PostgreSQL names are taken from its documentation (version 19),
+/// section by section, alphabetically within each: every function of the
+/// section that acts is listed, those that only report are not
+/// (`current_setting`, `pg_logical_slot_peek_changes`, `currval`, `lo_get`,
+/// the functions that read the server's files).
 const FUNCTIONS: &[&str] = &[
+    // Configuration settings: can switch the read-only mode off.
     "set_config",
-    "pg_terminate_backend",
+    // Server signaling: other sessions, the configuration, the log.
     "pg_cancel_backend",
+    "pg_log_backend_memory_contexts",
     "pg_reload_conf",
     "pg_rotate_logfile",
-    "pg_promote",
+    "pg_terminate_backend",
+    // Backup control.
+    "pg_backup_start",
+    "pg_backup_stop",
+    "pg_create_restore_point",
     "pg_switch_wal",
-    "pg_file_write",
-    "lo_import",
-    "lo_export",
-    "lo_unlink",
-    "lo_create",
-    "lo_from_bytea",
-    "lo_put",
-    "dblink",
-    "dblink_exec",
-    "dblink_send_query",
+    // Recovery control.
+    "pg_promote",
+    "pg_wal_replay_pause",
+    "pg_wal_replay_resume",
+    // Snapshot synchronization: a file on the server, a record in the log.
+    "pg_export_snapshot",
+    "pg_log_standby_snapshot",
+    // Replication management: slots and origins made, moved, consumed or
+    // dropped.
+    "pg_copy_logical_replication_slot",
+    "pg_copy_physical_replication_slot",
+    "pg_create_logical_replication_slot",
+    "pg_create_physical_replication_slot",
+    "pg_drop_replication_slot",
+    "pg_logical_emit_message",
+    "pg_logical_slot_get_binary_changes",
+    "pg_logical_slot_get_changes",
+    "pg_replication_origin_advance",
+    "pg_replication_origin_create",
+    "pg_replication_origin_drop",
+    "pg_replication_origin_session_reset",
+    "pg_replication_origin_session_setup",
+    "pg_replication_origin_xact_reset",
+    "pg_replication_origin_xact_setup",
+    "pg_replication_slot_advance",
+    "pg_sync_replication_slots",
+    // Collations and planner statistics.
+    "pg_clear_attribute_stats",
+    "pg_clear_extended_stats",
+    "pg_clear_relation_stats",
+    "pg_import_system_collations",
+    "pg_restore_attribute_stats",
+    "pg_restore_extended_stats",
+    "pg_restore_relation_stats",
+    // Index maintenance.
+    "brin_desummarize_range",
+    "brin_summarize_new_values",
+    "brin_summarize_range",
+    "gin_clean_pending_list",
+    // Advisory locks: other sessions wait for them.
+    "pg_advisory_lock",
+    "pg_advisory_lock_shared",
+    "pg_advisory_unlock",
+    "pg_advisory_unlock_all",
+    "pg_advisory_unlock_shared",
+    "pg_advisory_xact_lock",
+    "pg_advisory_xact_lock_shared",
+    "pg_try_advisory_lock",
+    "pg_try_advisory_lock_shared",
+    "pg_try_advisory_xact_lock",
+    "pg_try_advisory_xact_lock_shared",
+    // Monitoring: counters set back to zero.
+    "pg_stat_reset",
+    "pg_stat_reset_backend_stats",
+    "pg_stat_reset_replication_slot",
+    "pg_stat_reset_shared",
+    "pg_stat_reset_single_function_counters",
+    "pg_stat_reset_single_table_counters",
+    "pg_stat_reset_slru",
+    "pg_stat_reset_subscription_stats",
+    // Notifications: other sessions listen and act.
+    "pg_notify",
+    // Sequences.
     "nextval",
     "setval",
+    // Large objects: made, written, removed, or copied to and from the
+    // server's files.
+    "lo_creat",
+    "lo_create",
+    "lo_export",
+    "lo_from_bytea",
+    "lo_import",
+    "lo_put",
+    "lo_truncate",
+    "lo_truncate64",
+    "lo_unlink",
+    "lowrite",
+    // adminpack (PostgreSQL 16 and older): the server's files.
+    "pg_file_rename",
+    "pg_file_sync",
+    "pg_file_unlink",
+    "pg_file_write",
+    // dblink: a connection to another server, and what runs there.
+    "dblink",
+    "dblink_connect",
+    "dblink_connect_u",
+    "dblink_exec",
+    "dblink_open",
+    "dblink_send_query",
+    // MySQL and MariaDB: a named lock other sessions wait for.
+    "get_lock",
+    // SQLite: loads code into the process.
     "load_extension",
     // T-SQL: a query run on another server, whatever it does there.
     "openquery",
@@ -184,9 +278,10 @@ fn tsql_statement(sql: &str, tokens: &[Token]) -> Option<String> {
 /// parenthesis) is refused, an empty one allowed. Comments, string literals
 /// and quoted names are otherwise ignored, except MySQL executable comments
 /// (`/*! … */`, `/*M! … */`), which are code and refused in every dialect
-/// (an ODBC or plugin connection may reach MySQL). A few functions that lift
-/// the mode or act outside the database (`set_config`, `dblink`, …) are
-/// refused by name. In SQL Server and ANSI SQL (an ODBC connection may reach
+/// (an ODBC or plugin connection may reach MySQL). Functions that lift the
+/// mode or act where a read-only transaction doesn't reach (`set_config`,
+/// `pg_terminate_backend`, `dblink`, …, see `FUNCTIONS`) are refused by
+/// name. In SQL Server and ANSI SQL (an ODBC connection may reach
 /// SQL Server), the T-SQL statements that write or act on the server and
 /// aren't in the list of writing words (`DBCC`, `KILL`, `BACKUP`, …) are
 /// refused wherever they start, since T-SQL runs a statement that follows
@@ -537,6 +632,17 @@ mod tests {
         read_only_violation(sql, Dialect::Postgres).is_none()
     }
 
+    /// A name listed twice would be a slip of the hand; one written with a
+    /// capital would never match, since names are compared in lower case.
+    #[test]
+    fn the_function_list_has_each_name_once_in_lower_case() {
+        let mut seen = std::collections::HashSet::new();
+        for name in FUNCTIONS {
+            assert!(seen.insert(name), "{name} is listed twice");
+            assert_eq!(*name, name.to_ascii_lowercase(), "{name}");
+        }
+    }
+
     #[test]
     fn reads_pass() {
         for sql in [
@@ -563,6 +669,13 @@ mod tests {
             "select /* a comment */ 1",
             "select 'set_config(1)' as s",
             "set search_path = app, public",
+            // Functions that only report, next to ones that are refused.
+            "select current_setting('search_path')",
+            "select * from pg_logical_slot_peek_changes('s', null, null)",
+            "select currval('s')",
+            "select lo_get(1)",
+            "select pg_is_in_recovery()",
+            "select 'pg_notify' as s",
         ] {
             assert!(allowed(sql), "{sql}");
         }
@@ -571,6 +684,7 @@ mod tests {
             "select 1 /* not ! executable */",
             "select 1 # x",
             "show tables",
+            "select is_free_lock('jobs')",
         ] {
             assert!(read_only_violation(sql, Dialect::MySql).is_none(), "{sql}");
         }
@@ -607,6 +721,38 @@ mod tests {
             ("select dblink('host=x', 'select 1')", Dialect::Postgres),
             ("select dblink_exec('drop table t')", Dialect::Postgres),
             ("select nextval('s')", Dialect::Postgres),
+            // One of each group of the list.
+            ("select pg_reload_conf()", Dialect::Postgres),
+            ("select pg_backup_start('x')", Dialect::Postgres),
+            ("select pg_wal_replay_pause()", Dialect::Postgres),
+            ("select pg_export_snapshot()", Dialect::Postgres),
+            (
+                "select * from pg_logical_slot_get_changes('s', null, null)",
+                Dialect::Postgres,
+            ),
+            ("select pg_drop_replication_slot('s')", Dialect::Postgres),
+            (
+                "select pg_clear_relation_stats('public', 't')",
+                Dialect::Postgres,
+            ),
+            ("select brin_summarize_new_values('i')", Dialect::Postgres),
+            ("select pg_advisory_lock(1)", Dialect::Postgres),
+            ("select pg_try_advisory_xact_lock(1, 2)", Dialect::Postgres),
+            ("select pg_stat_reset()", Dialect::Postgres),
+            ("select pg_notify('jobs', 'run')", Dialect::Postgres),
+            ("select setval('s', 1)", Dialect::Postgres),
+            ("select lowrite(0, 'x')", Dialect::Postgres),
+            ("select lo_truncate(0, 0)", Dialect::Postgres),
+            (
+                "select pg_file_unlink('postgresql.conf')",
+                Dialect::Postgres,
+            ),
+            ("select dblink_connect('c', 'host=x')", Dialect::Postgres),
+            (
+                "select dblink_open('c', 'cur', 'select 1')",
+                Dialect::Postgres,
+            ),
+            ("select get_lock('jobs', 10)", Dialect::MySql),
             ("select load_extension('x')", Dialect::Sqlite),
             ("select 1 /*! ; drop table t */", Dialect::MySql),
             ("/*!50000 drop table t */", Dialect::MySql),

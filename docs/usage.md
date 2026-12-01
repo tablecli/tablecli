@@ -89,11 +89,9 @@ checkbox does it for one saved connection. The top bar then says
   runs nothing. This also blocks `BEGIN READ WRITE`, `SET TRANSACTION READ
   WRITE` and the MySQL variables `tx_read_only`, `transaction_read_only`,
   `read_only` and `super_read_only`, which would otherwise lift the
-  server's mode; functions that lift it or act outside the database
-  (`set_config`, `pg_terminate_backend`, `pg_cancel_backend`, `lo_import`,
-  `lo_export`, `lo_unlink`, `dblink`, `dblink_exec`, `nextval`, `setval`,
-  `load_extension`, …); and MySQL executable comments (`/*! … */`,
-  `/*M! … */`), in every dialect. On SQL Server and ODBC, where T-SQL runs
+  server's mode; functions that lift it or act where a read-only
+  transaction doesn't reach (below); and MySQL executable comments
+  (`/*! … */`, `/*M! … */`), in every dialect. On SQL Server and ODBC, where T-SQL runs
   a statement that follows another without `;` (`SELECT 1 DBCC …`), the
   T-SQL statements that write or act on the server are refused wherever
   they start: `DBCC`, `KILL`, `SHUTDOWN`, `BACKUP`, `RESTORE`, `DENY`,
@@ -104,6 +102,28 @@ checkbox does it for one saved connection. The top bar then says
   which run a query on another server. A column named like one of them
   must be written in brackets (`[backup]`) or with its table
   (`t.backup`), as T-SQL already asks for its reserved words.
+
+The functions refused by name, because a `SELECT` that calls one changes
+something even in a read-only transaction. For PostgreSQL they follow its
+documentation, section by section; functions that only report
+(`current_setting`, `currval`, `lo_get`, `pg_logical_slot_peek_changes`)
+are not refused:
+
+| What it touches | Functions |
+|---|---|
+| Settings | `set_config` |
+| Other sessions, the server's configuration and log | `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_log_backend_memory_contexts`, `pg_notify` |
+| Backup, recovery and replication | `pg_backup_start`, `pg_backup_stop`, `pg_create_restore_point`, `pg_switch_wal`, `pg_promote`, `pg_wal_replay_pause`, `pg_wal_replay_resume`, `pg_export_snapshot`, `pg_log_standby_snapshot`, the functions that create, copy, advance, consume or drop a replication slot or origin, `pg_logical_emit_message` |
+| Locks other sessions wait for | the advisory lock functions (`pg_advisory_lock`, `pg_try_advisory_lock`, …); MySQL's `get_lock` |
+| Statistics and indexes | `pg_stat_reset` and its variants, `pg_clear_…_stats` and `pg_restore_…_stats`, `pg_import_system_collations`, `brin_summarize_new_values`, `brin_summarize_range`, `brin_desummarize_range`, `gin_clean_pending_list` |
+| Sequences | `nextval`, `setval` |
+| Large objects and the server's files | `lo_creat`, `lo_create`, `lo_import`, `lo_export`, `lo_from_bytea`, `lo_put`, `lo_truncate`, `lo_unlink`, `lowrite`; adminpack's `pg_file_write`, `pg_file_sync`, `pg_file_rename`, `pg_file_unlink` |
+| Other servers | `dblink`, `dblink_connect`, `dblink_connect_u`, `dblink_exec`, `dblink_open`, `dblink_send_query`; T-SQL's `OPENQUERY`, `OPENROWSET`, `OPENDATASOURCE` |
+| Code loaded into SQLite | `load_extension` |
+
+A function defined in the database, or one from another extension, can't
+be known here: for those the server's own read-only mode is the
+protection, where it has one.
 
 Which layer holds where:
 

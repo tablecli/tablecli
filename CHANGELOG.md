@@ -69,6 +69,55 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Read-only mode: the refused functions follow the PostgreSQL documentation
+
+In read-only mode tablecli refuses a statement that calls certain
+functions, because a `SELECT` can change things through them that a
+read-only transaction doesn't stop: `pg_terminate_backend` ends someone
+else's session, `lo_export` writes a file on the server, `dblink_exec`
+runs anything on another server.
+
+That list had 23 names and nothing said where they came from or why
+these and not others. It has been written again from the PostgreSQL 19
+documentation, section by section (configuration, server signaling,
+backup, recovery, snapshots, replication, collations and statistics,
+index maintenance, advisory locks, the statistics counters, `NOTIFY`,
+sequences, large objects, adminpack, dblink): every function of a section
+that acts is in, those that only report are out, and the names are in
+alphabetical order within each section, so that each one can be traced
+to a page. It now has 90 names; all 23 of the old ones are among them.
+
+New in what is refused:
+
+- more of the same kinds as before: `pg_backup_start` and `pg_backup_stop`,
+  `pg_create_restore_point`, `pg_wal_replay_pause` and `_resume`, the
+  replication slot and origin functions, `pg_logical_emit_message`,
+  `lowrite`, `lo_creat`, `lo_truncate`, the rest of adminpack,
+  `dblink_connect`, `dblink_connect_u` and `dblink_open`;
+- locks that other sessions wait for: the advisory lock functions, and
+  MySQL's `get_lock`. A session that only looks shouldn't be able to make
+  a production job wait; `SELECT … FOR UPDATE` was already refused for
+  the same reason;
+- `pg_notify`, which makes listening applications act;
+- counters and statistics: `pg_stat_reset` and its variants, the
+  functions that clear or restore planner statistics, the index
+  maintenance functions.
+
+Not refused, as before: functions that read the server's files
+(`pg_read_file`, `pg_ls_dir`). They change nothing, and whether a user
+may call them is the server's permission system's question, not
+read-only mode's.
+
+The names are matched wherever they appear in a statement, quoted or
+not, so a table or column called exactly `get_lock` or `pg_notify` can't
+be queried by that name on a read-only connection. That was already so
+for the 23 old names, and the new ones are as unlikely to be column
+names. Tests: one call
+from each section is refused (they failed against the old list at
+`pg_backup_start`), the reporting functions next to them pass, and the
+list has each name once, in lower case. The usage page lists them by
+what they touch.
+
 ### 2026-12-01 — CI is back on and green (19.4)
 
 The first day of public CI ended with the Linux and Windows jobs passing
