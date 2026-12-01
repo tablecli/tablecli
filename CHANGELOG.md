@@ -11,6 +11,44 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-01
+
+The first release: a terminal UI for databases in one binary, for macOS
+and Linux. Windows builds are published as a preview.
+
+- **Databases:** SQLite, PostgreSQL, MySQL and MariaDB, and DuckDB with
+  CSV, Parquet and JSON files, folders of them and S3 buckets.
+  Experimental: SQL Server, ClickHouse, DynamoDB and any ODBC source. A
+  database can also be added as a plugin, in any language.
+- **Catalog:** tables, views, columns, keys and definitions of every
+  database of a server, with search; ER diagrams in the terminal (`:erd`).
+- **Editor:** highlighting, autocomplete that knows the schema, the
+  query's CTEs and aliases, formatting, vim keys or modeless keys,
+  history, saved queries, the external editor.
+- **Results:** rows as they arrive, with a row limit that stops the
+  server; sort, filter, follow foreign keys, edit cells, JSON as a tree,
+  compare two results, a page per result set of a script, EXPLAIN as a
+  tree; export to CSV, JSON, Markdown, `INSERT`s and Parquet.
+- **Connections:** saved, with passwords in the OS keychain or from a
+  command; SSH tunnels, commands to run before connecting, Docker
+  discovery; a project's connections in git, which run nothing until
+  trusted.
+- **Careful with production:** read-only mode, confirmation before
+  writes on connections marked production, a warning when a remote
+  connection isn't encrypted or verified, transactions shown and never
+  lost silently.
+- **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a
+  table; `--read-only` and `--timeout` apply there too.
+- **Light:** about 15 MB, starts in a few milliseconds, and streams a
+  result of any size in a few megabytes of memory. The DuckDB engine is
+  a separate, optional 47 MB program next to it.
+- **Install:** Homebrew, an installer script, Nix, or an archive.
+
+Since 0.1.0-rc.4 only the version and the README changed. From this
+release on, the settings files, the plugin protocol and the state
+database stay compatible: a change is either backward compatible or
+comes with a new protocol version and a migration.
+
 ## [0.1.0-rc.4] - 2026-12-01
 
 Fourth pre-release, and the first from the public repository
@@ -104,6 +142,24 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-01 — Version 0.1.0
+
+The release candidate of the same day built for every target and its
+installer and binaries ran on macOS and Linux, so the same code is
+released as 0.1.0, with nothing changed but the version, the README and
+these notes. It is the first release that isn't a pre-release, which
+makes three things happen for the first time: `releases/latest` points
+at it, so the installer commands in the README work; the release job
+publishes the Homebrew formula to `tablecli/homebrew-tap`; and the
+promise in the plan takes effect, that settings files, the plugin
+protocol and `state.db` stay compatible from here on.
+
+Not part of this release: publishing the crates to crates.io (the
+README installs from git, and the name is still to be checked), a
+re-run of the benchmark pages (their numbers are from 0.1.0-rc.3; a
+comparison of old and new binaries on the same machine showed no
+change), and Windows beyond a preview.
 
 ### 2026-12-01 — README: Homebrew first, Windows as a preview, a word on browser downloads
 

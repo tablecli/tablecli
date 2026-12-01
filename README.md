@@ -16,8 +16,9 @@
 
 ![tablecli: catalog, editor with autocomplete, results, the JSON tree and the command palette](docs/demo/demo.gif)
 
-> **Status:** pre-release (0.1.0 release candidates). Things work and are
-> tested against real servers; names and keys may still change.
+> **Status:** 0.1.0, the first release, for macOS and Linux (Windows is a
+> preview). Everything is tested against real servers. From here on the
+> settings files and the plugin protocol stay compatible.
 
 ## Why tablecli?
 
