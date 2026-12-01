@@ -26,13 +26,18 @@
             "--package"
             "tablecli"
           ];
-          # Drivers are pure Rust or bundled C/C++ (SQLite, DuckDB, ring), so
-          # a C/C++ compiler (stdenv) is enough; on macOS stdenv also brings
-          # the SDK (Security framework for the Keychain). In the Nix build
-          # libsqlite3-sys links SQLite dynamically (the first CI run failed
-          # with `cannot find -lsqlite3`), so provide it.
+          # A C/C++ compiler (stdenv) builds the bundled DuckDB; on macOS
+          # stdenv also brings the SDK (Security framework for the
+          # Keychain). nixpkgs' cargo setup hook tells crates that wrap a C
+          # library to use the system's instead of building their own
+          # (`LIBSQLITE3_SYS_USE_PKG_CONFIG=1`, `AWS_LC_SYS_USE_SYSTEM=1`),
+          # so SQLite and AWS-LC (the TLS crypto library) are provided
+          # here and found through pkg-config.
           nativeBuildInputs = [ pkgs.pkg-config ];
-          buildInputs = [ pkgs.sqlite ];
+          buildInputs = [
+            pkgs.sqlite
+            pkgs.aws-lc
+          ];
           #
           # The test suite runs in CI (`cargo test`); here it would build
           # everything a second time in the test profile.

@@ -69,6 +69,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Nix: AWS-LC comes from nixpkgs
+
+The flake's build failed in the first CI run since the repository became
+public: `aws-lc-sys` stopped with "AWS_LC_SYS_USE_SYSTEM=1 requires a
+system-installed AWS-LC, but none was found". nixpkgs' cargo setup hook
+sets that variable for every Rust package (as it sets
+`LIBSQLITE3_SYS_USE_PKG_CONFIG=1`, the reason SQLite is already a build
+input), so the crate no longer builds its own copy. `pkgs.aws-lc` is now a
+build input, which is how packages in nixpkgs itself answer the hook.
+Not built on a machine with Nix before the commit: the Nix workflow, which
+runs when `flake.nix` changes, is the check.
+
 ### 2026-12-01 — Windows: the test of simultaneous saves allows the lock file
 
 The first Windows CI run failed in one test,
