@@ -798,7 +798,7 @@ mod view_state_tests {
 mod turns {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use tablecli_core::{
         Canceller, CatalogEntry, Connection, ExecSummary, ObjectPath, Result, RowSink,
@@ -806,6 +806,7 @@ mod turns {
     use tokio::sync::{Semaphore, mpsc::UnboundedReceiver};
 
     use crate::app::{App, Msg, Outcome, Session};
+    use crate::test_support::{pump_for, pump_until};
 
     /// What a [`Gate`] connection did, shared with the test.
     #[derive(Clone)]
@@ -910,26 +911,6 @@ mod turns {
         (app, rx, logs)
     }
 
-    /// Hands the app its messages until `done` holds.
-    async fn until(app: &mut App, rx: &mut UnboundedReceiver<Msg>, done: impl Fn(&App) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !done(app) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            match tokio::time::timeout(left, rx.recv()).await {
-                Ok(Some(msg)) => app.on_msg(msg),
-                _ => panic!("timed out; status: {:?}", app.status),
-            }
-        }
-    }
-
-    /// Hands the app its messages for a moment.
-    async fn settle(app: &mut App, rx: &mut UnboundedReceiver<Msg>) {
-        while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(100), rx.recv()).await
-        {
-            app.on_msg(msg);
-        }
-    }
-
     fn waiting(app: &App, ti: usize) -> bool {
         app.tabs[ti]
             .running
@@ -956,7 +937,12 @@ mod turns {
         let second = app.new_tab(None);
         app.tabs[second].editor.set_text("kept until it starts");
         app.run(vec!["two".into()]);
-        settle(&mut app, &mut rx).await;
+        // The first statement is held on purpose: work goes on, so this
+        // waits for it to reach the connection, not for the end.
+        pump_until(&mut app, &mut rx, "the first statement to be sent", |_| {
+            !logs[0].ran().is_empty()
+        })
+        .await;
         assert!(running(&app, first));
         assert!(waiting(&app, second), "{:?}", app.status);
         assert!(
@@ -967,7 +953,7 @@ mod turns {
         );
         assert_eq!(logs[0].ran(), ["hold one"], "nothing of it was sent");
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["hold one", "two"]);
         assert!(app.turns.is_empty(), "the connection is free again");
     }
@@ -986,16 +972,19 @@ mod turns {
             app.status,
             Some(Outcome::Info("Gave up waiting: nothing ran".into()))
         );
-        settle(&mut app, &mut rx).await;
+        // The held statement must not be cancelled; a cancel would be a
+        // task that sends the app nothing, so only time can show it didn't
+        // come.
+        pump_for(&mut app, &mut rx, Duration::from_millis(100)).await;
         assert!(running(&app, first), "the other tab still runs");
         assert_eq!(logs[0].cancels(), 0, "its statement wasn't cancelled");
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["hold"]);
         // The tab can run again.
         app.select_tab(second);
         app.run(vec!["now".into()]);
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["hold", "now"]);
     }
 
@@ -1008,11 +997,14 @@ mod turns {
         let second = app.new_tab(None);
         app.run(vec!["elsewhere".into()]);
         assert!(!waiting(&app, second));
-        until(&mut app, &mut rx, |a| a.tabs[second].running.is_none()).await;
+        pump_until(&mut app, &mut rx, "the second tab's run to end", |a| {
+            a.tabs[second].running.is_none()
+        })
+        .await;
         assert_eq!(logs[1].ran(), ["elsewhere"]);
         assert!(running(&app, first));
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
     }
 
     /// Closing a waiting tab runs nothing and cancels nothing; closing the
@@ -1030,11 +1022,18 @@ mod turns {
         let third_id = app.tabs[app.tab].id;
         app.run(vec!["third".into()]);
         app.close_tab_id(second_id);
-        settle(&mut app, &mut rx).await;
+        pump_until(&mut app, &mut rx, "the first statement to be sent", |_| {
+            !logs[0].ran().is_empty()
+        })
+        .await;
+        // Closing the waiting tab must cancel nothing; a cancel would be a
+        // task that sends the app nothing, so only time can show it didn't
+        // come.
+        pump_for(&mut app, &mut rx, Duration::from_millis(100)).await;
         assert_eq!(logs[0].cancels(), 0);
         assert_eq!(logs[0].ran(), ["hold"]);
         app.close_tab_id(first_id);
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].cancels(), 1, "the closed tab's statement");
         assert_eq!(logs[0].ran(), ["hold", "third"]);
         assert!(app.tab_index(third_id).is_some());
@@ -1050,7 +1049,7 @@ mod turns {
         app.run(vec!["after".into()]);
         app.disconnect(0);
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["hold"]);
         let text = app.tabs[second].view.message_text().unwrap_or_default();
         assert!(text.starts_with("Not run"), "{text}");
@@ -1069,13 +1068,13 @@ mod turns {
         app.run(vec!["two".into()]);
         assert!(waiting(&app, second));
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["BEGIN", "hold", "two"]);
         assert!(app.tx_state(0).open);
         // Nothing runs, the transaction is open: a run doesn't wait.
         app.run(vec!["three".into()]);
         assert!(running(&app, second));
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["BEGIN", "hold", "two", "three"]);
     }
 
@@ -1085,12 +1084,15 @@ mod turns {
     async fn a_commit_from_another_tab_waits_for_the_run() {
         let (mut app, mut rx, logs) = app_with(1);
         app.run(vec!["BEGIN".into(), "hold".into(), "last".into()]);
-        until(&mut app, &mut rx, |a| a.tx_state(0).open).await;
+        pump_until(&mut app, &mut rx, "the transaction to open", |a| {
+            a.tx_state(0).open
+        })
+        .await;
         let second = app.new_tab(None);
         app.end_transaction(true);
         assert!(waiting(&app, second), "{:?}", app.status);
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["BEGIN", "hold", "last", "COMMIT"]);
         assert!(!app.tx_state(0).open);
     }
@@ -1104,11 +1106,12 @@ mod turns {
         app.query_timeout = Some(Duration::from_millis(200));
         let second = app.new_tab(None);
         app.run(vec!["quick".into()]);
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        settle(&mut app, &mut rx).await;
+        // Time is the subject: longer than the 200 ms timeout, while the
+        // first statement is held.
+        pump_for(&mut app, &mut rx, Duration::from_millis(500)).await;
         assert!(waiting(&app, second));
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["hold", "quick"]);
         assert_eq!(logs[0].cancels(), 0);
         let text = app.tabs[second].view.message_text().unwrap_or_default();
@@ -1138,7 +1141,7 @@ mod turns {
             app.status
         );
         logs[0].release();
-        until(&mut app, &mut rx, idle).await;
+        pump_until(&mut app, &mut rx, "every run to end", idle).await;
         assert_eq!(logs[0].ran(), ["hold"]);
     }
 }

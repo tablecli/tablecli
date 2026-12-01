@@ -143,6 +143,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Tab turn tests wait for what they check, not for quiet
+
+The tests of whose turn it is on a connection (`tabs.rs`) hold a
+statement on purpose, so the work never settles while they look at the
+app; they used to take 100 ms without a message as the moment to look
+([milestone 27](docs/plans/milestone-27.md), task 27.2). Where a check
+needs the held statement to have reached the connection, the test now
+waits for exactly that with `pump_until`. Where a check says something
+did not happen and that something would be a cancel (a task that sends
+the app no message), the test keeps a 100 ms window with `pump_for`, and
+says so. The test of the query timeout lets 500 ms pass with `pump_for`,
+since time is its subject. The file's own wait for a condition gives way
+to `pump_until`, so there is one way to wait. To serve these tests,
+`pump_until` now asks its condition again every few milliseconds, not only
+after a message, because a condition can depend on what a test connection
+was sent, which no message announces.
+
 ### 2026-12-01 — Browse, references, diagram and structure tests wait with settle
 
 The app tests in `browse.rs`, `references.rs`, `erd.rs` and

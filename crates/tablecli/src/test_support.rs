@@ -39,6 +39,10 @@ pub(crate) async fn settle_keeping(app: &mut App, rx: &mut UnboundedReceiver<Msg
 /// Handles messages until `done(app)` holds; panics with `what` after
 /// 30 s. For a test that looks at the app while work is still running (a
 /// query left running to cancel it, a connection attempt that hangs).
+///
+/// `done` is asked again after every message and at least every few
+/// milliseconds, so it may also look at things outside the app (what a
+/// test connection was sent).
 pub(crate) async fn pump_until(
     app: &mut App,
     rx: &mut UnboundedReceiver<Msg>,
@@ -47,14 +51,13 @@ pub(crate) async fn pump_until(
 ) {
     let deadline = Instant::now() + LIMIT;
     while !done(app) {
-        let left = deadline.saturating_duration_since(Instant::now());
-        match tokio::time::timeout(left, rx.recv()).await {
-            Ok(Some(msg)) => app.on_msg(msg),
-            Ok(None) => panic!("message channel closed waiting for {what}"),
-            Err(_) => panic!(
-                "timed out after {LIMIT:?} waiting for {what}; status: {:?}",
-                app.status
-            ),
+        assert!(
+            Instant::now() < deadline,
+            "timed out after {LIMIT:?} waiting for {what}; status: {:?}",
+            app.status
+        );
+        if let Ok(Some(msg)) = tokio::time::timeout(POLL, rx.recv()).await {
+            app.on_msg(msg);
         }
     }
 }
@@ -306,6 +309,24 @@ mod tests {
         })
         .await;
         assert_eq!(rx.sender_strong_count(), 2, "the task still runs");
+    }
+
+    /// The condition can depend on something no message announces.
+    #[tokio::test]
+    async fn pump_until_asks_again_without_a_message() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (mut app, mut rx) = app();
+        let flag = Arc::new(AtomicBool::new(false));
+        let set = flag.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            set.store(true, Ordering::SeqCst);
+        });
+        pump_until(&mut app, &mut rx, "the flag", |_| {
+            flag.load(Ordering::SeqCst)
+        })
+        .await;
     }
 
     #[tokio::test]
