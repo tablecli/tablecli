@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — The external editor's test reads the file mode with GNU `stat` first
+
+The first Linux CI run failed in `external_editor_round_trip`. Its stand-in
+editor wrote the temporary file's mode with `stat -f %Lp … || stat -c %a …`
+(BSD first). GNU `stat` takes `-f` to mean "describe the file system":
+it printed five lines about the disk, failed on `%Lp` as a file name, and
+the fallback then added the mode, so the test compared six lines with
+`600`. The mode itself was right. The order is now GNU first, whose `-c`
+BSD `stat` rejects without printing anything. Checked with GNU coreutils
+9.7 in a container (old order: six lines; new: `600`) and on macOS.
+
 ### 2026-12-01 — Nix: AWS-LC comes from nixpkgs
 
 The flake's build failed in the first CI run since the repository became

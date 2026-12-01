@@ -677,10 +677,12 @@ mod tests {
             Ok("select 1\nwhere 1 = 1\n")
         );
         // The editor gets a file only the user can read: this one writes
-        // the file's mode into it (BSD `stat`, else GNU `stat`).
+        // the file's mode into it (GNU `stat`, else BSD `stat`; in the
+        // other order GNU's takes `-f` for "the file system" and prints
+        // that before failing).
         std::fs::write(
             &script,
-            "m=$(stat -f %Lp \"$1\" 2>/dev/null || stat -c %a \"$1\"); echo \"$m\" > \"$1\"\n",
+            "m=$(stat -c %a \"$1\" 2>/dev/null || stat -f %Lp \"$1\"); echo \"$m\" > \"$1\"\n",
         )
         .expect("script");
         assert_eq!(run_external_editor(&editor, "x").as_deref(), Ok("600\n"));
