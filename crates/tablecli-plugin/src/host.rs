@@ -772,6 +772,7 @@ mod tests {
         (adapter, starts)
     }
 
+    #[cfg(unix)]
     fn starts(file: &std::path::Path) -> usize {
         std::fs::read_to_string(file)
             .unwrap_or_default()
@@ -804,6 +805,7 @@ mod tests {
         assert_eq!(count, 1, "started again");
     }
 
+    #[cfg(unix)]
     fn path_values(path: &str) -> tablecli_core::OptionValues {
         [("path".to_owned(), path.to_owned())].into()
     }

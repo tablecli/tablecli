@@ -470,7 +470,7 @@ impl ExternalEdit {
     }
 
     /// Waits for the editor to exit and returns the edited text.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn wait(mut self) -> Result<String, String> {
         match self.child.wait() {
             Ok(status) => self.read(status),
@@ -523,7 +523,7 @@ impl Drop for ExternalEdit {
 
 /// Runs `editor` on a temporary copy of `text` and returns the edited text.
 /// The terminal must be out of TUI mode.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, String> {
     ExternalEdit::start(editor, text)?.wait()
 }

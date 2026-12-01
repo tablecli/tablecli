@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Windows: test helpers used only by Unix tests are built only there
+
+Four helpers in test code (`starts` and `path_values` in the plugin host's
+tests, `ExternalEdit::wait` and `run_external_editor` for the external
+editor's tests) are called only by tests marked `#[cfg(unix)]`. On Windows
+they were unused, and CI builds with `-D warnings`, so the Windows job
+would have stopped at the first of them. They are now compiled on Unix
+only, like the tests that call them. Found by type-checking the workspace
+for `x86_64-pc-windows-msvc` before the first Windows CI run; nothing was
+linked or run there, so that run is still the first real one.
+
 ### 2026-11-30 — README Nix install and plan statuses updated for going public
 
 `README.md` now lists `nix run github:tgdn/tablecli` under Install (`19.4`),
