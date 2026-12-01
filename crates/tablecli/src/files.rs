@@ -434,7 +434,7 @@ impl ExternalEdit {
         #[cfg(unix)]
         let child = std::process::Command::new("sh")
             .arg("-c")
-            .arg(format!("{editor} \"$1\""))
+            .arg(editor_line(editor))
             .arg("tablecli")
             .arg(&path)
             .spawn();
@@ -518,6 +518,29 @@ impl ExternalEdit {
 impl Drop for ExternalEdit {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// The shell line that runs `editor` on the file given as `$1`.
+///
+/// For a plain command the shell is told to become the editor (`exec`), so
+/// that the process tablecli holds, and ends when it is itself told to
+/// end, is the editor. Without it, a shell that doesn't do this by itself
+/// stays in between (`dash`, which is `sh` on Debian and Ubuntu): the
+/// signal reached that shell, and the editor kept running, with the
+/// terminal in its mode. A value that needs the shell (a variable set in
+/// front, several commands) runs as written, as before.
+#[cfg(unix)]
+fn editor_line(editor: &str) -> String {
+    let needs_the_shell = editor.contains([';', '&', '|', '(', ')', '{', '}', '\n'])
+        || editor
+            .split_whitespace()
+            .next()
+            .is_none_or(|word| word.contains('='));
+    if needs_the_shell {
+        format!("{editor} \"$1\"")
+    } else {
+        format!("exec {editor} \"$1\"")
     }
 }
 
@@ -663,6 +686,36 @@ mod tests {
         a.run_command(&format!("e {}", dir.join("missing.sql").display()));
         assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains("Couldn't open")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A plain editor command replaces the shell that starts it; one that
+    /// needs the shell is left as written.
+    #[cfg(unix)]
+    #[test]
+    fn the_shell_becomes_the_editor_when_it_can() {
+        for plain in [
+            "vi",
+            "code --wait",
+            "'/opt/my editor/ed' -f",
+            "$HOME/bin/ed",
+            "env A=1 vi",
+        ] {
+            assert_eq!(editor_line(plain), format!("exec {plain} \"$1\""));
+        }
+        for shell in ["A=1 vi", "cd /tmp && vi", "vi; true", "(vi)", "a | b", ""] {
+            assert_eq!(editor_line(shell), format!("{shell} \"$1\""));
+        }
+        // The process that is started is the editor itself: it reports the
+        // process it is and the one tablecli started, which are the same.
+        let script =
+            std::env::temp_dir().join(format!("tablecli-ed-pid-{}.sh", std::process::id()));
+        std::fs::write(&script, "#!/bin/sh\necho $$ > \"$1\"\n").expect("script");
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("chmod");
+        let edit = ExternalEdit::start(&script.display().to_string(), "x").expect("start");
+        let started = edit.child.id();
+        assert_eq!(edit.wait().as_deref(), Ok(format!("{started}\n").as_str()));
+        let _ = std::fs::remove_file(&script);
     }
 
     #[cfg(unix)]

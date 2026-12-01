@@ -69,6 +69,33 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Linux: a signal while the external editor is open ends the editor too
+
+Found by the first Linux CI run of
+`an_editor_killed_by_force_does_not_leave_its_terminal_mode`, which had
+only ever run on macOS: the terminal was left in raw mode.
+
+The editor is started through the shell (`sh -c "$VISUAL file"`), so that
+values like `code --wait` work. On macOS `sh` replaces itself with the
+last command, and the process tablecli holds is the editor. `dash`, which
+is `sh` on Debian and Ubuntu, doesn't: it stays in between and waits. So
+when tablecli was told to end (`SIGTERM`, a closed terminal) with the
+editor open, it signalled that shell, the shell ended, and tablecli took
+the editor for ended: the editor kept running with no one waiting for it,
+and the terminal stayed in the editor's mode.
+
+The shell line now starts with `exec` when the editor value is a plain
+command, so the process started is the editor on every shell. A value
+that needs the shell itself (`A=1 vi`, `cd dir && vi`, a pipe, a group)
+is run as written, as before; for those the old limit remains. An editor
+that itself starts another program and waits for it is beyond this too.
+
+Checked in a Linux container (Debian, `dash` 0.5.12) against the old
+behaviour: the new unit test failed there, and the CI failure reproduced
+3 times in 3; with the change the 13 signal tests and the 4 process tests
+pass on Linux and on macOS. That container run is also the first time the
+process-group handling of milestone 26 (26.8) ran on Linux.
+
 ### 2026-12-01 — The edit tests wait for a run to finish, not only for quiet
 
 `a_failed_apply_rolls_back_and_keeps_the_edits` failed once on the Linux
