@@ -69,6 +69,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Windows: three more tests assumed Unix
+
+Found by the Windows job once it got further:
+
+- `saves_at_the_same_moment_lose_nothing` (store): with six threads saving
+  in a loop, one waited more than the five seconds a save is willing to
+  wait for its turn, got "another tablecli is saving this file; try
+  again", and the test took that for a failure. The wait polls, which
+  isn't fair to whoever waits longest, and a Windows runner is slow
+  enough to show it. Nothing was lost or written twice. The test now
+  tries again when told to, and still requires all 240 saves to be there.
+  For two people saving by hand the five seconds are ample.
+- `an_untrusted_project_asks_before_anything_runs`: the test wrote a
+  Windows path into a quoted TOML string, where `\U` starts an escape,
+  and its password command was `sh` syntax. The command is now written as
+  a literal string, in the syntax of the shell that runs it (`cmd` on
+  Windows).
+- `column_width_bytes_as_text_and_suspend`: it expected Ctrl+Z to suspend,
+  which exists on Unix only.
+
 ### 2026-12-01 — `--demo` says why it can't replace the demo database
 
 `tablecli --demo` deletes the previous demo file and builds a new one. The

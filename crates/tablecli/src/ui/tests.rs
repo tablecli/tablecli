@@ -703,13 +703,23 @@ async fn an_untrusted_project_asks_before_anything_runs() {
     let dir = root.join(crate::project::DIR);
     std::fs::create_dir_all(&dir).expect("dir");
     let marker = root.join("ran");
+    // A password command that leaves a marker, for the shell it runs in
+    // (`cmd` on Windows). In the file it is a literal string, so a Windows
+    // path's backslashes stay as they are.
+    let (command, shown) = if cfg!(windows) {
+        (
+            format!("echo ran> {} & echo pw", marker.display()),
+            "echo ran",
+        )
+    } else {
+        (format!("touch '{}'; echo pw", marker.display()), "touch")
+    };
     std::fs::write(
         dir.join("connections.toml"),
         format!(
             "version = 1\n[[connection]]\nid = \"p1\"\nname = \"team db\"\nadapter = \"sqlite\"\n\
-             password_command = \"touch '{}'; echo pw\"\n[connection.options]\npath = \":memory:\"\n\
-             note = \"${{env:TEAM_TOKEN}}\"\n",
-            marker.display()
+             password_command = '''{command}'''\n[connection.options]\npath = \":memory:\"\n\
+             note = \"${{env:TEAM_TOKEN}}\"\n"
         ),
     )
     .expect("toml");
@@ -744,9 +754,10 @@ async fn an_untrusted_project_asks_before_anything_runs() {
         "{}",
         h.screen()
     );
+    let password_line = format!("team db, password command: {shown}");
     for want in [
         "Trust the project in",
-        "team db, password command: touch",
+        password_line.as_str(),
         "TEAM_TOKEN",
         "y trust",
     ] {
@@ -1744,7 +1755,8 @@ fn column_width_bytes_as_text_and_suspend() {
     assert_eq!(text, "{\"a\": 1}");
     h.key(KeyCode::Esc);
     h.key_mod(KeyCode::Char('z'), KeyModifiers::CONTROL);
-    assert!(h.app.suspend);
+    // Suspending to the shell exists on Unix only.
+    assert_eq!(h.app.suspend, cfg!(unix));
 }
 
 /// Saved connections group by folder; `y` duplicates one into a new form.

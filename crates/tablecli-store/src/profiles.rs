@@ -569,8 +569,18 @@ mod tests {
                     let mut mine = Profiles::load(&dir).expect("load");
                     barrier.wait();
                     for i in 0..SAVES {
-                        mine.update(|f| f.upsert(profile(&format!("t{t}-{i}"))))
-                            .expect("save");
+                        // Six threads saving without a pause: one can
+                        // wait longer for its turn than a save is willing
+                        // to (seen on Windows). It is told so, nothing is
+                        // written, and here it tries again.
+                        loop {
+                            match mine.update(|f| f.upsert(profile(&format!("t{t}-{i}")))) {
+                                Ok(()) => break,
+                                Err(StoreError::Io { source, .. })
+                                    if source.kind() == std::io::ErrorKind::TimedOut => {}
+                                Err(e) => panic!("save: {e:?}"),
+                            }
+                        }
                     }
                 })
             })
