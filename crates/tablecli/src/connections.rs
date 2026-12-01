@@ -28,12 +28,9 @@ pub(crate) enum StartTarget {
 /// Runs a `password_command` through the user's shell and returns its first
 /// line of output as the secret. Errors never include the output.
 fn run_password_command(cmd: &str) -> Result<SecretString, String> {
-    let output = if cfg!(windows) {
-        std::process::Command::new("cmd").args(["/C", cmd]).output()
-    } else {
-        std::process::Command::new("sh").args(["-c", cmd]).output()
-    }
-    .map_err(|e| format!("password command could not run: {e}"))?;
+    let output = crate::shell::command(cmd)
+        .output()
+        .map_err(|e| format!("password command could not run: {e}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(

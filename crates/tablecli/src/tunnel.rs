@@ -340,12 +340,9 @@ pub(crate) fn run_before(
     } else {
         (cmd.to_owned(), host.to_owned(), port)
     };
-    let mut child = if cfg!(windows) {
-        Command::new("cmd").args(["/C", &cmd]).spawn_quiet()
-    } else {
-        Command::new("sh").args(["-c", &cmd]).spawn_quiet()
-    }
-    .map_err(|e| format!("could not run “{cmd}”: {e}"))?;
+    let mut child = crate::shell::command(&cmd)
+        .spawn_quiet()
+        .map_err(|e| format!("could not run “{cmd}”: {e}"))?;
     let stderr = Arc::new(Mutex::new(String::new()));
     let pipe = child.stderr.take();
     // In charge from here, so that it is stopped however this ends.

@@ -432,17 +432,12 @@ impl ExternalEdit {
             .map_err(|e| format!("Couldn't write a temporary file: {e}"))?;
         // Through the shell, so `code --wait` and similar values work.
         #[cfg(unix)]
-        let child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(editor_line(editor))
+        let child = crate::shell::command(&editor_line(editor))
             .arg("tablecli")
             .arg(&path)
             .spawn();
         #[cfg(windows)]
-        let child = std::process::Command::new("cmd")
-            .arg("/C")
-            .arg(format!("{editor} \"{}\"", path.display()))
-            .spawn();
+        let child = crate::shell::command(&format!("{editor} \"{}\"", path.display())).spawn();
         match child {
             Ok(child) => Ok(Self {
                 editor: editor.to_owned(),
@@ -470,7 +465,7 @@ impl ExternalEdit {
     }
 
     /// Waits for the editor to exit and returns the edited text.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn wait(mut self) -> Result<String, String> {
         match self.child.wait() {
             Ok(status) => self.read(status),
@@ -546,7 +541,7 @@ fn editor_line(editor: &str) -> String {
 
 /// Runs `editor` on a temporary copy of `text` and returns the edited text.
 /// The terminal must be out of TUI mode.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn run_external_editor(editor: &str, text: &str) -> Result<String, String> {
     ExternalEdit::start(editor, text)?.wait()
 }
@@ -686,6 +681,16 @@ mod tests {
         a.run_command(&format!("e {}", dir.join("missing.sql").display()));
         assert!(matches!(&a.status, Some(Outcome::Error(m)) if m.contains("Couldn't open")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// On Windows the file's path is quoted in the line `cmd` runs, and
+    /// the quotes must reach `cmd` as quotes: this "editor" is `cmd`'s own
+    /// `echo`, redirected into the file it is given.
+    #[cfg(windows)]
+    #[test]
+    fn the_editor_gets_the_quoted_path_on_windows() {
+        let edited = run_external_editor("echo edited>", "x").expect("the editor ran");
+        assert_eq!(edited.trim_end(), "edited");
     }
 
     /// A plain editor command replaces the shell that starts it; one that

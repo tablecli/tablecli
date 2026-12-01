@@ -31,6 +31,7 @@ mod references;
 mod registry;
 mod saved;
 mod search;
+mod shell;
 mod signals;
 mod structure;
 mod tabs;

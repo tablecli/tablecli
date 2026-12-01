@@ -69,6 +69,30 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Windows: quotes in a command line reach `cmd` as written
+
+A `password_command`, a `before_connect` command and the external editor
+are run through the shell: `sh -c` on Unix, `cmd /C` on Windows. On
+Windows the line was passed as an ordinary argument, and an ordinary
+argument is written for programs that read their command line the usual
+way: every `"` in it becomes `\"`. `cmd` doesn't read it that way and
+passes the backslashes on. So `op read "op://vault/item"` reached `op`
+with the backslashes and quotes in the argument, and the external editor,
+whose file path tablecli itself puts in quotes, was given a path that
+doesn't exist.
+
+The three places now share one function (`shell::command`), which on
+Windows gives `cmd` the line unchanged, inside one pair of quotes that
+`/S` makes `cmd` remove again. Nothing changes on Unix.
+
+This was found by reading, while porting a test to Windows, not seen on a
+Windows machine. Three tests that only CI's Windows job can run check it:
+`echo "a b" c` comes back with its quotes and no backslash; the same line
+as an ordinary argument does come back with backslashes (the reason for
+the change, and the sign that it can go if that ever stops); and an
+"editor" that is `cmd`'s `echo` redirected into the quoted file writes the
+file. The Windows build was type-checked before pushing.
+
 ### 2026-12-01 — Nix: `flake.lock` committed, macOS built again
 
 With AWS-LC provided, the flake built on Linux in CI and
