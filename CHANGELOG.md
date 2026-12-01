@@ -69,6 +69,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — CI shows every failing test in one run
+
+The first runs on the public repository each stopped at the first failing
+test program, and skipped the steps after it, so each fix uncovered the
+next failure a run later. `cargo test` now runs with `--no-fail-fast` in
+both jobs, and the later steps (the application's tests on Windows; the
+ODBC plugin, MariaDB and the slim build on Linux) run unless the run was
+cancelled. A failing run takes longer; a passing one is unchanged.
+
 ### 2026-12-01 — Rust 1.95 or newer; the AWS SDK's JSON reader updated for a security fix
 
 GitHub's dependency alerts flagged `aws-smithy-json` 0.62.3, the JSON

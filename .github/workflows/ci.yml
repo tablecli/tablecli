@@ -53,21 +53,26 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
       - name: clippy
         run: cargo clippy --workspace --all-targets
+      # --no-fail-fast, and the steps after it run whatever came before:
+      # one run shows every failure, not the first.
       - name: test (Postgres, MySQL 8.4, ClickHouse and DynamoDB Local in containers)
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
           TABLECLI_TEST_ODBC_PASSWORD: tablecli
       - name: ODBC plugin
+        if: ${{ !cancelled() }}
         run: cargo test -p tablecli --features odbc-plugin --test odbc_plugin
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
           TABLECLI_TEST_ODBC_PASSWORD: tablecli
       - name: MariaDB
+        if: ${{ !cancelled() }}
         run: cargo test -p tablecli-mysql --test mysql
         env:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
       - name: slim build (no DuckDB)
+        if: ${{ !cancelled() }}
         run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb
 
   # Windows ships as a release target, so its code paths (paths, the
@@ -85,7 +90,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: test (libraries and adapters)
-        run: cargo test --workspace --exclude tablecli --exclude tablecli-duckdb --exclude tablecli-odbc
+        run: cargo test --workspace --exclude tablecli --exclude tablecli-duckdb --exclude tablecli-odbc --no-fail-fast
       - name: test (the application, without the DuckDB plugin)
-        run: cargo test -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver --no-fail-fast
 
