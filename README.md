@@ -86,21 +86,34 @@ install, delete `tablecli-duckdb`: everything else works.
 
 ## Install
 
+macOS and Linux:
+
 ```sh
-# macOS, Linux
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tablecli/tablecli/releases/latest/download/tablecli-installer.sh | sh
-# Homebrew (macOS, Linux)
+# Homebrew
 brew install tablecli/tap/tablecli
-# Nix (macOS, Linux)
+# or the installer script
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tablecli/tablecli/releases/latest/download/tablecli-installer.sh | sh
+# or Nix
 nix run github:tablecli/tablecli
-# Windows (PowerShell)
+```
+
+Or download an archive for macOS (Apple silicon, Intel) or Linux (x86_64,
+arm64) from the [releases page](https://github.com/tablecli/tablecli/releases)
+and keep `tablecli` and `tablecli-duckdb` side by side. The macOS binaries
+aren't notarised by Apple: one downloaded with a browser may be refused
+until its quarantine mark is removed (`xattr -d com.apple.quarantine
+tablecli tablecli-duckdb`); Homebrew and the installer script don't set
+that mark.
+
+**Windows is a preview.** A build is published with every release and
+passes the automated tests, but nobody has used it by hand yet. To try
+it:
+
+```sh
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/tablecli/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
 ```
 
-Or download an archive for macOS (Apple silicon, Intel), Linux (x86_64,
-arm64) or Windows from the [releases page](https://github.com/tablecli/tablecli/releases)
-and keep `tablecli` and `tablecli-duckdb` side by side. From source (Rust
-1.95 or newer):
+From source (Rust 1.95 or newer):
 
 ```sh
 cargo install --locked --git https://github.com/tablecli/tablecli tablecli

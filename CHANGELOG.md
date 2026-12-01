@@ -105,6 +105,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — README: Homebrew first, Windows as a preview, a word on browser downloads
+
+The first release is launched for macOS and Linux. The install section
+says so: Homebrew comes first, then the installer script and Nix, for
+those two systems.
+
+Windows is called a preview. Its build is published and passes the
+automated tests, and three things that would have failed there were
+fixed on the way to this release, but all of that was found by CI and by
+reading: nobody has yet sat in front of tablecli in a Windows terminal.
+The README shouldn't promise what hasn't been seen.
+
+One sentence for people who download an archive on macOS with a browser:
+the binaries are signed ad hoc and not notarised, so macOS may refuse a
+quarantined one, and `xattr -d com.apple.quarantine` removes the mark.
+Homebrew and the installer script don't set it. Notarising needs an
+Apple developer account and stays in the backlog.
+
 ### 2026-12-01 — Release 0.1.0-rc.4 is out
 
 The release workflow ran for the first time in this repository and
