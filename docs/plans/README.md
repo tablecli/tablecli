@@ -177,6 +177,13 @@ SQL Server and SQLite, two tabs on one connection, what the trust dialog
 doesn't show, saves that overwrite, and processes left running: see
 [milestone-26.md](milestone-26.md).
 
+## Milestone 27
+
+Tests of the binary wait for the background work to end, not for 300 ms
+without a message (planned): three such tests failed on a busy CI machine
+on the first day CI ran on every push: see
+[milestone-27.md](milestone-27.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete

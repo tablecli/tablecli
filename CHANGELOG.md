@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Plan: milestone 27, tests wait for the work, not for quiet
+
+Three tests failed in CI today because they took 300 ms without a message
+to mean the background work was done, and about 110 calls in 14 files
+wait the same way. With CI a required check for pull requests, such a
+failure blocks a contributor who can't tell it from one their change
+caused. [Milestone 27](docs/plans/milestone-27.md) replaces the wait with
+one that knows: every background task holds a clone of the app's message
+sender until its last message, so a test can ask the receiver whether a
+task is left. Test code only.
+
 ### 2026-12-01 — A test waits for the catalog's refresh, not for quiet
 
 `count_and_drop_from_the_menu` failed once in CI on Linux, on a commit
