@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Catalog menu tests wait with settle
+
+The catalog menu's tests (`catalog_menu.rs`) no longer take 300 ms
+without a message to mean the background work is done: each such wait
+becomes `settle`, which returns once no task is left
+([milestone 27](docs/plans/milestone-27.md), task 27.2). The wait after
+the drop in `count_and_drop_from_the_menu` follows with task 27.3.
+
 ### 2026-12-01 — Test helpers that know when the background work is done
 
 A new test-only module, `crates/tablecli/src/test_support.rs`, gives the

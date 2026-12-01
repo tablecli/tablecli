@@ -365,6 +365,7 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn count_and_drop_from_the_menu() {
+        use crate::test_support::settle;
         use crossterm::event::KeyModifiers;
         use std::time::Duration;
         use tablecli_core::{ConnectConfig, RowSink};
@@ -417,7 +418,7 @@ mod tests {
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         // Walk the tree down to `t`, expanding as we go.
         app.catalog.first();
@@ -427,7 +428,7 @@ mod tests {
             }
             if let Some(request) = app.catalog.expand() {
                 app.spawn_load(request);
-                pump(&mut app, &mut rx).await;
+                settle(&mut app, &mut rx).await;
             }
             app.catalog.move_by(1);
         }
@@ -454,7 +455,7 @@ mod tests {
         }
         app.on_overlay_key(key('c'));
         assert!(app.overlay.is_none());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let rows = app.tabs[app.tab].results().shown_rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].to_vec()[0].to_string(), "3");
@@ -491,7 +492,7 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn sqlite_file_tools() {
-        use std::time::Duration;
+        use crate::test_support::settle;
         use tablecli_core::{ConnectConfig, RowSink};
         let dir = std::env::temp_dir().join(format!(
             "tablecli-tools-{}-{}",
@@ -525,25 +526,15 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(
-            app: &mut App,
-            rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::app::Msg>,
-        ) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         app.catalog.first();
         if let Some(request) = app.catalog.expand() {
             app.spawn_load(request);
-            pump(&mut app, &mut rx).await;
+            settle(&mut app, &mut rx).await;
         }
         // Down to the `main` database node.
         while app.catalog.selection().is_some_and(|s| s.name != "main") {
@@ -558,7 +549,7 @@ mod tests {
             assert!(actions.contains(&a), "{a:?} missing: {actions:?}");
         }
         app.run_catalog_action(MenuAction::DatabaseInfo);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let Some(Overlay::Cell { text, .. }) = &app.overlay else {
             panic!("info expected: {:?}", app.status);
         };
@@ -568,7 +559,7 @@ mod tests {
         );
         app.dismiss_overlays();
         app.run_catalog_action(MenuAction::IntegrityCheck);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(
             app.tabs[app.tab].results().shown_rows()[0][0].to_string(),
             "ok"
@@ -585,7 +576,7 @@ mod tests {
             KeyCode::Char('y'),
             crossterm::event::KeyModifiers::NONE,
         ));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(
             app.tabs[app.tab]
                 .view
@@ -599,7 +590,7 @@ mod tests {
             ":attach {} as other",
             dir.join("other.db").display()
         ));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.catalog.first();
         let mut found = false;
         for _ in 0..10 {
