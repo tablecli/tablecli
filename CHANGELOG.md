@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Browse, references, diagram and structure tests wait with settle
+
+The app tests in `browse.rs`, `references.rs`, `erd.rs` and
+`structure.rs` no longer take 300 ms (400 ms in `browse.rs`) without a
+message to mean the background work is done: every such wait becomes
+`settle`, which returns once no task is left
+([milestone 27](docs/plans/milestone-27.md), task 27.2). Each wait was
+followed by a check of the finished outcome, which is what `settle`
+guarantees.
+
 ### 2026-12-01 — Catalog cache, run view, columns and search tests wait with settle
 
 The tests in `catalog_cache.rs`, `view.rs`, `columns.rs` and `search.rs`

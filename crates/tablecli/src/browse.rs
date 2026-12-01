@@ -649,12 +649,12 @@ mod tests {
 
 #[cfg(all(test, feature = "sqlite"))]
 mod app_tests {
-    use std::time::Duration;
+    use crate::test_support::settle;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use tablecli_core::{ConnectConfig, ObjectKind, ObjectPath, RowSink};
 
-    use crate::app::{App, Msg};
+    use crate::app::App;
 
     /// A 2500-row SQLite table: 1000 rows first, more on reaching the end,
     /// filter and sort on the server, an exact count, edits still possible.
@@ -694,43 +694,36 @@ mod app_tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(400), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         let key = |app: &mut App, code: KeyCode| {
             app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
         };
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let session = app.active.expect("connected");
         let t = ObjectPath::root()
             .child(ObjectKind::Database, "main")
             .child(ObjectKind::Table, "t");
         app.open_path_in_tab(session, t, "t".into());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let rows = |app: &App| app.tabs[app.tab].results().row_count();
         assert_eq!(rows(&app), 1001, "one more than shown says there are more");
         assert!(app.browsing().is_some());
 
         // The end of the rows loads more; the cursor stays on row 1000.
         key(&mut app, KeyCode::Char('G'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(rows(&app), 2001, "{:?}", app.status);
         assert_eq!(app.tabs[app.tab].results().cursor_row(), 1000);
         assert!(app.tabs[app.tab].editor.text().contains("LIMIT 2001"));
         // Once more: everything (2500 < 4000), so no more loading.
         key(&mut app, KeyCode::Char('G'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(rows(&app), 2500);
         key(&mut app, KeyCode::Char('G'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tabs[app.tab].editor.text().contains("LIMIT 4001"));
 
         // Filter on the server: all 25 rows with n = 7, not just loaded ones.
@@ -739,16 +732,16 @@ mod app_tests {
             key(&mut app, KeyCode::Char(c));
         }
         key(&mut app, KeyCode::Enter);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(rows(&app), 25);
         assert!(app.tabs[app.tab].editor.text().contains("WHERE \"n\" = 7"));
 
         // Sort on the server by id, descending (second press).
         key(&mut app, KeyCode::Char('0'));
         key(&mut app, KeyCode::Char('s'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         key(&mut app, KeyCode::Char('s'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let first = app.tabs[app.tab]
             .results()
             .selected_value()
@@ -757,7 +750,7 @@ mod app_tests {
 
         // An exact count with the filter.
         key(&mut app, KeyCode::Char('#'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(
             app.browsing().and_then(super::Browse::current_count),
             Some(super::Count::Exact(25))
@@ -781,7 +774,7 @@ mod app_tests {
         app.new_tab(Some("restored".into()));
         app.tabs[app.tab].apply_saved(&saved);
         app.rebuild_view_if_needed();
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let message = app.tabs[app.tab].view.message().map(|m| m.text.clone());
         assert_eq!(
             message.as_deref(),
@@ -792,7 +785,7 @@ mod app_tests {
         app.set_focus(crate::app::Focus::Results);
         let tabs = app.tabs.len();
         key(&mut app, KeyCode::Enter);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(app.tabs.len(), tabs, "in place");
         assert_eq!(rows(&app), 25, "{:?}", app.status);
         let first = app.tabs[app.tab]

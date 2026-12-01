@@ -530,7 +530,8 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn follows_a_foreign_key() {
-        use crate::app::{App, Msg};
+        use crate::app::App;
+        use crate::test_support::settle;
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let dir = std::env::temp_dir().join(format!(
             "tablecli-fk-{}-{}",
@@ -567,17 +568,10 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         app.catalog.first();
         for _ in 0..20 {
@@ -586,12 +580,12 @@ mod tests {
             }
             if let Some(request) = app.catalog.expand() {
                 app.spawn_load(request);
-                pump(&mut app, &mut rx).await;
+                settle(&mut app, &mut rx).await;
             }
             app.catalog.move_by(1);
         }
         app.open_selected_in_tab();
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let marks = app.column_marks();
         assert!(
             marks[0].as_deref().is_some_and(|m| m.starts_with("PK ")),
@@ -601,7 +595,7 @@ mod tests {
         let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
         app.on_event(crossterm::event::Event::Key(key('l')));
         app.on_event(crossterm::event::Event::Key(key('o')));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(app.tabs[app.tab].name, "orgs");
         let rows = app.tabs[app.tab].results().shown_rows();
         assert_eq!(rows.len(), 1);

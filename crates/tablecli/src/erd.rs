@@ -771,9 +771,9 @@ mod text_tests {
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
-    use std::time::Duration;
+    use crate::test_support::settle;
 
-    use crate::app::{App, Msg};
+    use crate::app::App;
 
     /// `:erd` on a SQLite file: a new tab with both tables and the key.
     #[tokio::test]
@@ -785,29 +785,22 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         let adapter = crate::registry::by_id("sqlite").expect("sqlite");
         let parsed = adapter.parse_target("sqlite::memory:").expect("target");
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         app.run(vec![
             "create table customers(id integer primary key, name text)".into(),
             "create table orders(id integer primary key, customer integer not null references customers(id))".into(),
         ]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         // Select the connection in the catalog, then :erd.
         app.catalog.first();
         app.run_command(":erd");
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         // Drawn in the results pane, which has the focus.
         let view = app.tabs[app.tab].view.diagram().expect("a drawing");
         assert_eq!((view.tables, view.links), (2, 1));
@@ -848,17 +841,17 @@ mod tests {
         // the new tab's rows may still be loading on the connection).
         app.select_tab(diagram_tab);
         app.run(vec!["select 1".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tabs[app.tab].view.diagram().is_none());
 
         // `:erd name …` draws only those tables; `name+` adds the tables
         // linked to it; an unknown name says so.
         app.run(vec!["create table products(id integer primary key)".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let mut drawn = async |app: &mut App, command: &str| {
             app.catalog.first();
             app.run_command(command);
-            pump(app, &mut rx).await;
+            settle(app, &mut rx).await;
             let view = app.tabs[app.tab].view.diagram();
             view.map(|v| (v.tables, v.links))
         };
@@ -899,7 +892,7 @@ mod tests {
             app.rebuild_view_if_needed();
         };
         restore(&mut app, &text, saved.clone());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let view = app.tabs[app.tab]
             .view
             .diagram()
@@ -912,7 +905,7 @@ mod tests {
             &tablecli_core::erd::Pick::parse("gone"),
         );
         restore(&mut app, &text, gone);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tabs[app.tab].view.diagram().is_none());
         assert_eq!(app.tabs[app.tab].editor.text(), text);
         // The tab's pane says why, as well as the status bar.

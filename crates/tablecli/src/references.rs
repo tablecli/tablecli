@@ -189,12 +189,12 @@ impl App {
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
-    use std::time::Duration;
+    use crate::test_support::settle;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use tablecli_core::{ConnectConfig, ObjectKind, ObjectPath, RowSink};
 
-    use crate::app::{App, Msg, Overlay};
+    use crate::app::{App, Overlay};
 
     /// customers ← orders, invoices: `O` on a customer lists both and opens
     /// that customer's orders.
@@ -237,29 +237,22 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         let key = |app: &mut App, code| {
             app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
         };
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let session = app.active.expect("connected");
         let customers = ObjectPath::root()
             .child(ObjectKind::Database, "main")
             .child(ObjectKind::Table, "customers");
         app.open_path_in_tab(session, customers, "customers".into());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         key(&mut app, KeyCode::Char('O'));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let Some(Overlay::References { items, .. }) = &app.overlay else {
             panic!("a list: {:?} {:?}", app.overlay, app.status);
         };
@@ -267,7 +260,7 @@ mod tests {
         assert_eq!(labels, ["invoices.cust", "orders.customer"]);
         key(&mut app, KeyCode::Down);
         key(&mut app, KeyCode::Enter);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(app.tabs[app.tab].name, "orders");
         assert_eq!(
             app.tabs[app.tab].results().row_count(),
