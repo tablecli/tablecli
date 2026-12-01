@@ -69,6 +69,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Nix: `flake.lock` committed, macOS built again
+
+With AWS-LC provided, the flake built on Linux in CI and
+`nix run . -- --version` printed the version: the first passing Nix build
+since the SQLite link fix. Two things follow.
+
+`flake.lock` is now in the repository: the file that passing run wrote
+(nixpkgs `nixos-unstable` of 2026-11-29). Without it every
+`nix run github:tablecli/tablecli` took whatever nixpkgs was newest that
+day, so a change there, like the hook that asked for a system AWS-LC,
+broke the install for users before CI could see it. With it, users build
+with the inputs CI built with, and moving to a newer nixpkgs is a commit
+that the Nix workflow checks (`nix flake update`).
+
+`macos-latest` is back in the Nix workflow's matrix. It was dropped while
+the repository was private, where macOS minutes cost ten times as much;
+the README offers the Nix install for macOS too, and nothing checked it.
+
 ### 2026-12-01 — Linux: a signal while the external editor is open ends the editor too
 
 Found by the first Linux CI run of

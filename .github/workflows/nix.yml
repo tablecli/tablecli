@@ -24,12 +24,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux only: macOS runners cost 10× the minutes on private repos.
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: cachix/install-nix-action@v31
-      - name: lock (creates flake.lock if missing)
+      # flake.lock is committed: this changes nothing unless an input was
+      # added, and then the new file is uploaded below to be committed.
+      - name: lock
         run: nix flake lock
       - name: check
         run: nix flake check --no-build

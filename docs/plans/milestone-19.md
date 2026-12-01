@@ -20,11 +20,13 @@ Notes:
   organization: `github.com/tablecli/tablecli` (the old address redirects).
   The Homebrew tap is `tablecli/homebrew-tap`, so the install command is
   `brew install tablecli/tap/tablecli`.
-- Still to do now that it is public: turn on private vulnerability
-  reporting (Settings → Code security), which SECURITY.md points to;
-  re-enable `macos-latest` in `.github/workflows/nix.yml` (minutes are
-  free now); see CI and the Nix workflow pass to close 19.4. Discussions
-  are already on.
+- Done since: private vulnerability reporting, secret scanning with push
+  protection and Dependabot security updates are on; Discussions were
+  already. The Homebrew tap and its token exist (4.3 waits for the first
+  release that isn't a pre-release).
+- 19.4 so far: the Windows job passes; the flake builds on Linux and
+  `flake.lock` is committed; `macos-latest` is back in the Nix workflow.
+  Open until the Linux job and the macOS Nix build have passed once.
 - Until 0.1.0 is released, only `cargo install --git` and `nix run` can
   work: the installer scripts and the Homebrew formula come with the
   first release that isn't a pre-release.
