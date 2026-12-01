@@ -11,6 +11,42 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.1.0-rc.4] - 2026-12-01
+
+Fourth pre-release, and the first from the public repository
+(`github.com/tablecli/tablecli`). It is there to try the release build
+and the installers before 0.1.0.
+
+- **Project files and trust:** a project's connections file runs nothing
+  until you trust it, and the dialog shows what it would run, load and
+  connect to. A remote connection that isn't encrypted or verified gets a
+  warning. State files are private.
+- **Read-only mode** refuses more: a write hidden after a read, T-SQL
+  statements that follow without `;`, and the functions that change
+  something even in a read-only transaction (ending another session,
+  advisory locks, `NOTIFY`, files on the server, other servers).
+- **Transactions:** the "transaction open" mark follows the server; a
+  session lost inside a transaction is reported on Postgres, MySQL and
+  SQL Server; two tabs on one connection run one after the other.
+- **Editing rows:** edits go to the connection the rows came from, a
+  failed apply rolls back and keeps the edits, typed numbers are kept
+  exactly, and an apply that changes no row, or more than one, says so.
+- **Ending well:** `SIGTERM`, a closed terminal and `Ctrl+C` end tablecli
+  like quitting, also with the external editor open: tabs saved, the
+  terminal restored, tunnels and `before_connect` commands stopped.
+- **Speed:** a row limit stops the query on MySQL as on Postgres; plugins
+  aren't started at every launch; a frame is one write to the terminal.
+  [How it compares](docs/comparison.md) with other terminal tools.
+- **Databases:** fixes from a review of every adapter: Postgres types
+  without a decoder, DuckDB nested values and `TIME_NS`, ClickHouse
+  strings that aren't UTF-8 and wide integers, DynamoDB columns, MySQL
+  comments and TLS, SQLite's count of affected rows.
+- **Windows and Linux:** commands with quotes (password commands,
+  `before_connect`, the external editor) work on Windows; on Linux a
+  signal no longer leaves the external editor running.
+- **Installing:** the Nix flake builds on Linux and macOS and has a lock
+  file. Building from source needs Rust 1.95 or newer.
+
 ## [0.1.0-rc.3] - 2026-11-17
 
 Third pre-release, for testing.
@@ -68,6 +104,19 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-01 — Version 0.1.0-rc.4, a release candidate from the public repository
+
+The release workflow has never run in this repository: the earlier
+candidates were built in the one it replaced. Before 0.1.0, a fourth
+candidate runs it once, for five targets with the DuckDB plugin and the
+installers, without moving `releases/latest` (a pre-release doesn't) and
+without publishing the Homebrew formula (the release job skips it for
+pre-releases, so that part runs for the first time at 0.1.0).
+
+The version is set in the workspace and, since the crates carry versions
+for packaging, in the eleven dependency entries next to it. The release
+notes above are what changed for a user since rc.3.
 
 ### 2026-12-01 — Read-only mode: the refused functions follow the PostgreSQL documentation
 
