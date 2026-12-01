@@ -143,6 +143,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Test helpers that know when the background work is done
+
+A new test-only module, `crates/tablecli/src/test_support.rs`, gives the
+binary's tests three ways to hand an `App` its messages
+([milestone 27](docs/plans/milestone-27.md), task 27.1). `settle` waits
+until no background task is left and the queue is empty: every task holds
+a clone of the app's message sender until its last message, so a sender
+count of one (the app's own) means nothing more will come. It has no fixed
+pause and fails after 30 s, saying how many senders are still alive, so a
+task that never ends is a clear failure. `settle_keeping` is the same for a
+test that holds clones of the sender itself. `pump_until` waits for a
+condition, for tests that look at the app while work still runs, and
+`pump_for` handles messages for a fixed time, only where time itself is
+what a test is about. Inside `settle` the count is read before the queue
+is looked at once more, because a task sends its last message before it
+drops its sender; a test checks that order, and others check that a slow
+answer and a chain of tasks are waited for. The tests still wait for 300
+ms of quiet for now; they move to these helpers next.
+
 ### 2026-12-01 — Plan: milestone 27, tests wait for the work, not for quiet
 
 Three tests failed in CI today because they took 300 ms without a message

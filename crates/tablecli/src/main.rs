@@ -36,6 +36,8 @@ mod signals;
 mod structure;
 mod tabs;
 mod terminal;
+#[cfg(test)]
+mod test_support;
 #[cfg(all(test, any(feature = "postgres", feature = "mysql")))]
 mod testdb;
 mod themes;
