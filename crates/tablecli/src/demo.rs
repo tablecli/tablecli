@@ -77,7 +77,18 @@ const SCRIPT: &[&str] = &[
 /// command-line target that opens it.
 pub(crate) async fn create(path: &std::path::Path) -> Result<String, String> {
     let adapter = crate::registry::by_id("sqlite").ok_or("the demo needs the SQLite adapter")?;
-    let _ = std::fs::remove_file(path);
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // Windows doesn't delete a file that is open: without this the
+        // script below fails on the old file with "table already exists".
+        Err(e) => {
+            return Err(format!(
+                "demo database: can't replace {}: {e} (is another tablecli showing the demo?)",
+                path.display()
+            ));
+        }
+    }
     let target = path.display().to_string();
     let parsed = adapter.parse_target(&target).ok_or("not a SQLite path")?;
     let mut values = parsed.values;
@@ -105,8 +116,20 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("demo.db");
         let target = super::create(&path).await.expect("demo");
-        // Twice: it replaces the file.
-        super::create(&path).await.expect("again");
+        // Twice: it replaces the file. The first connection closes on a
+        // thread of its own, and until it has, Windows won't delete the
+        // file: that is said, and the test waits for it.
+        let started = std::time::Instant::now();
+        loop {
+            match super::create(&path).await {
+                Ok(_) => break,
+                Err(e) if started.elapsed() < std::time::Duration::from_secs(5) => {
+                    assert!(e.contains("can't replace"), "{e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(e) => panic!("again: {e}"),
+            }
+        }
         let adapter = crate::registry::by_id("sqlite").expect("sqlite");
         let parsed = adapter.parse_target(&target).expect("target");
         let conn = adapter

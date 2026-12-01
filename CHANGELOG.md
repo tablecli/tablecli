@@ -69,6 +69,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — `--demo` says why it can't replace the demo database
+
+`tablecli --demo` deletes the previous demo file and builds a new one. The
+result of the deletion was ignored, and Windows doesn't delete a file that
+is open (in another tablecli showing the demo, for instance): the old file
+stayed and the build failed on it with "table customers already exists".
+A deletion that fails for any reason but "there is no such file" is now
+the error, with the path and a hint. Found by the application's tests
+running on Windows for the first time: the test builds the demo twice,
+and the first connection, which closes on a thread of its own, still had
+the file open. The test now waits for it.
+
 ### 2026-12-01 — CI shows every failing test in one run
 
 The first runs on the public repository each stopped at the first failing
