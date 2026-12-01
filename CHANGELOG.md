@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — The wait while an apply waits for its turn says time is its subject
+
+The Postgres test of an apply and a run taking turns on one session
+(`edit_tests.rs`) checks that the apply keeps waiting while another tab's
+query is held, by handing the app its messages for half a second. That
+window is the point of the check, so it becomes `pump_for` with a comment
+saying so ([milestone 27](docs/plans/milestone-27.md), task 27.2). With
+it, no test of the binary takes a quiet period to mean the work is done;
+the file's own wait for a condition was never one and stays.
+
 ### 2026-12-01 — The two one-off waits of the CI failures become settle
 
 The two waits written earlier today, when CI failed, give way to `settle`

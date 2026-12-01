@@ -18,7 +18,7 @@ task stops there and says why.
 | # | Task | Status |
 |---|---|---|
 | 27.1 | Helpers that know when the work is done | Done |
-| 27.2 | Every test of the binary uses them | Planned |
+| 27.2 | Every test of the binary uses them | Done |
 | 27.3 | The two one-off fixes of 2026-12-01 use them too | Done |
 | 27.4 | The MySQL integration test's `pump` | Planned |
 | 27.5 | Checked on a machine made slow on purpose | Planned |

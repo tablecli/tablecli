@@ -856,12 +856,9 @@ async fn an_apply_and_a_run_in_another_tab_take_turns_on_one_postgres_session() 
         "{:?}",
         app.status
     );
-    let soon = Instant::now() + Duration::from_millis(500);
-    while let Ok(Some(msg)) =
-        tokio::time::timeout(soon.saturating_duration_since(Instant::now()), rx.recv()).await
-    {
-        app.on_msg(msg);
-    }
+    // Time is the subject: while tab 2's query is held, the apply keeps
+    // waiting however long that lasts; half a second stands for it.
+    crate::test_support::pump_for(&mut app, &mut rx, Duration::from_millis(500)).await;
     assert!(
         app.tabs[first]
             .running
