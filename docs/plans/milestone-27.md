@@ -20,7 +20,7 @@ task stops there and says why.
 | 27.1 | Helpers that know when the work is done | Done |
 | 27.2 | Every test of the binary uses them | Done |
 | 27.3 | The two one-off fixes of 2026-12-01 use them too | Done |
-| 27.4 | The MySQL integration test's `pump` | Planned |
+| 27.4 | The MySQL integration test's `pump` | Done |
 | 27.5 | Checked on a machine made slow on purpose | Planned |
 
 ## 27.1 Helpers that know when the work is done
@@ -82,6 +82,10 @@ They become `settle` where it covers them, so there is one way to wait.
 It is read first: if it waits for quiet, it gets the same treatment with
 what that test has at hand (it has no `App`); if it doesn't, the task
 records that and changes nothing.
+
+Done: that `pump` is not a wait. It copies the bytes of one direction of
+a forwarded TCP connection, so the test can hold the adapter's side
+connection; it ends when either end closes. Nothing to change.
 
 ## 27.5 Checked on a machine made slow on purpose
 

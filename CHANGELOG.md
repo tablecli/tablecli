@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — The MySQL integration test's pump is not a wait
+
+The `pump` in the MySQL adapter's integration tests
+(`crates/adapters/tablecli-mysql/tests/mysql.rs`) was read as task 27.4
+of [milestone 27](docs/plans/milestone-27.md) asked: it does not wait for
+quiet. It copies one direction of a forwarded TCP connection, which lets
+the test hold the adapter's side connection, and ends when either end
+closes. Nothing in it takes a pause to mean something is done, so it stays
+as it is.
+
 ### 2026-12-01 — The wait while an apply waits for its turn says time is its subject
 
 The Postgres test of an apply and a run taking turns on one session
