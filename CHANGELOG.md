@@ -143,6 +143,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — The two one-off waits of the CI failures become settle
+
+The two waits written earlier today, when CI failed, give way to `settle`
+([milestone 27](docs/plans/milestone-27.md), task 27.3), so the binary's
+tests have one way to wait. `pump_quiet` in `edit.rs` waited for quiet and
+then, while a tab was still running, for more quiet; every wait of the
+grid edit tests went through it and now calls `settle`, which also covers
+work that runs outside a tab. The loop after the drop in
+`count_and_drop_from_the_menu` waited up to 30 s for the table to leave
+the catalog; `settle` follows the drop and the catalog refresh its answer
+starts, and the check that the table is gone follows it.
+
 ### 2026-12-01 — Transaction tests wait with settle
 
 The transaction tests (`transactions.rs`) no longer take 300 ms without a

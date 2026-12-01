@@ -367,7 +367,6 @@ mod tests {
     async fn count_and_drop_from_the_menu() {
         use crate::test_support::settle;
         use crossterm::event::KeyModifiers;
-        use std::time::Duration;
         use tablecli_core::{ConnectConfig, RowSink};
 
         let dir = std::env::temp_dir().join(format!(
@@ -405,16 +404,6 @@ mod tests {
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
         let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        async fn pump(
-            app: &mut App,
-            rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::app::Msg>,
-        ) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
@@ -471,15 +460,10 @@ mod tests {
         app.on_overlay_key(key('d'));
         app.on_overlay_key(key('y'));
         // The drop and then the catalog's refresh are two pieces of
-        // background work: on a busy machine the second can answer after
-        // a pause longer than `pump` waits (seen in CI), so this waits for
-        // the outcome, not for quiet.
-        let gone = |app: &App| !app.catalog.names(0).iter().any(|(_, n, _)| *n == "t");
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        while !gone(&app) && std::time::Instant::now() < deadline {
-            pump(&mut app, &mut rx).await;
-        }
-        assert!(gone(&app), "the catalog refreshes after the drop");
+        // background work, the second started by the first's answer.
+        settle(&mut app, &mut rx).await;
+        let gone = !app.catalog.names(0).iter().any(|(_, n, _)| *n == "t");
+        assert!(gone, "the catalog refreshes after the drop");
 
         // Read-only connections don't offer it.
         app.read_only = true;

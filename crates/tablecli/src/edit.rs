@@ -569,32 +569,7 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
 
 #[cfg(test)]
 mod tests {
-    /// Handles what the background work sends until nothing has come for
-    /// `quiet`. Quiet while a tab is still running isn't the end: on a
-    /// busy machine an apply's last message can take longer than that
-    /// (seen in CI: the rows were committed, the edits not yet cleared).
-    async fn pump_quiet(
-        app: &mut crate::app::App,
-        rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::app::Msg>,
-        quiet: std::time::Duration,
-    ) {
-        let started = std::time::Instant::now();
-        loop {
-            match tokio::time::timeout(quiet, rx.recv()).await {
-                Ok(Some(msg)) => app.on_msg(msg),
-                Ok(None) => break,
-                Err(_) => {
-                    let running = app.tabs.iter().any(|t| t.running.is_some());
-                    if !running || started.elapsed() > std::time::Duration::from_secs(30) {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
     use std::sync::Arc;
-    use std::time::Duration;
 
     use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
     use tablecli_core::{
@@ -602,7 +577,8 @@ mod tests {
         RowSink,
     };
 
-    use crate::app::{App, Msg, Overlay};
+    use crate::app::{App, Overlay};
+    use crate::test_support::settle;
 
     #[test]
     fn only_plain_numbers_are_written_unquoted() {
@@ -672,9 +648,6 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            pump_quiet(app, rx, Duration::from_millis(300)).await;
-        }
         let key = |app: &mut App, code: KeyCode| {
             app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
         };
@@ -689,11 +662,11 @@ mod tests {
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, target,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let session = app.active.expect("connected");
         app.open_path_in_tab(session, path, "t".into());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(
             app.tabs[app.tab].results().row_count(),
             3,
@@ -761,7 +734,7 @@ mod tests {
             assert!(message.contains(&expected), "{expected} in {message}");
         }
         typing(&mut app, "y");
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(
             dump(other.as_ref(), table).await,
             ["1|o'neil|NULL", "3|it's|3", "4|new|7"],
@@ -881,9 +854,6 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            pump_quiet(app, rx, Duration::from_millis(300)).await;
-        }
         let typing = |app: &mut App, text: &str| {
             for c in text.chars() {
                 let code = match c {
@@ -897,14 +867,14 @@ mod tests {
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let session = app.active.expect("connected");
         let t = ObjectPath::root()
             .child(ObjectKind::Database, "main")
             .child(ObjectKind::Table, "t");
         app.open_path_in_tab(session, t, "t".into());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(app.tabs[app.tab].results().row_count(), 2);
 
         // Row 1: n → 5 (fine); row 2: n → 50 (breaks the check).
@@ -914,7 +884,7 @@ mod tests {
         typing(&mut app, "w");
         assert!(matches!(app.overlay, Some(Overlay::Confirm { .. })));
         typing(&mut app, "y");
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
 
         let status = format!("{:?}", app.status);
         assert!(
@@ -940,7 +910,7 @@ mod tests {
         typing(&mut app, "e\x08\x08\x08\x086\n");
         typing(&mut app, "w");
         typing(&mut app, "y");
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(dump(other.as_ref(), "t").await, ["1|a|5", "2|b|6"]);
         assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
         assert!(!app.tx_state(session).open);
