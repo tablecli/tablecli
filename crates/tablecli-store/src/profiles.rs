@@ -579,12 +579,15 @@ mod tests {
             h.join().expect("thread");
         }
         assert_eq!(names(&dir).len(), THREADS * SAVES);
-        // No temporary file left behind.
+        // No temporary file left behind. Where the lock is a file of its
+        // own (not Unix, see `lock`), that one stays.
+        let lock_file = format!(".{FILE_NAME}.lock");
         let left: Vec<_> = fs::read_dir(&dir)
             .expect("dir")
             .flatten()
             .map(|e| e.file_name())
             .filter(|n| n != FILE_NAME)
+            .filter(|n| cfg!(unix) || n.to_string_lossy() != lock_file)
             .collect();
         assert!(left.is_empty(), "{left:?}");
         let _ = fs::remove_dir_all(dir);

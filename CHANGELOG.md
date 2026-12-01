@@ -69,6 +69,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Windows: the test of simultaneous saves allows the lock file
+
+The first Windows CI run failed in one test,
+`saves_at_the_same_moment_lose_nothing`: all 240 saves from six threads
+were kept, which is what the test is for, and then its last check, "no
+other file is left in the folder", found `.connections.toml.lock`. That
+file is how the connections file is locked on Windows (a folder can't be
+locked there as it is on Unix), and it stays by design. The check now
+allows it where the lock is a file. So the Windows lock from milestone 26
+has now run for real, and holds.
+
 ### 2026-12-01 — The repository is public, in the `tablecli` organization
 
 The repository moved from a personal account to an organization of the
