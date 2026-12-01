@@ -569,6 +569,30 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
 
 #[cfg(test)]
 mod tests {
+    /// Handles what the background work sends until nothing has come for
+    /// `quiet`. Quiet while a tab is still running isn't the end: on a
+    /// busy machine an apply's last message can take longer than that
+    /// (seen in CI: the rows were committed, the edits not yet cleared).
+    async fn pump_quiet(
+        app: &mut crate::app::App,
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::app::Msg>,
+        quiet: std::time::Duration,
+    ) {
+        let started = std::time::Instant::now();
+        loop {
+            match tokio::time::timeout(quiet, rx.recv()).await {
+                Ok(Some(msg)) => app.on_msg(msg),
+                Ok(None) => break,
+                Err(_) => {
+                    let running = app.tabs.iter().any(|t| t.running.is_some());
+                    if !running || started.elapsed() > std::time::Duration::from_secs(30) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -649,11 +673,7 @@ mod tests {
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
         async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
+            pump_quiet(app, rx, Duration::from_millis(300)).await;
         }
         let key = |app: &mut App, code: KeyCode| {
             app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
@@ -862,11 +882,7 @@ mod tests {
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
         async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
+            pump_quiet(app, rx, Duration::from_millis(300)).await;
         }
         let typing = |app: &mut App, text: &str| {
             for c in text.chars() {

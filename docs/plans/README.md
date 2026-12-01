@@ -231,4 +231,7 @@ is still missing is listed at the end of
   doesn't stop the query on SQL Server (no safe way found, ADR 0019), work left on the UI
   thread (tabs saved synchronously, history filtered per key), import's
   "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
-  keys in ODBC connection strings.
+  keys in ODBC connection strings; the test helpers that take 300 ms
+  without a message for "the background work is done" (one flaked in CI
+  and was fixed in the edit tests; the same pattern is in a dozen other
+  test modules).

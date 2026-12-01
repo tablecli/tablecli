@@ -69,6 +69,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — The edit tests wait for a run to finish, not only for quiet
+
+`a_failed_apply_rolls_back_and_keeps_the_edits` failed once on the Linux
+CI runner: the rows were committed, the edits not yet cleared. The tests'
+helper handled messages until none came for 300 ms and took that for
+"done"; on a busy machine the apply's last message came later. The helper
+of the edit tests now keeps waiting while a tab is still running (for at
+most 30 seconds). Reproduced by shortening the quiet time to 1 ms in that
+one place (failed 1 time in 3 with the same assertion); with the new
+helper and the same 1 ms it passed 15 times in 15. The other test modules
+have helpers of the same kind and haven't failed; they are left as they
+are and noted in the backlog.
+
 ### 2026-12-01 — Windows: three more tests assumed Unix
 
 Found by the Windows job once it got further:
