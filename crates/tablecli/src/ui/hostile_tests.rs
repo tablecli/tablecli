@@ -10,7 +10,6 @@
 //! is given a number here, and the test fails until it is drawn.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
@@ -97,12 +96,9 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-    async fn pump(&mut self) {
-        while let Ok(Some(msg)) =
-            tokio::time::timeout(Duration::from_millis(300), self.rx.recv()).await
-        {
-            self.app.on_msg(msg);
-        }
+    /// Hands the app its messages until the work it started is done.
+    async fn settle(&mut self) {
+        crate::test_support::settle(&mut self.app, &mut self.rx).await;
     }
 
     fn key(&mut self, code: KeyCode) {
@@ -173,7 +169,7 @@ impl Screen {
             .init_connections(Some(crate::connections::StartTarget::Adhoc(
                 adapter, parsed,
             )));
-        s.pump().await;
+        s.settle().await;
         s.app.dismiss_overlays();
         let t = ident(NASTY);
         let id = ident(&format!("id{NASTY}"));
@@ -191,7 +187,7 @@ impl Screen {
             format!("insert into {t} values (1, '{NASTY}', null, null, '{json}')"),
             format!("insert into {t} values (2, 'nul' || char(0) || '{NASTY}', 1, 1, null)"),
         ]);
-        s.pump().await;
+        s.settle().await;
         let label = NASTY.to_owned();
         s.app.sessions[0].label.clone_from(&label);
         s.app.catalog.rename_session(0, label.clone(), label);
@@ -200,7 +196,7 @@ impl Screen {
         s.app.catalog.first();
         for _ in 0..16 {
             s.key(KeyCode::Right);
-            s.pump().await;
+            s.settle().await;
             s.key(KeyCode::Down);
         }
         // The table, opened from the catalog: its rows, with a source, so
@@ -214,10 +210,10 @@ impl Screen {
             .find(|f| f.kind == tablecli_core::ObjectKind::Table)
             .expect("the table is in the catalog");
         s.app.open_path_in_tab(session, found.path, NASTY.into());
-        s.pump().await;
+        s.settle().await;
         s.app.set_focus(Focus::Results);
         s.key(KeyCode::Char('O'));
-        s.pump().await;
+        s.settle().await;
         if let Some(o @ Overlay::References { .. }) = s.app.overlay.take() {
             s.made.push(o);
         }
@@ -225,7 +221,7 @@ impl Screen {
         // The diagram, in a tab of its own.
         s.app.catalog.first();
         s.app.run_command(":erd");
-        s.pump().await;
+        s.settle().await;
         // A message in a third.
         s.app.new_tab(Some(NASTY.into()));
         s.app.tabs[s.app.tab].show_message(Tone::Error, NASTY);

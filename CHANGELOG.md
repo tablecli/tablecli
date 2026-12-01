@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Hostile data tests wait with settle
+
+The harness of the hostile names and values tests (`ui/hostile_tests.rs`)
+no longer takes 300 ms without a message to mean the app has read what it
+asked for: its `pump` method becomes `settle`, which calls the shared
+helper and returns once no background task is left
+([milestone 27](docs/plans/milestone-27.md), task 27.2). Building the
+screens to check, which loads the catalog, the grid, the referencing rows
+and a diagram, no longer waits for a quiet period after each step.
+
 ### 2026-12-01 — Connection and screen tests wait with settle
 
 The app tests in `connections.rs` and `ui/tests.rs` no longer take 300 or
