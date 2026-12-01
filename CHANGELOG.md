@@ -105,6 +105,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Release 0.1.0-rc.4 is out
+
+The release workflow ran for the first time in this repository and
+passed: five targets, each with the DuckDB plugin, in 40 minutes (the two
+macOS builds are the slow ones), a pre-release with 17 files, and no
+change to `releases/latest` or to the Homebrew tap, as intended.
+
+Tried afterwards, from the published files:
+
+- macOS, Apple silicon: the archive's checksum matches; `tablecli` and
+  `tablecli-duckdb` from it run (a SQLite query, a read-only refusal, a
+  CSV file through the plugin); the shell installer, run with a home
+  folder of its own, installs both.
+- Linux, arm64 (Debian, glibc 2.41, in a container): the shell installer
+  installs both, and the same queries run.
+
+Not tried: the Intel macOS, x86_64 Linux and Windows files, the
+PowerShell installer, and an archive downloaded with a browser on macOS.
+The macOS binaries are signed ad hoc, not notarised, so macOS is likely
+to refuse one that carries the browser's quarantine mark; the installer
+and Homebrew don't set that mark. Noted in the backlog.
+
 ### 2026-12-01 — Version 0.1.0-rc.4, a release candidate from the public repository
 
 The release workflow has never run in this repository: the earlier

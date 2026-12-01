@@ -33,6 +33,11 @@ Notes:
 - Until 0.1.0 is released, only `cargo install --git` and `nix run` can
   work: the installer scripts and the Homebrew formula come with the
   first release that isn't a pre-release.
+- 0.1.0-rc.4 was released from this repository on 2026-12-01 to try the
+  release workflow before 0.1.0: all five targets built, and the shell
+  installer and the binaries were tried on macOS (Apple silicon) and
+  Linux (arm64). Left for 0.1.0 itself: the Homebrew job, which
+  pre-releases skip, and someone running the Windows build by hand.
 
 - The owner checks S3 with a real bucket before 0.1.0; otherwise the
   README marks S3 support as new.
