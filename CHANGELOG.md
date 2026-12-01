@@ -143,6 +143,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Transaction tests wait with settle
+
+The transaction tests (`transactions.rs`) no longer take 300 ms without a
+message to mean the background work is done: the local `pump` helpers and
+the harness's method become `settle`
+([milestone 27](docs/plans/milestone-27.md), task 27.2). One wait cannot
+be one: the SQLite cancel test starts an insert that runs for minutes and
+must cancel it while it runs. SQLite drops an interrupt that comes before
+the statement starts, and nothing the app shows says when it has started
+(the start of a run's first statement leaves its index at 0), so that wait
+stays a fixed 300 ms with `pump_for`, as before, with a comment saying why.
+A cancel that comes too early makes the next `settle` fail after 30 s,
+saying a task is still running.
+
 ### 2026-12-01 — Hostile data tests wait with settle
 
 The harness of the hostile names and values tests (`ui/hostile_tests.rs`)

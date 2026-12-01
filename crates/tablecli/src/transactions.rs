@@ -201,8 +201,8 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn manual_mode_commits_and_rolls_back() {
-        use crate::app::{App, Msg};
-        use std::time::Duration;
+        use crate::app::App;
+        use crate::test_support::settle;
         use tablecli_core::{ConnectConfig, RowSink};
 
         let dir = std::env::temp_dir().join(format!(
@@ -251,24 +251,17 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let id = app.active.expect("active");
 
         app.toggle_transaction_mode();
         assert!(app.tx_state(id).manual);
         app.run(vec!["insert into t values (1)".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tx_state(id).open, "{:?}", app.status);
         assert_eq!(count().await, "0", "not visible before the commit");
         assert!(app.quit_message().contains("rolled back"));
@@ -277,14 +270,14 @@ mod tests {
         assert!(app.tx_state(id).manual);
 
         app.end_transaction(false);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(!app.tx_state(id).open);
         assert_eq!(count().await, "0", "rolled back");
 
         app.run(vec!["insert into t values (2)".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.end_transaction(true);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(!app.tx_state(id).open);
         assert_eq!(count().await, "1", "committed");
         assert_eq!(app.quit_message(), "Quit tablecli?");
@@ -292,10 +285,10 @@ mod tests {
         // Auto mode tracks a BEGIN typed by hand.
         app.toggle_transaction_mode();
         app.run(vec!["begin".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tx_state(id).open);
         app.run(vec!["commit".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(!app.tx_state(id).open);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -306,7 +299,8 @@ mod tests {
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn a_lost_session_ends_the_open_transaction() {
-        use crate::app::{App, Msg};
+        use crate::app::App;
+        use crate::test_support::settle;
         use std::time::Duration;
         use tablecli_core::{ResultEvent, RowSink, Value};
 
@@ -335,19 +329,12 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        }
         let adapter = crate::registry::by_id("postgres").expect("postgres");
         let parsed = adapter.parse_target(&db.url).expect("target");
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let id = app.active.expect("active");
 
@@ -356,7 +343,7 @@ mod tests {
             format!("insert into {table} values (1)"),
             "select pg_backend_pid()".into(),
         ]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tx_state(id).open, "{:?}", app.status);
         let pid = rows(
             "select pid from pg_stat_activity where application_name = 'tablecli' \
@@ -379,7 +366,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
 
         app.run(vec![format!("insert into {table} values (2)")]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let ti = app.tab;
         let shown = app.tabs[ti].view.message().map(|m| m.text.clone());
         assert!(
@@ -395,10 +382,10 @@ mod tests {
 
         // The next run opens a new transaction on the new session.
         app.run(vec![format!("insert into {table} values (3)")]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(app.tx_state(id).open, "{:?}", app.status);
         app.end_transaction(true);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(!app.tx_state(id).open);
         assert_eq!(
             rows(&format!("select n from {table}")).await,
@@ -473,25 +460,21 @@ mod tests {
                 .init_connections(Some(crate::connections::StartTarget::Adhoc(
                     adapter, parsed,
                 )));
-            h.pump().await;
+            h.settle().await;
             h.app.dismiss_overlays();
             h.id = h.app.active.expect("active");
             h
         }
 
-        /// Handles messages until none came for a while.
-        async fn pump(&mut self) {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(Duration::from_millis(300), self.rx.recv()).await
-            {
-                self.app.on_msg(msg);
-            }
+        /// Hands the app its messages until the work it started is done.
+        async fn settle(&mut self) {
+            crate::test_support::settle(&mut self.app, &mut self.rx).await;
         }
 
         async fn run(&mut self, statements: &[&str]) {
             self.app
                 .run(statements.iter().map(|s| (*s).to_owned()).collect());
-            self.pump().await;
+            self.settle().await;
         }
 
         fn open_mark(&self) -> bool {
@@ -576,9 +559,13 @@ mod tests {
              select x from c limit 1000000000"
                 .into(),
         ]);
-        h.pump().await;
+        // The statement must be under way before the cancel (SQLite drops
+        // an interrupt that comes before it), and nothing the app shows
+        // says when it is: its start leaves the statement index at 0. So
+        // time is what this waits for; the run itself goes on for minutes.
+        crate::test_support::pump_for(&mut h.app, &mut h.rx, Duration::from_millis(300)).await;
         h.app.cancel();
-        h.pump().await;
+        h.settle().await;
         ended_by_server(&h);
         assert_eq!(
             rows(&other, "select count(*) from t").await,
@@ -594,7 +581,7 @@ mod tests {
             "not committed: a transaction was opened"
         );
         h.app.end_transaction(false);
-        h.pump().await;
+        h.settle().await;
         assert!(!h.open_mark());
 
         // A COMMIT in the same run as the statements before it: each
@@ -710,7 +697,7 @@ mod tests {
             .await;
         assert!(h.open_mark(), "{:?}", h.app.status);
         h.app.end_transaction(false);
-        h.pump().await;
+        h.settle().await;
         assert!(!h.open_mark());
         assert_eq!(
             rows(&other, &format!("SELECT n FROM {schema}.t")).await,
@@ -789,7 +776,7 @@ mod tests {
         h.run(&[&format!("INSERT INTO {t} VALUES (2)")]).await;
         assert!(h.open_mark(), "{:?}", h.app.status);
         h.app.end_transaction(true);
-        h.pump().await;
+        h.settle().await;
         assert!(!h.open_mark());
         assert_eq!(
             rows(&other, &format!("SELECT n FROM {t}")).await,
@@ -851,7 +838,7 @@ mod tests {
             .await;
         assert!(h.open_mark(), "a new transaction: {:?}", h.shown());
         h.app.end_transaction(true);
-        h.pump().await;
+        h.settle().await;
         assert!(!h.open_mark());
         assert_eq!(
             rows(&other, &format!("SELECT n FROM {schema}.t")).await,
