@@ -15,7 +15,7 @@ use std::backtrace::Backtrace;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 
-const ISSUES_URL: &str = "https://github.com/tgdn/tablecli/issues";
+const ISSUES_URL: &str = "https://github.com/tablecli/tablecli/issues";
 
 /// Prints (debug) or saves and summarises (release) a panic.
 pub(crate) fn report(info: &PanicHookInfo<'_>) {

@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Question or idea
-    url: https://github.com/tgdn/tablecli/discussions
+    url: https://github.com/tablecli/tablecli/discussions
     about: Ask, suggest a feature or share how you use tablecli.
   - name: Security vulnerability
-    url: https://github.com/tgdn/tablecli/security/advisories/new
+    url: https://github.com/tablecli/tablecli/security/advisories/new
     about: Report it privately, please (see SECURITY.md).

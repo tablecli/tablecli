@@ -7,8 +7,8 @@ version = "0.1.0-rc.3"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/tgdn/tablecli"
-homepage = "https://github.com/tgdn/tablecli"
+repository = "https://github.com/tablecli/tablecli"
+homepage = "https://github.com/tablecli/tablecli"
 authors = ["Thomas Gak-Deluen and tablecli contributors"]
 
 [workspace.dependencies]

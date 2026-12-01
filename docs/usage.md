@@ -671,9 +671,9 @@ version and compiled adapters.
 Rust 1.92 or newer:
 
 ```sh
-cargo install --locked --git https://github.com/tgdn/tablecli tablecli
+cargo install --locked --git https://github.com/tablecli/tablecli tablecli
 # or, from a clone:
-git clone https://github.com/tgdn/tablecli && cd tablecli
+git clone https://github.com/tablecli/tablecli && cd tablecli
 cargo build --release --locked  # binary at target/release/tablecli
 ```
 

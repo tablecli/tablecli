@@ -98,7 +98,7 @@ wrong for every tool, in both directions.
 Only SQLite, one machine, default settings, these versions: rerun it on
 yours before quoting it, and with other settings if you use them. If a
 number here is unfair to a tool, or a setting would be the better
-comparison, please [open an issue](https://github.com/tgdn/tablecli/issues):
+comparison, please [open an issue](https://github.com/tablecli/tablecli/issues):
 the aim is a table its authors would agree with.
 
 ## Running it

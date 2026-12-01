@@ -16,11 +16,18 @@ not part of any commit.
 
 Notes:
 
-- When the repository goes public (the owner's switch): turn on private
-  vulnerability reporting (Settings → Code security), which SECURITY.md
-  points to; GitHub offers it only for public repositories. Enable GitHub
-  Discussions, re-enable `macos-latest` in `.github/workflows/nix.yml` (once
-  minutes are free), and let CI run without `[skip ci]` to close 19.4.
+- The repository is public since 2026-12-01, and lives in the `tablecli`
+  organization: `github.com/tablecli/tablecli` (the old address redirects).
+  The Homebrew tap is `tablecli/homebrew-tap`, so the install command is
+  `brew install tablecli/tap/tablecli`.
+- Still to do now that it is public: turn on private vulnerability
+  reporting (Settings → Code security), which SECURITY.md points to;
+  re-enable `macos-latest` in `.github/workflows/nix.yml` (minutes are
+  free now); see CI and the Nix workflow pass to close 19.4. Discussions
+  are already on.
+- Until 0.1.0 is released, only `cargo install --git` and `nix run` can
+  work: the installer scripts and the Homebrew formula come with the
+  first release that isn't a pre-release.
 
 - The owner checks S3 with a real bucket before 0.1.0; otherwise the
   README marks S3 support as new.

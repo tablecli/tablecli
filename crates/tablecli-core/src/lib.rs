@@ -1,6 +1,6 @@
 //! # tablecli-core
 //!
-//! The UI-free core of [tablecli](https://github.com/tgdn/tablecli): the
+//! The UI-free core of [tablecli](https://github.com/tablecli/tablecli): the
 //! contract between database adapters and the application.
 //!
 //! - [`Adapter`] / [`Connection`]: implement these for a new database

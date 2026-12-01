@@ -88,22 +88,22 @@ install, delete `tablecli-duckdb`: everything else works.
 
 ```sh
 # macOS, Linux
-curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.sh | sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/tablecli/tablecli/releases/latest/download/tablecli-installer.sh | sh
 # Homebrew (macOS, Linux)
-brew install tgdn/tap/tablecli
+brew install tablecli/tap/tablecli
 # Nix (macOS, Linux)
-nix run github:tgdn/tablecli
+nix run github:tablecli/tablecli
 # Windows (PowerShell)
-powershell -ExecutionPolicy Bypass -c "irm https://github.com/tgdn/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/tablecli/tablecli/releases/latest/download/tablecli-installer.ps1 | iex"
 ```
 
 Or download an archive for macOS (Apple silicon, Intel), Linux (x86_64,
-arm64) or Windows from the [releases page](https://github.com/tgdn/tablecli/releases)
+arm64) or Windows from the [releases page](https://github.com/tablecli/tablecli/releases)
 and keep `tablecli` and `tablecli-duckdb` side by side. From source (Rust
 1.92 or newer):
 
 ```sh
-cargo install --locked --git https://github.com/tgdn/tablecli tablecli
+cargo install --locked --git https://github.com/tablecli/tablecli tablecli
 ```
 
 [Building from source](docs/usage.md#building-from-source) covers the
@@ -143,8 +143,8 @@ Start with [the architecture](docs/architecture.md). Plans are in
 [changelog](CHANGELOG.md) records every change and the reason for it.
 [Benchmarks](docs/benchmarks.md) come with the script that produced them.
 
-Questions and ideas: [GitHub Discussions](https://github.com/tgdn/tablecli/discussions).
-Bugs: [issues](https://github.com/tgdn/tablecli/issues).
+Questions and ideas: [GitHub Discussions](https://github.com/tablecli/tablecli/discussions).
+Bugs: [issues](https://github.com/tablecli/tablecli/issues).
 
 ## License
 

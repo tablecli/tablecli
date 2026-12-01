@@ -7,7 +7,7 @@ matter. Thank you for taking the time.
 
 Please **don't open a public issue.** Report it privately through GitHub:
 on the repository's **Security** tab, choose **Report a vulnerability**
-([direct link](https://github.com/tgdn/tablecli/security/advisories/new)).
+([direct link](https://github.com/tablecli/tablecli/security/advisories/new)).
 Include what you found, how to reproduce it, and the version
 (`tablecli --version`).
 

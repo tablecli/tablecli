@@ -2,8 +2,8 @@
 
 Thanks for helping. Bug reports, ideas, docs fixes and code are all
 welcome. For questions and ideas, start a
-[discussion](https://github.com/tgdn/tablecli/discussions); for bugs, open an
-[issue](https://github.com/tgdn/tablecli/issues).
+[discussion](https://github.com/tablecli/tablecli/discussions); for bugs, open an
+[issue](https://github.com/tablecli/tablecli/issues).
 
 ## Getting started
 
@@ -24,7 +24,7 @@ database run only when `TABLECLI_TEST_ODBC_CONNECTION` is set; see
 [CLAUDE.md](CLAUDE.md#commands).
 
 ```sh
-git clone https://github.com/tgdn/tablecli && cd tablecli
+git clone https://github.com/tablecli/tablecli && cd tablecli
 cargo run -- path/to/file.db          # run against a SQLite file
 cargo run -- --demo                   # or a generated sample database
 cargo test --workspace                # unit and integration tests

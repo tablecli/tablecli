@@ -39,7 +39,7 @@
           doCheck = false;
           meta = {
             description = "Fast, portable terminal UI for browsing databases";
-            homepage = "https://github.com/tgdn/tablecli";
+            homepage = "https://github.com/tablecli/tablecli";
             license = with pkgs.lib.licenses; [
               mit
               asl20

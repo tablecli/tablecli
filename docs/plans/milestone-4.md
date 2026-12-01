@@ -7,10 +7,10 @@ Windows, and every release is reproducible from a git tag.
 |---|---|---|
 | 4.1 | Release pipeline with `dist`: binaries for 5 targets, checksums, GitHub Releases on `v*` tags | Done |
 | 4.2 | Installers: shell (macOS/Linux), PowerShell (Windows) | Done |
-| 4.3 | Homebrew tap `tgdn/homebrew-tap`, formula published by the release job | Blocked: repo must be public, tap repo + `HOMEBREW_TAP_TOKEN` secret |
+| 4.3 | Homebrew tap `tablecli/homebrew-tap`, formula published by the release job | Planned: the repository is public (2026-12-01); still needs the tap repository and the `HOMEBREW_TAP_TOKEN` secret |
 | 4.4 | crates.io: `cargo install tablecli` (publish core, store, adapters, binary) | Blocked: final name |
 | 4.5 | First release `v0.1.0`: CHANGELOG `[Unreleased]` → `0.1.0`, tag, verify installs | Pending |
-| 4.6 | Nix flake: `nix run github:tgdn/tablecli`, `nix develop`; CI builds it on Linux and macOS | Done |
+| 4.6 | Nix flake: `nix run github:tablecli/tablecli`, `nix develop`; CI builds it on Linux and macOS | Done |
 | 4.7 | Later: nixpkgs, homebrew-core, Scoop, AUR, winget | Backlog |
 
 ## 4.1 Release pipeline
@@ -44,8 +44,8 @@ can come later with a slim feature set.
 
 ## 4.3 Homebrew
 
-`brew install tgdn/tap/tablecli`. The release workflow's `publish-homebrew-formula`
-job commits `Formula/tablecli.rb` to `tgdn/homebrew-tap`, using a
+`brew install tablecli/tap/tablecli`. The release workflow's `publish-homebrew-formula`
+job commits `Formula/tablecli.rb` to `tablecli/homebrew-tap`, using a
 fine-grained token stored as the `HOMEBREW_TAP_TOKEN` secret (contents:
 write on the tap repo only). The formula downloads release assets, so the
 main repository must be public first. homebrew-core needs notability
