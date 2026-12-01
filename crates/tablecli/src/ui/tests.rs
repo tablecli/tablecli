@@ -1616,21 +1616,13 @@ async fn production_badge_and_confirmation() {
         .init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-    while let Ok(Some(msg)) =
-        tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
-    {
-        h.app.on_msg(msg);
-    }
+    crate::test_support::settle(&mut h.app, &mut rx).await;
     h.app.dismiss_overlays();
     h.draw();
     assert!(h.contains(" PROD "), "{}", h.screen());
     h.app.run(vec!["select 1".into()]);
     assert!(h.app.overlay.is_none(), "reads run at once");
-    while let Ok(Some(msg)) =
-        tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await
-    {
-        h.app.on_msg(msg);
-    }
+    crate::test_support::settle(&mut h.app, &mut rx).await;
     h.app.run(vec!["create table t(a)".into()]);
     let Some(Overlay::Confirm { message, action }) = &h.app.overlay else {
         panic!("asks: {:?}", h.app.overlay);

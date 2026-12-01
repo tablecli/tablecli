@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Connection and screen tests wait with settle
+
+The app tests in `connections.rs` and `ui/tests.rs` no longer take 300 or
+400 ms without a message to mean the background work is done: each such
+wait becomes `settle` ([milestone 27](docs/plans/milestone-27.md), task
+27.2). The read-only data file test already waited for a condition with a
+loop of its own; it now uses `pump_until`, so there is one way to wait.
+
 ### 2026-12-01 — Tab turn tests wait for what they check, not for quiet
 
 The tests of whose turn it is on a connection (`tabs.rs`) hold a

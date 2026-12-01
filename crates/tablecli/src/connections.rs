@@ -1667,11 +1667,7 @@ mod tests {
         let adapter = crate::registry::by_id("sqlite").expect("sqlite");
         let parsed = adapter.parse_target("sqlite::memory:").expect("target");
         app.init_connections(Some(super::StartTarget::Adhoc(adapter, parsed)));
-        while let Ok(Some(msg)) =
-            tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
-        {
-            app.on_msg(msg);
-        }
+        crate::test_support::settle(&mut app, &mut rx).await;
         assert_eq!(app.tabs.len(), 1, "the blank tab is reused");
         assert_eq!(app.tabs[app.tab].name, "sales");
         assert_eq!(
@@ -1707,21 +1703,7 @@ mod tests {
         app.startup = Some((startup.clone(), name));
         let parsed = tablecli_core::Adapter::parse_target(&DUCKDB, "duckdb:").expect("target");
         app.init_connections(Some(super::StartTarget::Adhoc(&DUCKDB, parsed)));
-        // Bounded: a regression fails here instead of hanging.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        let mut wait = async |app: &mut crate::app::App,
-                              what: &str,
-                              done: &dyn Fn(&crate::app::App) -> bool| {
-            while !done(app) {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                match tokio::time::timeout(left, rx.recv()).await {
-                    Ok(Some(msg)) => app.on_msg(msg),
-                    Ok(None) => panic!("channel closed waiting for {what}"),
-                    Err(_) => panic!("timed out waiting for {what}; status: {:?}", app.status),
-                }
-            }
-        };
-        wait(&mut app, "the startup run", &|a| {
+        crate::test_support::pump_until(&mut app, &mut rx, "the startup run", |a| {
             a.startup.is_none() && a.active.is_some() && a.tabs[a.tab].running.is_none()
         })
         .await;
@@ -1754,6 +1736,7 @@ mod tests {
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn opens_another_database_of_the_server() {
+        use crate::test_support::settle;
         let Some((db, conn)) = crate::testdb::postgres().await else {
             return;
         };
@@ -1772,18 +1755,10 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        let pump = async |app: &mut crate::app::App,
-                          rx: &mut tokio::sync::mpsc::UnboundedReceiver<_>| {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(std::time::Duration::from_millis(400), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        };
         let adapter = crate::registry::by_id("postgres").expect("pg");
         let parsed = adapter.parse_target(&db.url).expect("url");
         app.init_connections(Some(super::StartTarget::Adhoc(adapter, parsed)));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         // Find the folder, expand it, select the new database.
         app.catalog.first();
@@ -1796,7 +1771,7 @@ mod tests {
                 && let Some(r) = app.catalog.expand()
             {
                 app.spawn_load(r);
-                pump(&mut app, &mut rx).await;
+                settle(&mut app, &mut rx).await;
             }
             if sel.name == name {
                 found = true;
@@ -1806,7 +1781,7 @@ mod tests {
         }
         assert!(found, "the database is listed");
         assert!(app.open_other_database());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let id = app.active.expect("selected");
         let s = &app.sessions[id];
         assert!(s.label.ends_with(&format!(" › {name}")), "{}", s.label);
