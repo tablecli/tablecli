@@ -469,11 +469,16 @@ mod tests {
         app.open_catalog_menu();
         app.on_overlay_key(key('d'));
         app.on_overlay_key(key('y'));
-        pump(&mut app, &mut rx).await;
-        assert!(
-            !app.catalog.names(0).iter().any(|(_, n, _)| *n == "t"),
-            "the catalog refreshes after the drop"
-        );
+        // The drop and then the catalog's refresh are two pieces of
+        // background work: on a busy machine the second can answer after
+        // a pause longer than `pump` waits (seen in CI), so this waits for
+        // the outcome, not for quiet.
+        let gone = |app: &App| !app.catalog.names(0).iter().any(|(_, n, _)| *n == "t");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !gone(&app) && std::time::Instant::now() < deadline {
+            pump(&mut app, &mut rx).await;
+        }
+        assert!(gone(&app), "the catalog refreshes after the drop");
 
         // Read-only connections don't offer it.
         app.read_only = true;

@@ -143,6 +143,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — A test waits for the catalog's refresh, not for quiet
+
+`count_and_drop_from_the_menu` failed once in CI on Linux, on a commit
+that changed only documentation: "the catalog refreshes after the drop".
+The test took 300 ms without a message to mean the work was done, but the
+drop and the refresh that follows it are two pieces of background work,
+and on a busy machine the second answered later than that. With the wait
+shortened to 1 ms the old test failed 3 times of 5 with the same message;
+waiting until the table is gone from the catalog (30 s at most) passed 5
+of 5 with the same 1 ms. Nothing in the app changed. The other tests with
+the same kind of wait are still in the backlog.
+
 ### 2026-12-01 — Benchmark and comparison pages measured again, on the released 0.1.0
 
 Both pages still had the numbers of 0.1.0-rc.3 from 2026-11-22, and the
