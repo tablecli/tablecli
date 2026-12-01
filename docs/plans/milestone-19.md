@@ -12,7 +12,7 @@ not part of any commit.
 | 19.2 | README for strangers: what it is in one screen, a fresh demo GIF, install without private-repo caveats, the comparison table the owner approves | Done |
 | 19.3 | Project files: CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and pull request templates; Discussions | Done |
 | 19.4 | CI back on: free for public repositories, so every push and pull request runs it again; the `[skip ci]` and no-tags habits end; the Nix flake builds again (never passed CI since the SQLite link fix) and `nix run` goes back in the README | Done |
-| 19.5 | Version 0.1.0: crates.io name and publishing order checked, the Homebrew formula published by dist, release notes | Planned |
+| 19.5 | Version 0.1.0: crates.io name and publishing order checked, the Homebrew formula published by dist, release notes | Done, except crates.io, which is in the backlog |
 
 Notes:
 
@@ -33,6 +33,11 @@ Notes:
 - Until 0.1.0 is released, only `cargo install --git` and `nix run` can
   work: the installer scripts and the Homebrew formula come with the
   first release that isn't a pre-release.
+- 0.1.0 was released on 2026-12-01, for macOS and Linux, with Windows
+  as a preview. The Homebrew formula is in `tablecli/homebrew-tap`, and
+  `releases/latest` points at it, so every install command in the README
+  works. Not done: crates.io (`cargo install tablecli`), and the
+  benchmark pages still show the numbers of 0.1.0-rc.3.
 - 0.1.0-rc.4 was released from this repository on 2026-12-01 to try the
   release workflow before 0.1.0: all five targets built, and the shell
   installer and the binaries were tried on macOS (Apple silicon) and

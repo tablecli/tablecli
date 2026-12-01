@@ -143,6 +143,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Release 0.1.0 is out
+
+The first release is published, for macOS and Linux, with Windows as a
+preview: binaries for five targets, the installers, and for the first
+time the Homebrew formula, committed to `tablecli/homebrew-tap` by the
+release job. `releases/latest` now points at 0.1.0.
+
+The first run of the release stopped before building anything: the
+download of the release tool's own installer from GitHub answered with
+an error. Run again on the same tag, it passed. Nothing had been
+published by the failed run, so no new tag was needed.
+
+Checked from what was published: the formula's four checksums are those
+of the release's archives; the README's installer command, run with a
+home folder of its own on macOS (Apple silicon), installs `tablecli`
+0.1.0 and the DuckDB plugin, and a query on a CSV file runs through
+both. `brew install` itself was not run here.
+
+Open after the release: crates.io, the benchmark pages (numbers from
+0.1.0-rc.3), notarised macOS binaries, and a first use of the Windows
+build by hand. All are in the backlog.
+
 ### 2026-12-01 — Version 0.1.0
 
 The release candidate of the same day built for every target and its

@@ -7,9 +7,9 @@ Windows, and every release is reproducible from a git tag.
 |---|---|---|
 | 4.1 | Release pipeline with `dist`: binaries for 5 targets, checksums, GitHub Releases on `v*` tags | Done |
 | 4.2 | Installers: shell (macOS/Linux), PowerShell (Windows) | Done |
-| 4.3 | Homebrew tap `tablecli/homebrew-tap`, formula published by the release job | Planned: the repository is public (2026-12-01); still needs the tap repository and the `HOMEBREW_TAP_TOKEN` secret |
-| 4.4 | crates.io: `cargo install tablecli` (publish core, store, adapters, binary) | Blocked: final name |
-| 4.5 | First release `v0.1.0`: CHANGELOG `[Unreleased]` → `0.1.0`, tag, verify installs | Pending |
+| 4.3 | Homebrew tap `tablecli/homebrew-tap`, formula published by the release job | Done (0.1.0, 2026-12-01) |
+| 4.4 | crates.io: `cargo install tablecli` (publish core, store, adapters, binary) | Backlog: the name on crates.io is still to be checked |
+| 4.5 | First release `v0.1.0`: CHANGELOG `[Unreleased]` → `0.1.0`, tag, verify installs | Done (2026-12-01) |
 | 4.6 | Nix flake: `nix run github:tablecli/tablecli`, `nix develop`; CI builds it on Linux and macOS | Done |
 | 4.7 | Later: nixpkgs, homebrew-core, Scoop, AUR, winget | Backlog |
 
