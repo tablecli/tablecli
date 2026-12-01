@@ -5,8 +5,10 @@
 #   scripts/bench.sh            # SQLite only
 #   scripts/bench.sh --postgres # also Postgres (a throwaway Docker container,
 #                               # or TABLECLI_BENCH_POSTGRES_URL)
+#   TABLECLI_BIN=$(command -v tablecli) scripts/bench.sh   # an installed binary
 #
-# Needs: macOS or Linux, a release build (built here), sqlite3, perl,
+# Needs: macOS or Linux, a release build (built here unless TABLECLI_BIN
+# names a binary), sqlite3, perl,
 # expect, /usr/bin/time; Docker
 # or a Postgres URL for --postgres. Prints a Markdown table; each figure is
 # the median of RUNS runs (default 5). Nothing is written outside a
@@ -19,8 +21,12 @@ POSTGRES=0
 [[ "${1:-}" == "--postgres" ]] && POSTGRES=1
 
 cd "$(dirname "$0")/.."
-cargo build --release --quiet --bin tablecli
-BIN="$PWD/target/release/tablecli"
+if [[ -n "${TABLECLI_BIN:-}" ]]; then
+    BIN=$TABLECLI_BIN
+else
+    cargo build --release --quiet --bin tablecli
+    BIN="$PWD/target/release/tablecli"
+fi
 TMP=$(mktemp -d)
 CONTAINER=""
 cleanup() {

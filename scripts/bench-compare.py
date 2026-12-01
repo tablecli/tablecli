@@ -5,6 +5,7 @@ and time and memory to show the result of a query over a large table.
 
     scripts/bench-compare.py                  # every tool found on PATH
     scripts/bench-compare.py --only tablecli,harlequin --runs 3 --rows 100000
+    scripts/bench-compare.py --only tablecli,harlequin-10k   # the same row limit
 
 Each tool runs with its default settings in a pseudo-terminal of 160 x 50
 in a home directory of its own, so no settings or history of yours get in
@@ -50,6 +51,8 @@ ANSI = re.compile(
 )
 
 ESC = b"\x1b"
+# A tool with a setting that isn't its default: run only when --only names it.
+NOT_DEFAULT = {"harlequin-10k"}
 
 
 def tools(db, tablecli):
@@ -68,6 +71,13 @@ def tools(db, tablecli):
             ["harlequin", "-a", "sqlite", db],
             r"main db",
             [(QUERY, 0.3), (b"\n", 0)],  # Ctrl+J
+        ),
+        # Harlequin with tablecli's row limit instead of its own 100,000, for
+        # a query that loads the same amount in both.
+        "harlequin-10k": (
+            ["harlequin", "-a", "sqlite", "--limit", "10000", db],
+            r"main db",
+            [(QUERY, 0.3), (b"\n", 0)],
         ),
         "lazysql": (
             ["lazysql", db],
@@ -336,7 +346,7 @@ def main():
         results = {}
         found = {}
         for name, (argv, ready, keys) in tools(db, args.tablecli).items():
-            if wanted and name not in wanted:
+            if (name not in wanted) if wanted else (name in NOT_DEFAULT):
                 continue
             exe = shutil.which(argv[0])
             if exe is None:

@@ -143,6 +143,51 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Benchmark and comparison pages measured again, on the released 0.1.0
+
+Both pages still had the numbers of 0.1.0-rc.3 from 2026-11-22, and the
+README links to them in its first lines. They are measured again with the
+released binary, as Homebrew installs it, and with today's versions of
+the other tools (Harlequin 2.18.0, sqlit 1.7.0; lazysql and rainfrog are
+unchanged). tablecli's own numbers moved by a millisecond or two; nothing
+in the code changed between the two measurements.
+
+What changed on the comparison page, and why:
+
+- **A second table with the same row limit.** Harlequin shows 100,000
+  rows of a result by default and tablecli 10,000, so the two query rows
+  of the table compared different amounts of work. The page said so in a
+  note, but the table is what gets quoted. Harlequin started with
+  `--limit 10000` shows its first rows in 134 ms and holds 135 MiB (1.12 s
+  and 364 MiB with its default). `scripts/bench-compare.py` runs it as
+  `harlequin-10k`, only when `--only` names it, so the default run is
+  still every tool with its default settings.
+- **sqlit now loads 100,000 rows by default**, not the 10,000 the page
+  had for 1.6.5, so the sentence that called tablecli and sqlit the
+  like-for-like pair is gone.
+- **Eleven rounds instead of five, with the range of every tool.**
+  tablecli's start came out at 7 ms in one run and 26 ms in the next.
+  Splitting a launch into the script's fork, the exec and the program
+  showed every part slower by the same factor in the slow launches, the
+  script's own part included: the machine, busy with other programs, runs
+  a short program up to three times slower at such moments. It costs
+  every tool a similar number of milliseconds, so it shows most on the
+  fastest. The table has the slower run (24 ms); the page gives the
+  quieter one (7 ms) in a note, for all five tools.
+- **The install size cell shows tablecli with DuckDB too** (59 MiB), next
+  to the 15 MiB without: Harlequin's figure includes DuckDB.
+- **"On screen" is described as it is measured:** the connected mark in
+  tablecli's status bar, not its catalog pane.
+- **A sentence that loading more rows by default is a choice, not a
+  fault.** The page compares weight and speed; it should not read as a
+  verdict on the other tools.
+
+On the benchmark page, the MySQL figure (80 ms instead of 1.55 s) now
+says where it comes from: the measurement made for ADR 0019 with a debug
+build, not the script. `scripts/bench.sh` takes `TABLECLI_BIN` to measure
+an installed binary instead of building one, which is how the released
+binary was measured.
+
 ### 2026-12-01 — Release 0.1.0 is out
 
 The first release is published, for macOS and Linux, with Windows as a
