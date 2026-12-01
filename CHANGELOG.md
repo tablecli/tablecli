@@ -69,6 +69,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — CI is back on and green (19.4)
+
+The first day of public CI ended with the Linux and Windows jobs passing
+three times in a row, and the Nix flake building and running on Linux and
+macOS. Getting there took the fixes recorded above: tests that assumed
+Unix or a quiet machine, and four things that were wrong in the product
+(`--demo` on Windows, quotes in commands on Windows, the external editor
+outliving a signal on Linux, the flake's missing AWS-LC). 19.4 is done.
+
+The macOS Nix job needed a second start: GitHub cancelled the first
+before any runner took it, for lack of arm64 macOS runners. If that keeps
+happening, the Intel macOS runner the release build already uses is the
+fallback.
+
 ### 2026-12-01 — Windows: quotes in a command line reach `cmd` as written
 
 A `password_command`, a `before_connect` command and the external editor

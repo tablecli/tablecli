@@ -11,7 +11,7 @@ not part of any commit.
 | 19.1 | Audit the whole history (every commit, message and author): secrets, tokens, hostnames, IP addresses, personal paths and e-mail addresses, private notes; findings reported, any rewrite of history decided by the owner | Done |
 | 19.2 | README for strangers: what it is in one screen, a fresh demo GIF, install without private-repo caveats, the comparison table the owner approves | Done |
 | 19.3 | Project files: CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, issue and pull request templates; Discussions | Done |
-| 19.4 | CI back on: free for public repositories, so every push and pull request runs it again; the `[skip ci]` and no-tags habits end; the Nix flake builds again (never passed CI since the SQLite link fix) and `nix run` goes back in the README | Planned |
+| 19.4 | CI back on: free for public repositories, so every push and pull request runs it again; the `[skip ci]` and no-tags habits end; the Nix flake builds again (never passed CI since the SQLite link fix) and `nix run` goes back in the README | Done |
 | 19.5 | Version 0.1.0: crates.io name and publishing order checked, the Homebrew formula published by dist, release notes | Planned |
 
 Notes:
@@ -24,9 +24,12 @@ Notes:
   protection and Dependabot security updates are on; Discussions were
   already. The Homebrew tap and its token exist (4.3 waits for the first
   release that isn't a pre-release).
-- 19.4 so far: the Windows job passes; the flake builds on Linux and
-  `flake.lock` is committed; `macos-latest` is back in the Nix workflow.
-  Open until the Linux job and the macOS Nix build have passed once.
+- 19.4 closed on 2026-12-01: CI passes on Linux and Windows (three runs in
+  a row), and the flake builds and runs on Linux and macOS from the
+  committed `flake.lock`. What the first runs found is in the CHANGELOG
+  entries of that day. GitHub's arm64 macOS runners are scarce: the first
+  macOS Nix job was cancelled before it got a runner and passed when run
+  again.
 - Until 0.1.0 is released, only `cargo install --git` and `nix run` can
   work: the installer scripts and the Homebrew formula come with the
   first release that isn't a pre-release.
