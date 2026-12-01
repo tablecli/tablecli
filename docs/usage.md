@@ -668,7 +668,7 @@ version and compiled adapters.
 
 ## Building from source
 
-Rust 1.92 or newer:
+Rust 1.95 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/tablecli/tablecli tablecli

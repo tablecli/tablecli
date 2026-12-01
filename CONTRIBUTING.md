@@ -7,7 +7,7 @@ welcome. For questions and ideas, start a
 
 ## Getting started
 
-You need Rust 1.92 or newer. Docker is optional (it runs the server
+You need Rust 1.95 or newer. Docker is optional (it runs the server
 integration tests).
 
 `cargo test --workspace` also builds the ODBC adapter (`tablecli-odbc`),

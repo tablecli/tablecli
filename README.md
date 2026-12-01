@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://github.com/tablecli/tablecli/
 Or download an archive for macOS (Apple silicon, Intel), Linux (x86_64,
 arm64) or Windows from the [releases page](https://github.com/tablecli/tablecli/releases)
 and keep `tablecli` and `tablecli-duckdb` side by side. From source (Rust
-1.92 or newer):
+1.95 or newer):
 
 ```sh
 cargo install --locked --git https://github.com/tablecli/tablecli tablecli

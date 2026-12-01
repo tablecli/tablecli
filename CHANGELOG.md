@@ -69,6 +69,32 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-01 — Rust 1.95 or newer; the AWS SDK's JSON reader updated for a security fix
+
+GitHub's dependency alerts flagged `aws-smithy-json` 0.62.3, the JSON
+reader of the AWS SDK that the DynamoDB and S3 support is built on
+([GHSA-8ffr-xgwf-xj56](https://github.com/advisories/GHSA-8ffr-xgwf-xj56)):
+deeply nested JSON makes it recurse until the stack runs out and the
+process aborts. The advisory is written for servers; for tablecli it
+means an endpoint that answers with such JSON on purpose could crash it.
+That is a small risk for a client, but the fix is an update.
+
+The fixed version, 0.62.7, and the crates it needs with it
+(`aws-smithy-runtime-api` 1.22.1, `aws-smithy-types` 1.9.5,
+`aws-smithy-async` 1.3.1, and two new small ones from the same project,
+`aws-smithy-schema` and `aws-smithy-runtime-api-macros`, both Apache-2.0)
+require Rust 1.94.1. With `rust-version = "1.92"` cargo's resolver kept
+choosing older versions, which is also why the automatic update failed.
+So the minimum supported Rust version goes from 1.92 to 1.95.
+
+The cost falls on people who build from source with an older toolchain;
+the released binaries, the installers and the Homebrew formula are
+unaffected, and CI builds with the current stable. Only those five crates
+moved in `Cargo.lock`; the rest of the SDK stays where it was. README,
+CONTRIBUTING and the usage page say 1.95, and
+[ADR 0014](docs/decisions/0014-erd-layout-engine.md), which set 1.92,
+has a note.
+
 ### 2026-12-01 — The external editor's test reads the file mode with GNU `stat` first
 
 The first Linux CI run failed in `external_editor_round_trip`. Its stand-in

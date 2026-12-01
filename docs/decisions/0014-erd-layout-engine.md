@@ -51,3 +51,9 @@ The crate needs Rust 1.92, so the minimum supported Rust version goes from
 - Where several keys leave one table, their lines share a trunk before
   splitting, so a busy schema takes some following; finding a table by
   name (`/`) helps.
+
+## Later: the minimum is Rust 1.95 (2026-12-01)
+
+The minimum moved again, for a reason that has nothing to do with the
+diagram: a security fix in the AWS SDK's JSON reader needs Rust 1.94.1.
+See the CHANGELOG entry of 2026-12-01.
