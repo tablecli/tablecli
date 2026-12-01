@@ -121,6 +121,7 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn finds_a_table_in_an_unexpanded_database() {
+        use crate::test_support::settle;
         let dir = std::env::temp_dir().join(format!(
             "tablecli-search-{}-{}",
             std::process::id(),
@@ -152,23 +153,16 @@ mod tests {
             None,
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
-        let pump = async |app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<_>| {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        };
         let parsed = adapter
             .parse_target(&main.display().to_string())
             .expect("target");
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         app.attach(&other.display().to_string(), "other");
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.set_focus(Focus::Catalog);
         let key = |app: &mut App, code: KeyCode| {
             app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
@@ -179,7 +173,7 @@ mod tests {
             "{:?}",
             app.overlay
         );
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         for c in "oitems".chars() {
             key(&mut app, KeyCode::Char(c));
         }

@@ -245,6 +245,7 @@ mod tests {
     #[cfg(feature = "sqlite")]
     #[tokio::test]
     async fn hidden_columns_are_remembered_per_table() {
+        use crate::test_support::settle;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = App::new(
             tx,
@@ -253,28 +254,21 @@ mod tests {
             std::sync::Arc::new(tablecli_store::MemoryStore::default()),
         );
         app.state = Some(tablecli_store::StateDb::in_memory().expect("db"));
-        let pump = async |app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<_>| {
-            while let Ok(Some(msg)) =
-                tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await
-            {
-                app.on_msg(msg);
-            }
-        };
         let adapter = crate::registry::by_id("sqlite").expect("sqlite");
         let parsed = adapter.parse_target("sqlite::memory:").expect("target");
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         let session = app.active.expect("connected");
         app.run(vec!["create table t(a int, b int, c int)".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let t = tablecli_core::ObjectPath::root()
             .child(tablecli_core::ObjectKind::Database, "main")
             .child(tablecli_core::ObjectKind::Table, "t");
         app.open_path_in_tab(session, t.clone(), "t".into());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.on_event(Event::Key(KeyEvent::new(
             KeyCode::Char('x'),
             KeyModifiers::NONE,
@@ -293,7 +287,7 @@ mod tests {
         }
         app.close_overlay();
         app.open_path_in_tab(session, t, "t again".into());
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert_eq!(app.tabs[app.tab].name, "t again");
         let r = app.tabs[app.tab].results();
         assert_eq!(r.hidden_names(), ["a"]);

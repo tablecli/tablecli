@@ -98,18 +98,10 @@ impl App {
 
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
-    use std::time::Duration;
-
     use tablecli_core::{ConnectConfig, RowSink};
 
     use crate::app::{App, Msg};
-
-    async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-        while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-        {
-            app.on_msg(msg);
-        }
-    }
+    use crate::test_support::settle;
 
     fn app() -> (App, tokio::sync::mpsc::UnboundedReceiver<Msg>) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -162,12 +154,12 @@ mod tests {
             adapter,
             adapter.parse_target(&file).expect("target"),
         )));
-        pump(&mut one, &mut rx1).await;
+        settle(&mut one, &mut rx1).await;
         one.catalog.first();
         if let Some(r) = one.catalog.expand() {
             one.spawn_load(r);
         }
-        pump(&mut one, &mut rx1).await;
+        settle(&mut one, &mut rx1).await;
         assert!(
             names(&one).contains(&"first_table".to_owned()),
             "{:?}",
@@ -203,7 +195,7 @@ mod tests {
             !before.contains(&"second_table".to_owned()),
             "not listed yet: {before:?}"
         );
-        pump(&mut two, &mut rx2).await;
+        settle(&mut two, &mut rx2).await;
         assert!(
             names(&two).contains(&"second_table".to_owned()),
             "fresh listing: {:?}",

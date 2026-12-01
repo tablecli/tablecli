@@ -893,17 +893,9 @@ mod tests {
 /// What the pane shows through a run's transitions, on a real database.
 #[cfg(all(test, feature = "sqlite"))]
 mod run_tests {
-    use std::time::Duration;
-
     use super::{Tone, View};
     use crate::app::{App, Msg, Outcome};
-
-    async fn pump(app: &mut App, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
-        while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-        {
-            app.on_msg(msg);
-        }
-    }
+    use crate::test_support::settle;
 
     async fn app() -> (App, tokio::sync::mpsc::UnboundedReceiver<Msg>) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -918,7 +910,7 @@ mod run_tests {
         app.init_connections(Some(crate::connections::StartTarget::Adhoc(
             adapter, parsed,
         )));
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         app.dismiss_overlays();
         (app, rx)
     }
@@ -941,7 +933,7 @@ mod run_tests {
             matches!(app.tabs[app.tab].view, View::Grid),
             "a run starts clean"
         );
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let (tone, text) = message(&app).expect("an outcome");
         assert_eq!(tone, Tone::Success);
         assert!(text.starts_with("OK ·"), "{text}");
@@ -951,19 +943,19 @@ mod run_tests {
             "insert into t values (1)".into(),
             "insert into t values (2), (3)".into(),
         ]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let (_, text) = message(&app).expect("an outcome");
         assert!(text.starts_with("Statement 2/2: 2 rows affected"), "{text}");
 
         // Rows: the grid.
         app.run(vec!["select n from t".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(matches!(app.tabs[app.tab].view, View::Grid));
         assert_eq!(app.tabs[app.tab].results().row_count(), 3);
 
         // An error: shown in the pane, not hidden.
         app.run(vec!["select nope from t".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let (tone, text) = message(&app).expect("the error");
         assert_eq!(tone, Tone::Error);
         assert!(text.contains("nope"), "{text}");
@@ -971,7 +963,7 @@ mod run_tests {
         // An error after rows: the rows stay as the first page, the error
         // is the last, shown (and in the status bar).
         app.run(vec!["select n from t".into(), "select nope from t".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         let tab = &app.tabs[app.tab];
         assert_eq!(
             (tab.page_count(), tab.page(), tab.error_page()),
@@ -989,7 +981,7 @@ mod run_tests {
 
         // The next run starts clean again.
         app.run(vec!["select 1".into()]);
-        pump(&mut app, &mut rx).await;
+        settle(&mut app, &mut rx).await;
         assert!(matches!(app.tabs[app.tab].view, View::Grid));
         assert_eq!(app.tabs[app.tab].page_count(), 1);
     }
