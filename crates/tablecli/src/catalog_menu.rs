@@ -521,7 +521,11 @@ mod tests {
             settle(&mut app, &mut rx).await;
         }
         // Down to the `main` database node.
+        let mut steps = 0;
         while app.catalog.selection().is_some_and(|s| s.name != "main") {
+            // A catalog without the node fails here; it doesn't loop on.
+            assert!(steps < 100, "no `main` node in the catalog");
+            steps += 1;
             app.catalog.move_by(1);
         }
         let actions = app.catalog_menu_actions();

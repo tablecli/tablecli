@@ -21,7 +21,7 @@ task stops there and says why.
 | 27.2 | Every test of the binary uses them | Done |
 | 27.3 | The two one-off fixes of 2026-12-01 use them too | Done |
 | 27.4 | The MySQL integration test's `pump` | Done |
-| 27.5 | Checked on a machine made slow on purpose | Planned |
+| 27.5 | Checked on a machine made slow on purpose | Done |
 
 ## 27.1 Helpers that know when the work is done
 
@@ -94,3 +94,22 @@ the app's background tasks (catalog loads, the end of a run), longer than
 the old 300 ms: the old tests fail, the converted ones pass. The pause is
 not committed. The time of `cargo test -p tablecli --bin tablecli` before
 and after is recorded in the changelog.
+
+Done, with a pause of 400 ms before ten answers of background tasks
+(catalog loads, the end of a run, the answers behind the diagram, the
+structure page, references and a connection opening):
+
+- The old tests: 25 fail, and `sqlite_file_tools` never ends (it walks
+  down a catalog that had not loaded yet, in a loop without a limit).
+- The converted tests: 364 of 365 pass. The one that failed,
+  `declining_a_preview_over_unapplied_edits_leaves_the_tab_as_it_was`,
+  was not a wait for quiet: it waited for any hit in the catalog search,
+  and the database's node is a hit before its tables are loaded. It now
+  waits for the table. With that, 365 of 365, three runs in a row.
+- The loop in `sqlite_file_tools` has a limit, so a catalog without the
+  node is a failure and not a test that runs for ever.
+
+One fixed wait is left that is not about time as such:
+`sqlite_a_cancel_that_rolls_back_clears_the_mark` gives a statement
+300 ms to be under way before it cancels, because nothing the app shows
+says when it is. That needs a change to the app and is in the backlog.

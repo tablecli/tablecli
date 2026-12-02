@@ -730,11 +730,14 @@ async fn declining_a_preview_over_unapplied_edits_leaves_the_tab_as_it_was() {
     // The table in the catalog (found with `/`), previewed.
     app.set_focus(Focus::Catalog);
     typing(&mut app, "/");
+    // The table itself, not just any hit: the database's node is found
+    // before its tables are loaded.
+    let t = table_t();
     until(
         &mut app,
         &mut rx,
         "the table in the catalog search",
-        |a| matches!(&a.overlay, Some(Overlay::CatalogSearch { hits, .. }) if !hits.is_empty()),
+        |a| matches!(&a.overlay, Some(Overlay::CatalogSearch { hits, .. }) if hits.iter().any(|h| h.path == t)),
     )
     .await;
     typing(&mut app, "t\n");

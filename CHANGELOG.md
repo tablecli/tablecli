@@ -143,6 +143,38 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-02 — The converted tests hold on a machine made slow on purpose
+
+Task 27.5 of [milestone 27](docs/plans/milestone-27.md), done by someone
+other than the implementer: a pause of 400 ms, longer than the 300 ms of
+quiet the old tests took for "done", was put by hand before ten answers of
+the app's background tasks (catalog loads, the end of a run, the answers
+behind the diagram, the structure page, references and a connection
+opening) and the tests of the binary were run before and after the
+conversion. The pause is not committed.
+
+- Before: 25 tests fail and one, `sqlite_file_tools`, never ends.
+- After: 364 of 365 pass. The one failure was a different weakness, in
+  `declining_a_preview_over_unapplied_edits_leaves_the_tab_as_it_was`: it
+  waited for any hit in the catalog search, and the database's node is a
+  hit before its tables are loaded. It now waits for the table itself, and
+  all 365 pass with the pause, three runs in a row.
+
+`sqlite_file_tools` walked down the catalog in a loop without a limit,
+which is why it ran for ever on a catalog that had not loaded; the loop
+now fails after 100 steps. Why both: a test that can only pass or hang
+tells a contributor nothing when it hangs.
+
+Without the pause, `cargo test -p tablecli --bin tablecli` takes 14 to
+17 s where it took 17 to 19 s (three runs each, one after the other on
+the same machine): most of the time was never the waits.
+
+One test still waits a fixed 300 ms,
+`sqlite_a_cancel_that_rolls_back_clears_the_mark`: a statement has to be
+under way before the cancel and nothing the app shows says when it is.
+Changing that is a change to the app, so it is in the backlog and not
+here.
+
 ### 2026-12-01 — The MySQL integration test's pump is not a wait
 
 The `pump` in the MySQL adapter's integration tests

@@ -180,7 +180,7 @@ doesn't show, saves that overwrite, and processes left running: see
 ## Milestone 27
 
 Tests of the binary wait for the background work to end, not for 300 ms
-without a message (planned): three such tests failed on a busy CI machine
+without a message (done): three such tests failed on a busy CI machine
 on the first day CI ran on every push: see
 [milestone-27.md](milestone-27.md).
 
@@ -240,7 +240,7 @@ is still missing is listed at the end of
   "nothing was kept" on MySQL, `DELIMITER` in `.sql` files, other secret
   keys in ODBC connection strings; macOS binaries aren't notarised (the
   README says how to run one downloaded with a browser); Windows is a
-  preview until someone has used it by hand; the test helpers that take 300 ms
-  without a message for "the background work is done" (one flaked in CI
-  and was fixed in the edit tests; the same pattern is in a dozen other
-  test modules).
+  preview until someone has used it by hand; one test still waits a fixed
+  300 ms (`sqlite_a_cancel_that_rolls_back_clears_the_mark`, for a
+  statement to be under way before the cancel: nothing the app shows says
+  when it is, so the fix is in the app, not the test).
