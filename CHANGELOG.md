@@ -143,6 +143,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-02 — The comparison has lazysql at the same row limit too
+
+The [comparison page](docs/comparison.md) had tablecli and Harlequin at
+the same number of rows loaded (10,000), and lazysql only with its default
+of 1,000, a tenth of the work. lazysql 0.7.0 has a setting for it,
+`max_query_rows`, so `scripts/bench-compare.py` gained a `lazysql-10k`
+variant (it writes a settings file with that one line and starts lazysql
+with `-config`), run only when `--only` names it, like `harlequin-10k`.
+
+Measured in eleven rounds next to tablecli and lazysql with its default:
+36 ms to the first rows and 60 MiB with the result on screen, against
+38 ms and 33 MiB at 1,000 rows. So the time lazysql takes was never a
+matter of the smaller limit, and the page now says so with a number
+instead of leaving the reader to wonder. Why it matters: a table that
+compares times for different amounts of work invites the objection, even
+where, as here, the answer changes nothing.
+
 ### 2026-12-02 — The converted tests hold on a machine made slow on purpose
 
 Task 27.5 of [milestone 27](docs/plans/milestone-27.md), done by someone

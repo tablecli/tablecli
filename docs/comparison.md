@@ -34,12 +34,19 @@ round.
 | Memory with that result on screen | 15 MiB | 364 MiB | 33 MiB | 2,532 MiB | 277 MiB |
 
 The same query with the same number of rows loaded, 10,000: tablecli as
-above, Harlequin started with `--limit 10000`.
+above, Harlequin started with `--limit 10000`, lazysql with
+`max_query_rows = 10000` in its settings.
 
-| Measure | tablecli | Harlequin, `--limit 10000` |
-|---|---|---|
-| First rows on screen | 6 ms | 134 ms |
-| Memory with that result on screen | 15 MiB | 135 MiB |
+| Measure | tablecli | Harlequin, `--limit 10000` | lazysql, `max_query_rows = 10000` |
+|---|---|---|---|
+| First rows on screen | 6 ms | 134 ms | 36 ms |
+| Memory with that result on screen | 15 MiB | 135 MiB | 60 MiB |
+
+lazysql's column was measured a day later, 2026-12-02, in eleven rounds of
+its own next to tablecli and lazysql with its default: there lazysql with
+its default measured 38 ms and 33 MiB, as in the first table, and tablecli
+3 ms and 15 MiB. Ten times the rows cost lazysql no time to the first row
+and 27 MiB.
 
 Over the eleven rounds tablecli started in 8 to 27 ms, lazysql in 33 to
 68, rainfrog in 86 to 119, Harlequin in 414 to 482 and sqlit in 447 to
@@ -57,7 +64,7 @@ Over the eleven rounds tablecli started in 8 to 27 ms, lazysql in 33 to
   it; lazysql was built with `go install`; rainfrog is Homebrew's build.
 - **The tools load different amounts by default**, which is why the row
   above the query timings is there, and why the second table has
-  tablecli and Harlequin at the same limit. With their defaults, tablecli
+  tablecli, Harlequin and lazysql at the same limit. With their defaults, tablecli
   and lazysql show a capped number of rows, sqlit loads 100,000 and says
   the result is truncated, Harlequin reports all 1,000,000 and shows the
   first 100,000, and rainfrog loads every row, which is where its 4.4 s
@@ -125,7 +132,7 @@ the aim is a table its authors would agree with.
 cargo build --release
 scripts/bench-compare.py                         # every tool found on PATH
 scripts/bench-compare.py --only tablecli,harlequin --runs 3 --rows 100000
-scripts/bench-compare.py --only tablecli,harlequin-10k   # Harlequin with --limit 10000
+scripts/bench-compare.py --only tablecli,harlequin-10k,lazysql-10k   # the others at tablecli's row limit
 scripts/bench-compare.py --tablecli "$(command -v tablecli)"   # an installed tablecli
 ```
 

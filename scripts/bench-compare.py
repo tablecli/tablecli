@@ -5,7 +5,7 @@ and time and memory to show the result of a query over a large table.
 
     scripts/bench-compare.py                  # every tool found on PATH
     scripts/bench-compare.py --only tablecli,harlequin --runs 3 --rows 100000
-    scripts/bench-compare.py --only tablecli,harlequin-10k   # the same row limit
+    scripts/bench-compare.py --only tablecli,harlequin-10k,lazysql-10k   # the same row limit
 
 Each tool runs with its default settings in a pseudo-terminal of 160 x 50
 in a home directory of its own, so no settings or history of yours get in
@@ -52,7 +52,7 @@ ANSI = re.compile(
 
 ESC = b"\x1b"
 # A tool with a setting that isn't its default: run only when --only names it.
-NOT_DEFAULT = {"harlequin-10k"}
+NOT_DEFAULT = {"harlequin-10k", "lazysql-10k"}
 
 
 def tools(db, tablecli):
@@ -61,6 +61,10 @@ def tools(db, tablecli):
     Keys are (bytes, pause after) steps; the time to the first row is
     counted from the last step, the key that runs the query.
     """
+    # lazysql's row limit is a setting, not an option of the command.
+    lazysql_10k = os.path.join(os.path.dirname(db), "lazysql-10k.toml")
+    with open(lazysql_10k, "w", encoding="utf-8") as f:
+        f.write("[application]\nmax_query_rows = 10000\n")
     return {
         "tablecli": (
             [tablecli, db],
@@ -83,6 +87,12 @@ def tools(db, tablecli):
             ["lazysql", db],
             r"bench_db|bench\.db",
             [(b"\x05", 0.5), (QUERY, 0.3), (b"\x12", 0)],  # Ctrl+E, Ctrl+R
+        ),
+        # lazysql with tablecli's row limit instead of its own 1,000.
+        "lazysql-10k": (
+            ["lazysql", "-config", lazysql_10k, db],
+            r"bench_db|bench\.db",
+            [(b"\x05", 0.5), (QUERY, 0.3), (b"\x12", 0)],
         ),
         "rainfrog": (
             ["rainfrog", "--url", "sqlite://" + db],
@@ -289,7 +299,7 @@ def install_size(exe):
 
 def version(name, exe):
     semver = re.compile(r"\d+\.\d+\.\d+(?:-(?:rc|alpha|beta)[.\d]*)?")
-    flag = "-version" if name == "lazysql" else "--version"
+    flag = "-version" if name.startswith("lazysql") else "--version"
     out = subprocess.run([exe, flag], capture_output=True, text=True, check=False)
     found = semver.search(out.stdout + out.stderr)
     if not found and shutil.which("go"):
