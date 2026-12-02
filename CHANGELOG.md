@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-02 — Why lazysql's time is the same at 1,000 and 10,000 rows
+
+The [comparison page](docs/comparison.md) said lazysql takes 36 ms to the
+first rows at either limit and left the reader to ask whether the setting
+had done anything. It had: read off lazysql's screen, the result ends with
+"10000 rows shown — result truncated (maximum 10000)" and its last row is
+the 10,000th, against 1,000 with the default. The time is the same because
+lazysql shows rows as they arrive, 100 at a time, as tablecli does; the
+page now says that, and that Harlequin's time follows the limit because it
+shows a result once it is complete.
+
 ### 2026-12-02 — The comparison has lazysql at the same row limit too
 
 The [comparison page](docs/comparison.md) had tablecli and Harlequin at

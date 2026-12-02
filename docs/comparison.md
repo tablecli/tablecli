@@ -46,7 +46,10 @@ lazysql's column was measured a day later, 2026-12-02, in eleven rounds of
 its own next to tablecli and lazysql with its default: there lazysql with
 its default measured 38 ms and 33 MiB, as in the first table, and tablecli
 3 ms and 15 MiB. Ten times the rows cost lazysql no time to the first row
-and 27 MiB.
+and 27 MiB: like tablecli it shows rows as they arrive (100 at a time, its
+status line counts them up), so the first ones are on screen equally soon
+whatever the limit. Harlequin shows a result once it has all of it, which
+is why its time follows the limit.
 
 Over the eleven rounds tablecli started in 8 to 27 ms, lazysql in 33 to
 68, rainfrog in 86 to 119, Harlequin in 414 to 482 and sqlit in 447 to
