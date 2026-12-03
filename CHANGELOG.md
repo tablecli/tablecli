@@ -143,6 +143,13 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A maintenance list with nothing to offer says so as a sentence
+
+In read-only mode (or with no action for the object), the maintenance
+list showed why as entry `1`, with `<enter> choose`, as if it could be
+picked. It is now a sentence in the popup, with only `<esc> close`, and
+nothing in it takes a click.
+
 ### 2026-12-03 — Wrapped lines keep their indent on the Maintenance page
 
 Under each action's name on the dashboard's Maintenance page, its

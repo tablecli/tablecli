@@ -1192,6 +1192,15 @@ async fn read_only_offers_no_maintenance() {
     assert!(
         matches!(&app.overlay, Some(Overlay::Maintenance { entries, .. }) if entries.is_empty())
     );
+    // A sentence with a way out, not an entry to choose.
+    let mut m = Mouse::new(80, 24);
+    m.draw(&mut app);
+    let screen = m.screen();
+    assert!(screen.contains("isn't offered in read-only"), "{screen}");
+    assert!(!screen.contains("1  Maintenance"), "{screen}");
+    assert!(!screen.contains("choose"), "{screen}");
+    assert!(screen.contains("<esc> close"), "{screen}");
+    assert!(app.areas.menu_rows.is_empty(), "nothing to click");
     settle(&mut app, &mut rx).await;
     assert!(!adapter.log.ran().iter().any(|(_, s)| s.contains("VACUUM")));
 }

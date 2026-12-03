@@ -605,7 +605,36 @@ pub(crate) fn draw_maintenance(
     why: Option<&str>,
     selected: usize,
 ) {
-    let mut list: Vec<Entry> = entries
+    let title = format!("Maintenance of {}", clean(on));
+    if entries.is_empty() {
+        // Nothing to choose: a sentence, and a way out.
+        use super::modal::{Modal, Size, hint};
+        let text = why.unwrap_or("No maintenance here");
+        let screen = frame.area();
+        let w = (text.width() + 4)
+            .max(title.width() + 6)
+            .min(usize::from(screen.width.saturating_sub(2)).max(12));
+        let lines = wrap(text, w.saturating_sub(4));
+        let h = lines.len() + 4;
+        let (_, inner) = Modal::new(
+            &title,
+            Size::Fit(
+                u16::try_from(w).unwrap_or(u16::MAX),
+                u16::try_from(h).unwrap_or(u16::MAX),
+            ),
+        )
+        .hints(vec![hint("Esc", "close")])
+        .draw(frame, app);
+        app.areas.menu_rows.clear();
+        let theme = app.theme.clone();
+        let buf = frame.buffer_mut();
+        for (k, line) in lines.iter().enumerate() {
+            let y = inner.y + 1 + u16::try_from(k).unwrap_or(u16::MAX);
+            super::put_in(buf, inner, inner.x + 1, y, line, usize::MAX, theme.accent);
+        }
+        return;
+    }
+    let list: Vec<Entry> = entries
         .iter()
         .map(|e| Entry {
             label: clean(&e.action.name),
@@ -613,18 +642,7 @@ pub(crate) fn draw_maintenance(
             danger: false,
         })
         .collect();
-    if list.is_empty() {
-        list.push(Entry {
-            label: clean(why.unwrap_or("No maintenance here")),
-            about: String::new(),
-            danger: false,
-        });
-    }
-    let title = format!("Maintenance of {}", clean(on));
     draw_menu(frame, app, &title, &list, selected);
-    if entries.is_empty() {
-        app.areas.menu_rows.clear();
-    }
 }
 
 /// An entry of a two-line menu: its name, and what it does under it.
