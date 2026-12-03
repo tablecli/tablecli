@@ -16,6 +16,9 @@
 //! sending the rest of the result (ADR 0019). A read that shows it changes
 //! something for each row (a variable, a lock, a sequence, a stored
 //! function) is not such a read, and runs to its end.
+//!
+//! A statement whose reply counts warnings reads them (`SHOW WARNINGS`)
+//! before it ends, and hands them in as messages in its result.
 
 mod catalog;
 
@@ -29,9 +32,9 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Opts, OptsBuilder, SslOpts, Value as MyValue};
 use tablecli_core::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
-    Connection, Dialect, Encryption, Error, ExecSummary, ObjectPath, OptionKind, OptionSpec,
-    OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Token, TokenKind, TransactionFlag,
-    Transport, Value, async_trait, secrecy::SecretString, tokenize,
+    Connection, Dialect, Encryption, Error, ExecSummary, Message, ObjectPath, OptionKind,
+    OptionSpec, OptionValues, ParsedTarget, Result, RowSink, ServerUrl, Token, TokenKind,
+    TransactionFlag, Transport, Value, async_trait, secrecy::SecretString, tokenize,
 };
 use tokio::sync::Mutex;
 
@@ -809,6 +812,7 @@ async fn query(
     if columns.is_empty() {
         let affected = result.affected_rows();
         result.drop_result().await?;
+        warnings(conn, &mut sink).await;
         return Ok(sink.finish((affected > 0).then_some(affected)).await);
     }
     let kinds: Vec<ColKind> = columns.iter().map(ColKind::of).collect();
@@ -836,7 +840,40 @@ async fn query(
     // of what a procedure, a locking read or a `SELECT … LIMIT` sends
     // is still read.
     result.drop_result().await?;
+    warnings(conn, &mut sink).await;
     Ok(sink.finish(None).await)
+}
+
+/// The warnings of the statement just run, as messages: their count is in
+/// the server's reply, and `SHOW WARNINGS` reads them (it changes neither
+/// the warnings nor the transaction). The server keeps at most
+/// `max_error_count` of them: those it didn't keep are counted as
+/// dropped. Not read if the count is zero, and nothing is said if reading
+/// fails: the statement itself ran.
+async fn warnings(conn: &mut Conn, sink: &mut RowSink) {
+    let count = u64::from(conn.get_warnings());
+    if count == 0 {
+        return;
+    }
+    let Ok(rows) = conn.query::<mysql_async::Row, _>("SHOW WARNINGS").await else {
+        return;
+    };
+    let text = |row: &mysql_async::Row, i: usize| match row.as_ref(i) {
+        Some(MyValue::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        Some(MyValue::Int(n)) => n.to_string(),
+        Some(MyValue::UInt(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let read = rows.len() as u64;
+    for row in rows {
+        // Level, Code, Message.
+        sink.message(Message::new(
+            text(&row, 0),
+            format!("{} ({})", text(&row, 2), text(&row, 1)),
+        ))
+        .await;
+    }
+    sink.messages_dropped(count.saturating_sub(read));
 }
 
 /// Cancels by issuing `KILL QUERY <id>` from a fresh connection (the running

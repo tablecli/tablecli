@@ -143,6 +143,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — MySQL and MariaDB pass a statement's warnings on
+
+The server's reply to a statement counts its warnings (a truncated
+value, a table that `DROP … IF EXISTS` didn't find), and the `mysql`
+client reads them with `SHOW WARNINGS`; tablecli dropped them. The adapter
+now does the same when the count is above zero: each warning becomes a
+message of the statement (its level, `Note`, `Warning` or `Error`, then
+the text and the code), after the rows. `SHOW WARNINGS` changes neither
+the warnings nor the transaction, and it runs only when there is
+something to read, so a statement without warnings costs no extra round
+trip. The server keeps at most `max_error_count` warnings; those it
+didn't keep are counted as dropped. If reading them fails, nothing is
+said: the statement itself ran. Tested on MySQL and MariaDB.
+
 ### 2026-12-03 — Postgres passes the server's notices on
 
 The Postgres adapter handed the driver's connection to the runtime
