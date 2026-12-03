@@ -214,3 +214,29 @@ async fn the_adapters_own_statements_say_nothing() {
     r.expect("rollback");
     assert!(got.messages.is_empty(), "{:?}", got.messages);
 }
+
+/// A notice longer than what a statement keeps shows its beginning, cut
+/// and marked; the budget is then spent, and the next is only counted.
+#[tokio::test]
+async fn a_notice_too_long_is_cut() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let (result, got) = run(
+        &conn,
+        "DO $$ BEGIN RAISE NOTICE '%', repeat('x', 3000000); RAISE NOTICE 'after'; END $$",
+        None,
+    )
+    .await;
+    let summary = result.expect("ran");
+    assert_eq!(got.messages.len(), 1);
+    let text = &got.messages[0].text;
+    assert!(text.starts_with("xxxx"));
+    assert!(
+        text.ends_with("x … (cut: 2.9 MiB)"),
+        "{}",
+        &text[text.len() - 30..]
+    );
+    assert!(got.messages[0].size() <= tablecli_core::MAX_MESSAGE_BYTES);
+    assert_eq!(summary.messages_dropped, 1, "'after'");
+}

@@ -45,7 +45,7 @@ pub use guard::{READ_ONLY_OPTION, destructive, read_only_violation, transaction_
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
 pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, MAX_MESSAGE_BYTES,
-    MAX_MESSAGES, Message, ResultEvent, RowSink,
+    MAX_MESSAGES, Message, MessageBudget, ResultEvent, RowSink,
 };
 pub use structure::{
     ColumnInfo, ForeignKey, IncomingKey, IndexInfo, TableInfo, UnsafeLiteral, collect_rows,

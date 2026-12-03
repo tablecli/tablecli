@@ -8,8 +8,9 @@
 //! Messages the server sends while a statement runs (`NOTICE`, `WARNING`,
 //! the lines of `VACUUM VERBOSE`) travel in the same stream, in the order
 //! they came: [`RowSink::message`]. A statement keeps the first
-//! [`MAX_MESSAGES`] of them, and at most [`MAX_MESSAGE_BYTES`] of text;
-//! [`ExecSummary::messages_dropped`] says how many more came.
+//! [`MAX_MESSAGES`] of them, and at most [`MAX_MESSAGE_BYTES`] of text
+//! ([`MessageBudget`]); [`ExecSummary::messages_dropped`] says how many
+//! more came.
 //!
 //! Blocking adapters receive a [`BlockingRowSink`] instead, which has the same
 //! API with synchronous methods. Keeping the two as distinct types means a
@@ -55,6 +56,82 @@ impl Message {
     /// Bytes counted against [`MAX_MESSAGE_BYTES`].
     pub fn size(&self) -> usize {
         self.severity.len() + self.text.len()
+    }
+}
+
+/// What a statement keeps of the server's messages: the first
+/// [`MAX_MESSAGES`], and at most [`MAX_MESSAGE_BYTES`] of their text.
+///
+/// A message that doesn't fit in the bytes left is cut to them, on a
+/// character boundary, and says so (`… (cut: 2.9 MiB)`, its whole size),
+/// so its beginning is seen; the budget is then spent, and every later
+/// message is only counted, as are those past [`MAX_MESSAGES`]. Only when
+/// too little is left for any of its text is a message dropped whole.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MessageBudget {
+    kept: usize,
+    bytes: usize,
+    dropped: u64,
+}
+
+impl MessageBudget {
+    /// `message` as kept (perhaps cut), or `None` if it is only counted.
+    pub fn admit(&mut self, message: Message) -> Option<Message> {
+        if self.kept >= MAX_MESSAGES || self.bytes >= MAX_MESSAGE_BYTES {
+            self.dropped += 1;
+            return None;
+        }
+        let size = message.size();
+        if self.bytes + size <= MAX_MESSAGE_BYTES {
+            self.kept += 1;
+            self.bytes += size;
+            return Some(message);
+        }
+        let marker = format!(" … (cut: {})", human_size(message.text.len()));
+        let room =
+            (MAX_MESSAGE_BYTES - self.bytes).saturating_sub(message.severity.len() + marker.len());
+        let end = message.text.floor_char_boundary(room);
+        if end == 0 {
+            self.dropped += 1;
+            return None;
+        }
+        let mut text = message.text;
+        text.truncate(end);
+        text.push_str(&marker);
+        self.kept += 1;
+        self.bytes = MAX_MESSAGE_BYTES;
+        Some(Message {
+            severity: message.severity,
+            text,
+        })
+    }
+
+    /// Counts `n` messages dropped elsewhere.
+    pub fn add_dropped(&mut self, n: u64) {
+        self.dropped += n;
+    }
+
+    /// Messages only counted so far.
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// Takes the count of messages only counted, leaving zero.
+    pub fn take_dropped(&mut self) -> u64 {
+        std::mem::take(&mut self.dropped)
+    }
+}
+
+/// `3.0 MiB`, `12.5 KiB`, `800 bytes`.
+fn human_size(bytes: usize) -> String {
+    const KIB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b >= KIB * KIB {
+        format!("{:.1} MiB", b / (KIB * KIB))
+    } else if b >= KIB {
+        format!("{:.1} KiB", b / KIB)
+    } else {
+        format!("{bytes} bytes")
     }
 }
 
@@ -104,10 +181,8 @@ struct SinkState {
     max_bytes: Option<usize>,
     bytes: usize,
     memory_capped: bool,
-    /// Messages kept so far, their size, and how many more were dropped.
-    messages: usize,
-    message_bytes: usize,
-    messages_dropped: u64,
+    /// What is kept of the server's messages.
+    messages: MessageBudget,
 }
 
 /// What to do after accepting a row.
@@ -135,22 +210,8 @@ impl SinkState {
             max_bytes: None,
             bytes: 0,
             memory_capped: false,
-            messages: 0,
-            message_bytes: 0,
-            messages_dropped: 0,
+            messages: MessageBudget::default(),
         }
-    }
-
-    /// Whether `message` is kept (else it is counted as dropped).
-    fn keep(&mut self, message: &Message) -> bool {
-        let size = message.size();
-        if self.messages >= MAX_MESSAGES || self.message_bytes + size > MAX_MESSAGE_BYTES {
-            self.messages_dropped += 1;
-            return false;
-        }
-        self.messages += 1;
-        self.message_bytes += size;
-        true
     }
 
     fn accept(&mut self, row: Vec<Value>) -> Accept {
@@ -209,7 +270,7 @@ impl SinkState {
             truncated: self.truncated,
             rows_affected,
             memory_capped: self.memory_capped,
-            messages_dropped: self.messages_dropped,
+            messages_dropped: self.messages.dropped(),
         }
     }
 
@@ -290,10 +351,14 @@ impl RowSink {
     }
 
     /// Sends a message from the server, after the rows pushed before it.
-    /// Past [`MAX_MESSAGES`] or [`MAX_MESSAGE_BYTES`] it is only counted
-    /// ([`ExecSummary::messages_dropped`]). Never stops the statement.
+    /// What is kept of it follows [`MessageBudget`]: past the limits it is
+    /// cut, or only counted ([`ExecSummary::messages_dropped`]). Never
+    /// stops the statement.
     pub async fn message(&mut self, message: Message) {
-        if !self.state.keep(&message) || self.state.disconnected {
+        let Some(message) = self.state.messages.admit(message) else {
+            return;
+        };
+        if self.state.disconnected {
             return;
         }
         self.flush().await;
@@ -312,7 +377,7 @@ impl RowSink {
     /// Counts `n` messages the adapter had to drop before handing them in
     /// (its own buffer was full), with those past the limits.
     pub fn messages_dropped(&mut self, n: u64) {
-        self.state.messages_dropped += n;
+        self.state.messages.add_dropped(n);
     }
 
     /// Flushes remaining rows and returns the statement summary.
@@ -360,7 +425,10 @@ impl BlockingRowSink {
 
     /// See [`RowSink::message`].
     pub fn message(&mut self, message: Message) {
-        if !self.state.keep(&message) || self.state.disconnected {
+        let Some(message) = self.state.messages.admit(message) else {
+            return;
+        };
+        if self.state.disconnected {
             return;
         }
         self.flush();
@@ -377,7 +445,7 @@ impl BlockingRowSink {
 
     /// See [`RowSink::messages_dropped`].
     pub fn messages_dropped(&mut self, n: u64) {
-        self.state.messages_dropped += n;
+        self.state.messages.add_dropped(n);
     }
 
     /// See [`RowSink::finish`].
@@ -573,8 +641,47 @@ mod tests {
             }
         }
         let summary = sink.finish(None);
-        assert_eq!(kept, 3, "three of 300 KiB fit in 1 MiB");
-        assert_eq!(summary.messages_dropped, 7);
+        assert_eq!(
+            kept, 4,
+            "three of 300 KiB fit in 1 MiB, and the start of a fourth"
+        );
+        assert_eq!(summary.messages_dropped, 6);
+    }
+
+    /// One message larger than the byte budget keeps its beginning, cut on
+    /// a character boundary and marked; after it the budget is spent.
+    #[test]
+    fn a_message_larger_than_the_budget_is_cut() {
+        let mut budget = MessageBudget::default();
+        let text = "é".repeat(1_500_000); // 3,000,000 bytes
+        let kept = budget
+            .admit(Message::new("NOTICE", text))
+            .expect("its beginning is kept");
+        assert!(kept.size() <= MAX_MESSAGE_BYTES, "{}", kept.size());
+        assert!(kept.size() > MAX_MESSAGE_BYTES - 64, "{}", kept.size());
+        assert!(kept.text.starts_with("éé"));
+        assert!(
+            kept.text.ends_with("é … (cut: 2.9 MiB)"),
+            "{}",
+            &kept.text[kept.text.len() - 30..]
+        );
+        assert_eq!(budget.admit(Message::new("NOTICE", "after")), None);
+        assert_eq!(budget.dropped(), 1);
+        // A message that fits is kept whole; one past what is left is cut.
+        let mut budget = MessageBudget::default();
+        let half = "x".repeat(MAX_MESSAGE_BYTES / 2);
+        assert_eq!(
+            budget.admit(Message::new("", half.clone())),
+            Some(Message::new("", half.clone()))
+        );
+        let cut = budget
+            .admit(Message::new("", format!("{half}{half}")))
+            .expect("cut");
+        assert!(
+            cut.text.ends_with(" … (cut: 1.0 MiB)"),
+            "{}",
+            &cut.text[cut.text.len() - 20..]
+        );
     }
 
     #[test]

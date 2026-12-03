@@ -21,15 +21,13 @@ use std::collections::VecDeque;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tablecli_core::{
-    Column, ExecSummary, MAX_MESSAGE_BYTES, MAX_MESSAGES, Message, RowSink, Value,
-};
+use tablecli_core::{Column, ExecSummary, Message, MessageBudget, RowSink, Value};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_postgres::AsyncMessage;
 use tokio_postgres::error::DbError;
 
 /// Notices waiting for the running statement. Bounded as the sink is
-/// ([`MAX_MESSAGES`], [`MAX_MESSAGE_BYTES`]), counted from the start of
+/// ([`MessageBudget`]: a message too long is cut), counted from the start of
 /// the statement, so a function raising a million notices while its
 /// statement waits for a reply does not fill the memory.
 #[derive(Debug, Default)]
@@ -42,11 +40,9 @@ struct Inbox {
     /// The last statement opened, to tell them apart.
     last: u64,
     queue: VecDeque<Message>,
-    /// Kept since the statement started (taken out or not), their size,
-    /// and how many more came.
-    kept: usize,
-    bytes: usize,
-    dropped: u64,
+    /// What is kept since the statement started (taken out or not), and
+    /// how many more came since last taken.
+    budget: MessageBudget,
 }
 
 impl Notices {
@@ -87,20 +83,15 @@ impl Notices {
         if inbox.open.is_none() {
             return;
         }
-        let size = message.size();
-        if inbox.kept >= MAX_MESSAGES || inbox.bytes + size > MAX_MESSAGE_BYTES {
-            inbox.dropped += 1;
-            return;
+        if let Some(message) = inbox.budget.admit(message) {
+            inbox.queue.push_back(message);
         }
-        inbox.kept += 1;
-        inbox.bytes += size;
-        inbox.queue.push_back(message);
     }
 
     /// The notices waiting, and how many were dropped since last asked.
     fn take(&self) -> (Vec<Message>, u64) {
         let mut inbox = self.inbox();
-        let dropped = std::mem::take(&mut inbox.dropped);
+        let dropped = inbox.budget.take_dropped();
         (inbox.queue.drain(..).collect(), dropped)
     }
 
@@ -120,9 +111,7 @@ impl Notices {
         Mark {
             open: inbox.open,
             len: inbox.queue.len(),
-            kept: inbox.kept,
-            bytes: inbox.bytes,
-            dropped: inbox.dropped,
+            budget: inbox.budget,
         }
     }
 
@@ -132,15 +121,13 @@ impl Notices {
         let mut inbox = self.inbox();
         if inbox.open == mark.open && inbox.queue.len() >= mark.len {
             inbox.queue.truncate(mark.len);
-            inbox.kept = mark.kept;
-            inbox.bytes = mark.bytes;
-            inbox.dropped = mark.dropped;
+            inbox.budget = mark.budget;
         }
     }
 
     fn pending(&self) -> bool {
         let inbox = self.inbox();
-        !inbox.queue.is_empty() || inbox.dropped > 0
+        !inbox.queue.is_empty() || inbox.budget.dropped() > 0
     }
 }
 
@@ -149,9 +136,7 @@ impl Notices {
 pub(crate) struct Mark {
     open: Option<u64>,
     len: usize,
-    kept: usize,
-    bytes: usize,
-    dropped: u64,
+    budget: MessageBudget,
 }
 
 /// Drives `connection` on a task of its own, as `tokio::spawn(connection)`
@@ -245,6 +230,7 @@ impl<'a> PgSink<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tablecli_core::MAX_MESSAGES;
 
     #[tokio::test]
     async fn what_the_adapters_own_statements_cause_is_forgotten() {

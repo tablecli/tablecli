@@ -143,6 +143,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A message too long for what is left is cut, not dropped
+
+A statement keeps at most 1 MiB of message text. One message larger than
+what was left (a `RAISE NOTICE` of a 3 MB value) was dropped whole: the
+user saw "1 more message not kept" and nothing of it. Now its beginning
+is kept, cut on a character boundary to the bytes left and marked with
+its whole size (`… (cut: 2.9 MiB)`). The rule: a message that fits is
+kept whole; one that doesn't is cut, and the byte budget is then spent,
+so every later message is only counted, as past the 1,000 messages; only
+when too little is left for any of its text is a message dropped whole.
+Counting the later ones rather than fitting small ones into what a cut
+left keeps what is shown a prefix of what was said. The rule lives in
+`tablecli_core::MessageBudget`, which both the sink and the Postgres
+adapter's buffer of notices use, so they agree.
+
 ### 2026-12-03 — "1 more message not kept"
 
 The line that says how many messages a statement didn't keep read

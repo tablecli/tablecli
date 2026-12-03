@@ -184,7 +184,8 @@ the user wants, or `null` for no limit. Stream the result:
   `severity` is the database's own word for it (`NOTICE`, `WARNING`,
   `INFO`, `Note`…), `text` the message (a detail or hint on lines of its
   own). tablecli keeps the first 1,000 messages of a statement, and at
-  most 1 MiB of their text. A plugin that stops sending earlier may say
+  most 1 MiB of their text (one that doesn't fit is cut, and those after
+  it are counted). A plugin that stops sending earlier may say
   how many more came with `"messages_dropped": n` in the result. Plugins
   built on `tablecli_plugin::server` do all of this themselves.
 - You don't need flow control: when tablecli stops reading, your writes

@@ -99,7 +99,8 @@ text)).await`, in the order they came between the rows; the severity is
 the database's own word for it. The sink keeps the first 1,000 of a
 statement (`MAX_MESSAGES`, at most `MAX_MESSAGE_BYTES` of text) and counts
 the rest in `ExecSummary::messages_dropped`; an adapter that has to buffer
-them itself bounds its buffer the same way and adds what it dropped with
+them itself bounds its buffer the same way (`MessageBudget`, which also
+cuts a message too long for what is left) and adds what it dropped with
 `sink.messages_dropped(n)`. Messages are shown to the user, never parsed.
 
 ### Values

@@ -488,7 +488,9 @@ warnings). `--limit 0` avoids it.
 - A statement that fails shows the messages it raised before the error
   under the error.
 - A statement keeps its first 1,000 messages (at most 1 MiB of text); the
-  last line says how many more came.
+  last line says how many more came. A message that doesn't fit in what
+  is left of the 1 MiB shows its beginning, marked `… (cut: 2.9 MiB)`
+  with its whole size; the messages after it are only counted.
 - Control characters in a message are shown as `�`, as in a cell.
 - Messages are shown once the statement ends.
 
