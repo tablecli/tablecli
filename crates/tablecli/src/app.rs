@@ -249,6 +249,11 @@ pub(crate) enum Overlay {
     DiagramFind { query: String, selected: usize },
     /// Every tab, to pick one (`'`, `:tabs`).
     TabList { query: String, selected: usize },
+    /// A chart's list of what goes across, up, or how it draws.
+    ChartPick {
+        pick: crate::chart::Pick,
+        selected: usize,
+    },
     /// Catalog search (`/` in the catalog).
     CatalogSearch {
         query: String,
@@ -1471,6 +1476,10 @@ impl App {
                 } else if let (Some(&(_, i)), Some(Overlay::TabList { .. })) = (row, &self.overlay)
                 {
                     self.click_tab_list(i);
+                } else if let (Some(&(_, i)), Some(Overlay::ChartPick { .. })) =
+                    (row, &self.overlay)
+                {
+                    self.click_chart_pick(i);
                 } else if let (Some(&(_, i)), Some(Overlay::Export { path, format })) =
                     (row, &mut self.overlay)
                 {
@@ -2774,6 +2783,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::TabList { .. })) {
             self.on_tab_list_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::ChartPick { .. })) {
+            self.on_chart_pick_key(key);
             return;
         }
         if matches!(self.overlay, Some(Overlay::Themes { .. })) {

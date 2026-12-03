@@ -317,6 +317,38 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Choosing what a chart draws, and reading a value
+
+Milestone 29.5: the chart's first row is three labels, `Across: day ▾`,
+`Up: revenue, orders ▾`, `As: lines ▾`, each opening a list drawn as the
+catalog's actions menu is (a row per entry, a click takes it). Keys for
+the same: `a`, `u`, `m`, in the hint bar and the `?` menu. In `Up`'s list
+Space (or a click) ticks number columns and the list stays open; at most
+six lines, bars draw one (a tick replaces it). Choosing by hand stops the
+guess, and a run with the same columns keeps the choice.
+
+The second row reads a value: `h`/`l` and the arrows move a marker point
+to point (on bars `j`/`k` and ↑↓ too, bar to bar, the list scrolling to
+keep it in view), a click on the plot puts it on the nearest point
+across, a click on a bar on that bar. The row then gives the value
+across and each value up as the grid shows them, exact (`1234567.891`,
+not `1.2M`). `Enter`, or a double-click, goes to that row in the grid.
+
+- **The keys `a`, `u`, `m` are free where they apply:** while a chart is
+  shown the grid's keys that act on cells do nothing, so `a` (add a row)
+  and `u` (undo an edit) are free in the chart's scope; none of the three
+  is a global key in either preset, nor one of the grid's keys that go on
+  working on a chart. A test checks the registry, the modeless preset
+  and the global keys handled in code.
+- **Lists only offer what fits:** lines go across a number or a time
+  (or the row's position), bars across any column, since a bar is named
+  by its value. Choosing lines for a chart across text goes by the row's
+  position rather than refusing.
+- **Labels stay clickable on a narrow pane:** names are cut to fit, and
+  under about 40 columns the labels become `Across ▾  Up ▾  As ▾`.
+- **The readout is computed when the marker or the data changes,** not
+  per frame, from the shown row the marker is on.
+
 ### 2026-12-03 — Lines
 
 Milestone 29.4: a chart over time or over a number draws a line per

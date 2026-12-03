@@ -40,6 +40,8 @@ pub(crate) struct Drawn {
     /// Lines: each line's points thinned to the plot's width, for the
     /// data's generation and the width they were thinned for.
     lines: Option<((u64, u16), Vec<Thinned>)>,
+    /// The three labels of the first row, and what a click on each does.
+    pub(crate) labels: Vec<(Rect, Action)>,
     /// Lines: the plot (inside the axes) and its bounds, for clicks.
     pub(crate) plot: Rect,
     pub(crate) bounds: ((f64, f64), (f64, f64)),
@@ -251,6 +253,9 @@ impl Chart {
                 break;
             }
             let y = body.y + row as u16;
+            if self.marker == Some(i) {
+                buf.set_style(Rect::new(body.x, y, body.width, 1), theme.cursor_line);
+            }
             let name = self.data.names.get(i).map_or("", String::as_str);
             buf.set_stringn(body.x, y, cut(name, name_w), name_w, Style::default());
             let value = values.and_then(|v| v.get(i).copied().flatten());
@@ -407,11 +412,27 @@ impl Chart {
         }
         let lines = self.drawn.lines.as_ref().map_or(&[][..], |(_, l)| l);
         let colour = |k: usize| theme.chart[k % theme.chart.len()].fg.unwrap_or_default();
+        let marked = self
+            .marker
+            .and_then(|m| self.data.points.get(m))
+            .map(|p| p.x);
+        let marker_colour = theme.dim.fg.unwrap_or_default();
         Canvas::default()
             .marker(ratatui::symbols::Marker::Braille)
             .x_bounds([x.0, x.1])
             .y_bounds([y.0, y.1])
             .paint(|ctx| {
+                if let Some(mx) = marked {
+                    // The marker: a dim line across the plot, under the lines.
+                    ctx.draw(&Segment {
+                        x1: mx,
+                        y1: y.0,
+                        x2: mx,
+                        y2: y.1,
+                        color: marker_colour,
+                    });
+                    ctx.layer();
+                }
                 for (k, points) in lines.iter().enumerate() {
                     let color = colour(k);
                     for (i, p) in points.iter().enumerate() {
@@ -455,28 +476,245 @@ impl Chart {
         }
     }
 
-    /// In words: what the chart draws.
-    fn describe(&self) -> String {
+    /// The first row: `Across: day ▾  Up: revenue, orders ▾  As: lines ▾`,
+    /// each a click away from its list. Names are cut to fit; on a narrow
+    /// pane only `Across ▾  Up ▾  As ▾`, still clickable.
+    fn render_labels(&mut self, row: Rect, buf: &mut Buffer, theme: &Theme) {
+        self.drawn.labels.clear();
         let Some(s) = &self.settings else {
-            return "Nothing to chart yet".into();
+            return;
         };
-        let name = |c: usize| self.names.get(c).cloned().unwrap_or_default();
-        let up: Vec<String> = s.up.iter().map(|&c| name(c)).collect();
+        let name = |c: usize| self.names.get(c).map_or("", String::as_str);
         let across = match s.across {
-            Across::Position => "the row's position".to_owned(),
-            Across::Column(c) => name(c),
+            Across::Position => "row".to_owned(),
+            Across::Column(c) => name(c).to_owned(),
         };
-        format!(
-            "{} of {} by {across}{}",
-            s.shape.label(),
-            if up.is_empty() {
-                "nothing yet".to_owned()
-            } else {
-                up.join(", ")
-            },
-            if self.data.time { " (time)" } else { "" }
-        )
+        let up = if s.up.is_empty() {
+            "none".to_owned()
+        } else {
+            s.up.iter().map(|&c| name(c)).collect::<Vec<_>>().join(", ")
+        };
+        let shape = s.shape.label();
+        // "Across: " "Up: " "As: ", three " ▾" and two gaps.
+        let fixed = 8 + 4 + 4 + 3 * 2 + 2 * 2;
+        let room = usize::from(row.width).saturating_sub(fixed + shape.len());
+        let labels: [(Action, &str, String); 3] = if room >= 6 {
+            let a = cut(
+                &across,
+                room.saturating_sub(up.width().min(room / 2)).max(1),
+            );
+            let u = cut(&up, room.saturating_sub(a.width()).max(1));
+            [
+                (Action::ChartAcross, "Across: ", a),
+                (Action::ChartUp, "Up: ", u),
+                (Action::ChartAs, "As: ", shape.to_owned()),
+            ]
+        } else {
+            [
+                (Action::ChartAcross, "Across", String::new()),
+                (Action::ChartUp, "Up", String::new()),
+                (Action::ChartAs, "As", String::new()),
+            ]
+        };
+        let mut x = row.x;
+        for (action, prefix, value) in labels {
+            let start = x;
+            put(buf, &mut x, row, prefix, theme.dim);
+            put(buf, &mut x, row, &value, Style::default());
+            put(buf, &mut x, row, " ▾", theme.key);
+            if x > start {
+                self.drawn
+                    .labels
+                    .push((Rect::new(start, row.y, x - start, 1), action));
+            }
+            put(buf, &mut x, row, "  ", Style::default());
+        }
     }
+
+    /// The second row: at the marker, the value across and each value up
+    /// as the grid shows them (exact, not rounded), each after a swatch of
+    /// its colour; without a marker, how to put one.
+    fn render_readout(&self, row: Rect, buf: &mut Buffer, theme: &Theme) {
+        let mut x = row.x;
+        if self.readout.is_empty() {
+            let keys = match self.settings.as_ref().map(|s| s.shape) {
+                Some(Shape::Bars) => "↑↓",
+                _ => "← →",
+            };
+            let hint = format!("{keys} or a click reads a value · ⏎ goes to its row");
+            put(buf, &mut x, row, &hint, theme.dim);
+            return;
+        }
+        for (k, (name, value)) in self.readout.iter().enumerate() {
+            if k > 0 {
+                put(buf, &mut x, row, "  ", Style::default());
+                let swatch = theme.chart[(k - 1) % theme.chart.len()];
+                put(buf, &mut x, row, "■ ", swatch);
+            }
+            put(buf, &mut x, row, name, theme.dim);
+            put(buf, &mut x, row, " ", Style::default());
+            put(buf, &mut x, row, value, Style::default());
+        }
+    }
+
+    /// Moves the marker by `step` points (`isize::MIN`/`MAX`: to the first
+    /// or last); from none, a step forward starts at the first point shown,
+    /// back at the last. Bars scroll to keep it on screen.
+    fn move_marker(&mut self, step: isize) {
+        let n = self.data.points.len();
+        let Some(last) = n.checked_sub(1) else {
+            return;
+        };
+        let bars = self.settings.as_ref().map(|s| s.shape) == Some(Shape::Bars);
+        let (top, shown) = (self.drawn.scroll.offset.1, self.drawn.scroll.viewport.1);
+        let m = match (self.marker, step) {
+            (_, isize::MIN) => 0,
+            (_, isize::MAX) => last,
+            (None, s) if s > 0 => {
+                if bars {
+                    top.min(last)
+                } else {
+                    0
+                }
+            }
+            (None, _) => {
+                if bars {
+                    (top + shown.max(1) - 1).min(last)
+                } else {
+                    last
+                }
+            }
+            (Some(m), s) => m.saturating_add_signed(s).min(last),
+        };
+        self.marker = Some(m);
+        if bars && shown > 0 {
+            let scroll = &mut self.drawn.scroll;
+            if m < scroll.offset.1 {
+                scroll.offset.1 = m;
+            } else if m >= scroll.offset.1 + shown {
+                scroll.offset.1 = m + 1 - shown;
+            }
+        }
+    }
+
+    /// The point nearest across to column `x` of the plot.
+    fn nearest(&self, x: u16) -> Option<usize> {
+        let plot = self.drawn.plot;
+        let ((x0, x1), _) = self.drawn.bounds;
+        let points = &self.data.points;
+        if points.is_empty() || plot.width == 0 {
+            return None;
+        }
+        let at =
+            x0 + (f64::from(x.saturating_sub(plot.x)) + 0.5) / f64::from(plot.width) * (x1 - x0);
+        let i = points.partition_point(|p| p.x < at);
+        [i.checked_sub(1), (i < points.len()).then_some(i)]
+            .into_iter()
+            .flatten()
+            .min_by(|&a, &b| {
+                (points[a].x - at)
+                    .abs()
+                    .total_cmp(&(points[b].x - at).abs())
+            })
+    }
+}
+
+/// The list of a chart's label, drawn as the catalog's actions menu is: a
+/// row per entry (a click takes it), what it holds at the right; `Up`'s
+/// entries with a tick box.
+pub(crate) fn draw_pick(
+    frame: &mut ratatui::Frame<'_>,
+    app: &mut crate::app::App,
+    pick: crate::chart::Pick,
+    selected: usize,
+) {
+    use super::modal::{Modal, Size, hint};
+    use crate::chart::Pick;
+    let choices = app.tabs[app.tab].results().chart.choices(pick);
+    let ticks = pick == Pick::Up;
+    let label = |c: &crate::chart::Choice| {
+        if ticks {
+            format!("[{}] {}", if c.chosen { "x" } else { " " }, c.label)
+        } else {
+            c.label.clone()
+        }
+    };
+    let width = choices
+        .iter()
+        .map(|c| label(c).width() + c.hint.width() + 6)
+        .chain([34])
+        .max()
+        .unwrap_or(34)
+        .min(usize::from(u16::MAX)) as u16;
+    let height = u16::try_from(choices.len().max(1))
+        .unwrap_or(u16::MAX)
+        .saturating_add(2);
+    let hints = if ticks {
+        vec![
+            hint("Space", "tick").primary(),
+            hint("⏎", "done"),
+            hint("Esc", "close"),
+        ]
+    } else {
+        vec![hint("⏎", "pick").primary(), hint("Esc", "close")]
+    };
+    let title = match pick {
+        Pick::Across => "Across: what runs along the chart",
+        Pick::Up => "Up: the numbers drawn",
+        Pick::As => "As",
+    };
+    let (_, inner) = Modal::new(title, Size::Fit(width, height.min(30)))
+        .hints(hints)
+        .draw(frame, app);
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    app.areas.menu_rows.clear();
+    if choices.is_empty() {
+        let mut x = inner.x;
+        let row = Rect::new(inner.x, inner.y, inner.width, 1.min(inner.height));
+        put(buf, &mut x, row, " Nothing to choose here", theme.dim);
+        return;
+    }
+    let rows = usize::from(inner.height);
+    let selected = selected.min(choices.len() - 1);
+    let offset = selected.saturating_sub(rows.saturating_sub(1));
+    for (n, c) in choices.iter().enumerate().skip(offset).take(rows) {
+        let y = inner.y + (n - offset) as u16;
+        let rect = Rect::new(inner.x, y, inner.width, 1);
+        let mut x = inner.x + 1;
+        let style = if c.chosen && !ticks {
+            theme.key
+        } else {
+            Style::default()
+        };
+        put(buf, &mut x, rect, &label(c), style);
+        let hx = inner.right().saturating_sub(c.hint.width() as u16 + 1);
+        if hx > x + 1 {
+            let mut hx = hx;
+            put(buf, &mut hx, rect, c.hint, theme.dim);
+        }
+        if n == selected {
+            buf.set_style(rect, theme.list_selected);
+        }
+        app.areas.menu_rows.push((rect, n));
+    }
+    super::list_scrollbar(
+        buf,
+        Rect::new(inner.right(), inner.y, 1, inner.height),
+        (choices.len(), offset, rows),
+        &theme,
+    );
+}
+
+/// Writes `text` at `x` on `row`, cut at the row's end, and moves `x`
+/// past it.
+fn put(buf: &mut Buffer, x: &mut u16, row: Rect, text: &str, style: Style) {
+    let room = usize::from(row.right().saturating_sub(*x));
+    if room == 0 || text.is_empty() {
+        return;
+    }
+    let (end, _) = buf.set_stringn(*x, row.y, text, room, style);
+    *x = end.min(row.right());
 }
 
 impl PaneView for Chart {
@@ -493,6 +731,8 @@ impl PaneView for Chart {
     fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         self.drawn.area = area;
         self.drawn.body = Rect::default();
+        self.drawn.plot = Rect::default();
+        self.drawn.labels.clear();
         if area.is_empty() {
             return;
         }
@@ -506,15 +746,10 @@ impl PaneView for Chart {
             );
             return;
         }
-        // The first row says what is drawn; the second is kept for the
-        // value at the marker.
-        buf.set_stringn(
-            area.x,
-            area.y,
-            self.describe(),
-            usize::from(area.width),
-            theme.dim,
-        );
+        // What is drawn, each label a click away; then the values at the
+        // marker.
+        self.render_labels(Rect::new(area.x, area.y, area.width, 1), buf, theme);
+        self.render_readout(Rect::new(area.x, area.y + 1, area.width, 1), buf, theme);
         let body = Rect::new(area.x, area.y + 2, area.width, area.height - 2);
         self.drawn.body = body;
         let Some(settings) = &self.settings else {
@@ -554,41 +789,82 @@ impl PaneView for Chart {
         }
     }
 
+    /// `h`/`l` and the arrows move the marker point to point (bars: `j`/`k`
+    /// and ↑↓ too, and the page keys); `g`/`G` to the first and last;
+    /// `Enter` goes to its row in the grid; `a`, `u`, `m` open the lists of
+    /// the three labels; `p` goes back to the grid.
     fn on_key(&mut self, key: &KeyEvent) -> Handled {
         let bars = self.settings.as_ref().map(|s| s.shape) == Some(Shape::Bars);
-        if bars {
-            // Bars scroll like the grid (Ctrl+D/U included).
-            let content = self.bars_content();
-            if !matches!(
-                key.code,
-                KeyCode::Char('h' | 'l' | 'H' | 'L' | '0' | '^' | '$')
-            ) && self.drawn.scroll.key(key, content)
-            {
-                return Handled::Yes;
-            }
-        }
         if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
-            return Handled::No;
+            // Ctrl+D/U page through bars; other chords are the app's.
+            let page = self.drawn.scroll.viewport.1.max(2) as isize - 1;
+            return match key.code {
+                KeyCode::Char('d') if bars && crate::keys::cmd(key) => {
+                    self.move_marker(page);
+                    Handled::Yes
+                }
+                KeyCode::Char('u') if bars && crate::keys::cmd(key) => {
+                    self.move_marker(-page);
+                    Handled::Yes
+                }
+                _ => Handled::No,
+            };
+        }
+        let page = self.drawn.scroll.viewport.1.max(2) as isize - 1;
+        let step = match key.code {
+            KeyCode::Left | KeyCode::Char('h') => Some(-1),
+            KeyCode::Right | KeyCode::Char('l') => Some(1),
+            KeyCode::Up | KeyCode::Char('k') if bars => Some(-1),
+            KeyCode::Down | KeyCode::Char('j') if bars => Some(1),
+            KeyCode::PageUp if bars => Some(-page),
+            KeyCode::PageDown | KeyCode::Char(' ') if bars => Some(page),
+            KeyCode::Home | KeyCode::Char('g' | '0' | '^') => Some(isize::MIN),
+            KeyCode::End | KeyCode::Char('G' | '$') => Some(isize::MAX),
+            _ => None,
+        };
+        if let Some(step) = step {
+            self.move_marker(step);
+            return Handled::Yes;
         }
         match key.code {
             KeyCode::Char('p') => Handled::Do(Action::ToggleChart),
-            KeyCode::Char(c) if GRID_ONLY.contains(c) => Handled::Yes,
-            KeyCode::Up
-            | KeyCode::Down
-            | KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::PageUp
-            | KeyCode::PageDown
-            | KeyCode::Home
-            | KeyCode::End
-            | KeyCode::Enter => Handled::Yes,
+            KeyCode::Char('a') => Handled::Do(Action::ChartAcross),
+            KeyCode::Char('u') => Handled::Do(Action::ChartUp),
+            KeyCode::Char('m') => Handled::Do(Action::ChartAs),
+            KeyCode::Enter => Handled::Do(Action::ChartRow),
+            KeyCode::Esc if self.marker.is_some() => {
+                self.marker = None;
+                Handled::Yes
+            }
+            KeyCode::Char(c) if GRID_ONLY.contains(c) || c == ' ' => Handled::Yes,
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => Handled::Yes,
             _ => Handled::No,
         }
     }
 
-    /// Every click on the chart is the chart's: none reaches the grid
-    /// underneath, which isn't drawn.
-    fn on_click(&mut self, _area: Rect, _x: u16, _y: u16, _double: bool) -> Handled {
+    /// A label opens its list; a click on a bar, or on the plot (the
+    /// nearest point across), puts the marker there, and a double-click
+    /// goes to that row in the grid. Every click on the chart is the
+    /// chart's: none reaches the grid underneath, which isn't drawn.
+    fn on_click(&mut self, _area: Rect, x: u16, y: u16, double: bool) -> Handled {
+        let at = ratatui::layout::Position::new(x, y);
+        if let Some(&(_, action)) = self.drawn.labels.iter().find(|(r, _)| r.contains(at)) {
+            return Handled::Do(action);
+        }
+        let marked = match self.settings.as_ref().map(|s| s.shape) {
+            Some(Shape::Bars) if self.drawn.body.contains(at) => {
+                let i = self.drawn.scroll.offset.1 + usize::from(y - self.drawn.body.y);
+                (i < self.data.points.len()).then_some(i)
+            }
+            Some(Shape::Lines) if self.drawn.plot.contains(at) => self.nearest(x),
+            _ => None,
+        };
+        if let Some(m) = marked {
+            self.marker = Some(m);
+            if double {
+                return Handled::Do(Action::ChartRow);
+            }
+        }
         Handled::Yes
     }
 }
@@ -739,13 +1015,8 @@ pub(crate) mod tests {
                 .expect("n10 shown")
         };
         assert_eq!(r.chart.bars(), [Some((50, 0, 10)), None], "a scrollbar");
-        // Down a row at a time, a page, to the end: nothing is dropped.
-        assert_eq!(
-            r.chart
-                .on_key(&KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)),
-            Handled::Yes
-        );
-        r.chart.scroll_by(0, 9);
+        // The wheel, to the end: nothing is dropped.
+        r.chart.scroll_by(0, 10);
         let l = lines(&render(&mut r, 40, 12));
         assert!(l[2].starts_with("n10"), "{l:#?}");
         let at_top = len_10(&l);
@@ -1045,6 +1316,7 @@ pub(crate) mod app_tests {
 
     use crate::actions::Scope;
     use crate::app::{App, Focus, Outcome, Overlay};
+    use ratatui::layout::Rect;
 
     /// The app drawn on a test terminal.
     pub(crate) struct Screen {
@@ -1305,6 +1577,194 @@ pub(crate) mod app_tests {
         s.app.tabs[0].results_mut().set_filter("revenue > 60");
         s.draw();
         assert_eq!(points(&s), 3, "the grid's filter is the chart's");
+    }
+
+    fn settings(s: &Screen) -> crate::chart::Settings {
+        s.app.tabs[s.app.tab]
+            .results()
+            .chart
+            .settings
+            .clone()
+            .expect("settings")
+    }
+
+    /// Everything about choosing, with the mouse only.
+    #[test]
+    fn the_three_labels_choose_by_mouse() {
+        use crate::chart::{Across, Shape};
+        let mut s = Screen::new(120, 34);
+        s.result(SALES, sales(10));
+        s.draw();
+        s.click("Chart ");
+        assert!(s.find("Across: day ▾").is_some(), "{}", s.screen());
+        assert!(s.find("Up: revenue, orders ▾").is_some(), "{}", s.screen());
+        assert!(s.find("As: lines ▾").is_some());
+        // Across: a list like the catalog's menu; a click picks and closes.
+        s.click("Across: day");
+        assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
+        assert!(s.find("the row's position").is_some(), "{}", s.screen());
+        s.click("the row's position");
+        assert!(s.app.overlay.is_none());
+        assert_eq!(settings(&s).across, Across::Position);
+        assert!(s.find("Across: row ▾").is_some(), "{}", s.screen());
+        // Up: a click ticks or unticks, the list stays open.
+        s.click("Up: revenue");
+        assert!(s.find("[x] revenue").is_some(), "{}", s.screen());
+        s.click("[x] orders");
+        assert_eq!(settings(&s).up, vec![1]);
+        assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
+        s.click("close");
+        assert!(s.app.overlay.is_none(), "{}", s.screen());
+        // As: bars.
+        s.click("As: lines");
+        s.click("bars");
+        assert_eq!(settings(&s).shape, Shape::Bars);
+        assert!(s.app.tabs[0].results().chart.by_hand);
+        // A click on a bar marks it; a double-click goes to its row.
+        let body = s.app.tabs[0].results().chart.drawn.body;
+        s.click_at(body.x + 3, body.y + 4);
+        assert_eq!(s.app.tabs[0].results().chart.marker, Some(4));
+        assert!(s.find("row 5").is_some(), "{}", s.screen());
+        s.click_at(body.x + 3, body.y + 4);
+        assert!(!s.charted(), "a double-click: the grid");
+        assert_eq!(s.app.tabs[0].results().cursor_row(), 4);
+    }
+
+    #[test]
+    fn keys_choose_and_read_values() {
+        use crate::chart::Shape;
+        let mut s = Screen::new(120, 34);
+        let mut rows = sales(10);
+        rows[3][1] = Value::Decimal("1234567.891".into());
+        s.result(SALES, rows);
+        s.key(KeyCode::Char('p'));
+        // `u`: Space ticks, Enter closes.
+        s.key(KeyCode::Char('u'));
+        assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
+        s.key(KeyCode::Char(' '));
+        s.key(KeyCode::Enter);
+        assert!(s.app.overlay.is_none());
+        assert_eq!(settings(&s).up, vec![2], "revenue unticked");
+        // `m`: Enter picks.
+        s.key(KeyCode::Char('m'));
+        s.key(KeyCode::Char('j'));
+        s.key(KeyCode::Enter);
+        assert_eq!(settings(&s).shape, Shape::Bars);
+        s.key(KeyCode::Char('m'));
+        s.key(KeyCode::Char('k'));
+        s.key(KeyCode::Enter);
+        assert_eq!(settings(&s).shape, Shape::Lines);
+        // The list opens on the column drawn; revenue is above it.
+        s.key(KeyCode::Char('u'));
+        s.key(KeyCode::Char('k'));
+        s.key(KeyCode::Char(' '));
+        s.key(KeyCode::Esc);
+        assert_eq!(settings(&s).up, vec![1, 2]);
+        // `a`: the row's position, then back to the day.
+        s.key(KeyCode::Char('a'));
+        s.key(KeyCode::Char('g'));
+        s.key(KeyCode::Enter);
+        assert_eq!(settings(&s).across, crate::chart::Across::Position);
+        s.key(KeyCode::Char('a'));
+        s.key(KeyCode::Char('j'));
+        s.key(KeyCode::Enter);
+        assert_eq!(settings(&s).across, crate::chart::Across::Column(0));
+        // The marker: l from none is the first point; values exact.
+        assert!(
+            s.find("or a click reads a value").is_some(),
+            "{}",
+            s.screen()
+        );
+        for _ in 0..4 {
+            s.key(KeyCode::Char('l'));
+        }
+        let read = s.row(s.app.tabs[0].results().chart.drawn.area.y + 1);
+        assert!(read.contains("day 2026-01-04"), "{read}");
+        assert!(read.contains("revenue 1234567.891"), "exact: {read}");
+        assert!(read.contains("orders 1.5"), "{read}");
+        s.key(KeyCode::Char('h'));
+        s.key(KeyCode::Left);
+        assert_eq!(s.app.tabs[0].results().chart.marker, Some(1));
+        s.key(KeyCode::End);
+        assert_eq!(s.app.tabs[0].results().chart.marker, Some(9));
+        // A click on the plot: the nearest point across.
+        let plot = s.app.tabs[0].results().chart.drawn.plot;
+        s.click_at(plot.x, plot.y + 2);
+        assert_eq!(s.app.tabs[0].results().chart.marker, Some(0));
+        s.click_at(plot.right() - 1, plot.y + 2);
+        assert_eq!(s.app.tabs[0].results().chart.marker, Some(9));
+        // Enter: that row in the grid.
+        s.key(KeyCode::Enter);
+        assert!(!s.charted());
+        assert_eq!(s.app.tabs[0].results().cursor_row(), 9);
+        // Esc drops the marker; Enter without one says how to put one.
+        s.key(KeyCode::Char('p'));
+        s.key(KeyCode::Esc);
+        assert_eq!(s.app.tabs[0].results().chart.marker, None);
+        s.key(KeyCode::Enter);
+        assert!(s.charted());
+        assert!(matches!(&s.app.status, Some(Outcome::Info(m)) if m.contains("marker")));
+    }
+
+    #[test]
+    fn bars_follow_the_marker_and_at_most_six_lines_go_up() {
+        let mut s = Screen::new(100, 24);
+        let rows: Vec<Vec<Value>> = (0..40)
+            .map(|i| vec![Value::text(format!("r{i}")), Value::Int(i)])
+            .collect();
+        s.result(&["name:text", "n:integer"], rows);
+        s.key(KeyCode::Char('p'));
+        for _ in 0..30 {
+            s.key(KeyCode::Char('j'));
+        }
+        let chart = &s.app.tabs[0].results().chart;
+        assert_eq!(chart.marker, Some(29));
+        let (top, shown) = (chart.drawn.scroll.offset.1, chart.drawn.scroll.viewport.1);
+        assert!((top..top + shown).contains(&29), "scrolled to it");
+        assert!(s.find("r29").is_some());
+        s.key(KeyCode::Char('g'));
+        assert_eq!(s.app.tabs[0].results().chart.drawn.scroll.offset.1, 0);
+
+        let mut s = Screen::new(120, 30);
+        let cols = [
+            "x:int", "a:int", "b:int", "c:int", "d:int", "e:int", "f:int", "g:int",
+        ];
+        let row: Vec<Value> = (0..8).map(Value::Int).collect();
+        s.result(&cols, vec![row.clone(), row]);
+        s.key(KeyCode::Char('p'));
+        assert_eq!(settings(&s).up.len(), 6);
+        s.key(KeyCode::Char('u'));
+        s.key(KeyCode::End);
+        s.key(KeyCode::Char(' '));
+        assert!(
+            matches!(&s.app.status, Some(Outcome::Error(e)) if e.contains("At most 6")),
+            "{:?}",
+            s.app.status
+        );
+        assert_eq!(settings(&s).up.len(), 6);
+    }
+
+    #[test]
+    fn a_narrow_chart_keeps_its_labels_clickable() {
+        let mut s = Screen::new(60, 24);
+        s.app.show_catalog = false;
+        s.result(SALES, sales(5));
+        s.key(KeyCode::Char('p'));
+        s.app.layout.editor_percent = 30;
+        // Zoomed in and out, resized to nothing and back.
+        for (w, h) in [(28, 24), (21, 9), (3, 2), (1, 1), (60, 24)] {
+            s.term.backend_mut().resize(w, h);
+            s.term
+                .resize(Rect::new(0, 0, w, h))
+                .expect("the test backend doesn't fail");
+            s.draw();
+        }
+        s.term.backend_mut().resize(30, 24);
+        s.term.resize(Rect::new(0, 0, 30, 24)).expect("resize");
+        s.draw();
+        assert!(s.find("Across ▾  Up ▾  As ▾").is_some(), "{}", s.screen());
+        s.click("Up ▾");
+        assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
     }
 
     #[test]

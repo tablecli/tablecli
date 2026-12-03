@@ -18,7 +18,7 @@ moves the cursor or colours the terminal).
 | 29.2 | The switch between grid and chart | Done |
 | 29.3 | Bars | Done |
 | 29.4 | Lines | Done |
-| 29.5 | Choosing columns, reading a value | Planned |
+| 29.5 | Choosing columns, reading a value | Done |
 | 29.6 | The dashboard's figures over time | Planned |
 | 29.7 | Docs, and a recording | Planned |
 

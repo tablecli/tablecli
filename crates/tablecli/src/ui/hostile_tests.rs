@@ -68,9 +68,10 @@ fn overlay_kind(o: &Overlay) -> usize {
         Overlay::Password { .. } => 21,
         Overlay::Connections { .. } => 22,
         Overlay::History { .. } => 23,
+        Overlay::ChartPick { .. } => 24,
     }
 }
-const OVERLAY_KINDS: usize = 24;
+const OVERLAY_KINDS: usize = 25;
 
 /// Every results view, numbered (as [`overlay_kind`]).
 fn view_kind(v: &View) -> usize {
@@ -209,7 +210,8 @@ impl Screen {
             .into_iter()
             .find(|f| f.kind == tablecli_core::ObjectKind::Table)
             .expect("the table is in the catalog");
-        s.app.open_path_in_tab(session, found.path, NASTY.into());
+        s.app
+            .open_path_in_tab(session, found.path.clone(), NASTY.into());
         s.settle().await;
         s.app.set_focus(Focus::Results);
         s.key(KeyCode::Char('O'));
@@ -218,6 +220,25 @@ impl Screen {
             s.made.push(o);
         }
         s.app.dismiss_overlays();
+        // The rows again, as a chart: bars named by the text column, the
+        // marker on the first (its values read out under the labels).
+        s.app.open_path_in_tab(session, found.path, NASTY.into());
+        s.settle().await;
+        s.app.set_focus(Focus::Results);
+        s.app.show_chart(true);
+        {
+            use crate::chart::{Across, Settings, Shape};
+            let r = s.app.tabs[s.app.tab].results_mut();
+            r.chart.settings = Some(Settings {
+                across: Across::Column(1),
+                up: vec![0],
+                shape: Shape::Bars,
+            });
+            r.chart.by_hand = true;
+            r.chart.marker = Some(0);
+            r.sync_chart();
+        }
+        assert!(s.app.tabs[s.app.tab].chart_shown(), "{:?}", s.app.status);
         // The diagram, in a tab of its own.
         s.app.catalog.first();
         s.app.run_command(":erd");
@@ -318,6 +339,18 @@ impl Screen {
             Overlay::TabList {
                 query: String::new(),
                 selected: 0,
+            },
+            Overlay::ChartPick {
+                pick: crate::chart::Pick::Across,
+                selected: 0,
+            },
+            Overlay::ChartPick {
+                pick: crate::chart::Pick::Up,
+                selected: 1,
+            },
+            Overlay::ChartPick {
+                pick: crate::chart::Pick::As,
+                selected: 5,
             },
             Overlay::CatalogSearch {
                 query: NASTY.into(),

@@ -152,6 +152,14 @@ pub(crate) enum Action {
     ShowChart,
     /// The grid of the shown result set (a click on `Grid`, `:grid`).
     ShowGrid,
+    /// What a chart draws across (its `Across` label).
+    ChartAcross,
+    /// What a chart draws up (its `Up` label).
+    ChartUp,
+    /// Lines or bars (its `As` label).
+    ChartAs,
+    /// The grid, on the row under the chart's marker.
+    ChartRow,
 }
 
 /// Registry entry.
@@ -295,6 +303,28 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "p, click Grid",
         "Back to the grid",
         true,
+    ),
+    a(
+        A::ChartAcross,
+        S::Chart,
+        "a, click Across",
+        "Choose what goes across",
+        true,
+    ),
+    a(
+        A::ChartUp,
+        S::Chart,
+        "u, click Up",
+        "Choose the columns drawn up (Space ticks)",
+        true,
+    ),
+    a(A::ChartAs, S::Chart, "m, click As", "Lines or bars", true),
+    a(
+        A::ChartRow,
+        S::Chart,
+        "⏎, double-click",
+        "Go to the marked row in the grid (← → or a click marks one)",
+        false,
     ),
     a(
         A::Export,
@@ -629,6 +659,9 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::Command => ("Commands", ":"),
         A::Quit => ("Quit", "q"),
         A::ToggleChart if info.scope == S::Chart => ("Grid", "p"),
+        A::ChartAcross => ("Across", "a"),
+        A::ChartUp => ("Up", "u"),
+        A::ChartAs => ("As", "m"),
         A::ToggleChart => ("Chart", "p"),
         _ => (info.label, info.keys),
     }
@@ -818,6 +851,10 @@ impl App {
                 self.show_chart(false);
                 self.set_focus(Focus::Results);
             }
+            A::ChartAcross => self.open_chart_pick(crate::chart::Pick::Across),
+            A::ChartUp => self.open_chart_pick(crate::chart::Pick::Up),
+            A::ChartAs => self.open_chart_pick(crate::chart::Pick::As),
+            A::ChartRow => self.chart_row(),
         }
     }
 }

@@ -895,6 +895,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             diagram::draw_find(frame, app, query, *selected);
         }
         Overlay::TabList { query, selected } => draw_tab_list(frame, app, query, *selected),
+        Overlay::ChartPick { pick, selected } => chart::draw_pick(frame, app, *pick, *selected),
         Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
         Overlay::References { items, selected } => draw_references(frame, app, items, *selected),
         Overlay::Columns { selected } => draw_columns(frame, app, *selected),

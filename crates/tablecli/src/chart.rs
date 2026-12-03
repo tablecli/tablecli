@@ -745,6 +745,248 @@ impl Chart {
             ..Self::default()
         }
     }
+
+    /// The shown row the marker is on, if any.
+    pub(crate) fn marked_row(&self) -> Option<usize> {
+        Some(self.data.points.get(self.marker?)?.row)
+    }
+
+    /// What `pick` offers, in order (see [`choices`]).
+    pub(crate) fn choices(&self, pick: Pick) -> Vec<Choice> {
+        match &self.settings {
+            Some(settings) => choices(pick, &self.names, &self.kinds, settings),
+            None => Vec::new(),
+        }
+    }
+
+    /// Takes `choice` (see [`apply`]); now chosen by hand.
+    pub(crate) fn choose(&mut self, choice: Choice) -> Result<(), String> {
+        let settings = self.settings.as_mut().ok_or("Nothing to chart yet")?;
+        apply(settings, choice.value, &self.kinds)?;
+        self.by_hand = true;
+        Ok(())
+    }
+}
+
+/// What a label of the chart lets one choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pick {
+    Across,
+    Up,
+    As,
+}
+
+/// One entry of a chart's list.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Choice {
+    /// A column's name (cleaned), or what it is.
+    pub(crate) label: String,
+    /// What the column holds, said briefly.
+    pub(crate) hint: &'static str,
+    /// The current choice (ticked, for `Up`).
+    pub(crate) chosen: bool,
+    pub(crate) value: ChoiceValue,
+}
+
+/// What choosing an entry does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChoiceValue {
+    Across(Across),
+    /// Ticks or unticks a column up.
+    Up(usize),
+    As(Shape),
+}
+
+fn kind_hint(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Number => "number",
+        Kind::Time => "time",
+        Kind::Text => "text",
+        Kind::Other => "",
+    }
+}
+
+/// The entries of `pick`'s list: for `Across`, the row's position, then
+/// the columns that can go across (numbers and times for lines; any for
+/// bars, which name a bar by its value); for `Up`, the number columns,
+/// ticked when drawn; for `As`, lines and bars.
+pub(crate) fn choices(
+    pick: Pick,
+    names: &[String],
+    kinds: &[Kind],
+    settings: &Settings,
+) -> Vec<Choice> {
+    let kind = |c: usize| kinds.get(c).copied().unwrap_or(Kind::Other);
+    let columns = 0..names.len().min(kinds.len());
+    match pick {
+        Pick::Across => {
+            let mut out = vec![Choice {
+                label: "the row's position".into(),
+                hint: "1, 2, 3…",
+                chosen: settings.across == Across::Position,
+                value: ChoiceValue::Across(Across::Position),
+            }];
+            out.extend(
+                columns
+                    .filter(|&c| {
+                        settings.shape == Shape::Bars
+                            || matches!(kind(c), Kind::Number | Kind::Time)
+                    })
+                    .map(|c| Choice {
+                        label: names[c].clone(),
+                        hint: kind_hint(kind(c)),
+                        chosen: settings.across == Across::Column(c),
+                        value: ChoiceValue::Across(Across::Column(c)),
+                    }),
+            );
+            out
+        }
+        Pick::Up => columns
+            .filter(|&c| kind(c) == Kind::Number)
+            .map(|c| Choice {
+                label: names[c].clone(),
+                hint: kind_hint(Kind::Number),
+                chosen: settings.up.contains(&c),
+                value: ChoiceValue::Up(c),
+            })
+            .collect(),
+        Pick::As => [Shape::Lines, Shape::Bars]
+            .into_iter()
+            .map(|shape| Choice {
+                label: shape.label().into(),
+                hint: match shape {
+                    Shape::Lines => "over time or a number",
+                    Shape::Bars => "one per row, named",
+                },
+                chosen: settings.shape == shape,
+                value: ChoiceValue::As(shape),
+            })
+            .collect(),
+    }
+}
+
+/// Changes `settings` by `value`. Bars draw one column up, so ticking one
+/// replaces it; lines draw at most [`MAX_UP`]. Lines need a number or a
+/// time across: drawn as lines, a chart across text goes by the row's
+/// position.
+pub(crate) fn apply(
+    settings: &mut Settings,
+    value: ChoiceValue,
+    kinds: &[Kind],
+) -> Result<(), String> {
+    let kind = |c: usize| kinds.get(c).copied().unwrap_or(Kind::Other);
+    match value {
+        ChoiceValue::Across(across) => settings.across = across,
+        ChoiceValue::Up(c) if settings.up.contains(&c) => settings.up.retain(|&u| u != c),
+        ChoiceValue::Up(c) if settings.shape == Shape::Bars => settings.up = vec![c],
+        ChoiceValue::Up(_) if settings.up.len() >= MAX_UP => {
+            return Err(format!("At most {MAX_UP} lines: untick one first"));
+        }
+        ChoiceValue::Up(c) => {
+            settings.up.push(c);
+            settings.up.sort_unstable();
+        }
+        ChoiceValue::As(shape) => {
+            settings.shape = shape;
+            match shape {
+                Shape::Bars => settings.up.truncate(1),
+                Shape::Lines => {
+                    if let Across::Column(c) = settings.across
+                        && !matches!(kind(c), Kind::Number | Kind::Time)
+                    {
+                        settings.across = Across::Position;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+impl App {
+    /// Opens the list of `pick` for the shown chart (showing it first).
+    pub(crate) fn open_chart_pick(&mut self, pick: Pick) {
+        if !self.tabs[self.tab].chart_shown() {
+            self.show_chart(true);
+            if !self.tabs[self.tab].chart_shown() {
+                return;
+            }
+        }
+        let choices = self.tabs[self.tab].results().chart.choices(pick);
+        let selected = choices.iter().position(|c| c.chosen).unwrap_or(0);
+        self.push_overlay(crate::app::Overlay::ChartPick { pick, selected });
+    }
+
+    /// The list of a chart's label: ↑↓ select, Enter (or a click) picks;
+    /// in `Up`, Space (or a click) ticks and Enter closes.
+    pub(crate) fn on_chart_pick_key(&mut self, key: crossterm::event::KeyEvent) {
+        use crossterm::event::KeyCode;
+        let Some(crate::app::Overlay::ChartPick { pick, selected }) = &mut self.overlay else {
+            return;
+        };
+        let pick = *pick;
+        let n = self.tabs[self.tab].results().chart.choices(pick).len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.close_overlay(),
+            KeyCode::Down | KeyCode::Char('j') => {
+                *selected = (*selected + 1).min(n.saturating_sub(1))
+            }
+            KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
+            KeyCode::Home | KeyCode::Char('g') => *selected = 0,
+            KeyCode::End | KeyCode::Char('G') => *selected = n.saturating_sub(1),
+            KeyCode::Char(' ') if pick == Pick::Up => {
+                let i = *selected;
+                self.take_chart_choice(pick, i);
+            }
+            KeyCode::Enter if pick == Pick::Up => self.close_overlay(),
+            KeyCode::Enter => {
+                let i = *selected;
+                self.take_chart_choice(pick, i);
+            }
+            _ => {}
+        }
+    }
+
+    /// A click on entry `i` of a chart's list.
+    pub(crate) fn click_chart_pick(&mut self, i: usize) {
+        let Some(crate::app::Overlay::ChartPick { pick, selected }) = &mut self.overlay else {
+            return;
+        };
+        *selected = i;
+        let pick = *pick;
+        self.take_chart_choice(pick, i);
+    }
+
+    /// Takes entry `i` of `pick`'s list; the lists of `Across` and `As`
+    /// close on it, `Up`'s stays open for more ticks.
+    fn take_chart_choice(&mut self, pick: Pick, i: usize) {
+        let chart = &mut self.tabs[self.tab].results_mut().chart;
+        let Some(choice) = chart.choices(pick).get(i).cloned() else {
+            return;
+        };
+        if let Err(e) = chart.choose(choice) {
+            self.status = Some(Outcome::Error(e));
+        }
+        self.tabs[self.tab].results_mut().sync_chart();
+        if pick != Pick::Up {
+            self.close_overlay();
+        }
+    }
+
+    /// `Enter` on a chart: the grid, on the row the marker is on.
+    pub(crate) fn chart_row(&mut self) {
+        let r = self.tabs[self.tab].results_mut();
+        let Some(row) = r.chart.marked_row() else {
+            self.status = Some(Outcome::Info(
+                "Put the marker on a point first: ← → or a click".into(),
+            ));
+            return;
+        };
+        let col = r.cursor_col();
+        r.jump_to(row, col);
+        r.chart.shown = false;
+        self.set_focus(Focus::Results);
+    }
 }
 
 impl App {
@@ -1041,6 +1283,79 @@ mod tests {
         assert_eq!(few.len(), 10);
         assert_eq!(thin(&[], &[], (0.0, 0.0), 10), Vec::new());
         assert_eq!(thin(&xs, &ys, (0.0, 9_999.0), 0).len(), xs.len());
+    }
+
+    #[test]
+    fn the_lists_offer_what_fits_and_choosing_keeps_settings_sound() {
+        let names: Vec<String> = ["name", "day", "a", "b", "flag"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
+        let kinds = [
+            Kind::Text,
+            Kind::Time,
+            Kind::Number,
+            Kind::Number,
+            Kind::Other,
+        ];
+        let mut s = Settings {
+            across: Across::Column(1),
+            up: vec![2],
+            shape: Shape::Lines,
+        };
+        let labels = |pick, s: &Settings| -> Vec<(String, bool)> {
+            choices(pick, &names, &kinds, s)
+                .into_iter()
+                .map(|c| (c.label, c.chosen))
+                .collect()
+        };
+        // Lines go across a number or a time; bars across anything.
+        assert_eq!(
+            labels(Pick::Across, &s),
+            [
+                ("the row's position".into(), false),
+                ("day".into(), true),
+                ("a".into(), false),
+                ("b".into(), false)
+            ]
+        );
+        assert_eq!(
+            labels(Pick::Up, &s),
+            [("a".into(), true), ("b".into(), false)]
+        );
+        assert_eq!(
+            labels(Pick::As, &s),
+            [("lines".into(), true), ("bars".into(), false)]
+        );
+        // Ticking: in the result's order; unticking.
+        apply(&mut s, ChoiceValue::Up(3), &kinds).expect("tick");
+        assert_eq!(s.up, [2, 3]);
+        apply(&mut s, ChoiceValue::Up(2), &kinds).expect("untick");
+        assert_eq!(s.up, [3]);
+        // Bars draw one: as bars the first stays; a tick replaces it.
+        apply(&mut s, ChoiceValue::Up(2), &kinds).expect("tick");
+        apply(&mut s, ChoiceValue::As(Shape::Bars), &kinds).expect("bars");
+        assert_eq!(s.up, [2]);
+        apply(&mut s, ChoiceValue::Up(3), &kinds).expect("replace");
+        assert_eq!(s.up, [3]);
+        assert_eq!(
+            choices(Pick::Across, &names, &kinds, &s).len(),
+            6,
+            "any column"
+        );
+        // Bars across text, then lines: across goes by position.
+        apply(&mut s, ChoiceValue::Across(Across::Column(0)), &kinds).expect("text");
+        apply(&mut s, ChoiceValue::As(Shape::Lines), &kinds).expect("lines");
+        assert_eq!(s.across, Across::Position);
+        // At most six lines.
+        let mut wide = Settings {
+            across: Across::Position,
+            up: (0..6).collect(),
+            shape: Shape::Lines,
+        };
+        let kinds = [Kind::Number; 8];
+        assert!(apply(&mut wide, ChoiceValue::Up(7), &kinds).is_err());
+        assert_eq!(wide.up.len(), 6);
     }
 
     #[test]

@@ -470,6 +470,14 @@ mod tests {
         );
     }
 
+    /// The keys in a registry entry's `keys` (`"W ⌘W, ×"` → `W`, `⌘W`,
+    /// `×`), leaving out the mouse (`click a header`).
+    fn key_tokens(keys: &str) -> impl Iterator<Item = &str> {
+        keys.split(", ")
+            .filter(|group| !group.contains("click"))
+            .flat_map(|group| group.split(' '))
+    }
+
     /// `p` (grid ↔ chart) is no other key of the results pane or of every
     /// pane, in either preset.
     #[test]
@@ -478,12 +486,49 @@ mod tests {
             matches!(i.scope, Scope::Results | Scope::Global | Scope::Chart)
                 && i.action != Action::ToggleChart
         }) {
-            assert!(!info.keys.split([' ', ',']).any(|k| k == "p"), "{info:?}");
+            assert!(!key_tokens(info.keys).any(|k| k == "p"), "{info:?}");
         }
         for (name, texts) in MODELESS {
             let info = find_action(name).expect("resolves");
             if matches!(info.scope, Scope::Results | Scope::Global) {
                 assert!(!texts.contains(&"p"), "{name}");
+            }
+        }
+    }
+
+    /// The chart's own keys (`a` across, `u` up, `m` as, `p` the grid) are
+    /// no global key in either preset, nor one of the grid's keys that go
+    /// on working on a chart (copy, export, filter, pages).
+    #[test]
+    fn the_charts_keys_are_free_in_both_presets() {
+        let chart_keys = ["a", "u", "m", "p"];
+        // Global single keys handled in code (`App::on_key`), besides the
+        // registry: they must stay clear of the chart's.
+        let global = "123?qHLMBz<>+=-_tWUT]'[cn";
+        for k in chart_keys {
+            assert!(!global.contains(k), "{k}");
+        }
+        for info in ACTIONS.iter().filter(|i| {
+            i.scope == Scope::Global
+                || (i.scope == Scope::Chart
+                    && !matches!(
+                        i.action,
+                        Action::ToggleChart
+                            | Action::ChartAcross
+                            | Action::ChartUp
+                            | Action::ChartAs
+                    ))
+        }) {
+            for k in chart_keys {
+                assert!(!key_tokens(info.keys).any(|t| t == k), "{info:?}");
+            }
+        }
+        for (name, texts) in MODELESS {
+            let info = find_action(name).expect("resolves");
+            if matches!(info.scope, Scope::Results | Scope::Global) {
+                for k in chart_keys {
+                    assert!(!texts.contains(&k), "{name}");
+                }
             }
         }
     }
