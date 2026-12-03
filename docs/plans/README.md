@@ -186,7 +186,7 @@ on the first day CI ran on every push: see
 
 ## Milestone 28
 
-The server at a glance (planned): a dashboard per connection (sessions,
+The server at a glance (done): a dashboard per connection (sessions,
 locks, queries per second, sizes, slow queries) that is on screen and not
 behind a key, maintenance actions that say what they do, and the
 messages a server sends back (done: 28.1), for Postgres, MySQL and

@@ -74,6 +74,11 @@ install, delete `tablecli-duckdb`: everything else works.
 - 📈 **Charts:** any result with a number is one click from a chart, lines
   over time or bars by name, guessed from its columns; choose what goes
   across and up, read exact values with a marker.
+- 🩺 **Dashboard:** one click from any connection: sessions, who blocks
+  whom, queries per second with a line over time, table and index sizes,
+  slow queries; cancel a query or end a session from the row. Maintenance
+  actions that say what they do and what they lock. Postgres, MySQL and
+  MariaDB, SQLite and DuckDB.
 - 📁 **Files and S3:** a folder or an S3 bucket in the catalog; CSV, Parquet
   and JSON files open like tables, partitions as one table, SQL across them.
 - 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
@@ -87,6 +92,8 @@ install, delete `tablecli-duckdb`: everything else works.
 - 🎨 **Themes:** dark, light, nord, gruvbox, dracula, solarized; preview
   with `:theme`, change any colour.
 - 🤖 **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
+
+![tablecli dashboard on Postgres: the overview with figures over time, sessions, a blocked query freed from the Locks page, and the Maintenance page](docs/demo/dashboard.gif)
 
 ![tablecli charts: revenue by week as a line with a marker reading a value, then revenue by category as bars](docs/demo/chart.gif)
 

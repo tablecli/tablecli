@@ -143,6 +143,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — The dashboard in the README, with a recording
+
+The README's feature list has the dashboard, and under it
+`docs/demo/dashboard.gif` (2 MB): the overview with its figures over
+time, Sessions, a blocked query freed from the Locks page, Tables,
+Indexes, Queries and Maintenance, on Postgres. It is recorded from
+`docs/demo/dashboard.tape` against a throwaway server that
+`docs/demo/make-demo-pg.sh` starts in a container, with a small load and
+one session waiting for another's lock, so the pages have something to
+show; the server has no password and listens on this machine only. With
+this, milestone 28 is done, and milestone 29 with it.
+
 ### 2026-12-03 — SQLite's tables by size: a share of the file to one decimal
 
 The Tables page of the SQLite dashboard showed each table's share of the

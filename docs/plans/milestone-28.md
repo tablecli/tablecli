@@ -33,7 +33,7 @@ Three rules for the whole milestone:
 | 28.5 | Maintenance, with what each action does | Done |
 | 28.6 | MySQL and MariaDB | Done |
 | 28.7 | SQLite and DuckDB | Done |
-| 28.8 | Docs, and a recording | Planned |
+| 28.8 | Docs, and a recording | Done |
 
 ## 28.1 Messages from the server are shown
 
@@ -327,6 +327,12 @@ the adapters.
 messages), the README's feature list, `docs/adapters.md` and
 `docs/plugins.md` (how an adapter gives its pages), and a recording of the
 Postgres dashboard for the README.
+
+Done: the docs came with each task; the README's feature list has the
+dashboard, and `docs/demo/dashboard.gif` is recorded from
+`docs/demo/dashboard.tape` against the server `docs/demo/make-demo-pg.sh`
+starts. The recording opens the dashboard with its command: the tool that
+records it has no mouse.
 
 ## Checked by doing
 

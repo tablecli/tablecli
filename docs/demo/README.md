@@ -22,6 +22,11 @@ Tools: `vhs` (which needs `ttyd` and `ffmpeg`), the `sqlite3` CLI, and a
 a query by week drawn as a line, then one by category drawn as bars. It is
 shown under the README's feature list.
 
+`dashboard.tape` records `dashboard.gif`: the dashboard of a throwaway
+Postgres that `make-demo-pg.sh start` runs in a container (Docker; pull
+`postgres:17-alpine` first), with a small load and a blocked session on it.
+The tape starts the server and removes it at the end.
+
 `demo.gif` is committed and shown at the top of the README. Re-record it
 when the UI changes visibly, rather than on every change: each version
 stays in git history (about 3 MB).
