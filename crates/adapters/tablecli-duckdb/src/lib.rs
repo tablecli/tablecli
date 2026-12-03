@@ -37,6 +37,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &["duckdb"],
     file_extensions: &["duckdb", "ddb"],

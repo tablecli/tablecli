@@ -30,6 +30,9 @@ pub struct Capabilities {
     /// Statements run on one session that understands `BEGIN`, `COMMIT`
     /// and `ROLLBACK`, so the app can offer a manual-commit mode.
     pub transactions: bool,
+    /// Whether [`Connection::dashboard`] has pages, and on which connection
+    /// they run.
+    pub dashboard: crate::dashboard::DashboardSupport,
 }
 
 /// Static metadata about an adapter.
@@ -141,6 +144,15 @@ pub trait Connection: Send + Sync {
     /// was learned while the statement ran, not ask the server now.
     fn transaction_open(&self) -> Option<bool> {
         None
+    }
+
+    /// The dashboard's pages, written for the server this connection
+    /// reaches (its version, what is installed, what the role may read).
+    /// Called once, when the dashboard is first shown, on the connection
+    /// its pages run on ([`Capabilities::dashboard`]). `None`: no
+    /// dashboard.
+    async fn dashboard(&self) -> Result<Option<crate::dashboard::Dashboard>> {
+        Ok(None)
     }
 
     /// A handle that cancels the currently running statement from any task.

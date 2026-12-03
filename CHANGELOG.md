@@ -203,6 +203,27 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — An adapter says what its dashboard has
+
+The first step of the dashboard (milestone 28.2): its pages are data an
+adapter returns, not code in the application. `Connection::dashboard()`
+answers, for the server it reaches, a list of pages: each has a short
+name, a title, a line saying what it shows, and is figures read from one
+row (a label, a unit, an optional column holding the maximum, and whether
+it is a counter, shown as a rate), rows for the grid with actions on a
+row (a statement with `{column}` places that `RowAction::statement_for`
+fills with literals, never with pasted text, and whether it writes), a
+list of maintenance actions, or a note saying what the page needs. A new
+adapter thus gets a dashboard without touching the binary, and a plugin
+can have one.
+
+Whether an adapter has a dashboard, and on which connection it runs, is a
+capability (`Capabilities::dashboard`: none, the tab's connection, or one
+of its own) rather than part of `dashboard()`'s answer as the plan had
+it: the application must know it before asking, since on a server the
+question itself goes over the dashboard's own connection, not behind a
+long query on the tab's. `DASHBOARD` names the catalog row the
+application will add for it. The decision is ADR 0020.
 
 ### 2026-12-03 — A message too long for what is left is cut, not dropped
 

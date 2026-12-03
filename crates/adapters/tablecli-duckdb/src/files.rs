@@ -31,6 +31,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: false,
         transactions: false,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &["s3"],
     file_extensions: &[],

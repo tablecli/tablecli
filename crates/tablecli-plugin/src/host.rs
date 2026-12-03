@@ -747,6 +747,7 @@ mod tests {
                 cancel: false,
                 ddl: false,
                 transactions: false,
+                dashboard: tablecli_core::DashboardSupport::None,
             },
             url_schemes: &["mute"],
             file_extensions: &[],

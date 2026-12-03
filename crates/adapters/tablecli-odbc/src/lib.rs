@@ -33,6 +33,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: false,
         ddl: false,
         transactions: false,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &["odbc"],
     file_extensions: &[],

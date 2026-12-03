@@ -11,6 +11,12 @@ use std::fmt;
 /// connects to it with the same settings.
 pub const OTHER_DATABASES: &str = "Other databases";
 
+/// The row the application puts first under a connection whose adapter
+/// has a dashboard ([`crate::Capabilities::dashboard`]), as an
+/// [`ObjectKind::Other`] entry: opening it opens the dashboard. An
+/// adapter's own first-level entries don't use this name with that kind.
+pub const DASHBOARD: &str = "Dashboard";
+
 /// What a catalog node represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ObjectKind {

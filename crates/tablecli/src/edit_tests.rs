@@ -939,6 +939,7 @@ static WITHOUT_TRANSACTIONS: tablecli_core::AdapterInfo = tablecli_core::Adapter
         cancel: true,
         ddl: true,
         transactions: false,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &[],
     file_extensions: &[],

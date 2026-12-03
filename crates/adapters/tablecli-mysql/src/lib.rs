@@ -51,6 +51,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &["mysql", "mariadb"],
     file_extensions: &[],

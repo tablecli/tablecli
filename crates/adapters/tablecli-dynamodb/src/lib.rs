@@ -39,6 +39,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: false,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &["dynamodb"],
     file_extensions: &[],

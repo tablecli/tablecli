@@ -33,6 +33,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
+        dashboard: tablecli_core::DashboardSupport::None,
     },
     url_schemes: &["sqlite", "sqlite3"],
     file_extensions: &["db", "sqlite", "sqlite3", "db3"],
