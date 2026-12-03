@@ -183,6 +183,12 @@ pub(crate) enum Msg {
         tab: u64,
         msg: crate::dashboard::DashMsg,
     },
+    /// The maintenance actions for an object, read (`maintenance.rs`).
+    Maintenance {
+        session: SessionId,
+        on: String,
+        result: Result<Vec<crate::maintenance::Entry>, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -309,6 +315,17 @@ pub(crate) enum Overlay {
     },
     /// Actions on the selected row of a dashboard page (`m`, right-click).
     RowActions { selected: usize },
+    /// Maintenance actions (`maintenance.rs`): the database's, from the
+    /// dashboard, or a table's, from its catalog menu. Empty: not offered
+    /// (read-only, none for it); `why` says so.
+    Maintenance {
+        session: SessionId,
+        /// What they work on, for the title (`public.orders`).
+        on: String,
+        entries: Vec<crate::maintenance::Entry>,
+        selected: usize,
+        why: Option<String>,
+    },
 }
 
 impl Overlay {
@@ -385,6 +402,11 @@ pub(crate) enum ConfirmAction {
         then: crate::connections::TrustThen,
         /// First line of the review shown (it scrolls).
         scroll: u16,
+    },
+    /// Run a maintenance action in a tab on `session` (`maintenance.rs`).
+    Maintenance {
+        session: SessionId,
+        entry: Box<crate::maintenance::Entry>,
     },
     /// Run a dashboard row action (`dashboard.rs`) on its connection.
     DashboardRow {
@@ -807,6 +829,11 @@ impl App {
                 self.on_connected(session, result);
             }
             Msg::Dashboard { tab, msg } => self.on_dashboard_msg(tab, msg),
+            Msg::Maintenance {
+                session,
+                on,
+                result,
+            } => self.on_maintenance_listed(session, on, result),
             Msg::FormTested(result) => {
                 if let Some(form) = &mut self.form {
                     form.message = Some(match result {
@@ -1511,6 +1538,10 @@ impl App {
                 if let (Some(&(_, i)), Some(Overlay::RowActions { .. })) = (row, &self.overlay) {
                     self.close_overlay();
                     self.pick_row_action(i);
+                } else if let (Some(&(_, i)), Some(Overlay::Maintenance { .. })) =
+                    (row, &self.overlay)
+                {
+                    self.pick_maintenance(i);
                 } else if let (Some(&(_, i)), Some(Overlay::CatalogMenu { .. })) =
                     (row, &self.overlay)
                 {
@@ -2834,6 +2865,10 @@ impl App {
             self.on_row_actions_key(key);
             return;
         }
+        if matches!(self.overlay, Some(Overlay::Maintenance { .. })) {
+            self.on_maintenance_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::History { .. })) {
             self.on_history_key(key);
             return;
@@ -3092,6 +3127,9 @@ impl App {
                     ConfirmAction::Quit => self.should_quit = true,
                     ConfirmAction::DashboardRow { tab, sql, label } => {
                         self.run_row_action(tab, sql, label);
+                    }
+                    ConfirmAction::Maintenance { session, entry } => {
+                        self.run_maintenance(session, &entry);
                     }
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
                     ConfirmAction::Import(plan) => self.run_import(*plan),
@@ -3716,8 +3754,26 @@ impl App {
         let connection_label = session.label.clone();
         let profile_id = session.profile_id.clone();
         let adapter_id = session.adapter.info().id;
+        // Checked when its turn comes: a transaction may have opened since.
+        if let Work::Outside(statements) = &work
+            && self.tx_state(session_id).open
+        {
+            let first = statements.first().cloned().unwrap_or_default();
+            self.tabs[ti].running = None;
+            self.tabs[ti].show_message(
+                crate::view::Tone::Error,
+                format!(
+                    "Not run: this can't run inside a transaction, and one is open on this \
+                     connection. Commit or roll back first (:commit, :rollback).\n\n  {first}"
+                ),
+            );
+            return;
+        }
+        let outside = matches!(work, Work::Outside(_));
         let (statements, keep_results_until, rollback_on_error, one_row_each, alone) = match work {
-            Work::Statements(statements) => (statements, None, false, None, false),
+            Work::Statements(statements) | Work::Outside(statements) => {
+                (statements, None, false, None, false)
+            }
             Work::Apply { edits, reread } => {
                 let a = self.apply_run(session_id, edits, reread);
                 (
@@ -3757,7 +3813,7 @@ impl App {
             without_transaction: alone,
         });
         let spec = RunSpec {
-            begin: self.needs_begin(session_id, &statements),
+            begin: !outside && self.needs_begin(session_id, &statements),
             rollback_on_error,
             reread_after_partial: keep_results_until.filter(|_| alone),
             one_row_each,
@@ -3882,13 +3938,17 @@ pub(crate) enum Work {
     /// they get a transaction of their own is decided when the run starts
     /// (see [`App::apply_run`]).
     Apply { edits: Vec<String>, reread: String },
+    /// Statements that can't run inside a transaction (`VACUUM`, a
+    /// maintenance action): none is opened for them in manual mode, and
+    /// with one open when their turn comes, nothing runs.
+    Outside(Vec<String>),
 }
 
 impl Work {
     /// The statements as reviewed (an apply's edits).
     fn statements(&self) -> &[String] {
         match self {
-            Self::Statements(s) => s,
+            Self::Statements(s) | Self::Outside(s) => s,
             Self::Apply { edits, .. } => edits,
         }
     }

@@ -208,6 +208,12 @@ pub(crate) struct Dashboard {
     parked: bool,
     /// The connection's name, for what a restored dashboard says.
     pub(crate) connection: String,
+    /// Its connection is read-only: no maintenance is offered.
+    pub(crate) read_only: bool,
+    /// Where the page was drawn last, and the lines of an actions page's
+    /// entries there (first, past the last, entry), for clicks.
+    pub(crate) drawn_area: Rect,
+    pub(crate) drawn_entries: Vec<(usize, usize, usize)>,
 }
 
 impl Dashboard {
@@ -232,6 +238,9 @@ impl Dashboard {
             in_editor: None,
             parked: false,
             connection: String::new(),
+            read_only: false,
+            drawn_area: Rect::default(),
+            drawn_entries: Vec::new(),
         }
     }
 
@@ -267,6 +276,26 @@ impl Dashboard {
             .take(self.page_count())
             .map(|p| p.spec.name.clone())
             .collect()
+    }
+
+    /// Every maintenance action of its pages, once they are known.
+    pub(crate) fn actions(&self) -> Option<Vec<tablecli_core::dashboard::Maintenance>> {
+        matches!(self.stage, Stage::Ready).then(|| {
+            self.pages
+                .iter()
+                .filter_map(|p| match &p.spec.content {
+                    Content::Actions(a) => Some(a.clone()),
+                    _ => None,
+                })
+                .flatten()
+                .collect()
+        })
+    }
+
+    /// The page shown is an actions page.
+    pub(crate) fn on_actions(&self) -> bool {
+        self.current()
+            .is_some_and(|p| matches!(p.spec.content, Content::Actions(_)))
     }
 
     /// The page shown, once the pages are known.
@@ -367,6 +396,7 @@ impl Dashboard {
             Content::Rows(r) => r.sql.clone(),
             Content::Actions(list) => list
                 .iter()
+                .filter(|a| a.scope == tablecli_core::dashboard::ActionScope::Database)
                 .map(|a| format!("-- {}: {}\n{};", a.name, a.about, a.statement))
                 .collect::<Vec<_>>()
                 .join("\n\n"),
@@ -489,9 +519,29 @@ impl PaneView for Dashboard {
         self.scroll.jump(axis, index, content);
     }
 
+    fn on_click(&mut self, _area: Rect, x: u16, y: u16, _double: bool) -> Handled {
+        let a = self.drawn_area;
+        if !self.on_actions() || !a.contains(ratatui::layout::Position::new(x, y)) {
+            return Handled::No;
+        }
+        let line = self.scroll.offset.1 + usize::from(y - a.y);
+        match self
+            .drawn_entries
+            .iter()
+            .find(|(first, end, _)| (*first..*end).contains(&line))
+        {
+            Some(&(_, _, i)) => Handled::Do(Action::DashboardRowPick(i)),
+            None => Handled::Yes,
+        }
+    }
+
     fn on_key(&mut self, key: &KeyEvent) -> Handled {
         if self.parked && key.code == KeyCode::Enter && key.modifiers.is_empty() {
             return Handled::Do(Action::DashboardRefresh);
+        }
+        // An actions page: Enter lists them to pick one.
+        if self.on_actions() && key.code == KeyCode::Enter && key.modifiers.is_empty() {
+            return Handled::Do(Action::DashboardRowMenu);
         }
         if let Some(action) = key_action(key) {
             return Handled::Do(action);
@@ -710,6 +760,13 @@ impl App {
         if !d.shown {
             return;
         }
+        let read_only = self.maintenance_refused(d.session).is_some();
+        if let Some(d) = self.tabs[ti].dashboard.as_deref_mut() {
+            d.read_only = read_only;
+        }
+        let Some(d) = self.tabs[ti].dashboard.as_deref() else {
+            return;
+        };
         match d.stage {
             Stage::Waiting if d.parked => {}
             Stage::Waiting => self.start_dashboard(ti),
@@ -1200,11 +1257,15 @@ impl App {
         }
     }
 
-    /// `m`, a right-click on a row: the row's actions.
+    /// `m`, a right-click on a row: the row's actions (on an actions
+    /// page, the list of them).
     pub(crate) fn open_row_actions(&mut self) {
         let Some(d) = self.tabs[self.tab].dashboard.as_deref() else {
             return;
         };
+        if d.shown && d.on_actions() {
+            return self.dashboard_maintenance(None);
+        }
         if d.grid().is_none() {
             self.status = Some(Outcome::Error(
                 "Actions are on the rows of a page like Sessions".into(),
@@ -1256,6 +1317,12 @@ impl App {
 
     /// A click on row action `i` of the menu, or one in the hint bar.
     pub(crate) fn pick_row_action(&mut self, i: usize) {
+        if self.tabs[self.tab]
+            .dashboard_shown()
+            .is_some_and(Dashboard::on_actions)
+        {
+            return self.dashboard_maintenance(Some(i));
+        }
         let Some(action) = self.dashboard_row_actions().into_iter().nth(i) else {
             return;
         };

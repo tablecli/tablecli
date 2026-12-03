@@ -64,7 +64,7 @@ pub(crate) fn fake(support: DashboardSupport) -> &'static Fake {
         capabilities: Capabilities {
             cancel: false,
             ddl: false,
-            transactions: false,
+            transactions: true,
             dashboard: support,
         },
         url_schemes: &[],
@@ -149,12 +149,44 @@ pub(crate) fn pages() -> Pages {
                 "Maintenance",
                 "Maintenance",
                 "Upkeep",
-                vec![Maintenance {
-                    name: "Analyze".into(),
-                    about: "Refreshes the planner's statistics".into(),
-                    locks: "Nothing that blocks".into(),
-                    statement: "ANALYZE".into(),
-                }],
+                vec![
+                    Maintenance::new(
+                        "Analyze",
+                        "Refreshes the planner's statistics in the database app",
+                        "Nothing that blocks",
+                        "ANALYZE (VERBOSE)",
+                    ),
+                    Maintenance::new(
+                        "Vacuum",
+                        "Makes dead rows' space reusable in the database app",
+                        "Reads and writes go on",
+                        "VACUUM (VERBOSE)",
+                    )
+                    .outside_transaction(),
+                    Maintenance::new(
+                        "Vacuum",
+                        "Makes the table's dead rows' space reusable",
+                        "Reads and writes go on",
+                        "VACUUM (VERBOSE) {object}",
+                    )
+                    .for_table()
+                    .outside_transaction(),
+                    Maintenance::new(
+                        "Refresh",
+                        "Runs the view's query again",
+                        "Nothing can read the view meanwhile",
+                        "REFRESH MATERIALIZED VIEW {object}",
+                    )
+                    .for_materialized_view(),
+                    Maintenance::new(
+                        "Refresh concurrently",
+                        "Updates the view's rows in place",
+                        "Reads go on",
+                        "REFRESH MATERIALIZED VIEW CONCURRENTLY {object}",
+                    )
+                    .for_materialized_view()
+                    .only_if("SELECT unique_index({object_text})"),
+                ],
             ),
         ],
     }
@@ -211,6 +243,14 @@ impl Connection for FakeConn {
                     "ERROR: permission denied for view secret".into(),
                 ));
             }
+            s if s.starts_with("SELECT unique_index(") => {
+                sink.set_columns(vec![Column::new("ok", "bool")]);
+                let _ = sink.push(vec![Value::Bool(s.contains("mv_unique"))]).await;
+            }
+            s if s.starts_with("VACUUM") => {
+                sink.message(tablecli_core::Message::new("INFO", "vacuuming"))
+                    .await;
+            }
             s if s.starts_with("SELECT cancel(") || s.starts_with("SELECT look(") => {
                 sink.set_columns(vec![Column::new("ok", "bool")]);
                 let _ = sink.push(vec![Value::Bool(true)]).await;
@@ -220,11 +260,17 @@ impl Connection for FakeConn {
         Ok(sink.finish(None).await)
     }
 
-    async fn children(&self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
-        Ok(vec![CatalogEntry::branch(
-            tablecli_core::ObjectKind::Schema,
-            "public",
-        )])
+    async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        use tablecli_core::ObjectKind::{MaterializedView, Schema, Table};
+        Ok(match parent.segments().len() {
+            0 => vec![CatalogEntry::branch(Schema, "public")],
+            1 => vec![
+                CatalogEntry::branch(Table, "Odd Name"),
+                CatalogEntry::branch(MaterializedView, "mv_plain"),
+                CatalogEntry::branch(MaterializedView, "mv_unique"),
+            ],
+            _ => Vec::new(),
+        })
     }
 
     async fn dashboard(&self) -> Result<Option<Pages>> {
@@ -972,6 +1018,230 @@ async fn the_row_menu_shows_every_description() {
         "{}",
         small.screen()
     );
+}
+
+// ----- maintenance ----------------------------------------------------------------
+
+/// The page of the database's actions, with the mouse: a click on one
+/// shows its name, what it does, what it locks and its statement and asks;
+/// it then runs in a Maintenance tab on the connection's own session (not
+/// the dashboard's), with what the server said, and is in the history.
+#[tokio::test]
+async fn a_maintenance_action_asks_then_runs_in_a_tab_on_the_session() {
+    use crossterm::event::MouseButton::Left;
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_with_state(
+        adapter,
+        Some(tablecli_store::StateDb::in_memory().expect("db")),
+    )
+    .await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    let mut m = Mouse::new(180, 40);
+    m.draw(&mut app);
+    m.click(&mut app, "Maintenance", Left);
+    m.draw(&mut app);
+    // Only the database's actions on the page, not the table's.
+    assert!(m.find("VACUUM (VERBOSE)").is_some(), "{}", m.screen());
+    assert!(m.find("{object}").is_none(), "{}", m.screen());
+    let (x, y) = m.find("2  Vacuum").expect("the action");
+    m.click_at(&mut app, x + 4, y, Left);
+    let Some(Overlay::Confirm { message, .. }) = app.overlay.clone() else {
+        panic!("asks first: {:?}\n{}", app.overlay, m.screen());
+    };
+    for part in [
+        "Vacuum on Fake?",
+        "Makes dead rows' space reusable in the database app",
+        "Locks: Reads and writes go on",
+        "VACUUM (VERBOSE)",
+        "outside a transaction",
+    ] {
+        assert!(message.contains(part), "{part:?} in {message}");
+    }
+    m.click(&mut app, "y run", Left);
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.on(1), ["VACUUM (VERBOSE)"], "on the session");
+    assert!(!adapter.log.on(2).iter().any(|s| s.starts_with("VACUUM")));
+    let tab = &app.tabs[app.tab];
+    assert_eq!(tab.name, "Maintenance");
+    let said = tab.view.message_text().unwrap_or_default();
+    assert!(said.contains("INFO: vacuuming"), "{said}");
+    let history = app
+        .state
+        .as_ref()
+        .expect("state")
+        .history("", 10)
+        .expect("history");
+    assert!(
+        history.iter().any(|h| h.sql == "VACUUM (VERBOSE)"),
+        "{history:?}"
+    );
+    // The next action reuses the idle Maintenance tab.
+    let tabs = app.tabs.len();
+    app.select_tab(1);
+    app.dashboard_maintenance(Some(0));
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    settle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs.len(), tabs);
+    assert_eq!(
+        adapter.log.on(1).last().map(String::as_str),
+        Some("ANALYZE (VERBOSE)")
+    );
+}
+
+/// Read-only: the page, its list and a table's say none is offered.
+#[tokio::test]
+async fn read_only_offers_no_maintenance() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.read_only = true;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(5));
+    settle(&mut app, &mut rx).await;
+    let text = dash(&app).message_text().unwrap_or_default();
+    assert!(text.contains("isn't offered in read-only mode"), "{text}");
+    assert!(crate::ui::dashboard::row_hints(&app).is_empty());
+    app.open_row_actions();
+    assert!(
+        matches!(&app.overlay, Some(Overlay::Maintenance { entries, why: Some(w), .. })
+            if entries.is_empty() && w.contains("read-only")),
+        "{:?}",
+        app.overlay
+    );
+    app.dismiss_overlays();
+    let table = ObjectPath::root()
+        .child(tablecli_core::ObjectKind::Schema, "public")
+        .child(tablecli_core::ObjectKind::Table, "Odd Name");
+    app.open_maintenance_for(0, table);
+    assert!(
+        matches!(&app.overlay, Some(Overlay::Maintenance { entries, .. }) if entries.is_empty())
+    );
+    settle(&mut app, &mut rx).await;
+    assert!(!adapter.log.ran().iter().any(|(_, s)| s.contains("VACUUM")));
+}
+
+/// With a transaction open in manual commit, an action that can't run in
+/// one says so and runs nothing (when picked, and when its turn comes);
+/// one that can runs; with none open, none is opened for it.
+#[tokio::test]
+async fn an_open_transaction_refuses_what_cannot_run_in_one() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(5));
+    settle(&mut app, &mut rx).await;
+    // Manual mode, nothing open: no BEGIN before VACUUM.
+    app.transactions.entry(0).or_default().manual = true;
+    app.dashboard_maintenance(Some(1));
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.on(1), ["VACUUM (VERBOSE)"], "no BEGIN");
+    // Open: refused when picked.
+    app.transactions.entry(0).or_default().open = true;
+    let dash_tab = app
+        .tab_index(
+            app.tabs
+                .iter()
+                .find(|t| t.dashboard.is_some())
+                .map(|t| t.id)
+                .unwrap_or(0),
+        )
+        .unwrap_or(0);
+    app.select_tab(dash_tab);
+    app.dashboard_maintenance(Some(1));
+    assert!(
+        matches!(&app.status, Some(Outcome::Error(e)) if e.contains("can't run inside a transaction")),
+        "{:?}",
+        app.status
+    );
+    assert!(app.overlay.is_none(), "nothing asked");
+    // Refused when its turn comes too (a transaction opened meanwhile).
+    let entry = crate::maintenance::Entry {
+        action: Maintenance::new("Vacuum", "a", "b", "VACUUM (VERBOSE)").outside_transaction(),
+        sql: "VACUUM (VERBOSE)".into(),
+    };
+    app.run_maintenance(0, &entry);
+    settle(&mut app, &mut rx).await;
+    let said = app.tabs[app.tab].view.message_text().unwrap_or_default();
+    assert!(said.starts_with("Not run"), "{said}");
+    assert_eq!(adapter.log.on(1), ["VACUUM (VERBOSE)"], "nothing more ran");
+    // One that can run in a transaction does.
+    app.select_tab(dash_tab);
+    app.dashboard_maintenance(Some(0));
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    settle(&mut app, &mut rx).await;
+    assert_eq!(
+        adapter.log.on(1).last().map(String::as_str),
+        Some("ANALYZE (VERBOSE)")
+    );
+}
+
+/// **Maintenance…** in a table's menu, with the mouse: the table's actions
+/// with its qualified, quoted name; a materialized view gets its own, the
+/// concurrent refresh only with a unique index.
+#[tokio::test]
+async fn a_tables_menu_offers_its_maintenance_with_the_name_quoted() {
+    use crossterm::event::MouseButton::{Left, Right};
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.set_focus(crate::app::Focus::Catalog);
+    app.catalog.first();
+    app.catalog.move_by(2);
+    if let Some(r) = app.catalog.expand() {
+        app.spawn_load(r);
+    }
+    settle(&mut app, &mut rx).await;
+    let mut m = Mouse::new(100, 30);
+    m.draw(&mut app);
+    m.click(&mut app, "Odd Name", Right);
+    m.click(&mut app, "Maintenance…", Left);
+    settle(&mut app, &mut rx).await;
+    m.draw(&mut app);
+    let Some(Overlay::Maintenance { entries, .. }) = app.overlay.clone() else {
+        panic!("{:?}\n{}", app.overlay, m.screen());
+    };
+    let sql: Vec<&str> = entries.iter().map(|e| e.sql.as_str()).collect();
+    assert_eq!(sql, [r#"VACUUM (VERBOSE) "public"."Odd Name""#]);
+    m.click(&mut app, "1  Vacuum", Left);
+    assert!(
+        matches!(app.overlay, Some(Overlay::Confirm { .. })),
+        "{}",
+        m.screen()
+    );
+    m.click(&mut app, "y run", Left);
+    settle(&mut app, &mut rx).await;
+    // The actions were asked of the session (no dashboard open), then it ran.
+    assert_eq!(
+        adapter.log.on(1),
+        ["dashboard()", r#"VACUUM (VERBOSE) "public"."Odd Name""#]
+    );
+
+    let view = |name: &str| {
+        ObjectPath::root()
+            .child(tablecli_core::ObjectKind::Schema, "public")
+            .child(tablecli_core::ObjectKind::MaterializedView, name)
+    };
+    for (name, want) in [("mv_plain", 1), ("mv_unique", 2)] {
+        app.dismiss_overlays();
+        app.open_maintenance_for(0, view(name));
+        settle(&mut app, &mut rx).await;
+        let Some(Overlay::Maintenance { entries, .. }) = &app.overlay else {
+            panic!("{:?}", app.overlay);
+        };
+        assert_eq!(entries.len(), want, "{name}: {entries:?}");
+        assert_eq!(
+            entries[0].sql,
+            format!(r#"REFRESH MATERIALIZED VIEW "public"."{name}""#)
+        );
+    }
 }
 
 // ----- on a real Postgres ---------------------------------------------------------

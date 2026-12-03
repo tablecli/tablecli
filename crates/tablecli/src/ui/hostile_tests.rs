@@ -69,6 +69,7 @@ fn nasty_dashboard(page: usize) -> crate::dashboard::Dashboard {
                     about: NASTY.into(),
                     locks: NASTY.into(),
                     statement: NASTY.into(),
+                    ..Default::default()
                 }],
             ),
         ],
@@ -131,9 +132,10 @@ fn overlay_kind(o: &Overlay) -> usize {
         Overlay::History { .. } => 23,
         Overlay::ChartPick { .. } => 24,
         Overlay::RowActions { .. } => 25,
+        Overlay::Maintenance { .. } => 26,
     }
 }
-const OVERLAY_KINDS: usize = 26;
+const OVERLAY_KINDS: usize = 27;
 
 /// Every results view, numbered (as [`overlay_kind`]).
 fn view_kind(v: &View) -> usize {
@@ -464,6 +466,35 @@ impl Screen {
                 selected: 0,
             },
             Overlay::RowActions { selected: 0 },
+            Overlay::Maintenance {
+                session: 0,
+                on: NASTY.into(),
+                entries: vec![crate::maintenance::Entry {
+                    action: tablecli_core::dashboard::Maintenance::new(NASTY, NASTY, NASTY, NASTY),
+                    sql: NASTY.into(),
+                }],
+                selected: 0,
+                why: None,
+            },
+            Overlay::Maintenance {
+                session: 0,
+                on: NASTY.into(),
+                entries: Vec::new(),
+                selected: 0,
+                why: Some(NASTY.into()),
+            },
+            Overlay::Confirm {
+                message: NASTY.into(),
+                action: ConfirmAction::Maintenance {
+                    session: 0,
+                    entry: Box::new(crate::maintenance::Entry {
+                        action: tablecli_core::dashboard::Maintenance::new(
+                            NASTY, NASTY, NASTY, NASTY,
+                        ),
+                        sql: NASTY.into(),
+                    }),
+                },
+            },
             Overlay::Connections {
                 filter: Some(NASTY.into()),
                 selected: 0,

@@ -15,7 +15,7 @@
 //! this was written) and tested on the oldest and the newest of them;
 //! the `pg_stat_statements` page also reads the column names before 13.
 
-use tablecli_core::dashboard::{Dashboard, Figure, Page, Unit};
+use tablecli_core::dashboard::{Dashboard, Figure, Maintenance, Page, Unit};
 use tablecli_core::{Dialect, Result};
 use tokio_postgres::Client;
 
@@ -33,6 +33,8 @@ pub(crate) struct Server {
     /// The server has replication to show: senders, slots, or it is a
     /// standby.
     pub(crate) replication: Replication,
+    /// The database the connection is on (`current_database()`).
+    pub(crate) database: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +70,8 @@ pub(crate) async fn server(client: &Client) -> Result<Server> {
                       WHERE e.extname = 'pg_stat_statements'), \
                     pg_is_in_recovery(), \
                     EXISTS (SELECT 1 FROM pg_stat_replication) \
-                      OR EXISTS (SELECT 1 FROM pg_replication_slots)",
+                      OR EXISTS (SELECT 1 FROM pg_replication_slots), \
+                    current_database()::text",
             &[],
         )
         .await
@@ -78,6 +81,7 @@ pub(crate) async fn server(client: &Client) -> Result<Server> {
     let schema: Option<String> = row.try_get(2).map_err(query_error)?;
     let standby: bool = row.try_get(3).map_err(query_error)?;
     let primary: bool = row.try_get(4).map_err(query_error)?;
+    let database: String = row.try_get(5).map_err(query_error)?;
     let statements = match schema {
         None => Statements::Missing,
         Some(schema) => {
@@ -105,6 +109,7 @@ pub(crate) async fn server(client: &Client) -> Result<Server> {
         all_stats,
         statements,
         replication,
+        database,
     })
 }
 
@@ -131,6 +136,7 @@ pub(crate) fn pages(server: &Server) -> Dashboard {
         pages.push(p);
     }
     pages.push(roles());
+    pages.push(maintenance(server));
     Dashboard { pages }
 }
 
@@ -422,6 +428,172 @@ SELECT 'slot',
     }
 }
 
+/// What `VACUUM` and `ANALYZE` lock (`SHARE UPDATE EXCLUSIVE`), and
+/// `REINDEX CONCURRENTLY` too.
+const LIGHT: &str = "Reads and writes go on; another vacuum, analyze or change to the \
+     table's structure waits until it is done with that table.";
+
+/// What `VACUUM FULL` locks (`ACCESS EXCLUSIVE`, one table at a time).
+const FULL: &str = "Locks the table completely while it is rewritten: nothing can read or \
+     write it until it is done.";
+
+/// Whether a materialized view can be refreshed `CONCURRENTLY`: it is
+/// populated and has a unique index on columns only, without a `WHERE`.
+const CONCURRENT_REFRESH: &str = "SELECT c.relispopulated AND EXISTS (\
+       SELECT 1 FROM pg_index i WHERE i.indrelid = c.oid AND i.indisunique \
+          AND i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL) \
+       FROM pg_class c WHERE c.oid = {object_text}::regclass";
+
+/// The maintenance actions: those on the whole database (the page lists
+/// them, naming it), and those on a table or a materialized view (its
+/// catalog menu lists them). Each runs in its verbose form, so what it
+/// does is shown as messages.
+fn maintenance(server: &Server) -> Page {
+    let db = &server.database;
+    let quoted = Dialect::Postgres.quote_ident(db);
+    let on_db = format!("in the database {quoted}");
+    let mut actions = vec![
+        Maintenance::new(
+            "Analyze",
+            &format!(
+                "Refreshes the statistics the planner uses to choose how to run queries, \
+                 for every table you may analyze {}.",
+                on_db
+            ),
+            LIGHT,
+            "ANALYZE (VERBOSE)",
+        ),
+        Maintenance::new(
+            "Vacuum",
+            &format!(
+                "Makes the space of deleted and updated rows reusable, in every table you \
+                 may vacuum {}; the files don't shrink.",
+                on_db
+            ),
+            LIGHT,
+            "VACUUM (VERBOSE)",
+        )
+        .outside_transaction(),
+        Maintenance::new(
+            "Vacuum and analyze",
+            &format!(
+                "Both in one pass over every table you may vacuum {}.",
+                on_db
+            ),
+            LIGHT,
+            "VACUUM (VERBOSE, ANALYZE)",
+        )
+        .outside_transaction(),
+        Maintenance::new(
+            "Vacuum full",
+            &format!(
+                "Rewrites every table you may vacuum {} without its dead rows and gives \
+                 the space back to the system; needs free disk space for a copy of the \
+                 largest table.",
+                on_db
+            ),
+            "Locks each table completely while it is rewritten, one after another: \
+             nothing can read or write a table until it is done.",
+            "VACUUM (FULL, VERBOSE)",
+        )
+        .outside_transaction(),
+        Maintenance::new(
+            "Reindex concurrently",
+            &format!(
+                "Rebuilds every index {} but the system catalogs', without blocking writes; \
+                 slower than a plain rebuild, and needs room for a second copy of each \
+                 index while it works.",
+                on_db
+            ),
+            "Reads and writes go on; a vacuum or a change to a table's structure waits \
+             while its indexes are rebuilt.",
+            &format!("REINDEX (VERBOSE) DATABASE CONCURRENTLY {quoted}"),
+        )
+        .outside_transaction(),
+    ];
+    actions.extend([
+        Maintenance::new(
+            "Analyze",
+            "Refreshes the statistics the planner uses to choose how to run queries on \
+             this table.",
+            LIGHT,
+            "ANALYZE (VERBOSE) {object}",
+        )
+        .for_table(),
+        Maintenance::new(
+            "Vacuum",
+            "Makes the space of deleted and updated rows reusable; the file doesn't \
+             shrink.",
+            LIGHT,
+            "VACUUM (VERBOSE) {object}",
+        )
+        .for_table()
+        .outside_transaction(),
+        Maintenance::new(
+            "Vacuum and analyze",
+            "Both in one pass over the table.",
+            LIGHT,
+            "VACUUM (VERBOSE, ANALYZE) {object}",
+        )
+        .for_table()
+        .outside_transaction(),
+        Maintenance::new(
+            "Vacuum full",
+            "Rewrites the table without its dead rows and gives the space back to the \
+             system; needs free disk space for a copy of the table.",
+            FULL,
+            "VACUUM (FULL, VERBOSE) {object}",
+        )
+        .for_table()
+        .outside_transaction(),
+        Maintenance::new(
+            "Reindex concurrently",
+            "Rebuilds the table's indexes without blocking writes; slower than a plain \
+             rebuild, and needs room for a second copy of each index while it works.",
+            "Reads and writes go on; a vacuum or a change to the table's structure waits \
+             until it is done.",
+            "REINDEX (VERBOSE) TABLE CONCURRENTLY {object}",
+        )
+        .for_table()
+        .outside_transaction(),
+        Maintenance::new(
+            "Refresh materialized view",
+            "Runs the view's query again and replaces its rows with the result.",
+            "Locks the view completely until it is done: nothing can read it meanwhile.",
+            "REFRESH MATERIALIZED VIEW {object}",
+        )
+        .for_materialized_view(),
+        Maintenance::new(
+            "Refresh concurrently",
+            "Runs the view's query again and updates its rows in place; offered because \
+             the view has a unique index.",
+            "Reads of the view go on (they see the old rows until it is done); another \
+             refresh or a change to the view waits.",
+            "REFRESH MATERIALIZED VIEW CONCURRENTLY {object}",
+        )
+        .for_materialized_view()
+        .only_if(CONCURRENT_REFRESH),
+        Maintenance::new(
+            "Analyze",
+            "Refreshes the statistics the planner uses to choose how to run queries on \
+             this view.",
+            LIGHT,
+            "ANALYZE (VERBOSE) {object}",
+        )
+        .for_materialized_view(),
+    ]);
+    Page::actions(
+        "Maintenance",
+        "Maintenance",
+        &format!(
+            "On the database {quoted}: each action shows its statement and asks first, \
+             then runs in a tab on this connection's session, with what it says. A table's \
+             or a materialized view's own are in its menu in the catalog (Maintenance…)."
+        ),
+        actions,
+    )
+}
+
 fn roles() -> Page {
     let sql = "SELECT r.rolname AS role,
        r.rolcanlogin AS can_log_in,
@@ -456,6 +628,7 @@ mod tests {
             all_stats,
             statements,
             replication,
+            database: "app".into(),
         }
     }
 
@@ -494,7 +667,14 @@ mod tests {
         assert_eq!(
             names(&plain),
             [
-                "Overview", "Sessions", "Locks", "Tables", "Indexes", "Queries", "Roles"
+                "Overview",
+                "Sessions",
+                "Locks",
+                "Tables",
+                "Indexes",
+                "Queries",
+                "Roles",
+                "Maintenance"
             ]
         );
         let replicating = server(true, Statements::Missing, Replication::Primary);

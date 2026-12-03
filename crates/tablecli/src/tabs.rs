@@ -83,6 +83,8 @@ pub(crate) struct Tab {
     /// The connection's dashboard, when this is its tab (`dashboard.rs`):
     /// while shown, its pages are the pane's pages.
     pub(crate) dashboard: Option<Box<crate::dashboard::Dashboard>>,
+    /// A tab maintenance actions run in (`maintenance.rs`), reused while idle.
+    pub(crate) maintenance: bool,
 }
 
 /// A statement's messages, as a page of the results pane.
@@ -171,6 +173,7 @@ impl Tab {
             unknown_view: None,
             kept_charts: Vec::new(),
             dashboard: None,
+            maintenance: false,
         }
     }
 

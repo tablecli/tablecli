@@ -73,14 +73,14 @@ jobs:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
       # The dashboard's queries on the oldest Postgres supported upstream
       # and the newest (the default image is 17).
-      - name: Postgres 15 dashboard
+      - name: Postgres 15 dashboard and maintenance
         if: ${{ !cancelled() }}
-        run: cargo test -p tablecli-postgres --test dashboard
+        run: cargo test -p tablecli-postgres --test dashboard --test maintenance
         env:
           TABLECLI_TEST_POSTGRES_IMAGE: postgres:15-alpine
-      - name: Postgres 19 dashboard
+      - name: Postgres 19 dashboard and maintenance
         if: ${{ !cancelled() }}
-        run: cargo test -p tablecli-postgres --test dashboard
+        run: cargo test -p tablecli-postgres --test dashboard --test maintenance
         env:
           TABLECLI_TEST_POSTGRES_IMAGE: postgres:19-alpine
       - name: slim build (no DuckDB)

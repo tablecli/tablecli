@@ -270,7 +270,14 @@ version, what is installed). The result is `null` for no dashboard, or:
                          "statement": "SELECT pg_cancel_backend({pid})", "writes": true}]}},
   {"name": "Maintenance", "title": "…", "about": "…",
    "actions": [{"name": "Analyze", "about": "Refreshes the planner's statistics",
-                "locks": "Nothing that blocks", "statement": "ANALYZE"}]},
+                "locks": "Nothing that blocks", "statement": "ANALYZE (VERBOSE)"},
+               {"name": "Vacuum", "about": "Makes dead rows' space reusable",
+                "locks": "Reads and writes go on", "statement": "VACUUM (VERBOSE) {object}",
+                "scope": "table", "outside_transaction": true},
+               {"name": "Refresh concurrently", "about": "…", "locks": "…",
+                "statement": "REFRESH MATERIALIZED VIEW CONCURRENTLY {object}",
+                "scope": "materialized_view",
+                "only_if": "SELECT EXISTS (… {object_text}::regclass …)"}]},
   {"name": "Queries", "title": "…", "about": "…",
    "note": "Needs the extension pg_stat_statements: CREATE EXTENSION pg_stat_statements"}
 ]}
@@ -290,8 +297,22 @@ of:
   `{{` and `}}` are braces. An action with `writes` (absent means true) is
   not offered on a read-only connection; every action asks before it
   runs.
-- `actions`: maintenance actions, each with what it does and what it
-  locks.
+- `actions`: maintenance actions, each with what it does (`about`) and
+  what it locks (`locks`), in plain words: tablecli shows them, and the
+  statement, and asks before it runs one as the user's own statement, in
+  a tab on the tab's connection (it waits its turn, can be cancelled,
+  shows the server's messages, is in the history; write the verbose form
+  where your database has one). Optional, added in this order to version
+  1, so a plugin that leaves them out works as before: `scope` is
+  `database` (absent: the connection's database, listed on the page,
+  whose `about` should name it), `table` or `materialized_view` (listed
+  from that object's menu in the catalog, `{object}` in the statement
+  replaced by its qualified, quoted name and `{object_text}` by that name
+  as a string literal; an unknown scope is left out); `outside_transaction`
+  (true: it can't run inside a transaction, so tablecli never opens one
+  for it and refuses while one is open); `only_if` (a query, with the same
+  places, whose first value says whether the action is offered for that
+  object). None is offered on a read-only connection.
 - `note`: what the page needs and how to get it, shown instead of a page
   the role or the server can't give.
 

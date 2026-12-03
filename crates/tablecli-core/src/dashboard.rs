@@ -163,8 +163,11 @@ pub struct RowAction {
     pub writes: bool,
 }
 
-/// A maintenance action (28.5 makes them run).
-#[derive(Debug, Clone, PartialEq)]
+/// A maintenance action: run as a statement of the user's, in a tab on
+/// the connection's session, after a confirmation showing all of this.
+/// Build one with [`Maintenance::new`] (or a literal ending in
+/// `..Default::default()`): fields may be added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Maintenance {
     /// Its name (`Vacuum`).
     pub name: String,
@@ -172,8 +175,132 @@ pub struct Maintenance {
     pub about: String,
     /// What it locks while it runs.
     pub locks: String,
-    /// The statement it runs.
+    /// The statement it runs; for a table or a materialized view,
+    /// `{object}` is where its qualified, quoted name goes (and
+    /// `{object_text}` that name as a string literal). Use the verbose
+    /// form where the database has one: what it says is shown.
     pub statement: String,
+    /// What it works on: the database the connection is on (the
+    /// dashboard's page lists these, and should name that database), or
+    /// a table or materialized view (listed from its catalog menu).
+    pub scope: ActionScope,
+    /// It can't run inside a transaction (`VACUUM`): it is refused while
+    /// one is open, and none is opened for it.
+    pub outside_transaction: bool,
+    /// For a table or materialized view: offered only when this query's
+    /// first value is true for it (`{object}`, `{object_text}` as in
+    /// `statement`); a refresh `CONCURRENTLY` needs a unique index.
+    pub only_if: Option<String>,
+}
+
+/// What a [`Maintenance`] action works on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ActionScope {
+    /// The connection's database.
+    #[default]
+    Database,
+    /// A table.
+    Table,
+    /// A materialized view.
+    MaterializedView,
+}
+
+impl ActionScope {
+    /// Every scope, with its name in text (the plugin protocol).
+    const NAMES: [(ActionScope, &'static str); 3] = [
+        (Self::Database, "database"),
+        (Self::Table, "table"),
+        (Self::MaterializedView, "materialized_view"),
+    ];
+
+    /// The scope's name in text, stable across versions.
+    pub fn name(self) -> &'static str {
+        Self::NAMES
+            .iter()
+            .find(|(s, _)| *s == self)
+            .map_or("database", |(_, n)| n)
+    }
+
+    /// The scope named `name` (see [`ActionScope::name`]).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(_, n)| *n == name)
+            .map(|(s, _)| *s)
+    }
+
+    /// The scope of an object of `kind`, if actions have one for it.
+    pub fn of(kind: crate::catalog::ObjectKind) -> Option<Self> {
+        match kind {
+            crate::catalog::ObjectKind::Table => Some(Self::Table),
+            crate::catalog::ObjectKind::MaterializedView => Some(Self::MaterializedView),
+            _ => None,
+        }
+    }
+}
+
+impl Maintenance {
+    /// An action on the database the connection is on.
+    pub fn new(name: &str, about: &str, locks: &str, statement: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            about: about.to_owned(),
+            locks: locks.to_owned(),
+            statement: statement.to_owned(),
+            ..Self::default()
+        }
+    }
+
+    /// For a table (`{object}` in the statement).
+    #[must_use]
+    pub fn for_table(mut self) -> Self {
+        self.scope = ActionScope::Table;
+        self
+    }
+
+    /// For a materialized view (`{object}` in the statement).
+    #[must_use]
+    pub fn for_materialized_view(mut self) -> Self {
+        self.scope = ActionScope::MaterializedView;
+        self
+    }
+
+    /// Can't run inside a transaction.
+    #[must_use]
+    pub fn outside_transaction(mut self) -> Self {
+        self.outside_transaction = true;
+        self
+    }
+
+    /// Offered only when `sql`'s first value is true for the object.
+    #[must_use]
+    pub fn only_if(mut self, sql: &str) -> Self {
+        self.only_if = Some(sql.to_owned());
+        self
+    }
+
+    /// `text` (its statement or its `only_if`) for the object at `path`:
+    /// `{object}` replaced by its qualified, quoted name, `{object_text}`
+    /// by that name as a string literal. Fails when the dialect can't
+    /// name it.
+    pub fn for_object(
+        &self,
+        text: &str,
+        dialect: Dialect,
+        path: &crate::catalog::ObjectPath,
+    ) -> Result<String, String> {
+        if !text.contains("{object") {
+            return Ok(text.to_owned());
+        }
+        let name = dialect.qualified_name(path).ok_or_else(|| {
+            let what = path.last().map_or("it", |s| s.name.as_str());
+            format!("{what} can't be named in SQL here")
+        })?;
+        let literal = crate::structure::quote_literal(dialect, &name).map_err(|e| e.to_string())?;
+        Ok(text
+            .replace("{object_text}", &literal)
+            .replace("{object}", &name))
+    }
 }
 
 impl Page {
@@ -366,6 +493,33 @@ mod tests {
             ..cancel()
         };
         assert!(open.statement_for(Dialect::Postgres, &[], &[]).is_err());
+    }
+
+    #[test]
+    fn an_object_goes_in_quoted() {
+        use crate::catalog::{ObjectKind, ObjectPath};
+        let path = ObjectPath::root()
+            .child(ObjectKind::Schema, "sales data")
+            .child(ObjectKind::Table, "Odd \"Name\"");
+        let vacuum = Maintenance::new("Vacuum", "a", "b", "VACUUM (VERBOSE) {object}")
+            .for_table()
+            .outside_transaction();
+        assert_eq!(
+            vacuum.for_object(&vacuum.statement, Dialect::Postgres, &path),
+            Ok(r#"VACUUM (VERBOSE) "sales data"."Odd ""Name""""#.into())
+        );
+        assert_eq!(
+            vacuum.for_object("SELECT {object_text}::regclass", Dialect::Postgres, &path),
+            Ok(r#"SELECT '"sales data"."Odd ""Name"""'::regclass"#.into())
+        );
+        assert!(vacuum.outside_transaction && vacuum.scope == ActionScope::Table);
+        for s in [
+            ActionScope::Database,
+            ActionScope::Table,
+            ActionScope::MaterializedView,
+        ] {
+            assert_eq!(ActionScope::from_name(s.name()), Some(s));
+        }
     }
 
     #[test]

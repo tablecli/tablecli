@@ -295,7 +295,7 @@ fn elide(text: &str, width: usize) -> String {
 
 /// `text` wrapped at word boundaries to `width` columns (long words cut),
 /// every line made harmless.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(8);
     let mut out = Vec::new();
     for raw in crate::messages::harmless(text).lines() {
@@ -326,6 +326,29 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 /// The lines of what the pane shows for `d` at `width`.
 pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    layout(d, width, theme).0
+}
+
+/// The database's actions of the page shown, when it is an actions page.
+pub(crate) fn database_actions(d: &Dashboard) -> Vec<tablecli_core::dashboard::Maintenance> {
+    match d.current().map(|p| &p.spec.content) {
+        Some(Content::Actions(list)) => list
+            .iter()
+            .filter(|a| a.scope == tablecli_core::dashboard::ActionScope::Database)
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// [`lines`], and the lines each of an actions page's entries takes:
+/// (first, past the last, entry), for clicks.
+fn layout(
+    d: &Dashboard,
+    width: usize,
+    theme: &Theme,
+) -> (Vec<Line<'static>>, Vec<(usize, usize, usize)>) {
+    let mut entries = Vec::new();
     let styled = |text: &str, style: Style| -> Vec<Line<'static>> {
         wrap(text, width)
             .into_iter()
@@ -333,10 +356,13 @@ pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'sta
             .collect()
     };
     if let Some((error, text)) = d.stage_text() {
-        return styled(&text, if error { theme.error } else { theme.dim });
+        return (
+            styled(&text, if error { theme.error } else { theme.dim }),
+            entries,
+        );
     }
     let Some(p) = d.current() else {
-        return Vec::new();
+        return (Vec::new(), entries);
     };
     let mut out = Vec::new();
     if let Some(why) = &d.shared_why {
@@ -355,21 +381,36 @@ pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'sta
     }
     match (&p.read, &p.spec.content) {
         (_, Content::Note(note)) => out.extend(styled(note, Style::default())),
-        (_, Content::Actions(list)) => {
-            for a in list {
-                out.push(Line::styled(
-                    clean(&a.name),
-                    Style::default().add_modifier(Modifier::BOLD),
-                ));
-                out.extend(styled(&format!("  {}", a.about), Style::default()));
-                out.extend(styled(&format!("  Locks: {}", a.locks), theme.dim));
-                out.extend(styled(&format!("  {}", a.statement), theme.accent));
+        (_, Content::Actions(_)) if d.read_only => {
+            out.extend(styled(crate::maintenance::READ_ONLY, theme.accent));
+        }
+        (_, Content::Actions(_)) => {
+            let list = database_actions(d);
+            if list.is_empty() {
+                out.extend(styled("No maintenance for the database here.", theme.dim));
+            }
+            for (i, a) in list.iter().enumerate() {
+                let first = out.len();
+                out.push(Line::from(vec![
+                    Span::styled(format!("{}  ", i + 1), theme.key),
+                    Span::styled(
+                        clean(&a.name),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    ),
+                ]));
+                out.extend(styled(&format!("   {}", a.about), Style::default()));
+                out.extend(styled(&format!("   Locks: {}", a.locks), theme.dim));
+                out.extend(styled(&format!("   {}", a.statement), theme.accent));
+                entries.push((first, out.len(), i));
                 out.push(Line::raw(""));
             }
-            out.extend(styled(
-                "Copy a statement from the editor to run it; running them from here comes next.",
-                theme.dim,
-            ));
+            if !list.is_empty() {
+                out.extend(styled(
+                    "A click on an action (or m, then its number) shows what it will run \
+                     and asks first.",
+                    theme.dim,
+                ));
+            }
         }
         (Read::Failed(e), _) => out.extend(styled(e, theme.error)),
         (Read::NotRun | Read::Loading, Content::Rows(_)) => {
@@ -385,13 +426,15 @@ pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'sta
         out.push(Line::raw(""));
         out.extend(styled(&p.spec.about, theme.dim));
     }
-    out
+    (out, entries)
 }
 
 /// Draws the page into `area`, scrolled.
 pub(crate) fn render(d: &mut Dashboard, area: Rect, buf: &mut Buffer, theme: &Theme) {
-    let lines = lines(d, usize::from(area.width), theme);
+    let (lines, entries) = layout(d, usize::from(area.width), theme);
     d.drawn_rows = lines.len();
+    d.drawn_area = area;
+    d.drawn_entries = entries;
     d.scroll.viewport = (usize::from(area.width), usize::from(area.height));
     d.scroll.clamp((usize::from(area.width), lines.len()));
     let top = d.scroll.offset.1;
@@ -490,6 +533,23 @@ pub(crate) fn draw_strip(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> R
 
 /// The row actions offered, as hints: (key, label, action).
 pub(crate) fn row_hints(app: &App) -> Vec<(String, String, Action)> {
+    // An actions page: its actions.
+    if let Some(d) = app.tabs[app.tab]
+        .dashboard_shown()
+        .filter(|d| d.is_pane() && !d.read_only)
+    {
+        return database_actions(d)
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                (
+                    format!("m {}", i + 1),
+                    clean(&a.name),
+                    Action::DashboardRowPick(i),
+                )
+            })
+            .collect();
+    }
     app.dashboard_row_actions()
         .iter()
         .enumerate()
@@ -518,6 +578,38 @@ pub(crate) fn draw_row_actions(frame: &mut Frame<'_>, app: &mut App, selected: u
     draw_menu(frame, app, "Actions on the row", &entries, selected);
 }
 
+/// The list of maintenance actions (`maintenance.rs`): each with what it
+/// does; empty, why.
+pub(crate) fn draw_maintenance(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    on: &str,
+    entries: &[crate::maintenance::Entry],
+    why: Option<&str>,
+    selected: usize,
+) {
+    let mut list: Vec<Entry> = entries
+        .iter()
+        .map(|e| Entry {
+            label: clean(&e.action.name),
+            about: clean(&e.action.about),
+            danger: false,
+        })
+        .collect();
+    if list.is_empty() {
+        list.push(Entry {
+            label: clean(why.unwrap_or("No maintenance here")),
+            about: String::new(),
+            danger: false,
+        });
+    }
+    let title = format!("Maintenance of {}", clean(on));
+    draw_menu(frame, app, &title, &list, selected);
+    if entries.is_empty() {
+        app.areas.menu_rows.clear();
+    }
+}
+
 /// An entry of a two-line menu: its name, and what it does under it.
 pub(crate) struct Entry {
     pub(crate) label: String,
@@ -526,19 +618,32 @@ pub(crate) struct Entry {
     pub(crate) danger: bool,
 }
 
-/// Rows of the inside of a two-line menu showing `n` entries, and the
-/// first entry shown so that `selected` is whole: (first, how many).
-pub(crate) fn menu_window(n: usize, selected: usize, rows: u16) -> (usize, usize) {
-    let fit = (usize::from(rows) / 2).max(1).min(n.max(1));
-    let first = (selected + 1)
-        .saturating_sub(fit)
-        .min(n.saturating_sub(fit));
-    (first, fit)
+/// The entries of a menu shown in `rows`, given each entry's height:
+/// the first shown and how many, so that `selected` is whole (from the
+/// top while it fits).
+pub(crate) fn menu_window(heights: &[usize], selected: usize, rows: u16) -> (usize, usize) {
+    let rows = usize::from(rows);
+    let selected = selected.min(heights.len().saturating_sub(1));
+    // Back from the selected entry as far as it fits, but from the top
+    // when that fits too.
+    let mut first = selected;
+    let mut used = heights.get(selected).copied().unwrap_or(0);
+    while first > 0 && used + heights[first - 1] <= rows {
+        first -= 1;
+        used += heights[first];
+    }
+    let mut count = selected + 1 - first;
+    while first + count < heights.len() && used + heights[first + count] <= rows {
+        used += heights[first + count];
+        count += 1;
+    }
+    (first, count.max(1).min(heights.len()))
 }
 
-/// A menu whose entries take two rows each (name, then what it does),
-/// numbered; taller than the screen, it scrolls to keep the selected
-/// entry whole. The rows drawn are clickable (`menu_rows`).
+/// A menu whose entries are a numbered name, then what it does wrapped
+/// to the width there is; taller than the screen, it scrolls to keep
+/// the selected entry whole. The entries drawn are clickable
+/// (`menu_rows`).
 pub(crate) fn draw_menu(
     frame: &mut Frame<'_>,
     app: &mut App,
@@ -547,28 +652,49 @@ pub(crate) fn draw_menu(
     selected: usize,
 ) {
     use super::modal::{Modal, Size, hint};
-    let w = entries
+    let screen = frame.area();
+    let natural = entries
         .iter()
         .flat_map(|e| [e.label.width() + 8, e.about.width() + 8])
         .chain([40, title.width() + 6])
         .max()
         .unwrap_or(40);
-    let w = u16::try_from(w).unwrap_or(u16::MAX);
-    // Two borders around two rows an entry.
-    let h = u16::try_from(entries.len() * 2 + 2).unwrap_or(u16::MAX);
-    let (area, inner) = Modal::new(title, Size::Fit(w, h))
-        .hints(vec![hint("⏎", "choose").primary(), hint("Esc", "close")])
-        .draw(frame, app);
+    let w = natural.min(usize::from(screen.width.saturating_sub(2)).max(12));
+    // Inside the borders, after the indent of the description.
+    let text_w = w.saturating_sub(6).max(8);
+    let abouts: Vec<Vec<String>> = entries
+        .iter()
+        .map(|e| {
+            if e.about.is_empty() {
+                Vec::new()
+            } else {
+                wrap(&e.about, text_w)
+            }
+        })
+        .collect();
+    let heights: Vec<usize> = abouts.iter().map(|a| 1 + a.len()).collect();
+    let h = heights.iter().sum::<usize>() + 2;
+    let (area, inner) = Modal::new(
+        title,
+        Size::Fit(
+            u16::try_from(w).unwrap_or(u16::MAX),
+            u16::try_from(h).unwrap_or(u16::MAX),
+        ),
+    )
+    .hints(vec![hint("⏎", "choose").primary(), hint("Esc", "close")])
+    .draw(frame, app);
     let theme = app.theme.clone();
     app.areas.menu_rows.clear();
-    let (first, fit) = menu_window(entries.len(), selected, inner.height);
+    let (first, count) = menu_window(&heights, selected, inner.height);
     let buf = frame.buffer_mut();
-    for (row, (i, e)) in entries.iter().enumerate().skip(first).take(fit).enumerate() {
-        let y = inner.y + u16::try_from(row * 2).unwrap_or(u16::MAX);
+    let mut y = inner.y;
+    for i in first..first + count {
+        let (e, about) = (&entries[i], &abouts[i]);
         if y >= inner.bottom() {
             break;
         }
-        let rect = Rect::new(inner.x, y, inner.width, 2).intersection(inner);
+        let height = u16::try_from(heights[i]).unwrap_or(u16::MAX);
+        let rect = Rect::new(inner.x, y, inner.width, height).intersection(inner);
         let style = if e.danger {
             theme.error
         } else {
@@ -576,26 +702,22 @@ pub(crate) fn draw_menu(
         };
         let label = format!("{}  {}", i + 1, e.label);
         super::put_in(buf, inner, inner.x + 1, y, &label, usize::MAX, style);
-        super::put_in(
-            buf,
-            inner,
-            inner.x + 4,
-            y + 1,
-            &e.about,
-            usize::MAX,
-            theme.dim,
-        );
+        for (k, line) in about.iter().enumerate() {
+            let ly = y + 1 + u16::try_from(k).unwrap_or(u16::MAX);
+            super::put_in(buf, inner, inner.x + 4, ly, line, usize::MAX, theme.dim);
+        }
         if i == selected {
             buf.set_style(rect, theme.list_selected);
         }
         app.areas.menu_rows.push((rect, i));
+        y = y.saturating_add(height);
     }
-    if fit < entries.len() {
+    if count < entries.len() {
         let theme = app.theme.clone();
         super::list_scrollbar(
             frame.buffer_mut(),
             Rect::new(area.right().saturating_sub(1), inner.y, 1, inner.height),
-            (entries.len(), first, fit),
+            (entries.len(), first, count),
             &theme,
         );
     }
@@ -621,6 +743,14 @@ mod tests {
         assert_eq!(rate(Unit::Count, 0.0), "0 /s");
         assert_eq!(rate(Unit::Count, 0.5), "0.5 /s");
         assert_eq!(bar(0.5), "▕█████░░░░░▏");
+    }
+
+    #[test]
+    fn a_menu_window_keeps_the_selected_entry_whole() {
+        assert_eq!(menu_window(&[2, 3, 2], 0, 20), (0, 3), "all fit");
+        assert_eq!(menu_window(&[2, 3, 2], 2, 5), (1, 2));
+        assert_eq!(menu_window(&[2, 3, 2], 1, 3), (1, 1), "only it");
+        assert_eq!(menu_window(&[4], 0, 2), (0, 1), "too tall: still it");
     }
 
     #[test]

@@ -27,6 +27,7 @@ mod import;
 mod keymap;
 mod keys;
 mod logging;
+mod maintenance;
 mod messages;
 mod project;
 mod protect;

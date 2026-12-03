@@ -30,7 +30,7 @@ Three rules for the whole milestone:
 | 28.2 | An adapter says what its dashboard has | Done |
 | 28.3 | The dashboard: where it is and how it behaves | Done |
 | 28.4 | Postgres | Done |
-| 28.5 | Maintenance, with what each action does | Planned |
+| 28.5 | Maintenance, with what each action does | Done |
 | 28.6 | MySQL and MariaDB | Planned |
 | 28.7 | SQLite and DuckDB | Planned |
 | 28.8 | Docs, and a recording | Planned |
@@ -260,6 +260,20 @@ and a cancel are there, and it waits for its turn like any run. None is
 offered in read-only mode. `VACUUM` cannot run inside a transaction: with
 one open in manual commit, the action says so and runs nothing. An
 action on the whole database names the database it will work on.
+
+Done: as planned. An action runs in a tab named Maintenance on the
+connection's session, reused while idle and a new one opened when it is
+busy, so actions run one after another don't pile up tabs and each still
+waits its turn, is cancelled and is in the history like any run. The
+core's `Maintenance` gained `scope` (database, table, materialized view),
+`outside_transaction` and `only_if` (a query saying whether it is
+offered for an object), with `{object}` / `{object_text}` in the
+statement for the object's quoted name; they are optional fields in the
+plugin protocol, version 1 still. The table's actions come from the
+dashboard's pages (asked of the tab's connection when no dashboard is
+open). Postgres' concurrent refresh is offered by an `only_if` on a
+unique index on columns without `WHERE`; a materialized view also has
+Analyze. Tested on Postgres 15, 17 and 19.
 
 ## 28.6 MySQL and MariaDB
 

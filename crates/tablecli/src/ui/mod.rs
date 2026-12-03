@@ -923,6 +923,13 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         Overlay::About => about::draw(frame, app),
         Overlay::CatalogMenu { selected } => draw_catalog_menu(frame, app, *selected),
         Overlay::RowActions { selected } => dashboard::draw_row_actions(frame, app, *selected),
+        Overlay::Maintenance {
+            on,
+            entries,
+            selected,
+            why,
+            ..
+        } => dashboard::draw_maintenance(frame, app, on, entries, why.as_deref(), *selected),
         Overlay::Find { text } => draw_prompt(
             frame,
             app,
@@ -1559,6 +1566,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &mu
         ConfirmAction::DiscardEditsAndRun { .. } => "run",
         ConfirmAction::RunProtected { .. } => "run",
         ConfirmAction::DashboardRow { .. } => "run",
+        ConfirmAction::Maintenance { .. } => "run",
     };
     let destructive = matches!(
         yes.to_ascii_lowercase().as_str(),

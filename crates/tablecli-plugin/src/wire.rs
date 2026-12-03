@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value as Json, json};
 use tablecli_core::dashboard::{
-    Content, Dashboard, Figure, Figures, Maintenance, Page, RowAction, Rows, Unit,
+    ActionScope, Content, Dashboard, Figure, Figures, Maintenance, Page, RowAction, Rows, Unit,
 };
 use tablecli_core::{
     AdapterInfo, CatalogEntry, Column, DashboardSupport, Dialect, Error, ExecSummary, ObjectKind,
@@ -343,12 +343,20 @@ pub(crate) fn dashboard_to_json(d: &Dashboard) -> Json {
                     j["actions"] = list
                         .iter()
                         .map(|a| {
-                            json!({
+                            let mut j = json!({
                                 "name": a.name,
                                 "about": a.about,
                                 "locks": a.locks,
                                 "statement": a.statement,
-                            })
+                                "scope": a.scope.name(),
+                            });
+                            if a.outside_transaction {
+                                j["outside_transaction"] = json!(true);
+                            }
+                            if let Some(sql) = &a.only_if {
+                                j["only_if"] = json!(sql);
+                            }
+                            j
                         })
                         .collect();
                 }
@@ -413,11 +421,26 @@ pub(crate) fn dashboard_from_json(j: &Json) -> Result<Dashboard, String> {
         } else if let Some(items) = p.get("actions").and_then(Json::as_array) {
             let mut actions = Vec::new();
             for a in items {
+                // A scope this version doesn't know: left out, not taken
+                // for the whole database.
+                let scope = match text(a, "scope") {
+                    None => ActionScope::Database,
+                    Some(name) => match ActionScope::from_name(&name) {
+                        Some(scope) => scope,
+                        None => continue,
+                    },
+                };
                 actions.push(Maintenance {
                     name: need(a, "name", "an action")?,
                     about: text(a, "about").unwrap_or_default(),
                     locks: text(a, "locks").unwrap_or_default(),
                     statement: need(a, "statement", "an action")?,
+                    scope,
+                    outside_transaction: a
+                        .get("outside_transaction")
+                        .and_then(Json::as_bool)
+                        .unwrap_or(false),
+                    only_if: text(a, "only_if"),
                 });
             }
             Content::Actions(actions)
@@ -813,12 +836,20 @@ mod tests {
                     "Maintenance",
                     "Maintenance",
                     "Upkeep",
-                    vec![Maintenance {
-                        name: "Analyze".into(),
-                        about: "Refreshes statistics".into(),
-                        locks: "Nothing that blocks".into(),
-                        statement: "ANALYZE".into(),
-                    }],
+                    vec![
+                        Maintenance::new(
+                            "Analyze",
+                            "Refreshes statistics",
+                            "Nothing that blocks",
+                            "ANALYZE",
+                        ),
+                        Maintenance::new("Vacuum", "Reuses space", "Nothing", "VACUUM {object}")
+                            .for_table()
+                            .outside_transaction(),
+                        Maintenance::new("Refresh", "Again", "Reads", "REFRESH {object}")
+                            .for_materialized_view()
+                            .only_if("SELECT true"),
+                    ],
                 ),
                 Page::note("Queries", "Queries", "Statements", "CREATE EXTENSION x"),
             ],
@@ -829,6 +860,14 @@ mod tests {
             {"name": "N", "note": "hi", "about": "a"}
         ]});
         let read = dashboard_from_json(&later).expect("reads");
+        // An action of a scope this version doesn't know is left out.
+        let scoped = json!({"pages": [{"name": "M", "actions": [
+            {"name": "A", "statement": "ANALYZE"},
+            {"name": "B", "statement": "X", "scope": "galaxy"}
+        ]}]});
+        let got = dashboard_from_json(&scoped).expect("reads");
+        assert!(matches!(&got.pages[0].content, Content::Actions(a)
+            if a.len() == 1 && a[0].scope == ActionScope::Database && !a[0].outside_transaction));
         assert_eq!(read.pages.len(), 1, "the unknown kind is left out");
         assert_eq!(
             read.pages[0].title, "N",

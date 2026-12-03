@@ -117,7 +117,14 @@ async fn every_page_reads_on_this_server() {
     assert_eq!(
         names,
         [
-            "Overview", "Sessions", "Locks", "Tables", "Indexes", "Queries", "Roles"
+            "Overview",
+            "Sessions",
+            "Locks",
+            "Tables",
+            "Indexes",
+            "Queries",
+            "Roles",
+            "Maintenance"
         ],
         "no Replication on a server without it"
     );

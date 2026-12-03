@@ -548,9 +548,32 @@ dashboard's own marked; cancel the query, end the session), Locks (who
 waits for whom, the longest wait first; end or cancel the blocking
 session, cancel the waiting query), Tables, Indexes (invalid and never
 used first), Queries (`pg_stat_statements`; without it, how to add it),
-Replication (on a server that has some) and Roles. A role without
-`pg_monitor` (or `pg_read_all_stats`) sees other users' queries as
-`<insufficient privilege>`; the pages it affects say so.
+Replication (on a server that has some), Roles and Maintenance. A role
+without `pg_monitor` (or `pg_read_all_stats`) sees other users' queries
+as `<insufficient privilege>`; the pages it affects say so.
+
+### Maintenance
+
+The dashboard's last page, **Maintenance**, lists the actions on the
+whole database it names; a table's menu in the catalog (`m`, a
+right-click) has **Maintenance…**, which lists the same for that table,
+and a materialized view's lists its own. Each action says what it does
+and what it locks, and a click on it (or its number, or `Enter` on the
+selected one) shows the exact statement, with the object's quoted name in
+it, and asks before it runs; a connection marked production says so too.
+It runs as your own statement in a tab named Maintenance on the
+connection's session (reused while idle): it waits for a query running
+there, `Esc` cancels it, its duration and what the server said (the
+verbose lines of `VACUUM (VERBOSE)`, a warning that a table was skipped)
+are shown, and it is in the history. An action that can't run inside a
+transaction (`VACUUM`, `REINDEX … CONCURRENTLY`) is refused while one is
+open in manual commit, and none is opened for it. In read-only mode none
+is offered, and the list says so.
+
+On Postgres: Analyze, Vacuum, Vacuum and analyze, Vacuum full and
+Reindex concurrently, for the database or a table; for a materialized
+view, Refresh, Refresh concurrently (only when the view has a unique
+index on columns, without a `WHERE`) and Analyze.
 
 ## Browsing tables
 

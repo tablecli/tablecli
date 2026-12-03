@@ -23,6 +23,7 @@ pub(crate) enum MenuAction {
     Vacuum,
     Diagram,
     Dashboard,
+    Maintenance,
 }
 
 impl MenuAction {
@@ -42,6 +43,7 @@ impl MenuAction {
             Self::Vacuum => "Vacuum (rebuild the file, reclaim space)…",
             Self::Diagram => "Diagram of the foreign keys (Mermaid)",
             Self::Dashboard => "Dashboard: sessions, locks, activity",
+            Self::Maintenance => "Maintenance…: analyze, vacuum, reindex",
         }
     }
 
@@ -61,6 +63,7 @@ impl MenuAction {
             Self::Vacuum => 'v',
             Self::Diagram => 'e',
             Self::Dashboard => 'b',
+            Self::Maintenance => 'a',
         }
     }
 }
@@ -176,6 +179,16 @@ impl App {
         }
         if named && info.capabilities.ddl {
             actions.push(MenuAction::ShowDdl);
+        }
+        // A table's or a materialized view's maintenance (the list says
+        // when read-only offers none).
+        if info.capabilities.dashboard.exists()
+            && sel
+                .kind
+                .and_then(tablecli_core::dashboard::ActionScope::of)
+                .is_some()
+        {
+            actions.push(MenuAction::Maintenance);
         }
         actions.push(MenuAction::Refresh);
         // The connection itself: its dashboard.
@@ -312,6 +325,7 @@ impl App {
             }
             MenuAction::Diagram => self.open_diagram(Vec::new()),
             MenuAction::Dashboard => self.open_dashboard_for(sel.session),
+            MenuAction::Maintenance => self.open_maintenance_for_selected(),
             MenuAction::CountRows => {
                 if let Some(q) = qualified {
                     self.run(vec![format!("SELECT count(*) FROM {q}")]);
@@ -359,6 +373,7 @@ mod tests {
             MenuAction::Vacuum,
             MenuAction::Diagram,
             MenuAction::Dashboard,
+            MenuAction::Maintenance,
         ];
         let mut keys: Vec<char> = all.iter().map(|a| a.key()).collect();
         keys.sort_unstable();

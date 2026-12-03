@@ -143,6 +143,46 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Maintenance, with what each action does
+
+The dashboard's Maintenance page runs its actions, and a table's catalog
+menu (`m`, a right-click) has **Maintenance…** for its own, a
+materialized view for its own (milestone 28.5). An action shows its
+name, what it does, what it locks and the exact statement, and asks
+first (with the production warning where the connection asks before
+writes). It then runs as the user's statement in a tab on the
+connection's own session, not on the dashboard's connection: it waits
+its turn, is cancelled with `Esc`, shows its duration and what the
+server said, and is in the history. That tab, named Maintenance, is
+reused while idle and another is opened while it is busy: actions are
+often run one after another, and a tab each would pile up. In read-only
+mode none is offered and the list says so.
+The two-line menu (the row's actions, the maintenance list) now wraps a
+description to the width there is, and the confirmation wraps its
+lines, so on an 80-column terminal nothing is cut.
+
+The core's `Maintenance` gets three fields, defaulted so a plugin or an
+adapter that leaves them out works as before: `scope` (the database,
+listed on the page; a table or a materialized view, listed from its
+menu with `{object}` in the statement replaced by its qualified, quoted
+name, never pasted in), `outside_transaction` (`VACUUM` and
+`REINDEX … CONCURRENTLY`: no transaction is opened for it in manual
+commit, and it is refused, running nothing, while one is open, both when
+picked and when its turn comes; a new `Work::Outside` carries this), and
+`only_if` (a query saying whether it is offered for an object). They are
+optional fields in the plugin protocol, which stays at version 1.
+
+Postgres' actions, each worded from the PostgreSQL documentation of its
+statement and run in its verbose form: Analyze, Vacuum, Vacuum and
+analyze, Vacuum full and Reindex concurrently for the database (named on
+the page) or a table; Refresh, Refresh concurrently (offered only with a
+unique index on columns and no `WHERE`, as the server requires) and
+Analyze for a materialized view. Tests against Postgres 15, 17 and 19 run
+each one on a table with dead rows under names that need quoting, check
+`VACUUM (VERBOSE)`'s lines arrive as messages, that a vacuum full waits
+for a reader (and shows on Locks) and can be cancelled, and that a role
+that doesn't own the table gets the server's warning or refusal back.
+
 ### 2026-12-03 — A restored dashboard waits to be asked
 
 A dashboard tab that was in front when tablecli closed opened its
