@@ -85,8 +85,11 @@ statement on the new session.
 
 #### `hello`
 
-The first request, always. `params`: `{"protocol": 1}`. If you don't speak
-that version, reply with a `config` error. The result describes the adapter:
+The first request, always. `params`: `{"protocol": 1, "messages": true}`.
+If you don't speak that version, reply with a `config` error. `messages`
+says the host takes `message` events during `execute` (see there); a
+host that doesn't send it (tablecli 0.1.0) must get none. The result
+describes the adapter:
 
 ```json
 {
@@ -170,6 +173,20 @@ the user wants, or `null` for no limit. Stream the result:
   `has_result_set: false` and `rows_affected` when known.
 - Send rows in batches of a few hundred.
 - Stop at `limit` rows. If more existed, say `truncated: true`.
+- **Messages from the server** (a notice, a warning, the lines of a verbose
+  maintenance command) go in `message` events, in the order they came
+  between the rows, and only if `hello` said `"messages": true`:
+
+  ```json
+  {"id": 7, "event": "message", "severity": "NOTICE", "text": "vacuuming \"public.users\""}
+  ```
+
+  `severity` is the database's own word for it (`NOTICE`, `WARNING`,
+  `INFO`, `Note`…), `text` the message (a detail or hint on lines of its
+  own). tablecli keeps the first 1,000 messages of a statement, and at
+  most 1 MiB of their text. A plugin that stops sending earlier may say
+  how many more came with `"messages_dropped": n` in the result. Plugins
+  built on `tablecli_plugin::server` do all of this themselves.
 - You don't need flow control: when tablecli stops reading, your writes
   block.
 - **Values:**

@@ -17,7 +17,8 @@ use serde_json::{Value as Json, json};
 use tablecli_core::secrecy::{ExposeSecret, SecretString};
 use tablecli_core::{
     Adapter, AdapterInfo, Canceller, CatalogEntry, ConnectConfig, Connection, Error, ExecSummary,
-    ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, RowSink, async_trait,
+    Message, ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, RowSink,
+    async_trait,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -378,13 +379,14 @@ fn probe_session_with(
     }
 }
 
-/// `hello`'s parameters: the protocol, and the adapter wanted when the
-/// plugin serves several.
+/// `hello`'s parameters: the protocol, that this host takes `message`
+/// events, and the adapter wanted when the plugin serves several.
 fn hello_params(select: Option<&str>) -> Json {
-    match select {
-        Some(id) => json!({ "protocol": PROTOCOL, "adapter": id }),
-        None => json!({ "protocol": PROTOCOL }),
+    let mut params = json!({ "protocol": PROTOCOL, "messages": true });
+    if let Some(id) = select {
+        params["adapter"] = json!(id);
     }
+    params
 }
 
 /// Runs `hello` plus `requests` (ids assigned here) in a fresh plugin
@@ -623,12 +625,20 @@ impl Connection for PluginConnection {
                         }
                     }
                 }
+                // Kept even after `stop`: the rows are enough, not the
+                // messages (the sink bounds them).
+                Some("message") => {
+                    let text = |key: &str| msg[key].as_str().unwrap_or_default().to_owned();
+                    sink.message(Message::new(text("severity"), text("text")))
+                        .await;
+                }
                 Some(_) => {}
                 None => {
                     if let Some(e) = msg.get("error") {
                         return Err(wire::error_from_json(e));
                     }
                     let theirs = wire::summary_from_json(msg.get("result").unwrap_or(&Json::Null));
+                    sink.messages_dropped(theirs.messages_dropped);
                     let mut summary = sink.finish(theirs.rows_affected).await;
                     summary.truncated |= theirs.truncated;
                     return Ok(summary);

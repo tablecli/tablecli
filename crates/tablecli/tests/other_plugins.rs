@@ -183,3 +183,49 @@ async fn a_plugin_that_dies_fails_requests_instead_of_hanging() {
     ));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A plugin sends `message` events only to a host that said in `hello`
+/// that it takes them (a host of 0.1.0 doesn't); the host passes them on
+/// in the statement's result, with the count the plugin didn't send.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_sends_messages_to_a_host_that_takes_them() {
+    let dir = temp_dir("messages");
+    let id = "id=$(echo \"$line\" | sed 's/.*\"id\":\\([0-9]*\\).*/\\1/')";
+    let body = format!(
+        "#!/bin/sh\n\
+         read line; {id}; case \"$line\" in *'\"messages\":true'*) m=1;; *) m=0;; esac\n\
+         echo \"{{\\\"id\\\":$id,\\\"result\\\":{hello}}}\"\n\
+         read line; {id}; echo \"{{\\\"id\\\":$id,\\\"result\\\":{{}}}}\"\n\
+         read line; {id}\n\
+         if [ $m = 1 ]; then echo \"{{\\\"id\\\":$id,\\\"event\\\":\\\"message\\\",\\\"severity\\\":\\\"NOTICE\\\",\\\"text\\\":\\\"from the plugin\\\"}}\"; fi\n\
+         echo \"{{\\\"id\\\":$id,\\\"result\\\":{{\\\"has_result_set\\\":false,\\\"rows\\\":0,\\\"truncated\\\":false,\\\"rows_affected\\\":null,\\\"messages_dropped\\\":4}}}}\"\n\
+         read line\n",
+        hello = HELLO.replace('"', "\\\"")
+    );
+    let talks = script(&dir, "tablecli-talks", &body);
+    let plugin = PluginAdapter::probe(&talks).expect("probe");
+    let config =
+        ConnectConfig::new(plugin.options(), OptionValues::new(), BTreeMap::new()).expect("config");
+    let conn = plugin.connect(config).await.expect("connect");
+    let (sink, mut rx) = RowSink::channel(None);
+    let collect = tokio::spawn(async move {
+        let mut messages = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            if let ResultEvent::Message(m) = ev {
+                messages.push(m);
+            }
+        }
+        messages
+    });
+    let summary = tokio::time::timeout(Duration::from_secs(10), conn.execute("vacuum", sink))
+        .await
+        .expect("doesn't hang")
+        .expect("ran");
+    let messages = collect.await.expect("collect");
+    assert_eq!(
+        messages,
+        vec![tablecli_core::Message::new("NOTICE", "from the plugin")]
+    );
+    assert_eq!(summary.messages_dropped, 4);
+    let _ = std::fs::remove_dir_all(dir);
+}

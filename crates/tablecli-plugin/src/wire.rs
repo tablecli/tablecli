@@ -146,12 +146,17 @@ pub(crate) fn columns_from_json(j: &Json) -> Result<Vec<Column>, String> {
 // ----- summaries and errors -----------------------------------------------------
 
 pub(crate) fn summary_to_json(s: &ExecSummary) -> Json {
-    json!({
+    let mut j = json!({
         "has_result_set": s.has_result_set,
         "rows": s.rows,
         "truncated": s.truncated,
         "rows_affected": s.rows_affected,
-    })
+    });
+    // Only when there is something to say, so the reply is as before.
+    if s.messages_dropped > 0 {
+        j["messages_dropped"] = json!(s.messages_dropped);
+    }
+    j
 }
 
 /// The plugin's view of a finished statement.
@@ -160,6 +165,8 @@ pub(crate) struct WireSummary {
     pub(crate) has_result_set: bool,
     pub(crate) truncated: bool,
     pub(crate) rows_affected: Option<u64>,
+    /// Messages the plugin didn't send (`message` events), past its limit.
+    pub(crate) messages_dropped: u64,
 }
 
 pub(crate) fn summary_from_json(j: &Json) -> WireSummary {
@@ -170,6 +177,10 @@ pub(crate) fn summary_from_json(j: &Json) -> WireSummary {
             .unwrap_or(false),
         truncated: j.get("truncated").and_then(Json::as_bool).unwrap_or(false),
         rows_affected: j.get("rows_affected").and_then(Json::as_u64),
+        messages_dropped: j
+            .get("messages_dropped")
+            .and_then(Json::as_u64)
+            .unwrap_or(0),
     }
 }
 

@@ -73,6 +73,9 @@ struct State {
     conn: Mutex<Option<Arc<dyn Connection>>>,
     /// Stop flags of streaming `execute` requests, by request id.
     streams: Mutex<HashMap<u64, Arc<AtomicBool>>>,
+    /// The host takes `message` events (it said so in `hello`); a host
+    /// that doesn't (0.1.0) gets none.
+    messages: AtomicBool,
     out: mpsc::UnboundedSender<Json>,
 }
 
@@ -141,6 +144,7 @@ where
         adapter: Mutex::new(first),
         conn: Mutex::new(None),
         streams: Mutex::new(HashMap::new()),
+        messages: AtomicBool::new(false),
         out,
     });
 
@@ -233,6 +237,10 @@ fn handle(state: &Arc<State>, method: &str, params: Json, id: Option<u64>) {
                 ))),
                 (true, Some(adapter)) => {
                     *lock(&state.adapter) = adapter;
+                    let messages = params.get("messages").and_then(Json::as_bool);
+                    state
+                        .messages
+                        .store(messages == Some(true), Ordering::SeqCst);
                     let describe =
                         |a: &&'static dyn Adapter| wire::describe_adapter(a.info(), a.options());
                     let mut reply = json!({
@@ -338,7 +346,12 @@ async fn execute(state: &Arc<State>, params: &Json, id: u64) -> Result<Json, Err
                 "event": "rows",
                 "rows": rows.iter().map(|r| wire::row_to_json(r)).collect::<Vec<_>>(),
             }),
-            // Not part of the protocol yet.
+            ResultEvent::Message(m) if state.messages.load(Ordering::SeqCst) => json!({
+                "id": id,
+                "event": "message",
+                "severity": m.severity,
+                "text": m.text,
+            }),
             ResultEvent::Message(_) => continue,
         });
     }
@@ -389,6 +402,99 @@ mod tests {
         }
     }
 
+    /// Connects; its statements raise `n` notices, `n` the SQL text.
+    #[derive(Debug)]
+    struct Talker;
+
+    #[derive(Debug)]
+    struct Talks;
+
+    #[async_trait]
+    impl Adapter for Talker {
+        fn info(&self) -> &'static AdapterInfo {
+            &A
+        }
+        fn options(&self) -> &'static [OptionSpec] {
+            &[]
+        }
+        async fn connect(
+            &self,
+            _config: ConnectConfig,
+        ) -> tablecli_core::Result<Arc<dyn Connection>> {
+            Ok(Arc::new(Talks))
+        }
+    }
+
+    #[async_trait]
+    impl Connection for Talks {
+        async fn execute(
+            &self,
+            sql: &str,
+            mut sink: RowSink,
+        ) -> tablecli_core::Result<tablecli_core::ExecSummary> {
+            for i in 0..sql.parse::<usize>().unwrap_or(0) {
+                sink.message(tablecli_core::Message::new("NOTICE", format!("n {i}")))
+                    .await;
+            }
+            Ok(sink.finish(None).await)
+        }
+        async fn children(
+            &self,
+            _parent: &tablecli_core::ObjectPath,
+        ) -> tablecli_core::Result<Vec<tablecli_core::CatalogEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// `message` events go only to a host that said in `hello` it takes
+    /// them; those past the limit are counted in the reply.
+    #[tokio::test]
+    async fn messages_are_sent_only_to_a_host_that_takes_them() {
+        static TALKER: [&dyn Adapter; 1] = [&Talker];
+        let lines = |messages: Option<bool>, sql: &str| {
+            let mut params = json!({ "protocol": PROTOCOL });
+            if let Some(m) = messages {
+                params["messages"] = json!(m);
+            }
+            vec![
+                json!({ "id": 1, "method": "hello", "params": params }),
+                json!({ "id": 2, "method": "connect", "params": {} }),
+                json!({ "id": 3, "method": "execute", "params": { "sql": sql } }),
+            ]
+        };
+        let events = |replies: &[Json]| -> Vec<Json> {
+            replies
+                .iter()
+                .filter(|r| r["event"] == "message")
+                .cloned()
+                .collect()
+        };
+        let r = session(&TALKER, &lines(Some(true), "2")).await;
+        let got = events(&r);
+        assert_eq!(got.len(), 2, "{r:?}");
+        assert_eq!(
+            (&got[0]["id"], &got[0]["severity"], &got[0]["text"]),
+            (&json!(3), &json!("NOTICE"), &json!("n 0"))
+        );
+        let reply = r.iter().find(|r| r.get("result").is_some() && r["id"] == 3);
+        let reply = reply.expect("the reply");
+        assert!(
+            reply["result"].get("messages_dropped").is_none(),
+            "as before"
+        );
+        // A host that doesn't say so (0.1.0): none, as before.
+        for messages in [None, Some(false)] {
+            let r = session(&TALKER, &lines(messages, "2")).await;
+            assert!(events(&r).is_empty(), "{r:?}");
+        }
+        // Past the limit: counted in the reply.
+        let n = tablecli_core::MAX_MESSAGES + 3;
+        let r = session(&TALKER, &lines(Some(true), &n.to_string())).await;
+        assert_eq!(events(&r).len(), tablecli_core::MAX_MESSAGES);
+        let reply = r.iter().find(|r| r.get("result").is_some() && r["id"] == 3);
+        assert_eq!(reply.expect("the reply")["result"]["messages_dropped"], 3);
+    }
+
     static A: AdapterInfo = info("first");
     static B: AdapterInfo = info("second");
     static BOTH: [&dyn Adapter; 2] = [&Named(&A), &Named(&B)];
@@ -396,7 +502,8 @@ mod tests {
     /// Sends `lines` to a server for `adapters` and returns its replies.
     async fn session(adapters: &'static [&'static dyn Adapter], lines: &[Json]) -> Vec<Json> {
         let input: String = lines.iter().map(|l| format!("{l}\n")).collect();
-        let (out_w, out_r) = tokio::io::duplex(1 << 16);
+        // Room for every reply: they are read once the session has ended.
+        let (out_w, out_r) = tokio::io::duplex(1 << 20);
         serve_many(adapters, input.as_bytes(), out_w)
             .await
             .expect("served");

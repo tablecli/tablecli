@@ -143,6 +143,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Plugins can send the server's messages
+
+A plugin may now send `message` events (a severity and a text) during
+`execute`, in the order they came between its rows, and say in its
+reply how many it didn't send (`messages_dropped`). The host shows them
+as it does a built-in adapter's. It is an addition, so the protocol stays
+at version 1: a host that takes the event says so in `hello`
+(`"messages": true`), and a plugin sends it only then, so a plugin built
+for this version still works with tablecli 0.1.0, which would otherwise
+have ignored the events but is better not sent them at all. Plugins built
+on `tablecli_plugin::server` pass on what their adapter hands its sink,
+under the same limit of 1,000 messages a statement. `docs/plugins.md`
+describes the event.
+
 ### 2026-12-03 — Headless mode writes the server's messages to stderr
 
 `tablecli TARGET -e …` now passes on what the server says while a
