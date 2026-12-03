@@ -317,6 +317,13 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Long names in a chart's lists are cut, not their kind
+
+In a chart's lists (Across, Up), a column name longer than the list
+pushed the `number`/`time`/`text` beside it out of its row. The name is
+now cut with `…` so that column stays, unless that would leave fewer
+than eight columns for the name, where the name matters more.
+
 ### 2026-12-03 — A chart over rows labels only rows
 
 A chart across the row's position labelled one row `0.5 · 1 · 1.5`: the

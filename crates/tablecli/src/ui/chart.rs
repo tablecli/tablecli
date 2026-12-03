@@ -709,10 +709,19 @@ pub(crate) fn draw_pick(
         } else {
             Style::default()
         };
-        put(buf, &mut x, rect, &label(c), style);
-        let hx = inner.right().saturating_sub(c.hint.width() as u16 + 1);
-        if hx > x + 1 {
-            let mut hx = hx;
+        // The name is cut with `…` to keep the column of what each holds,
+        // unless that would leave the name almost nothing.
+        let hint_w = c.hint.width();
+        let room = usize::from(inner.width).saturating_sub(1 + 2 + hint_w + 1);
+        let show_hint = hint_w > 0 && room >= 8;
+        let text = if show_hint {
+            cut(&label(c), room)
+        } else {
+            label(c)
+        };
+        put(buf, &mut x, rect, &text, style);
+        if show_hint {
+            let mut hx = inner.right().saturating_sub(hint_w as u16 + 1);
             put(buf, &mut hx, rect, c.hint, theme.dim);
         }
         if n == selected {
@@ -1834,6 +1843,34 @@ pub(crate) mod app_tests {
         assert!(s.find("Across ▾  Up ▾  As ▾").is_some(), "{}", s.screen());
         s.click("Up ▾");
         assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
+    }
+
+    /// A long column name is cut in the lists, so what it holds stays.
+    #[test]
+    fn long_names_in_the_lists_keep_the_column_of_kinds() {
+        let long = format!("{}:integer", "a_very_long_column_name_".repeat(6));
+        let mut s = Screen::new(80, 24);
+        s.result(
+            &["day:date", &long, "n:integer"],
+            vec![vec![
+                Value::Date("2026-01-01".into()),
+                Value::Int(1),
+                Value::Int(2),
+            ]],
+        );
+        s.key(KeyCode::Char('p'));
+        s.key(KeyCode::Char('u'));
+        let rows: Vec<String> = s
+            .screen()
+            .lines()
+            .filter(|l| l.contains("[x]") || l.contains("[ ]"))
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(rows.len(), 2, "{}", s.screen());
+        for row in &rows {
+            assert!(row.contains("number"), "{row}\n{}", s.screen());
+        }
+        assert!(rows[0].contains("a_very_long_column_name_a_very") && rows[0].contains('…'));
     }
 
     /// A narrow pane drops parts of the title whole, the time first, and
