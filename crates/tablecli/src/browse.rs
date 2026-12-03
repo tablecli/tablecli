@@ -399,6 +399,8 @@ impl App {
             || self.overlay.is_some()
             || r.pending().count() > 0
             || r.cursor_row() + 1 < r.row_count()
+            // A chart draws what is loaded; it never loads the table.
+            || tab.chart_shown()
         {
             return;
         }

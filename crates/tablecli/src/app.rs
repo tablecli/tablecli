@@ -3116,6 +3116,7 @@ impl App {
             KeyCode::Char('}') => self.tabs[self.tab].results_mut().resize_column(4),
             KeyCode::Char('X') => self.open_columns(),
             KeyCode::Char('A') => r.select_all(),
+            KeyCode::Char('p') if !ctrl => self.toggle_chart(),
             KeyCode::Esc if r.clear_selection() => {}
             KeyCode::Char('K') => {
                 self.tabs[self.tab].switch_result(1);

@@ -317,6 +317,42 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — A switch between a result's grid and its chart
+
+Milestone 29.2: `Grid │ Chart` at the right end of the results pane's
+title, on any page whose result has a number column, the one shown
+highlighted, each a click away. Also `p` (free in the grid and globally,
+in both key presets; a test checks), `:chart` (or `:plot`) and `:grid`,
+the `?` menu and the hint bar. On a page without a number column the
+switch isn't drawn and `:chart` says why. Until bars and lines land in
+the next steps, the chart says in words what it will draw.
+
+- **The chart's state is a field of the result set** (`Results::chart`),
+  not a case of the tab's `View`. A chart is a way to look at one result
+  set: each page of a script has its own, and it goes with its set. The
+  tab's view stays one per tab (ADR 0015, as amended when pages landed).
+- **While shown, the chart is still the pane's view:** `Tab::pane()`
+  returns it, so the code that sends keys, clicks, the wheel and
+  scrollbar clicks to the diagram sends them to the chart, with no new
+  path; zoom and focus work the same. It is drawn under the grid's own
+  title (rows, filter, time), which says how many rows the chart draws
+  when the result was cut at the row limit (`chart of the first 10,000
+  rows`) or is a browsed table with more to load (`the rows loaded`).
+- **Running the tab again keeps the chart** and its choices when the new
+  result has the same columns (by position: the first result set takes
+  over the first's chart), else it stays a chart and guesses again. The
+  last run's charts wait on the tab until the new sets' columns arrive.
+- **What a column holds depends only on the first 1,000 rows loaded,**
+  as the grid's widths do, so it is read again only while those change;
+  the numbers drawn are read again when the shown rows change (a
+  version the result set bumps as rows arrive, on a sort, a filter or an
+  edit) or the choices do, not on every frame.
+- **Keys of the grid that act on its cells do nothing on a chart** (edit,
+  add, delete, select, sort, hide, move the cursor): they would change a
+  grid nobody sees. Export, copy as, filter and the page keys go on
+  working, as the `?` menu lists them. A chart never loads more of a
+  browsed table: it draws what is loaded.
+
 ### 2026-12-03 — What a chart of a result draws first
 
 The first step of charts from results (milestone 29.1): a function,

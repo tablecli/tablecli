@@ -56,6 +56,8 @@ pub(crate) enum Command {
         file: String,
         table: Option<String>,
     },
+    /// `:chart` (true) or `:grid`: how the shown result set is drawn.
+    Chart(bool),
 }
 
 pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
@@ -123,6 +125,8 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         }
         "theme" => Ok(Command::Theme(arg)),
         "reopen" => Ok(Command::Reopen),
+        "chart" | "plot" => Ok(Command::Chart(true)),
+        "grid" => Ok(Command::Chart(false)),
         "tabs" => Ok(Command::Tabs),
         "erd" | "diagram" => Ok(Command::Diagram(tablecli_core::erd::Pick::parse(
             arg.as_deref().unwrap_or_default(),
@@ -200,6 +204,7 @@ impl App {
             Ok(Command::Theme(name)) => self.theme_command(name.as_deref()),
             Ok(Command::Reopen) => self.reopen_tab(),
             Ok(Command::Tabs) => self.open_tab_list(),
+            Ok(Command::Chart(on)) => self.show_chart(on),
             Ok(Command::Diagram(picks)) => self.open_diagram(picks),
             Ok(Command::Compare { tab, key }) => self.compare(tab, key),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),

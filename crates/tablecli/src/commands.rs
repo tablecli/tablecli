@@ -87,6 +87,13 @@ pub(crate) static COMMANDS: &[CommandInfo] = &[
     c("theme", "[name]", false, "Pick a colour theme"),
     c("reopen", "", false, "Reopen the last closed tab"),
     c("tabs", "", false, "List every tab, go to one"),
+    c(
+        "chart",
+        "",
+        false,
+        "Draw the result as a chart (one with a number column)",
+    ),
+    c("grid", "", false, "Back to the grid from a chart"),
     c("suspend", "", false, "Back to the shell (fg returns)"),
 ];
 

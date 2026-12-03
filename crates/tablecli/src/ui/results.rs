@@ -77,6 +77,12 @@ pub(crate) struct Results {
     /// Display order: position on screen → column index (`X`, then `K`/`J`).
     /// Column indices everywhere else stay those of the result.
     order: Vec<usize>,
+    /// This result set's chart (`chart.rs`): shown or not, its choices.
+    pub(crate) chart: crate::chart::Chart,
+    /// Bumped whenever the shown rows or their values change (rows
+    /// arrive, a sort, a filter, an edit), so the chart knows to read
+    /// them again.
+    version: u64,
 }
 
 /// Changes made in the grid, not yet sent to the database (see `edit.rs`).
@@ -298,9 +304,68 @@ impl Results {
             }
         }
         self.rows.extend(rows);
+        self.touch();
         if self.index.is_some() {
             self.rebuild_view();
         }
+        self.sync_chart_kinds();
+    }
+
+    /// Lets the chart know what the columns hold (cheap: a sample).
+    fn sync_chart_kinds(&mut self) {
+        let mut chart = std::mem::take(&mut self.chart);
+        chart.sync_kinds(self);
+        self.chart = chart;
+    }
+
+    /// See [`Results::version`].
+    fn touch(&mut self) {
+        self.version = self.version.wrapping_add(1);
+    }
+
+    /// Changes whenever the shown rows or their values do.
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Shown row `i`'s value in column `col`, as edited (NULL past the end).
+    pub(crate) fn shown_value(&self, i: usize, col: usize) -> &Value {
+        match self.raw(i) {
+            Some(raw) => self.cell(raw, col),
+            None => &Value::Null,
+        }
+    }
+
+    /// The marks shown instead of column types (keys).
+    pub(crate) fn marks(&self) -> &[Option<String>] {
+        &self.marks
+    }
+
+    /// Brings the chart up to date with the rows (see `Chart::sync`).
+    pub(crate) fn sync_chart(&mut self) {
+        let mut chart = std::mem::take(&mut self.chart);
+        chart.sync(self);
+        self.chart = chart;
+    }
+
+    /// The chart to keep for the next run of the tab, with the columns it
+    /// was for; `None` when it was never shown nor chosen.
+    pub(crate) fn chart_for_rerun(&self) -> Option<(Vec<Column>, crate::chart::Chart)> {
+        (self.chart.shown || self.chart.by_hand)
+            .then(|| (self.columns.clone(), self.chart.kept(true)))
+    }
+
+    /// Takes over a chart kept from the last run (see
+    /// [`Results::chart_for_rerun`]): its choices if the columns are the
+    /// same, else only whether it was shown.
+    pub(crate) fn restore_chart(&mut self, columns: &[Column], chart: &crate::chart::Chart) {
+        let same = columns.len() == self.columns.len()
+            && columns
+                .iter()
+                .zip(&self.columns)
+                .all(|(a, b)| a.name == b.name && a.type_name == b.type_name);
+        self.chart = chart.kept(same);
+        self.sync_chart_kinds();
     }
 
     /// Rows shown (after the filter).
@@ -393,6 +458,7 @@ impl Results {
     }
 
     fn rebuild_view(&mut self) {
+        self.touch();
         self.index = (self.sort.is_some() || self.filter.is_some())
             .then(|| rowview::view(&self.rows, self.sort, self.filter.as_ref()));
         self.anchor = None;
@@ -475,6 +541,7 @@ impl Results {
         } else {
             self.pending.changed.insert((row, col), value);
         }
+        self.touch();
         self.pending.undo.push(Undo::Cell { row, col, before });
     }
 
@@ -490,6 +557,7 @@ impl Results {
                 self.pending.changed.insert((raw, col), v);
             }
         }
+        self.touch();
     }
 
     /// Adds an empty row at the end (pending) and moves to it.
@@ -510,6 +578,7 @@ impl Results {
         }
         self.row = self.shown().saturating_sub(1);
         self.anchor = None;
+        self.touch();
     }
 
     /// Marks the selected rows (or the cursor row) for deletion, or unmarks
@@ -542,6 +611,7 @@ impl Results {
         let Some(op) = self.pending.undo.pop() else {
             return false;
         };
+        self.touch();
         match op {
             Undo::Cell { row, col, before } => match before {
                 Some(v) => {
@@ -579,7 +649,10 @@ impl Results {
 
     /// Marks to show instead of a column's type (`PK int`, `→ users`).
     pub(crate) fn set_marks(&mut self, marks: Vec<Option<String>>) {
-        self.marks = marks;
+        if marks != self.marks {
+            self.marks = marks;
+            self.sync_chart_kinds();
+        }
     }
 
     pub(crate) fn move_by(&mut self, rows: isize, cols: isize) {

@@ -1773,7 +1773,8 @@ fn folders_and_duplicate_in_the_picker() {
 /// palette with commands, from any pane.
 #[test]
 fn keys_menu_and_command_palette() {
-    let mut h = Harness::new(120, 40);
+    // Tall enough for the global keys under the results pane's.
+    let mut h = Harness::new(120, 44);
     h.app.dismiss_overlays();
     h.app.set_focus(Focus::Results);
     h.draw();

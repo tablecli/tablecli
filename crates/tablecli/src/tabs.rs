@@ -77,6 +77,9 @@ pub(crate) struct Tab {
     /// A saved view this build doesn't understand (from a newer tablecli),
     /// written back unchanged.
     pub(crate) unknown_view: Option<String>,
+    /// The charts of the last run's result sets, by position, with their
+    /// columns: the next run's sets take them over (`chart.rs`).
+    kept_charts: Vec<Option<(Vec<tablecli_core::Column>, crate::chart::Chart)>>,
 }
 
 /// A statement's messages, as a page of the results pane.
@@ -161,6 +164,7 @@ impl Tab {
             next: None,
             pending_view: None,
             unknown_view: None,
+            kept_charts: Vec::new(),
         }
     }
 
@@ -195,6 +199,7 @@ impl Tab {
         // Running something in the tab replaces what was to be rebuilt.
         self.pending_view = None;
         self.unknown_view = None;
+        self.kept_charts = self.sets.iter().map(Results::chart_for_rerun).collect();
         let page = self.sets[self.active].page_size();
         self.sets = vec![Results::default()];
         self.sets[0].reset_keeping_page(page);
@@ -224,6 +229,10 @@ impl Tab {
         let set = &mut self.sets[self.active];
         set.set_columns(columns);
         set.statement = statement;
+        if let Some((columns, chart)) = self.kept_charts.get_mut(self.active).and_then(Option::take)
+        {
+            set.restore_chart(&columns, &chart);
+        }
     }
 
     /// Statement `statement`'s messages (`count` of them, those not kept
@@ -357,6 +366,13 @@ impl Tab {
         if let Page::Note(k) = self.current() {
             return Some(&mut self.notes[k].view);
         }
+        if self.on_result_page() {
+            let active = self.active;
+            self.sets[active].sync_chart();
+            if self.sets[active].chart.is_drawn() {
+                return Some(&mut self.sets[active].chart);
+            }
+        }
         if self.error_page().is_some() && !self.on_error_page {
             return None;
         }
@@ -368,10 +384,41 @@ impl Tab {
         if let Page::Note(_) = self.current() {
             return Some(crate::actions::Scope::Message);
         }
+        if self.chart_shown() {
+            return Some(crate::actions::Scope::Chart);
+        }
         if self.error_page().is_some() && !self.on_error_page {
             return None;
         }
         self.view.scope()
+    }
+
+    /// The page shown is a result set's (the grid, or its chart), not a
+    /// message, the error page or a diagram.
+    pub(crate) fn on_result_page(&self) -> bool {
+        // A page of messages belongs to a result set but isn't one.
+        if !matches!(self.current(), Page::Set(_)) {
+            return false;
+        }
+        match self.view {
+            crate::view::View::Grid => true,
+            _ => self.error_page().is_some() && !self.on_error_page,
+        }
+    }
+
+    /// The shown result set is drawn as a chart (as of its last sync).
+    pub(crate) fn chart_shown(&self) -> bool {
+        self.on_result_page() && self.results().chart.is_drawn()
+    }
+
+    /// The shown result set has a number column: the switch is drawn.
+    pub(crate) fn chart_offered(&mut self) -> bool {
+        if !self.on_result_page() || !self.results().has_result_set() {
+            return false;
+        }
+        let set = self.results_mut();
+        set.sync_chart();
+        set.chart.offered()
     }
 
     /// Shows the next (`delta` 1) or previous (-1) page; returns false

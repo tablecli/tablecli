@@ -1,11 +1,18 @@
-//! Charts of a result (milestone 29): what a column holds, and the first
-//! chart of a result, guessed from its columns so that one click draws
-//! something sensible. Nothing here draws: `ui/chart.rs` does.
-
-// Used from the next step (the switch); until then only by its tests.
-#![allow(dead_code)]
+//! Charts of a result (milestone 29): what a column holds, the first chart
+//! of a result (guessed from its columns, so one click draws something
+//! sensible), a result set's chart state, and the numbers it draws, read
+//! from the rows the grid shows. Nothing here draws: `ui/chart.rs` does.
+//!
+//! A chart is a way to look at one result set, so its state is a field of
+//! that set's [`Results`]: each page of a script has its own, and it goes
+//! when the set does. While shown it is the results pane's view
+//! ([`crate::view::PaneView`], reached through `Tab::pane`), so keys,
+//! clicks, the wheel, zoom and scrollbars work as for the diagram.
 
 use tablecli_core::{Column, Value};
+
+use crate::app::{App, Focus, Outcome};
+use crate::ui::results::Results;
 
 /// The most columns drawn up at once: one colour of the theme each.
 pub(crate) const MAX_UP: usize = 6;
@@ -172,6 +179,411 @@ pub(crate) fn guess(columns: &[Column], kinds: &[Kind], keys: &[bool]) -> Option
     Some(settings)
 }
 
+/// The most characters of a name or value kept for drawing.
+const MAX_TEXT: usize = 200;
+
+/// `text` as it may go on screen: control characters made visible (a
+/// column named by an escape sequence moves no cursor), at most
+/// [`MAX_TEXT`] characters.
+pub(crate) fn clean(text: &str) -> String {
+    text.chars()
+        .take(MAX_TEXT)
+        .map(crate::ui::printable)
+        .collect()
+}
+
+/// A value as a number to draw: integers, floats and decimals (a decimal
+/// becomes a float for drawing only). `None` for null and anything else;
+/// NaN and infinities come back as they are, for the caller to count.
+pub(crate) fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(i) => Some(*i as f64),
+        Value::UInt(u) => Some(*u as f64),
+        Value::Float(f) => Some(*f),
+        Value::Decimal(d) => {
+            let d = d.trim();
+            match d.to_ascii_lowercase().as_str() {
+                "nan" => Some(f64::NAN),
+                "infinity" | "inf" | "+infinity" => Some(f64::INFINITY),
+                "-infinity" | "-inf" => Some(f64::NEG_INFINITY),
+                _ => d.parse().ok(),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A date or timestamp as seconds since 1970-01-01 UTC; a value with a
+/// zone is placed by its instant.
+pub(crate) fn instant(v: &Value) -> Option<f64> {
+    match v {
+        Value::Date(s) | Value::Timestamp(s) | Value::TimestampTz(s) => parse_time(s),
+        _ => None,
+    }
+}
+
+/// Reads the ISO 8601 text core gives for dates and timestamps:
+/// `2026-11-09`, then optionally ` ` or `T`, `16:15[:00[.123456]]`, then
+/// optionally `Z`, `+01`, `+0100` or `+01:00[:00]`. Seconds since 1970 UTC;
+/// `None` for anything else (`infinity`, a year before Christ).
+pub(crate) fn parse_time(text: &str) -> Option<f64> {
+    let s = text.trim();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let int = |s: &str| -> Option<i64> { digits(s).then(|| s.parse().ok()).flatten() };
+    let (date, rest) = s.split_at(s.find([' ', 'T']).unwrap_or(s.len()));
+    let mut parts = date.splitn(3, '-');
+    let (y, m, d) = (
+        int(parts.next()?)?,
+        int(parts.next()?)?,
+        int(parts.next()?)?,
+    );
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let mut secs = days_from_civil(y, m, d) as f64 * 86_400.0;
+    let rest = rest.get(1..).unwrap_or("").trim_start();
+    if rest.is_empty() {
+        return Some(secs);
+    }
+    // The time of day, up to a zone.
+    let zone_at = rest.find(['Z', 'z', '+', '-']).unwrap_or(rest.len());
+    let (clock, zone) = rest.split_at(zone_at);
+    let clock = clock.trim();
+    let mut hms = clock.splitn(3, ':');
+    let h = int(hms.next()?)?;
+    let min = int(hms.next()?)?;
+    let sec: f64 = match hms.next() {
+        Some(s) => {
+            let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+            if !digits(whole) || !(frac.is_empty() || digits(frac)) {
+                return None;
+            }
+            s.parse().ok()?
+        }
+        None => 0.0,
+    };
+    if h > 24 || min > 59 || sec >= 61.0 {
+        return None;
+    }
+    secs += (h * 3600 + min * 60) as f64 + sec;
+    let zone = zone.trim();
+    let offset = match zone.chars().next() {
+        None | Some('Z' | 'z') if zone.len() <= 1 => 0,
+        Some(sign @ ('+' | '-')) => {
+            let body = &zone[1..];
+            let mut f = body.split(':');
+            let first = f.next()?;
+            let (zh, zm) = if first.len() == 4 && f.clone().next().is_none() {
+                (int(&first[..2])?, int(&first[2..])?)
+            } else {
+                (int(first)?, f.next().map_or(Some(0), int)?)
+            };
+            let zs = f.next().map_or(Some(0), int)?;
+            let total = zh * 3600 + zm * 60 + zs;
+            if sign == '-' { -total } else { total }
+        }
+        _ => return None,
+    };
+    Some(secs - offset as f64)
+}
+
+/// Days from 1970-01-01 to a date of the proleptic Gregorian calendar
+/// (Howard Hinnant's `days_from_civil`).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// A point of the chart: where it is across, and the shown row (in the
+/// grid's order) it comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Point {
+    pub(crate) x: f64,
+    pub(crate) row: usize,
+}
+
+/// The numbers a chart draws, read from the rows the grid shows.
+#[derive(Debug, Default)]
+pub(crate) struct Data {
+    /// Across is time (seconds since 1970 UTC).
+    pub(crate) time: bool,
+    /// In drawing order: the grid's for bars; for lines, by the value
+    /// across, so a line never runs backwards.
+    pub(crate) points: Vec<Point>,
+    /// Per column up, per point: its value; `None` where it is null (a
+    /// line breaks there), not a number, NaN or infinite.
+    pub(crate) series: Vec<Vec<Option<f64>>>,
+    /// Bars: each point's name, the value across as the grid shows it.
+    pub(crate) names: Vec<String>,
+    /// Values left out for being NaN or infinite.
+    pub(crate) skipped: usize,
+    /// Least and greatest value across (lines), and of the values up.
+    pub(crate) x: (f64, f64),
+    pub(crate) y: (f64, f64),
+    /// Values drawn (not null, finite).
+    pub(crate) drawn: usize,
+}
+
+/// Reads what `settings` draw from `rows` shown rows; `value(i, col)` is
+/// shown row `i`'s value in column `col`, as the grid shows it.
+pub(crate) fn build<'a>(
+    rows: usize,
+    value: impl Fn(usize, usize) -> &'a Value,
+    settings: &Settings,
+    kinds: &[Kind],
+) -> Data {
+    let time = matches!(settings.across, Across::Column(c) if kinds.get(c) == Some(&Kind::Time));
+    let mut data = Data {
+        time,
+        ..Data::default()
+    };
+    let across = |i: usize| -> Option<f64> {
+        match settings.across {
+            Across::Position => Some(i as f64),
+            Across::Column(c) if time => instant(value(i, c)),
+            Across::Column(c) => number(value(i, c)),
+        }
+    };
+    match settings.shape {
+        Shape::Bars => {
+            data.points = (0..rows).map(|row| Point { x: row as f64, row }).collect();
+            data.names = (0..rows)
+                .map(|i| match settings.across {
+                    Across::Position => (i + 1).to_string(),
+                    Across::Column(c) => clean(&value(i, c).to_string()),
+                })
+                .collect();
+        }
+        Shape::Lines => {
+            let mut points: Vec<Point> = (0..rows)
+                .filter_map(|row| {
+                    let x = across(row)?;
+                    if x.is_finite() {
+                        Some(Point { x, row })
+                    } else {
+                        data.skipped += 1;
+                        None
+                    }
+                })
+                .collect();
+            // Stable: rows with the same value across keep the grid's order.
+            points.sort_by(|a, b| a.x.total_cmp(&b.x));
+            data.points = points;
+        }
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &col in &settings.up {
+        let series: Vec<Option<f64>> = data
+            .points
+            .iter()
+            .map(|p| {
+                let v = number(value(p.row, col))?;
+                if v.is_finite() {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                    data.drawn += 1;
+                    Some(v)
+                } else {
+                    data.skipped += 1;
+                    None
+                }
+            })
+            .collect();
+        data.series.push(series);
+    }
+    data.y = if lo <= hi { (lo, hi) } else { (0.0, 0.0) };
+    data.x = match (data.points.first(), data.points.last()) {
+        (Some(a), Some(b)) => (a.x.min(b.x), a.x.max(b.x)),
+        _ => (0.0, 0.0),
+    };
+    data
+}
+
+/// A result set's chart: whether it is shown instead of the grid, what it
+/// draws, and what it has read and drawn (caches, so a frame of 100,000
+/// rows recomputes nothing that did not change).
+#[derive(Debug, Default)]
+pub(crate) struct Chart {
+    /// Drawn instead of the grid.
+    pub(crate) shown: bool,
+    /// What goes across and up; `None` before the result has a number.
+    pub(crate) settings: Option<Settings>,
+    /// Chosen by hand: no longer guessed again as rows arrive.
+    pub(crate) by_hand: bool,
+    /// What each column holds, and which are keys, as last read.
+    pub(crate) kinds: Vec<Kind>,
+    keys: Vec<bool>,
+    /// Column names, cleaned for drawing.
+    pub(crate) names: Vec<String>,
+    /// The rows sampled and columns `kinds` were read from.
+    kinds_at: Option<(usize, usize)>,
+    /// The numbers drawn, read at this version with these settings.
+    pub(crate) data: Data,
+    data_at: Option<(u64, Settings)>,
+    /// Bumped each time `data` is read again (for the drawing's caches).
+    pub(crate) generation: u64,
+    /// The point the marker is on (an index into `data.points`).
+    pub(crate) marker: Option<usize>,
+    /// At the marker: the value across and each value up, as the grid
+    /// shows them, as (column name, value).
+    pub(crate) readout: Vec<(String, String)>,
+    readout_at: Option<(u64, usize)>,
+    /// What the last frame drew where (`ui/chart.rs`).
+    pub(crate) drawn: crate::ui::chart::Drawn,
+}
+
+impl Chart {
+    /// Whether the result has a number column, as last read: the switch
+    /// is offered.
+    pub(crate) fn offered(&self) -> bool {
+        self.kinds.contains(&Kind::Number)
+    }
+
+    /// Shown, and there is something to draw it from.
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.shown && self.offered()
+    }
+
+    /// Catches up with what the result's columns hold and which are keys
+    /// (and the guess, until chosen by hand). They depend only on the
+    /// first [`KIND_SAMPLE`] rows loaded, so this is cheap: the result
+    /// calls it as rows arrive and marks change.
+    pub(crate) fn sync_kinds(&mut self, r: &Results) {
+        let sample = r.loaded_rows().min(KIND_SAMPLE);
+        let at = (sample, r.columns().len());
+        let keys = (0..r.columns().len()).map(|i| r.marks().get(i).is_some_and(Option::is_some));
+        if self.kinds_at != Some(at) || !keys.clone().eq(self.keys.iter().copied()) {
+            self.keys = keys.collect();
+            self.kinds = r
+                .columns()
+                .iter()
+                .enumerate()
+                .map(|(c, col)| {
+                    kind_of(
+                        (0..sample).filter_map(|raw| r.original(raw).and_then(|row| row.get(c))),
+                        &col.type_name,
+                    )
+                })
+                .collect();
+            self.names = r.columns().iter().map(|c| clean(&c.name)).collect();
+            self.kinds_at = Some(at);
+            if !self.by_hand {
+                self.settings = guess(r.columns(), &self.kinds, &self.keys);
+            }
+        }
+    }
+
+    /// Catches up with the result set: [`Chart::sync_kinds`], and when
+    /// shown the numbers drawn and the values at the marker. Cheap when
+    /// nothing changed: the numbers are read again only when the result's
+    /// version or the settings did.
+    pub(crate) fn sync(&mut self, r: &Results) {
+        self.sync_kinds(r);
+        if !self.shown {
+            return;
+        }
+        let version = r.version();
+        let Some(settings) = &self.settings else {
+            self.data = Data::default();
+            self.data_at = None;
+            self.marker = None;
+            return;
+        };
+        let at = (version, settings.clone());
+        if self.data_at.as_ref() != Some(&at) {
+            self.data = build(
+                r.row_count(),
+                |i, c| r.shown_value(i, c),
+                settings,
+                &self.kinds,
+            );
+            self.data_at = Some(at);
+            self.generation = self.generation.wrapping_add(1);
+            let last = self.data.points.len().checked_sub(1);
+            self.marker = self.marker.and_then(|m| last.map(|l| m.min(l)));
+        }
+        match self.marker {
+            Some(m) if self.readout_at != Some((self.generation, m)) => {
+                self.readout = self.read_at(r, m);
+                self.readout_at = Some((self.generation, m));
+            }
+            Some(_) => {}
+            None => {
+                self.readout.clear();
+                self.readout_at = None;
+            }
+        }
+    }
+
+    /// The values at point `m`, as the grid shows them.
+    fn read_at(&self, r: &Results, m: usize) -> Vec<(String, String)> {
+        let (Some(settings), Some(point)) = (&self.settings, self.data.points.get(m)) else {
+            return Vec::new();
+        };
+        let name = |c: usize| self.names.get(c).cloned().unwrap_or_default();
+        let text = |c: usize| clean(&r.shown_value(point.row, c).to_string());
+        let mut out = vec![match settings.across {
+            Across::Position => ("row".to_owned(), (point.row + 1).to_string()),
+            Across::Column(c) => (name(c), text(c)),
+        }];
+        out.extend(settings.up.iter().map(|&c| (name(c), text(c))));
+        out
+    }
+
+    /// What a run of the same tab keeps: shown or not, and the choices if
+    /// the new result has the same columns (else they are guessed again).
+    pub(crate) fn kept(&self, same_columns: bool) -> Self {
+        Self {
+            shown: self.shown,
+            settings: if same_columns {
+                self.settings.clone()
+            } else {
+                None
+            },
+            by_hand: same_columns && self.by_hand,
+            ..Self::default()
+        }
+    }
+}
+
+impl App {
+    /// Shows the chart of the shown result set (`on`), or its grid. Says
+    /// why when there is no chart to show.
+    pub(crate) fn show_chart(&mut self, on: bool) {
+        let tab = &mut self.tabs[self.tab];
+        if !on {
+            tab.results_mut().chart.shown = false;
+            return;
+        }
+        if !tab.results().has_result_set() || !tab.on_result_page() {
+            self.status = Some(Outcome::Error(
+                "No result to chart here: run a query that returns rows".into(),
+            ));
+            return;
+        }
+        tab.results_mut().sync_chart();
+        if !tab.results().chart.offered() {
+            self.status = Some(Outcome::Error(
+                "No number column in this result: nothing to chart".into(),
+            ));
+            return;
+        }
+        tab.results_mut().chart.shown = true;
+        tab.results_mut().sync_chart();
+        self.set_focus(Focus::Results);
+    }
+
+    /// The grid or the chart, whichever isn't shown.
+    pub(crate) fn toggle_chart(&mut self) {
+        let shown = self.tabs[self.tab].chart_shown();
+        self.show_chart(!shown);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +662,123 @@ mod tests {
             });
             assert_eq!(got, want, "{spec}");
         }
+    }
+
+    /// Rows of (across, up) values, built into a chart's numbers.
+    fn built(rows: &[[Value; 2]], settings: &Settings, kinds: &[Kind]) -> Data {
+        build(rows.len(), |i, c| &rows[i][c], settings, kinds)
+    }
+
+    #[test]
+    fn lines_run_in_the_order_across_and_skip_what_is_not_a_number() {
+        let d = |s: &str| Value::Date(s.into());
+        let rows = [
+            [d("2026-01-03"), Value::Int(3)],
+            [d("2026-01-01"), Value::Decimal("1.5".into())],
+            [Value::Null, Value::Int(9)],
+            [d("2026-01-02"), Value::Null],
+            [d("2026-01-04"), Value::Float(f64::NAN)],
+            [d("2026-01-05"), Value::Float(f64::INFINITY)],
+            [d("2026-01-06"), Value::Decimal("NaN".into())],
+            [d("2026-01-07"), Value::Int(-2)],
+        ];
+        let lines = Settings {
+            across: Across::Column(0),
+            up: vec![1],
+            shape: Shape::Lines,
+        };
+        let data = built(&rows, &lines, &[Kind::Time, Kind::Number]);
+        assert!(data.time);
+        // The row without a date is left out; the others by date.
+        let order: Vec<usize> = data.points.iter().map(|p| p.row).collect();
+        assert_eq!(order, [1, 3, 0, 4, 5, 6, 7]);
+        assert_eq!(
+            data.series[0],
+            [Some(1.5), None, Some(3.0), None, None, None, Some(-2.0)],
+            "a null breaks the line; NaN and infinities are left out"
+        );
+        assert_eq!(data.skipped, 3, "NaN, ∞ and a decimal NaN, counted");
+        assert_eq!(data.drawn, 3);
+        assert_eq!(data.y, (-2.0, 3.0));
+        assert_eq!(data.x.0, parse_time("2026-01-01").expect("date"));
+
+        // Bars: one per row in the grid's order, named as the grid shows
+        // the value across; nothing is added up.
+        let bars = Settings {
+            across: Across::Column(0),
+            up: vec![1],
+            shape: Shape::Bars,
+        };
+        let data = built(&rows, &bars, &[Kind::Time, Kind::Number]);
+        assert_eq!(data.points.len(), rows.len());
+        assert_eq!(data.names[0], "2026-01-03");
+        assert_eq!(data.names[2], "NULL");
+        assert_eq!(data.series[0][2], Some(9.0));
+        // By position: rows numbered from 1.
+        let by_row = Settings {
+            across: Across::Position,
+            ..bars
+        };
+        let data = built(&rows, &by_row, &[Kind::Time, Kind::Number]);
+        assert_eq!(data.names[..2], ["1", "2"]);
+        // Only nulls: nothing drawn, no range.
+        let nulls = [[Value::Null, Value::Null], [Value::Null, Value::Null]];
+        let data = built(&nulls, &by_row, &[Kind::Other, Kind::Number]);
+        assert_eq!((data.drawn, data.y), (0, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn times_are_read_from_iso_text_and_placed_by_their_instant() {
+        let t = |s: &str| parse_time(s);
+        assert_eq!(t("1970-01-01"), Some(0.0));
+        assert_eq!(t("1970-01-02"), Some(86_400.0));
+        assert_eq!(t("2000-03-01"), Some(951_868_800.0));
+        assert_eq!(t("1969-12-31"), Some(-86_400.0));
+        assert_eq!(t("1970-01-01 01:02:03"), Some(3723.0));
+        assert_eq!(t("1970-01-01T01:02:03.5"), Some(3723.5));
+        assert_eq!(t("1970-01-01 00:00"), Some(0.0));
+        // With a zone: the same instant, whatever the offset.
+        let utc = t("2026-11-09 16:15:00Z");
+        assert_eq!(t("2026-11-09 17:15:00+01"), utc);
+        assert_eq!(t("2026-11-09 17:15:00+0100"), utc);
+        assert_eq!(t("2026-11-09 17:15:00+01:00"), utc);
+        assert_eq!(t("2026-11-09 11:15:00-05:00"), utc);
+        assert_eq!(t("2026-11-09 16:15:00+00"), utc);
+        assert_eq!(
+            t("2026-11-09 16:15:00.000001+00").map(|v| v > 0.0),
+            Some(true)
+        );
+        for bad in [
+            "",
+            "infinity",
+            "-infinity",
+            "2026-13-01",
+            "2026-01-32",
+            "0044-03-15 BC",
+            "2026-01-01 12:00:00 BC",
+            "2026-01-01 25:00",
+            "2026/01/01",
+            "today",
+            "2026-01-01 12:00:00+xx",
+        ] {
+            assert_eq!(t(bad), None, "{bad}");
+        }
+        assert_eq!(instant(&Value::text("2026-01-01")), None, "text is text");
+        assert_eq!(instant(&Value::Date("1970-01-02".into())), Some(86_400.0));
+        assert_eq!(number(&Value::Decimal(" 12.50 ".into())), Some(12.5));
+        assert_eq!(
+            number(&Value::Decimal("-Infinity".into())),
+            Some(f64::NEG_INFINITY)
+        );
+        assert_eq!(number(&Value::UInt(u64::MAX)), Some(u64::MAX as f64));
+        assert_eq!(number(&Value::text("12")), None);
+        assert_eq!(number(&Value::Null), None);
+    }
+
+    #[test]
+    fn names_from_the_database_are_made_harmless() {
+        assert_eq!(clean("a\x1b]0;x\x07b\nc"), "a�]0;x�b↵c");
+        assert_eq!(clean(&"w".repeat(1000)).chars().count(), MAX_TEXT);
     }
 
     #[test]

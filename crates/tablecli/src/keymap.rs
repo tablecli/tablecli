@@ -441,6 +441,53 @@ mod tests {
         assert!(!map.modeless());
     }
 
+    /// Actions listed for the chart and the grid bind, from `[keys]`, in
+    /// the grid's scope: the focused pane's, whichever view it shows.
+    #[test]
+    fn actions_the_chart_shares_bind_in_the_results_pane() {
+        for name in [
+            "toggle_chart",
+            "export",
+            "copy_as",
+            "filter_rows",
+            "next_result",
+            "prev_result",
+        ] {
+            assert_eq!(
+                find_action(name).map(|i| i.scope),
+                Some(Scope::Results),
+                "{name}"
+            );
+        }
+        let mut keys = BTreeMap::new();
+        keys.insert("toggle_chart".to_owned(), KeyList::One("ctrl+g".into()));
+        let (map, errors) = Keymap::from_settings(&keys, KeyPreset::Default);
+        assert!(errors.is_empty());
+        let ctrl_g = ev(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        assert_eq!(
+            map.lookup(&ctrl_g, Focus::Results, false),
+            Some(Action::ToggleChart)
+        );
+    }
+
+    /// `p` (grid ↔ chart) is no other key of the results pane or of every
+    /// pane, in either preset.
+    #[test]
+    fn the_chart_key_is_free_in_both_presets() {
+        for info in ACTIONS.iter().filter(|i| {
+            matches!(i.scope, Scope::Results | Scope::Global | Scope::Chart)
+                && i.action != Action::ToggleChart
+        }) {
+            assert!(!info.keys.split([' ', ',']).any(|k| k == "p"), "{info:?}");
+        }
+        for (name, texts) in MODELESS {
+            let info = find_action(name).expect("resolves");
+            if matches!(info.scope, Scope::Results | Scope::Global) {
+                assert!(!texts.contains(&"p"), "{name}");
+            }
+        }
+    }
+
     #[test]
     fn modeless_preset_resolves_and_the_user_wins() {
         for (name, texts) in MODELESS {

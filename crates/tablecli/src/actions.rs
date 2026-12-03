@@ -19,6 +19,8 @@ pub(crate) enum Scope {
     Diagram,
     /// The results pane showing a message (an outcome, an error).
     Message,
+    /// The results pane showing a result set as a chart.
+    Chart,
 }
 
 impl Scope {
@@ -38,12 +40,13 @@ impl Scope {
             Self::Results => "Results",
             Self::Diagram => "Diagram",
             Self::Message => "Message",
+            Self::Chart => "Chart",
         }
     }
 
     /// A results view other than the grid: the grid's keys don't apply.
     pub(crate) fn replaces_grid(self) -> bool {
-        matches!(self, Self::Diagram | Self::Message)
+        matches!(self, Self::Diagram | Self::Message | Self::Chart)
     }
 }
 
@@ -143,6 +146,12 @@ pub(crate) enum Action {
     DiagramOpen,
     MessageCopy,
     TabList,
+    /// The shown result set as a chart, or back to its grid.
+    ToggleChart,
+    /// The chart of the shown result set (a click on `Chart`, `:chart`).
+    ShowChart,
+    /// The grid of the shown result set (a click on `Grid`, `:grid`).
+    ShowGrid,
 }
 
 /// Registry entry.
@@ -277,6 +286,39 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Explain the statement (:explain analyze runs it)",
         false,
     ),
+    // Chart. The actions it shares with the grid are listed here first:
+    // a key bound to one in `[keys]` takes the last entry's scope, the
+    // grid's, which is the focused pane's whichever view is shown.
+    a(
+        A::ToggleChart,
+        S::Chart,
+        "p, click Grid",
+        "Back to the grid",
+        true,
+    ),
+    a(
+        A::Export,
+        S::Chart,
+        "E",
+        "Export the result to CSV/TSV/JSON/Parquet",
+        false,
+    ),
+    a(
+        A::CopyAs,
+        S::Chart,
+        "C",
+        "Copy the grid's selection as TSV/CSV/Markdown/JSON",
+        false,
+    ),
+    a(
+        A::FilterRows,
+        S::Chart,
+        "/",
+        "Filter rows (the chart draws the rows the grid shows)",
+        false,
+    ),
+    a(A::NextResult, S::Chart, "K", "Next result set", false),
+    a(A::PrevResult, S::Chart, "J", "Previous result set", false),
     // Results
     a(A::ViewCell, S::Results, "⏎", "View cell", true),
     a(
@@ -400,6 +442,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         S::Results,
         "E",
         "Export to CSV/TSV/JSON/Parquet",
+        true,
+    ),
+    a(
+        A::ToggleChart,
+        S::Results,
+        "p, click Chart",
+        "Chart of the result (one with a number column)",
         true,
     ),
     a(A::NextResult, S::Results, "K", "Next result set", false),
@@ -579,6 +628,8 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::Keys => ("Keys", "?"),
         A::Command => ("Commands", ":"),
         A::Quit => ("Quit", "q"),
+        A::ToggleChart if info.scope == S::Chart => ("Grid", "p"),
+        A::ToggleChart => ("Chart", "p"),
         _ => (info.label, info.keys),
     }
 }
@@ -759,6 +810,12 @@ impl App {
             A::Rollback => self.end_transaction(false),
             A::ShowResult(i) => {
                 self.tabs[self.tab].show_result(i);
+                self.set_focus(Focus::Results);
+            }
+            A::ToggleChart => self.toggle_chart(),
+            A::ShowChart => self.show_chart(true),
+            A::ShowGrid => {
+                self.show_chart(false);
                 self.set_focus(Focus::Results);
             }
         }

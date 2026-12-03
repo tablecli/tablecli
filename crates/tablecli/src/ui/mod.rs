@@ -3,6 +3,7 @@
 
 pub(crate) mod about;
 pub(crate) mod catalog;
+pub(crate) mod chart;
 pub(crate) mod complete;
 pub(crate) mod diagram;
 pub(crate) mod editor;
@@ -240,9 +241,11 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 }
 
 fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
-    if app.tabs[app.tab].pane().is_some() {
+    // A chart is drawn under the grid's title, below.
+    if app.tabs[app.tab].pane().is_some() && !app.tabs[app.tab].chart_shown() {
         return draw_view(frame, app, area);
     }
+    let charted = app.tabs[app.tab].chart_shown();
     let theme = app.theme.clone();
     let mut title = vec![Span::raw(" [3] Results ")];
     if app.tabs[app.tab].results().has_result_set() {
@@ -310,6 +313,16 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 theme.dim,
             ));
         }
+        if charted {
+            let r = app.tabs[app.tab].results();
+            title.extend(chart::title_extra(
+                &r.chart,
+                n,
+                truncated || memory,
+                browse.is_some_and(|b| b.has_more(n)),
+                &theme,
+            ));
+        }
     }
     let block = pane(app, Line::from(title), Focus::Results);
     let inner = block.inner(area);
@@ -319,6 +332,22 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         let grid = draw_result_sets(frame, app, inner);
         let marks = app.column_marks();
         app.tabs[app.tab].results_mut().set_marks(marks);
+        if app.tabs[app.tab].chart_offered() {
+            let hits = chart::draw_switch(frame.buffer_mut(), area, charted, &theme);
+            app.areas.clickable.extend(hits);
+        }
+        if charted && let Some(view) = app.tabs[app.tab].pane() {
+            view.render(grid, frame.buffer_mut(), &theme);
+            let [rows, cols] = view.bars();
+            use crate::view::Axis;
+            if let Some(bar) = rows {
+                scrollbar(frame, app, area, ScrollTarget::View(Axis::Rows), bar);
+            }
+            if let Some(bar) = cols {
+                scrollbar(frame, app, area, ScrollTarget::View(Axis::Cols), bar);
+            }
+            return;
+        }
         app.tabs[app.tab]
             .results_mut()
             .render(grid, frame.buffer_mut(), &theme);
