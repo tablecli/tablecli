@@ -92,6 +92,9 @@ pub(crate) enum Action {
     Structure,
     CatalogSearch,
     CatalogMenu,
+    /// The diagram of the catalog's selection: around a table, or all the
+    /// tables of a connection, database or schema.
+    Diagram,
     InsertName,
     Refresh,
     CopyName,
@@ -244,6 +247,14 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "m, right-click",
         "Actions: count, copy name, drop…",
         true,
+    ),
+    // Listed in the hint bar when the selection can be drawn (`ui/mod.rs`).
+    a(
+        A::Diagram,
+        S::Catalog,
+        "a",
+        "Diagram (ERD): relationships around a table, or of a database",
+        false,
     ),
     a(
         A::InsertName,
@@ -814,6 +825,7 @@ impl App {
             A::Structure => self.show_selected_structure(),
             A::CatalogSearch => self.open_catalog_search(),
             A::CatalogMenu => self.open_catalog_menu(),
+            A::Diagram => self.open_diagram_of_selection(),
             A::InsertName => self.insert_selected_name(),
             A::Refresh => {
                 if let Some(request) = self.catalog.refresh_selected() {

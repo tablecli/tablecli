@@ -514,6 +514,7 @@ pub(crate) fn describe_adapter(info: &AdapterInfo, options: &[OptionSpec]) -> Js
             "dashboard": info.capabilities.dashboard.exists(),
             "dashboard_own_connection":
                 info.capabilities.dashboard == DashboardSupport::OwnConnection,
+            "diagram": info.capabilities.diagram,
         },
         "url_schemes": info.url_schemes,
         "file_extensions": info.file_extensions,
@@ -567,6 +568,12 @@ pub(crate) fn adapter_from_json(
                 (true, false) => DashboardSupport::SameConnection,
                 (true, true) => DashboardSupport::OwnConnection,
             },
+            // Plugins written before it was a capability had the diagram
+            // wherever they had definitions.
+            diagram: caps
+                .and_then(|c| c.get("diagram"))
+                .and_then(Json::as_bool)
+                .unwrap_or_else(|| cap("ddl")),
         },
         url_schemes: leak_list(j.get("url_schemes")),
         file_extensions: leak_list(j.get("file_extensions")),
@@ -803,6 +810,7 @@ mod tests {
                 ddl: false,
                 transactions: false,
                 dashboard: DashboardSupport::OwnConnection,
+                diagram: false,
             },
             url_schemes: &["demo"],
             file_extensions: &["dm"],
@@ -810,6 +818,19 @@ mod tests {
         let (info, opts) = adapter_from_json(&describe_adapter(&INFO, OPTS)).expect("parse");
         assert_eq!(*info, INFO);
         assert_eq!(opts, OPTS);
+        // `diagram`, said or not: a plugin that doesn't say follows `ddl`.
+        let diagram = |caps: Json| {
+            let hello = json!({"id": "p", "capabilities": caps});
+            adapter_from_json(&hello)
+                .expect("parse")
+                .0
+                .capabilities
+                .diagram
+        };
+        assert!(diagram(json!({"ddl": true})));
+        assert!(!diagram(json!({"ddl": false})));
+        assert!(!diagram(json!({"ddl": true, "diagram": false})));
+        assert!(diagram(json!({"diagram": true})));
     }
 
     #[test]

@@ -229,6 +229,35 @@ cut, each up to its widest value (milestone 30.1):
   would have measured the whole sample again for each streamed batch.
 
 ### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
+### 2026-12-03 — The diagram is on screen: a catalog row and a table's menu
+
+The diagram took a moment to find: it was in the actions menu of a
+connection, database or schema, and behind `:erd`. Now:
+
+- A **Diagram** row under each connection whose tables have keys, after
+  Dashboard, opens like a table (`Enter`, a double-click): all of the
+  connection's tables. Opened again it shows the tab it opened. It uses
+  the Dashboard row's mechanism (`catalog_rows.rs`): one place puts the
+  application's rows first under a connection, says which row a path is
+  and opens it.
+- A table's actions menu has **Diagram around this table**: the table
+  with the tables it references and those referencing it (`name+`).
+  `a` in the catalog does the same on a table, and draws all of a
+  connection, database or schema; the hint bar offers it whenever the
+  selection can be drawn. The structure page (`I`) says how.
+- The `?` menu and the command palette name it as a newcomer would look
+  for it: diagram, ERD, relationships.
+
+"Where the adapter can draw one" is a new capability,
+`Capabilities::diagram`, rather than `ddl`, which the menu entry checked
+until now and which is true for DynamoDB, whose objects have no keys to
+draw. It is off for DynamoDB, Files and S3, and ODBC (which had no
+entry before either). ClickHouse keeps its diagram (boxes without lines:
+it has no foreign keys). Plugins say it with `capabilities.diagram`; one
+that doesn't follows `ddl`, so no plugin loses what it had. A database
+or schema keeps its menu entry; a row under every schema would be noise
+on a server with fifty of them.
+
 ### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
 
 Milestone 30 is planned ([the plan](docs/plans/milestone-30.md)), from

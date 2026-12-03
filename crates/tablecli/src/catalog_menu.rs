@@ -22,6 +22,7 @@ pub(crate) enum MenuAction {
     IntegrityCheck,
     Vacuum,
     Diagram,
+    DiagramAround,
     Dashboard,
     Maintenance,
 }
@@ -41,7 +42,8 @@ impl MenuAction {
             Self::DatabaseInfo => "Database info: size, pages, journal mode",
             Self::IntegrityCheck => "Integrity check",
             Self::Vacuum => "Vacuum (rebuild the file, reclaim space)…",
-            Self::Diagram => "Diagram of the foreign keys (Mermaid)",
+            Self::Diagram => "Diagram: tables and relationships (ERD)",
+            Self::DiagramAround => "Diagram around this table",
             Self::Dashboard => "Dashboard: sessions, locks, activity",
             Self::Maintenance => "Maintenance…: analyze, vacuum, reindex",
         }
@@ -61,7 +63,8 @@ impl MenuAction {
             Self::DatabaseInfo => 'n',
             Self::IntegrityCheck => 'k',
             Self::Vacuum => 'v',
-            Self::Diagram => 'e',
+            // Never in the same menu: a diagram is `e` on every entry.
+            Self::Diagram | Self::DiagramAround => 'e',
             Self::Dashboard => 'b',
             Self::Maintenance => 'a',
         }
@@ -157,10 +160,17 @@ impl App {
             return Vec::new();
         };
         let info = session.adapter.info();
-        // The Dashboard row: it opens, and that is all.
-        if crate::dashboard::is_catalog_row(&sel.path) {
-            return vec![MenuAction::Dashboard, MenuAction::Refresh];
+        // The application's rows: they open, and that is all.
+        match crate::catalog_rows::app_row(&sel.path) {
+            Some(crate::catalog_rows::AppRow::Dashboard) => {
+                return vec![MenuAction::Dashboard, MenuAction::Refresh];
+            }
+            Some(crate::catalog_rows::AppRow::Diagram) => {
+                return vec![MenuAction::Diagram, MenuAction::Refresh];
+            }
+            None => {}
         }
+        let draws = crate::erd::draws(info);
         let relation = sel.kind.is_some_and(ObjectKind::is_relation);
         let named = !matches!(sel.kind, Some(ObjectKind::Folder) | None);
         let mut actions = Vec::new();
@@ -168,6 +178,10 @@ impl App {
             actions.extend([MenuAction::Open, MenuAction::Preview]);
             if sel.kind != Some(ObjectKind::Collection) {
                 actions.push(MenuAction::Structure);
+            }
+            // A table with what it references and what references it.
+            if draws && sel.kind == Some(ObjectKind::Table) {
+                actions.push(MenuAction::DiagramAround);
             }
             // Collections (DynamoDB) have no `count(*)`.
             if sel.kind != Some(ObjectKind::Collection) {
@@ -199,7 +213,7 @@ impl App {
         if matches!(
             sel.kind,
             None | Some(ObjectKind::Database | ObjectKind::Schema)
-        ) && info.capabilities.ddl
+        ) && draws
         {
             actions.push(MenuAction::Diagram);
         }
@@ -324,6 +338,7 @@ impl App {
                 });
             }
             MenuAction::Diagram => self.open_diagram(Vec::new()),
+            MenuAction::DiagramAround => self.open_diagram_of_selection(),
             MenuAction::Dashboard => self.open_dashboard_for(sel.session),
             MenuAction::Maintenance => self.open_maintenance_for_selected(),
             MenuAction::CountRows => {
@@ -358,6 +373,9 @@ mod tests {
 
     #[test]
     fn keys_are_unique() {
+        // Of the two diagrams, a menu holds one: a table's, or that of a
+        // connection, database or schema. Both are `e`.
+        assert_eq!(MenuAction::Diagram.key(), MenuAction::DiagramAround.key());
         let all = [
             MenuAction::Open,
             MenuAction::Preview,

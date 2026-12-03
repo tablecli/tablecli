@@ -63,6 +63,7 @@ static INFO: AdapterInfo = AdapterInfo {
         ddl: true,
         transactions: true,
         dashboard: tablecli_core::DashboardSupport::OwnConnection,
+        diagram: true,
     },
     url_schemes: &["postgres", "postgresql"],
     file_extensions: &[],

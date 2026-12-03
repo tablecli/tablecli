@@ -39,7 +39,9 @@ pub use adapter::{
     TransactionFlag, Transport,
 };
 pub use blocking::{BlockingConnection, spawn_blocking_connection};
-pub use catalog::{CatalogEntry, DASHBOARD, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment};
+pub use catalog::{
+    CatalogEntry, DASHBOARD, DIAGRAM, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment,
+};
 pub use dashboard::DashboardSupport;
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};

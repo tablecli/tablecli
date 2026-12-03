@@ -236,9 +236,25 @@ impl App {
     ) {
         match (result, then) {
             (Ok(Some(info)), StructureThen::Show { title }) => {
+                let mut text = structure_text(&info);
+                // Where to see the same as boxes and lines.
+                let table = path
+                    .relation()
+                    .is_some_and(|r| r.kind == tablecli_core::ObjectKind::Table);
+                let draws = self
+                    .sessions
+                    .get(session)
+                    .is_some_and(|s| crate::erd::draws(s.adapter.info()));
+                if table && draws {
+                    text.push_str(
+                        "\n\nDiagram: a in the catalog (or Diagram around this table in its \
+                         actions menu, m) draws this table with the tables it references and \
+                         those referencing it.",
+                    );
+                }
                 self.overlay = Some(Overlay::Cell {
                     title: format!("{title} — structure"),
-                    text: structure_text(&info),
+                    text,
                     scroll: 0,
                     kind: crate::app::CellKind::Text,
                     tree: None,

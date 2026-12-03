@@ -33,6 +33,12 @@ pub struct Capabilities {
     /// Whether [`Connection::dashboard`] has pages, and on which connection
     /// they run.
     pub dashboard: crate::dashboard::DashboardSupport,
+    /// The catalog's tables have keys that [`crate::structure::table_info`]
+    /// reads (primary keys, and foreign keys where the database has them),
+    /// so the app offers an entity-relationship diagram of them
+    /// ([`crate::erd`]). Off for sources whose objects aren't tables in
+    /// that sense (key-value stores, data files).
+    pub diagram: bool,
 }
 
 /// Static metadata about an adapter.

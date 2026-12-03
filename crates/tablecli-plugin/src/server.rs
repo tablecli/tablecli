@@ -402,6 +402,7 @@ mod tests {
                 ddl: false,
                 transactions: false,
                 dashboard: tablecli_core::DashboardSupport::None,
+                diagram: false,
             },
             url_schemes: &[],
             file_extensions: &[],

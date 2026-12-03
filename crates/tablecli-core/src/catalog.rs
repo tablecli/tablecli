@@ -17,6 +17,13 @@ pub const OTHER_DATABASES: &str = "Other databases";
 /// adapter's own first-level entries don't use this name with that kind.
 pub const DASHBOARD: &str = "Dashboard";
 
+/// The row the application puts under a connection whose adapter can draw
+/// an entity-relationship diagram ([`crate::Capabilities::diagram`]),
+/// after the Dashboard row, as an [`ObjectKind::Other`] entry: opening it
+/// draws the connection's tables and their foreign keys. An adapter's own
+/// first-level entries don't use this name with that kind.
+pub const DIAGRAM: &str = "Diagram";
+
 /// What a catalog node represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ObjectKind {

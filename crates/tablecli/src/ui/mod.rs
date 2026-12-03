@@ -810,6 +810,10 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             for (i, (key, label, action)) in row_hints.iter().enumerate() {
                 hints.insert(i, (key.as_str(), label.as_str(), Some(*action)));
             }
+            // A table (or a database…) that can be drawn: its diagram.
+            if app.scope() == crate::actions::Scope::Catalog && app.selection_draws() {
+                hints.insert(0, ("a", "Diagram", Some(crate::actions::Action::Diagram)));
+            }
             if tx.open {
                 hints.insert(
                     0,

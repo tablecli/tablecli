@@ -99,7 +99,8 @@ describes the adapter:
     "name": "CSV files",
     "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb | sqlserver | clickhouse: quoting and statement splitting
     "capabilities": {"cancel": true, "ddl": true, "transactions": true,
-                     "dashboard": false, "dashboard_own_connection": false},
+                     "dashboard": false, "dashboard_own_connection": false,
+                     "diagram": true},
     "url_schemes": ["csv"],            // targets like csv://… on the command line
     "file_extensions": ["csv"],        // targets like sales.csv
     "label": "{path:file}",            // optional: how to name a connection ({key}, {key:file})
@@ -244,6 +245,12 @@ Kinds: `database`, `schema`, `folder`, `table`, `view`, `materialized_view`,
 
 `params`: `{"path": […]}`. The result is the object's definition as a string,
 or `null`. Only requested if `capabilities.ddl` is true.
+
+`capabilities.diagram` says the tables have keys tablecli can read to
+draw an entity-relationship diagram (the catalog's **Diagram** row,
+`:erd`): it reads them with SQL in the connection's dialect, as it does
+for a table's structure. Set it to `false` for sources whose objects
+aren't tables with keys; left out, it follows `ddl`.
 
 #### `dashboard`
 

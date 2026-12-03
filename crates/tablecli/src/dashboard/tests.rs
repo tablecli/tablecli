@@ -68,6 +68,7 @@ pub(crate) fn fake(support: DashboardSupport) -> &'static Fake {
             ddl: false,
             transactions: true,
             dashboard: support,
+            diagram: false,
         },
         url_schemes: &[],
         file_extensions: &[],
@@ -759,7 +760,10 @@ async fn the_catalog_has_a_dashboard_row_first_only_with_a_dashboard() {
     app.catalog.move_by(1);
     let sel = app.catalog.selection().expect("a row under the connection");
     assert_eq!(sel.name, tablecli_core::DASHBOARD);
-    assert!(crate::dashboard::is_catalog_row(&sel.path));
+    assert_eq!(
+        crate::catalog_rows::app_row(&sel.path),
+        Some(crate::catalog_rows::AppRow::Dashboard)
+    );
     // Not offered to autocomplete as a name.
     assert!(
         !app.catalog

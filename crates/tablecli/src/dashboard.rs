@@ -654,32 +654,6 @@ fn key_action(key: &KeyEvent) -> Option<Action> {
     }
 }
 
-/// Whether `path` is the Dashboard row the catalog shows first under a
-/// connection whose adapter has a dashboard.
-pub(crate) fn is_catalog_row(path: &tablecli_core::ObjectPath) -> bool {
-    matches!(path.segments(), [s] if s.kind == tablecli_core::ObjectKind::Other
-        && s.name == tablecli_core::DASHBOARD)
-}
-
-/// `entries` (a connection's first level) with the Dashboard row first,
-/// for an adapter that has a dashboard.
-pub(crate) fn with_catalog_row(
-    support: DashboardSupport,
-    path: &tablecli_core::ObjectPath,
-    mut entries: Vec<tablecli_core::CatalogEntry>,
-) -> Vec<tablecli_core::CatalogEntry> {
-    if support.exists() && path.is_root() {
-        entries.insert(
-            0,
-            tablecli_core::CatalogEntry::leaf(
-                tablecli_core::ObjectKind::Other,
-                tablecli_core::DASHBOARD,
-            ),
-        );
-    }
-    entries
-}
-
 /// Reads `sql` on `conn`: at most [`MAX_ROWS`] rows, within `max_bytes`,
 /// cancelled at `timeout` (then waited for, so the connection is left
 /// clean).
@@ -746,19 +720,6 @@ impl App {
     fn dashboard_index(&self, tab: u64) -> Option<usize> {
         self.tab_index(tab)
             .filter(|&ti| self.tabs[ti].dashboard.is_some())
-    }
-
-    /// When the catalog's selection is a connection's Dashboard row, opens
-    /// that dashboard. Returns whether it was one.
-    pub(crate) fn open_dashboard_row(&mut self) -> bool {
-        let Some(sel) = self.catalog.selection() else {
-            return false;
-        };
-        if !is_catalog_row(&sel.path) {
-            return false;
-        }
-        self.open_dashboard_for(sel.session);
-        true
     }
 
     /// The Dashboard button, `F10`, `:dashboard`: the dashboard of the

@@ -257,11 +257,14 @@ impl Screen {
         s.app.sessions[0].label.clone_from(&label);
         s.app.catalog.rename_session(0, label.clone(), label);
         // Every node of the catalog expanded, down to the columns.
+        // (Not with `→`: on the Dashboard and Diagram rows it opens them.)
         s.app.set_focus(Focus::Catalog);
         s.app.catalog.first();
         for _ in 0..16 {
-            s.key(KeyCode::Right);
-            s.settle().await;
+            if let Some(request) = s.app.catalog.expand() {
+                s.app.spawn_load(request);
+                s.settle().await;
+            }
             s.key(KeyCode::Down);
         }
         // The table, opened from the catalog: its rows, with a source, so

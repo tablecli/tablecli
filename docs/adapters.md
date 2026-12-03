@@ -26,7 +26,7 @@ static INFO: AdapterInfo = AdapterInfo {
     id: "mydb",                       // used in profiles and on the CLI
     name: "MyDB",
     dialect: Dialect::Ansi,           // quoting + statement splitting
-    capabilities: Capabilities { cancel: true, ddl: false, transactions: false },
+    capabilities: Capabilities { cancel: true, ddl: false, ..Capabilities::default() },
     url_schemes: &["mydb"],
     file_extensions: &[],
 };
@@ -134,6 +134,13 @@ parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
 ### Optional
 
 - `ddl(path)`: definition text; set `capabilities.ddl = true`.
+- Set `capabilities.diagram = true` when the catalog's tables have keys
+  that `structure::table_info` reads in your dialect (the structure page
+  shows them): the app then adds a Diagram row under the connection
+  (after Dashboard), a diagram entry in the actions menus and `:erd`.
+  Leave it off for sources whose objects aren't tables with keys
+  (key-value stores, data files); don't return a first-level
+  `ObjectKind::Other` entry named `Diagram`.
 - `canceller()`: a `Canceller` that interrupts the running statement; set
   `capabilities.cancel = true`.
 - Set `capabilities.transactions = true` when every statement of a

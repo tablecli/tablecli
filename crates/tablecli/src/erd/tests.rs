@@ -1,0 +1,345 @@
+//! The diagram in the app, on a SQLite database, driven as a person
+//! would: the catalog's Diagram row and a table's menu with the mouse,
+//! keys, and what is drawn on a test terminal.
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::app::{App, Focus, Msg, Outcome, Overlay};
+use crate::test_support::settle;
+
+/// A shop: customers, their orders, the orders' lines and the products
+/// they name; and a `notes` table linked to nothing.
+pub(crate) const SHOP: &[&str] = &[
+    "create table customers(id integer primary key, name text, email text)",
+    "create table orders(id integer primary key, customer integer not null references customers(id), placed text)",
+    "create table products(id integer primary key, title text, price real)",
+    "create table items(id integer primary key, order_id integer not null references orders(id), product integer references products(id), qty integer)",
+    "create table notes(id integer primary key, body text)",
+];
+
+/// The app on an in-memory SQLite database, drawn on a test terminal.
+pub(crate) struct Screen {
+    pub(crate) app: App,
+    pub(crate) rx: UnboundedReceiver<Msg>,
+    pub(crate) term: Terminal<TestBackend>,
+}
+
+impl Screen {
+    /// Connected, with `schema` run and the catalog loaded.
+    pub(crate) async fn new(width: u16, height: u16, schema: &[&str]) -> Self {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = App::new(
+            tx,
+            None,
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        let mut s = Self {
+            app,
+            rx,
+            term: Terminal::new(TestBackend::new(width, height)).expect("terminal"),
+        };
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter.parse_target("sqlite::memory:").expect("target");
+        s.app
+            .init_connections(Some(crate::connections::StartTarget::Adhoc(
+                adapter, parsed,
+            )));
+        s.settle().await;
+        s.app.dismiss_overlays();
+        if !schema.is_empty() {
+            s.app
+                .run(schema.iter().map(|q| (*q).to_owned()).collect::<Vec<_>>());
+            s.settle().await;
+        }
+        s.draw();
+        s
+    }
+
+    pub(crate) async fn settle(&mut self) {
+        settle(&mut self.app, &mut self.rx).await;
+    }
+
+    pub(crate) fn draw(&mut self) {
+        let app = &mut self.app;
+        self.term.draw(|f| crate::ui::draw(f, app)).expect("draw");
+    }
+
+    pub(crate) fn row(&self, y: u16) -> String {
+        let b = self.term.backend().buffer();
+        (0..b.area.width).map(|x| b[(x, y)].symbol()).collect()
+    }
+
+    pub(crate) fn screen(&self) -> String {
+        let h = self.term.backend().buffer().area.height;
+        (0..h)
+            .map(|y| self.row(y).trim_end().to_owned())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Where `text` starts on screen, from the top (single-width text).
+    pub(crate) fn find(&self, text: &str) -> Option<(u16, u16)> {
+        let h = self.term.backend().buffer().area.height;
+        (0..h).find_map(|y| {
+            let line = self.row(y);
+            let at = line.find(text)?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+    }
+
+    fn mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
+        self.app.on_event(Event::Mouse(MouseEvent {
+            kind,
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+
+    pub(crate) fn click_at(&mut self, x: u16, y: u16) {
+        self.mouse(MouseEventKind::Down(MouseButton::Left), x, y);
+        self.mouse(MouseEventKind::Up(MouseButton::Left), x, y);
+        self.draw();
+    }
+
+    /// Clicks the first cell of `text`, wherever it is on screen.
+    pub(crate) fn click(&mut self, text: &str) {
+        let (x, y) = self
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} not on screen:\n{}", self.screen()));
+        self.click_at(x, y);
+    }
+
+    pub(crate) fn double_click(&mut self, text: &str) {
+        let (x, y) = self
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} not on screen:\n{}", self.screen()));
+        self.click_at(x, y);
+        self.click_at(x, y);
+    }
+
+    pub(crate) fn right_click(&mut self, text: &str) {
+        let (x, y) = self
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} not on screen:\n{}", self.screen()));
+        self.mouse(MouseEventKind::Down(MouseButton::Right), x, y);
+        self.mouse(MouseEventKind::Up(MouseButton::Right), x, y);
+        self.draw();
+    }
+
+    pub(crate) fn key(&mut self, code: KeyCode) {
+        self.app
+            .on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        self.draw();
+    }
+
+    /// Every level of the catalog expanded, down to the tables.
+    pub(crate) async fn expand_catalog(&mut self) {
+        self.app.set_focus(Focus::Catalog);
+        self.app.catalog.first();
+        for _ in 0..12 {
+            if let Some(request) = self.app.catalog.expand() {
+                self.app.spawn_load(request);
+                self.settle().await;
+            }
+            self.app.catalog.move_by(1);
+        }
+        self.app.catalog.first();
+        self.draw();
+    }
+
+    /// Selects the catalog's row named `name`.
+    pub(crate) fn select(&mut self, name: &str) {
+        self.app.catalog.first();
+        for _ in 0..200 {
+            if self.app.catalog.selection().is_some_and(|s| s.name == name) {
+                self.draw();
+                return;
+            }
+            self.app.catalog.move_by(1);
+        }
+        panic!("no {name} in the catalog:\n{}", self.screen());
+    }
+
+    pub(crate) fn diagram(&self) -> Option<&crate::erd::DiagramView> {
+        self.app.tabs[self.app.tab].view.diagram()
+    }
+
+    /// The labels of the tables drawn, sorted.
+    pub(crate) fn drawn(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .diagram()
+            .map(|v| v.drawing.boxes.iter().map(|b| b.label.clone()).collect())
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    pub(crate) fn status(&self) -> String {
+        match &self.app.status {
+            Some(Outcome::Info(m) | Outcome::Error(m)) => m.clone(),
+            None => String::new(),
+        }
+    }
+}
+
+/// The Diagram row is under the connection, after the Dashboard row, and
+/// opens like a table: a double-click, or Enter. Opened again, it shows
+/// the tab it opened.
+#[tokio::test]
+async fn the_catalog_has_a_diagram_row_opened_like_a_table() {
+    let mut s = Screen::new(100, 30, SHOP).await;
+    s.expand_catalog().await;
+    s.app.catalog.first();
+    let names: Vec<String> = (0..3)
+        .map(|_| {
+            s.app.catalog.move_by(1);
+            s.app
+                .catalog
+                .selection()
+                .map(|s| s.name)
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(names[..2], ["Dashboard", "Diagram"], "{}", s.screen());
+    // Not a name to complete.
+    assert!(
+        !s.app
+            .catalog
+            .names(0)
+            .iter()
+            .any(|(_, n, _)| *n == tablecli_core::DIAGRAM)
+    );
+    s.draw();
+    s.double_click("Diagram");
+    s.settle().await;
+    s.draw();
+    assert_eq!(
+        s.drawn(),
+        ["customers", "items", "notes", "orders", "products"],
+        "{}",
+        s.status()
+    );
+    assert_eq!(s.app.focus, Focus::Results);
+    let tabs = s.app.tabs.len();
+    // Enter on the row again: the same tab, not another.
+    s.app.select_tab(0);
+    s.select("Diagram");
+    s.app.set_focus(Focus::Catalog);
+    s.key(KeyCode::Enter);
+    s.settle().await;
+    assert_eq!(s.app.tabs.len(), tabs);
+    assert!(s.diagram().is_some());
+    // Its actions menu opens it too.
+    s.app.select_tab(0);
+    s.select("Diagram");
+    let actions = s.app.catalog_menu_actions();
+    assert_eq!(
+        actions,
+        [
+            crate::catalog_menu::MenuAction::Diagram,
+            crate::catalog_menu::MenuAction::Refresh
+        ]
+    );
+}
+
+/// A table's actions menu has Diagram around this table, a click away:
+/// the table with what it references and what references it. `a` in the
+/// catalog does the same, and the hint bar says so.
+#[tokio::test]
+async fn a_tables_menu_draws_what_is_around_it_with_the_mouse() {
+    let mut s = Screen::new(120, 34, SHOP).await;
+    s.expand_catalog().await;
+    s.select("orders");
+    s.app.set_focus(Focus::Catalog);
+    s.draw();
+    assert!(s.find("Diagram (a)").is_some(), "{}", s.screen());
+    s.right_click("orders");
+    assert!(matches!(s.app.overlay, Some(Overlay::CatalogMenu { .. })));
+    s.click("Diagram around this table");
+    s.settle().await;
+    s.draw();
+    assert_eq!(
+        s.drawn(),
+        ["customers", "items", "orders"],
+        "{}",
+        s.status()
+    );
+    // `a` on another table.
+    s.app.select_tab(0);
+    s.select("products");
+    s.app.set_focus(Focus::Catalog);
+    s.key(KeyCode::Char('a'));
+    s.settle().await;
+    assert_eq!(s.drawn(), ["items", "products"], "{}", s.status());
+    // On the database: all of it.
+    s.app.select_tab(0);
+    s.select("main");
+    s.app.set_focus(Focus::Catalog);
+    s.key(KeyCode::Char('a'));
+    s.settle().await;
+    assert_eq!(s.drawn().len(), 5, "{}", s.status());
+}
+
+/// The structure page of a table says where its diagram is.
+#[tokio::test]
+async fn the_structure_page_says_how_to_draw_the_table() {
+    let mut s = Screen::new(100, 30, SHOP).await;
+    s.expand_catalog().await;
+    s.select("orders");
+    s.app.show_selected_structure();
+    s.settle().await;
+    let Some(Overlay::Cell { text, .. }) = &s.app.overlay else {
+        panic!("the structure: {}", s.status());
+    };
+    assert!(text.contains("Diagram around this table"), "{text}");
+}
+
+/// A newcomer finds it in the command palette by any of the names they
+/// would type.
+#[test]
+fn the_palette_lists_the_diagram_under_the_names_one_would_type() {
+    use crate::commands::{Item, suggestions};
+    for word in ["diagram", "erd", "relationships"] {
+        let found = suggestions(word).into_iter().take(3).any(|i| match i {
+            Item::Command(c) => c.name == "erd",
+            Item::Action(a) => a.action == crate::actions::Action::Diagram,
+        });
+        assert!(found, "{word}");
+    }
+}
+
+/// A source without tables with keys (a key-value store, data files) has
+/// no Diagram row, no menu entry, and `:erd` says why.
+#[tokio::test]
+async fn sources_without_keys_offer_no_diagram() {
+    let adapter = crate::dashboard::tests::fake(tablecli_core::DashboardSupport::None);
+    let (mut app, mut rx) = crate::dashboard::tests::app_on(adapter).await;
+    settle(&mut app, &mut rx).await;
+    app.catalog.first();
+    assert!(!app.selection_draws());
+    assert!(
+        !app.catalog_menu_actions()
+            .contains(&crate::catalog_menu::MenuAction::Diagram)
+    );
+    app.catalog.move_by(1);
+    assert_ne!(
+        app.catalog.selection().map(|s| s.name).as_deref(),
+        Some(tablecli_core::DIAGRAM)
+    );
+    app.catalog.first();
+    app.run_command(":erd");
+    settle(&mut app, &mut rx).await;
+    assert!(app.tabs[app.tab].view.diagram().is_none());
+    assert!(
+        matches!(&app.status, Some(Outcome::Error(e)) if e.contains("no tables with keys")),
+        "{:?}",
+        app.status
+    );
+}

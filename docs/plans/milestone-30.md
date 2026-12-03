@@ -18,7 +18,7 @@ the mouse from something on screen, and names from the database are data.
 | # | Task | Status |
 |---|---|---|
 | 30.1 | Columns use the width there is | Done |
-| 30.2 | The diagram is on screen | Planned |
+| 30.2 | The diagram is on screen | Done |
 | 30.3 | A diagram at three levels of detail | Planned |
 | 30.4 | A table and what is around it, and jumps | Planned |
 | 30.5 | Docs | Planned |
@@ -83,6 +83,17 @@ and `:erd`. To that:
 
 A database or schema keeps its menu entry. A row under every schema would
 be noise in a server with fifty of them.
+
+Done: "where the adapter can draw one" is a capability of its own,
+`Capabilities::diagram` (the existing check, `ddl`, was true for
+DynamoDB). It is off for DynamoDB, Files and S3, and ODBC; on for the
+SQL databases, ClickHouse included (no foreign keys there, so its
+diagram has boxes and no lines, as before); a plugin that doesn't say
+follows `ddl`, as before. One predicate (`erd::draws`) decides the row,
+the menu entries, the hint and `:erd`. In the catalog, `a` is the
+diagram of the selection (around a table; all of a connection, database
+or schema) and the hint bar shows it when the selection can be drawn;
+both menu entries are `e`, as they never share a menu.
 
 ## 30.3 A diagram at three levels of detail
 

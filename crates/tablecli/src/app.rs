@@ -880,13 +880,7 @@ impl App {
                         self.spawn_load(request);
                     }
                 } else {
-                    let support = self
-                        .sessions
-                        .get(session)
-                        .map(|s| s.adapter.info().capabilities.dashboard)
-                        .unwrap_or_default();
-                    let result =
-                        result.map(|e| crate::dashboard::with_catalog_row(support, &path, e));
+                    let result = result.map(|e| self.with_app_rows(session, &path, e));
                     for request in self.catalog.loaded(session, &path, result) {
                         self.spawn_load(request);
                     }
@@ -1718,7 +1712,7 @@ impl App {
                     }
                     // Double-click: open relations in a tab, toggle others.
                     if self.is_double_click(mouse.column, mouse.row) {
-                        if self.open_other_database() || self.open_dashboard_row() {
+                        if self.open_other_database() || self.open_app_row() {
                             return;
                         }
                         let relation = self
@@ -3274,7 +3268,7 @@ impl App {
         if matches!(
             key.code,
             KeyCode::Enter | KeyCode::Char('o' | 'l') | KeyCode::Right
-        ) && (self.open_other_database() || self.open_dashboard_row())
+        ) && (self.open_other_database() || self.open_app_row())
         {
             return true;
         }
@@ -3373,6 +3367,13 @@ impl App {
                 self.open_catalog_menu();
                 None
             }
+            KeyCode::Char('a') => {
+                if let Some(sel) = self.catalog.selection() {
+                    self.active = Some(sel.session);
+                }
+                self.open_diagram_of_selection();
+                return true;
+            }
             _ => return false,
         };
         if let Some(request) = request {
@@ -3391,7 +3392,7 @@ impl App {
     /// Opens the selected table/view in a new tab named after it, with its
     /// preview query, and runs it.
     pub(crate) fn open_selected_in_tab(&mut self) {
-        if self.open_dashboard_row() {
+        if self.open_app_row() {
             return;
         }
         let Some(sel) = self.catalog.selection() else {

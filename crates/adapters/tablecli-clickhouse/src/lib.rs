@@ -37,6 +37,7 @@ static INFO: AdapterInfo = AdapterInfo {
         ddl: true,
         transactions: false,
         dashboard: tablecli_core::DashboardSupport::None,
+        diagram: true,
     },
     url_schemes: &["clickhouse", "ch"],
     file_extensions: &[],

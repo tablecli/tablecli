@@ -62,7 +62,7 @@ pub(crate) static COMMANDS: &[CommandInfo] = &[
         "erd",
         "[table[+] …]",
         false,
-        "ER diagram of the selected database (or some tables; + adds neighbours)",
+        "Diagram (ERD) of the tables and relationships of the selected database (or of some tables; + adds neighbours)",
     ),
     c(
         "col",

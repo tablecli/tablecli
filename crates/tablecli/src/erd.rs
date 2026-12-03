@@ -1,10 +1,14 @@
-//! `:erd` (or `e` in the catalog's actions menu on a database or schema):
-//! the tables of the selected database or schema and their foreign keys,
-//! drawn in a new tab's results pane (boxes and lines, scrollable, `/`
-//! finds a table), with the Mermaid text in its editor (`:w` saves it, `y`
-//! in the drawing copies it).
+//! The ER diagram: the tables of a connection, database or schema and
+//! their foreign keys, drawn in a new tab's results pane (boxes and lines,
+//! scrollable, `/` finds a table), with the Mermaid text in its editor
+//! (`:w` saves it, `y` in the drawing copies it). Opened from the
+//! catalog's **Diagram** row under a connection, `a` in the catalog (or
+//! `e` in its actions menu: around a table, or of a database or schema),
+//! and `:erd`.
 
 pub(crate) mod draw;
+#[cfg(all(test, feature = "sqlite"))]
+pub(crate) mod tests;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tablecli_core::erd::{Diagram, Pick};
@@ -12,6 +16,13 @@ use tablecli_core::{ObjectKind, ObjectPath};
 
 use crate::app::{App, Focus, Msg, Outcome, Overlay};
 use crate::ui::catalog::SessionId;
+
+/// Whether connections of this adapter draw diagrams. The catalog's
+/// Diagram row, the actions menu's entries, `a` in the catalog and `:erd`
+/// all ask this, so they agree.
+pub(crate) fn draws(info: &tablecli_core::AdapterInfo) -> bool {
+    info.capabilities.diagram
+}
 
 /// A diagram read and laid out, ready to show.
 #[derive(Debug)]
@@ -166,7 +177,16 @@ impl App {
             ));
             return;
         };
-        let Some(parent) = diagram_parent(&sel.path, sel.kind) else {
+        if !self.session_draws(sel.session) {
+            return;
+        }
+        // The connection's Diagram row: the whole connection.
+        let parent = if crate::catalog_rows::app_row(&sel.path).is_some() {
+            Some(ObjectPath::root())
+        } else {
+            diagram_parent(&sel.path, sel.kind)
+        };
+        let Some(parent) = parent else {
             self.status = Some(Outcome::Error(
                 "Select a database, schema or table in the catalog first".into(),
             ));
@@ -174,6 +194,82 @@ impl App {
         };
         let session = sel.session;
         self.request_diagram(session, parent, picks, None);
+    }
+
+    /// Whether the catalog's selection has a diagram: a table, or a
+    /// connection, database or schema (or its Diagram row), of an adapter
+    /// that draws them. The hint bar offers `a` then.
+    pub(crate) fn selection_draws(&self) -> bool {
+        let Some(sel) = self.catalog.selection() else {
+            return false;
+        };
+        let drawable = sel.kind.is_none_or(|k| {
+            matches!(
+                k,
+                ObjectKind::Table | ObjectKind::Database | ObjectKind::Schema
+            )
+        }) || crate::catalog_rows::app_row(&sel.path)
+            == Some(crate::catalog_rows::AppRow::Diagram);
+        drawable
+            && self
+                .sessions
+                .get(sel.session)
+                .is_some_and(|s| draws(s.adapter.info()))
+    }
+
+    /// Whether `session`'s adapter draws diagrams; says why not when it
+    /// doesn't.
+    fn session_draws(&mut self, session: SessionId) -> bool {
+        let Some(s) = self.sessions.get(session) else {
+            return false;
+        };
+        let info = s.adapter.info();
+        if draws(info) {
+            return true;
+        }
+        self.status = Some(Outcome::Error(format!(
+            "{} connections have no tables with keys to draw",
+            info.name
+        )));
+        false
+    }
+
+    /// `a` in the catalog, or the menu's Diagram around this table: the
+    /// selected table with what is one step away; on a connection,
+    /// database or schema, all its tables.
+    pub(crate) fn open_diagram_of_selection(&mut self) {
+        let Some(sel) = self.catalog.selection() else {
+            return self.open_diagram(Vec::new());
+        };
+        match sel.path.relation() {
+            Some(r) if r.kind == ObjectKind::Table => {
+                let pick = Pick {
+                    name: r.name.clone(),
+                    neighbours: true,
+                };
+                self.open_diagram(vec![pick]);
+            }
+            _ => self.open_diagram(Vec::new()),
+        }
+    }
+
+    /// The Diagram row under a connection: the tab already showing a
+    /// diagram of the whole connection, or a new one.
+    pub(crate) fn open_connection_diagram(&mut self, session: SessionId) {
+        if !self.session_draws(session) {
+            return;
+        }
+        let shown = self.tabs.iter().position(|t| {
+            t.view.diagram().is_some_and(|v| {
+                v.session == Some(session) && v.source.as_ref().is_some_and(|s| s.0.is_root())
+            })
+        });
+        if let Some(ti) = shown {
+            self.select_tab(ti);
+            self.set_focus(Focus::Results);
+            return;
+        }
+        self.request_diagram(session, ObjectPath::root(), Vec::new(), None);
     }
 
     /// Reads and lays out the diagram in the background; it arrives as
@@ -770,7 +866,7 @@ mod text_tests {
 }
 
 #[cfg(all(test, feature = "sqlite"))]
-mod tests {
+mod db_tests {
     use crate::test_support::settle;
 
     use crate::app::App;

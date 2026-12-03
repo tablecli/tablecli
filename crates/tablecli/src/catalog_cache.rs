@@ -21,21 +21,12 @@ impl App {
         let cached = self.read_cache(request.session, &request.path);
         self.catalog_cached
             .insert(key, cached.as_ref().map(|(json, _)| json.clone()));
-        let support = self
-            .sessions
-            .get(request.session)
-            .map(|s| s.adapter.info().capabilities.dashboard)
-            .unwrap_or_default();
         match cached {
-            Some((_, entries)) => self.catalog.loaded(
-                request.session,
-                &request.path,
-                Ok(crate::dashboard::with_catalog_row(
-                    support,
-                    &request.path,
-                    entries,
-                )),
-            ),
+            Some((_, entries)) => {
+                let entries = self.with_app_rows(request.session, &request.path, entries);
+                self.catalog
+                    .loaded(request.session, &request.path, Ok(entries))
+            }
             None => Vec::new(),
         }
     }

@@ -461,8 +461,8 @@ impl Catalog {
             .filter_map(|n| {
                 let e = n.entry.as_ref()?;
                 // Files are named by their location: not identifiers; the
-                // Dashboard row is no object.
-                if crate::dashboard::is_catalog_row(&n.path)
+                // application's rows (Dashboard, Diagram) are no objects.
+                if crate::catalog_rows::app_row(&n.path).is_some()
                     || matches!(e.kind, ObjectKind::Folder | ObjectKind::File)
                 {
                     return None;
