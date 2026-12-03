@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Headless mode writes the server's messages to stderr
+
+`tablecli TARGET -e …` now passes on what the server says while a
+statement runs: each message on one line of standard error, severity
+first (`NOTICE: …`, `Warning: … (1265)`), its line breaks as spaces and
+control characters escaped as in the table format. Standard output stays
+the result, so a pipe into another program or a CSV file gets the rows
+only, and a notice can't end up inside the data. Messages are written as
+they come, between the rows. When a statement sent more than it keeps, a
+last line says how many more came.
+
 ### 2026-12-03 — The results pane shows what the server said
 
 What a statement's server says (milestone 28.1) is now on screen, with

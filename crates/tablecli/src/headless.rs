@@ -4,7 +4,9 @@
 //! CSV, TSV and JSON Lines stream row batch by row batch, so output size is
 //! not bounded by memory; the table format needs every row first to size its
 //! columns, so it keeps the row limit. Errors go to stderr, and the exit
-//! code says whether everything ran. A signal (`SIGTERM`, `SIGHUP`,
+//! code says whether everything ran. The server's messages (`NOTICE`,
+//! `WARNING`) go to stderr too, one per line, severity first, so stdout
+//! stays the result. A signal (`SIGTERM`, `SIGHUP`,
 //! `SIGINT`) cancels the running statement and ends the run.
 
 use std::collections::BTreeMap;
@@ -216,6 +218,13 @@ async fn run_one(
     }
     let summary = result?;
     let printed = printer.finish(out)?;
+    if summary.messages_dropped > 0 {
+        eprintln!(
+            "tablecli: {} more messages not kept (a statement keeps the first {})",
+            summary.messages_dropped,
+            tablecli_core::MAX_MESSAGES
+        );
+    }
     if summary.truncated {
         eprintln!(
             "tablecli: stopped at {} rows (--limit{})",
@@ -301,7 +310,9 @@ impl Printer {
                 }
                 None => self.rows.extend(rows),
             },
-            ResultEvent::Message(_) => {}
+            // As they come, between the rows (they are not part of the
+            // result).
+            ResultEvent::Message(m) => eprintln!("{}", message_line(&m)),
         }
         Ok(())
     }
@@ -324,6 +335,27 @@ impl Printer {
             }
         }
         Ok(true)
+    }
+}
+
+/// A message from the server as one line of stderr: the severity, then
+/// the text with line breaks as spaces and control characters escaped (as
+/// in the table format, uncut).
+fn message_line(m: &tablecli_core::Message) -> String {
+    let escape = |s: &str| -> String {
+        s.chars()
+            .flat_map(|c| match c {
+                '\n' | '\r' | '\t' => vec![' '],
+                c if c.is_control() => format!("\\x{:02x}", u32::from(c)).chars().collect(),
+                c => vec![c],
+            })
+            .collect()
+    };
+    let text = escape(&m.text.replace("\r\n", "\n"));
+    if m.severity.is_empty() {
+        text
+    } else {
+        format!("{}: {text}", escape(&m.severity))
     }
 }
 
@@ -430,6 +462,12 @@ pub(crate) fn default_format() -> OutputFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_is_one_line_with_its_severity_first_and_nothing_raw() {
+        let m = tablecli_core::Message::new("NOTICE", "hello\nDETAIL: a\x1b[31mb\r\nc");
+        assert_eq!(message_line(&m), "NOTICE: hello DETAIL: a\\x1b[31mb c");
+    }
 
     fn job(sql: &str, format: OutputFormat) -> Job {
         Job {
