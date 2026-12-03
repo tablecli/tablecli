@@ -32,7 +32,7 @@ Three rules for the whole milestone:
 | 28.4 | Postgres | Done |
 | 28.5 | Maintenance, with what each action does | Done |
 | 28.6 | MySQL and MariaDB | Done |
-| 28.7 | SQLite and DuckDB | Planned |
+| 28.7 | SQLite and DuckDB | Done |
 | 28.8 | Docs, and a recording | Planned |
 
 ## 28.1 Messages from the server are shown
@@ -308,6 +308,17 @@ foreign key check, analyze, `PRAGMA optimize`, WAL checkpoint, vacuum.
 DuckDB: database size, memory in use, loaded extensions, settings that
 differ from their default, and checkpoint. The entries the catalog menu
 has today stay and open the same things.
+
+Done: as planned. The dashboard is about SQLite's `main` database (an
+attached one keeps its Database info in the catalog). The bundled SQLite
+has `dbstat`, so Tables is a page; a build without it would get a note.
+SQLite's Maintenance also has the WAL checkpoint as `TRUNCATE`. DuckDB's
+defaults are read from a new in-memory DuckDB of the same build, since
+`duckdb_settings()` has none; an in-memory database (and a Files
+connection, which is one) has no size and no Checkpoint. `VACUUM` isn't
+offered on DuckDB: it reclaims no space there. Core's
+`BlockingConnection` got a `dashboard` method, the one addition outside
+the adapters.
 
 ## 28.8 Docs, and a recording
 

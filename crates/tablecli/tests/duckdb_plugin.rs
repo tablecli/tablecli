@@ -509,3 +509,81 @@ async fn the_files_adapter_lists_a_folder_and_reads_its_files() {
     let _ = conn.close().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The dashboard through the real plugin: DuckDB on a file (with its
+/// Checkpoint, run through the plugin), DuckDB in memory and Files, each
+/// on the tab's connection, every page read through the protocol.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dashboard_comes_through_the_plugin() {
+    use tablecli_core::DashboardSupport;
+    use tablecli_core::dashboard::Content;
+
+    let all =
+        PluginAdapter::probe_all(Path::new(env!("CARGO_BIN_EXE_tablecli-duckdb"))).expect("probe");
+    for a in &all {
+        assert_eq!(
+            a.info().capabilities.dashboard,
+            DashboardSupport::SameConnection,
+            "{}",
+            a.info().id
+        );
+    }
+    let dir = std::env::temp_dir().join(format!("tablecli-plugin-dash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(dir.join("a.csv"), "n\n1\n").expect("csv");
+    let file = dir.join("dash.duckdb").display().to_string();
+    // Written to by the plugin alone, so not read-only.
+    let writable = |adapter: &dyn Adapter, path: &str| {
+        let mut values = OptionValues::new();
+        values.insert("path".into(), path.into());
+        ConnectConfig::new(adapter.options(), values, BTreeMap::new()).expect("config")
+    };
+    let cases = [
+        (
+            all[0],
+            file.as_str(),
+            vec!["Overview", "Extensions", "Settings", "Maintenance"],
+        ),
+        (
+            all[0],
+            ":memory:",
+            vec!["Overview", "Extensions", "Settings"],
+        ),
+        (
+            all[1],
+            dir.to_str().expect("UTF-8"),
+            vec!["Overview", "Extensions", "Settings"],
+        ),
+    ];
+    for (adapter, path, pages) in cases {
+        let conn = adapter
+            .connect(writable(adapter, path))
+            .await
+            .expect("plugin connects");
+        let d = conn
+            .dashboard()
+            .await
+            .expect("answered")
+            .expect("a dashboard");
+        let names: Vec<&str> = d.pages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, pages, "{path}");
+        for p in &d.pages {
+            if let Some(sql) = p.sql() {
+                let (r, _, rows) = run(conn.as_ref(), sql, Some(1000), None).await;
+                r.unwrap_or_else(|e| panic!("{}: {e}", p.name));
+                if matches!(p.content, Content::Figures(_)) {
+                    assert_eq!(rows.len(), 1, "{}", p.name);
+                }
+            }
+            if let Content::Actions(actions) = &p.content {
+                for action in actions {
+                    let (r, _, _) = run(conn.as_ref(), &action.statement, None, None).await;
+                    r.unwrap_or_else(|e| panic!("{}: {e}", action.name));
+                }
+            }
+        }
+        let _ = conn.close().await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

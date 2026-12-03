@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 mod cells;
+mod dashboard;
 mod files;
 mod s3;
 pub use files::FilesAdapter;
@@ -37,7 +38,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
-        dashboard: tablecli_core::DashboardSupport::None,
+        dashboard: tablecli_core::DashboardSupport::SameConnection,
     },
     url_schemes: &["duckdb"],
     file_extensions: &["duckdb", "ddb"],
@@ -377,6 +378,10 @@ impl BlockingConnection for DuckConnection {
     fn canceller(&self) -> Option<Canceller> {
         let handle = self.conn.interrupt_handle();
         Some(Canceller::from_fn(move || handle.interrupt()))
+    }
+
+    fn dashboard(&mut self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        dashboard::pages(&dashboard::engine(self)?).map(Some)
     }
 }
 

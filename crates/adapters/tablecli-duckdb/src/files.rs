@@ -31,7 +31,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: false,
         transactions: false,
-        dashboard: tablecli_core::DashboardSupport::None,
+        dashboard: tablecli_core::DashboardSupport::SameConnection,
     },
     url_schemes: &["s3"],
     file_extensions: &[],
@@ -456,6 +456,12 @@ impl BlockingConnection for FilesConnection {
 
     fn canceller(&self) -> Option<Canceller> {
         self.duck.canceller()
+    }
+
+    /// The engine's pages: DuckDB in memory, so no size and no
+    /// maintenance.
+    fn dashboard(&mut self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        self.duck.dashboard()
     }
 }
 

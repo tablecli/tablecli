@@ -257,6 +257,49 @@ It is now sized for both borders, and when it is taller than the
 screen it scrolls, keeping the selected entry whole, with a scrollbar.
 The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
 for the maintenance list to use too.
+### 2026-12-03 — DuckDB and Files: the dashboard
+
+DuckDB gets a dashboard on the tab's connection (milestone 28.7), which
+in the plugin is the only one: another process couldn't open the file.
+It works through the plugin as it is (the protocol already carries
+dashboards), which a test of the real plugin binary checks. The pages:
+
+- **Overview**: the current database's file, its size (used blocks ×
+  block size), blocks used of total, free blocks and the write-ahead
+  log's size, from `pragma_database_size()`; memory in use and spilled
+  to disk (`duckdb_memory()`), the memory limit, threads, the extensions
+  loaded and the version. An in-memory database has no file and no
+  size: its overview has only the engine's figures.
+- **Extensions**: `duckdb_extensions()`, loaded first, then installed.
+- **Settings**: the settings that differ from their defaults.
+  `duckdb_settings()` has no default column, so when the dashboard is
+  asked for, the adapter opens a new in-memory DuckDB of the same build,
+  loads the same extensions in it, and reads its settings as the
+  defaults; they go into the page's query as string literals, so the
+  page stays one query the editor can show and refresh can rerun. A
+  setting is listed under its own name, not again under its aliases;
+  `temp_directory`, whose default follows the database's file, is left
+  out.
+- **Maintenance**: `CHECKPOINT`, on a file only. What its sentence
+  rests on: DuckDB's documentation (2.0, the bundled engine's version),
+  *CHECKPOINT Statement* ("synchronizes data in the write-ahead log
+  (WAL) to the database data file"; "will fail if there are any running
+  transactions"; deleted rows' space "partially reclaimed", "~25% of
+  rows … in adjacent row groups") and *Reclaiming Space*. `VACUUM` isn't
+  offered: DuckDB's *VACUUM Statement* page says it "does not reclaim
+  space".
+
+A **Files** connection (a folder or an S3 bucket) is DuckDB in memory
+underneath: it gets the same dashboard as an in-memory database (the
+engine, its extensions, httpfs's included, and its settings), with no
+size and no maintenance. Its S3 credentials are a DuckDB secret, not a
+setting, so the Settings page doesn't show them.
+
+The tests run every page on a new file, a file whose changes are still
+in its write-ahead log (Checkpoint empties it and the file grows), an
+empty in-memory database and a Files folder, in process and through the
+plugin binary.
+
 ### 2026-12-03 — SQLite: the dashboard
 
 SQLite gets a dashboard on the tab's connection (milestone 28.7), about
