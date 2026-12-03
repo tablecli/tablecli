@@ -315,12 +315,16 @@ impl Chart {
     }
 
     /// A label for a value across: a time in the shortest form that tells
-    /// the labels apart, a row's position counted from 1, a number.
-    fn across_label(&self, x: f64, span: f64, form: Option<TimeForm>) -> String {
+    /// the labels apart, a row's position counted from 1 (`None` where no
+    /// row is: between two rows, or around the only one), a number.
+    fn across_label(&self, x: f64, span: f64, form: Option<TimeForm>) -> Option<String> {
         match (form, self.settings.as_ref().map(|s| s.across)) {
-            (Some(form), _) => time_label(x, form),
-            (None, Some(Across::Position)) => human(x + 1.0),
-            (None, _) => human(axis_value(x, span)),
+            (Some(form), _) => Some(time_label(x, form)),
+            (None, Some(Across::Position)) => {
+                let (first, last) = self.data.x;
+                (x.fract() == 0.0 && x >= first && x <= last).then(|| human(x + 1.0))
+            }
+            (None, _) => Some(human(axis_value(x, span))),
         }
     }
 
@@ -391,18 +395,28 @@ impl Chart {
             .then(|| time_form(&[x.0, (x.0 + x.1) / 2.0, x.1]));
         let [left, middle, right] =
             [x.0, (x.0 + x.1) / 2.0, x.1].map(|v| self.across_label(v, x.1 - x.0, form));
+        // Left first, then right, then the middle, each only with a column
+        // of gap to the others.
         let pw = usize::from(plot.width);
-        if left.width() <= pw {
-            buf.set_stringn(plot.x, ly, &left, pw, theme.dim);
+        let mut free = usize::from(plot.x);
+        if let Some(left) = &left
+            && left.width() <= pw
+        {
+            buf.set_stringn(plot.x, ly, left, pw, theme.dim);
+            free += left.width() + 1;
         }
-        if left.width() + 1 + right.width() <= pw {
-            let rx = plot.right() - right.width() as u16;
-            buf.set_stringn(rx, ly, &right, pw, theme.dim);
-            let mx = plot.x + (plot.width / 2).saturating_sub((middle.width() / 2) as u16);
-            if usize::from(mx - plot.x) > left.width()
-                && usize::from(mx) + middle.width() < usize::from(rx)
-            {
-                buf.set_string(mx, ly, &middle, theme.dim);
+        let mut end = usize::from(plot.right());
+        if let Some(right) = &right {
+            let rx = usize::from(plot.right()).saturating_sub(right.width());
+            if rx >= free {
+                buf.set_stringn(rx as u16, ly, right, pw, theme.dim);
+                end = rx.saturating_sub(1);
+            }
+        }
+        if let Some(middle) = &middle {
+            let mx = usize::from(plot.x + plot.width / 2).saturating_sub(middle.width() / 2);
+            if mx >= free && mx + middle.width() <= end {
+                buf.set_string(mx as u16, ly, middle, theme.dim);
             }
         }
         // The lines, thinned once per data and width.
@@ -1192,6 +1206,34 @@ pub(crate) mod tests {
         assert!(l[10].starts_with("-100┤"), "{l:#?}");
         // Across too, at the axis' own precision.
         assert!(l[11].contains("1e-7") && l[11].ends_with("2e-7"), "{l:#?}");
+    }
+
+    /// Across the row's position, only rows are labelled: one row is a
+    /// single `1`, never `0.5 · 1 · 1.5`; between two rows, nothing.
+    #[test]
+    fn positions_are_labelled_only_where_rows_are() {
+        let across = |n: i64| -> String {
+            let mut r = charted(
+                &["n:int"],
+                (0..n).map(|i| vec![Value::Int(i)]).collect(),
+                None,
+            );
+            let l = lines(&render(&mut r, 40, 10));
+            l[9].clone()
+        };
+        let one = across(1);
+        assert_eq!(one.split_whitespace().collect::<Vec<_>>(), ["1"], "{one:?}");
+        let at = one.find('1').expect("labelled");
+        assert!(
+            (18..=24).contains(&at),
+            "in the middle, where the row is: {one:?}"
+        );
+        assert_eq!(across(2).split_whitespace().collect::<Vec<_>>(), ["1", "2"]);
+        assert_eq!(across(4).split_whitespace().collect::<Vec<_>>(), ["1", "4"]);
+        assert_eq!(
+            across(5).split_whitespace().collect::<Vec<_>>(),
+            ["1", "3", "5"]
+        );
     }
 
     #[test]

@@ -317,6 +317,15 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — A chart over rows labels only rows
+
+A chart across the row's position labelled one row `0.5 · 1 · 1.5`: the
+axis is widened around a single value so the point isn't on its edge,
+and the ends and middle were labelled whatever they fell on. Row
+positions are whole numbers, so only a position that is a row of the
+result is labelled now: one row reads a single `1`, under its point;
+with an even count of rows the middle, between two rows, has no label.
+
 ### 2026-12-03 — Axis labels say what the axis can show
 
 A line from -100 to 100 labelled the middle of its axis `-0.000001`
