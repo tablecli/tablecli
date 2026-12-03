@@ -36,6 +36,7 @@ described in [modeless-keymap.md](modeless-keymap.md). Status: **has**,
 | Sort and filter | has | on the server for a browsed table |
 | Row limit control in the UI | partial | `--limit` only; a memory cap per result |
 | Streaming, virtualised grid | has | |
+| Column widths fit the content and the pane | has | room left goes to cut columns; `{` `}` by hand |
 | Charts of a result | has | lines over time or a number, horizontal bars; first chart guessed, columns chosen by hand, a marker reads exact values |
 | Readable DuckDB geometry | missing | unverified |
 

@@ -2,8 +2,11 @@
 //!
 //! Only the visible window of rows and columns is rendered, so the per-frame
 //! cost does not depend on the result size. Column widths are computed from the
-//! header and a sample of the first rows, capped, as rows arrive.
+//! header and a sample of the first rows, capped, as rows arrive; when the
+//! columns take less than the pane, the room left goes to those whose values
+//! are cut (see [`Results::shown_widths`]).
 
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use ratatui::buffer::Buffer;
@@ -31,7 +34,15 @@ const HEADER_HEIGHT: u16 = 2;
 pub(crate) struct Results {
     columns: Vec<Column>,
     rows: Vec<Row>,
+    /// Natural widths: the header and the widest value seen, capped at
+    /// `MAX_COL_WIDTH` (or as set with `{` `}`). What is drawn is `shown`,
+    /// derived from these and the pane's width each frame.
     widths: Vec<u16>,
+    /// The widths of the last render (see [`Results::shown_widths`]);
+    /// empty before the first.
+    shown: Vec<u16>,
+    /// Columns' whole widths, measured as far as the pane could show.
+    measured: Measured,
     numeric: Vec<bool>,
     /// Selected cell (the cursor).
     row: usize,
@@ -83,6 +94,27 @@ pub(crate) struct Results {
     /// arrive, a sort, a filter, an edit), so the chart knows to read
     /// them again.
     version: u64,
+}
+
+/// The width each column's content needs to be whole: its header, the
+/// first `WIDTH_SAMPLE_ROWS` loaded rows and the rows drawn beyond them,
+/// each value measured no further than `bound` cells (the widest pane seen:
+/// no value is ever shown wider). Kept across frames and measured again
+/// only for new rows, a wider pane (then only the columns cut at the old
+/// bound), or rows read again.
+#[derive(Debug, Default)]
+struct Measured {
+    bound: u16,
+    /// Loaded rows of the sample measured.
+    rows: usize,
+    /// Per column, at most `bound`.
+    content: Vec<u16>,
+    /// The rows drawn beyond the sample, last measured: (version, first,
+    /// end); `None` when they need measuring again.
+    window: Option<(u64, usize, usize)>,
+    /// Values measured, for the tests that check a frame measures none.
+    #[cfg(test)]
+    values: usize,
 }
 
 /// Changes made in the grid, not yet sent to the database (see `edit.rs`).
@@ -174,13 +206,24 @@ impl Results {
         &self.widths
     }
 
-    /// `{` / `}`: narrows or widens the cursor's column by `delta`.
+    /// The widths of the last render, as drawn.
+    #[cfg(test)]
+    pub(crate) fn shown_column_widths(&self) -> &[u16] {
+        &self.shown
+    }
+
+    /// `{` / `}`: narrows or widens the cursor's column by `delta`, from the
+    /// width it is drawn at.
     pub(crate) fn resize_column(&mut self, delta: i16) {
         let col = self.col;
+        let from = self.shown.get(col).copied();
         let Some(w) = self.widths.get_mut(col) else {
             return;
         };
-        *w = w.saturating_add_signed(delta).clamp(MIN_COL_WIDTH, 200);
+        *w = from
+            .unwrap_or(*w)
+            .saturating_add_signed(delta)
+            .clamp(MIN_COL_WIDTH, 200);
         if let Some(s) = self.sized.get_mut(col) {
             *s = true;
         }
@@ -296,6 +339,7 @@ impl Results {
             self.rows.clear();
             self.pending = Pending::default();
             self.anchor = None;
+            self.measured = Measured::default();
         } else {
             self.set_columns(columns);
         }
@@ -312,7 +356,7 @@ impl Results {
             .min(rows.len());
         for row in &rows[..sample] {
             for (i, value) in row.iter().enumerate().take(self.widths.len()) {
-                let w = clamp_width(display_width(value));
+                let w = clamp_width(display_width(value, MAX_COL_WIDTH.into()));
                 if w > self.widths[i] {
                     self.widths[i] = w;
                 }
@@ -740,15 +784,17 @@ impl Results {
         }
         let body_height = (area.height - HEADER_HEIGHT) as usize;
         self.page = body_height;
-        self.scroll_into_view(area.width, body_height);
-        self.grow_widths_for_visible_rows(body_height);
+        self.scroll_rows_into_view(body_height);
+        self.measure(area.width, body_height);
+        self.shown = self.shown_widths(area.width);
+        self.scroll_cols_into_view(area.width);
 
         // Visible columns in display order, starting at position
         // col_offset, as many as fit.
         let mut visible = Vec::new();
         let mut x = area.x;
         for &i in self.order.iter().skip(self.col_offset) {
-            let Some(&w) = self.widths.get(i) else {
+            let Some(&w) = self.shown.get(i) else {
                 continue;
             };
             if self.is_hidden(i) {
@@ -1016,35 +1062,189 @@ impl Results {
         (columns, rows)
     }
 
-    /// Rows beyond the initial sample may be wider; widen (never shrink)
-    /// columns for the rows on screen so their values are not clipped.
-    fn grow_widths_for_visible_rows(&mut self, body_height: usize) {
+    /// Brings [`Measured`] up to date for a pane `width` cells wide and the
+    /// rows on screen, measuring only what changed since the last frame
+    /// (most frames, nothing). Rows beyond the initial sample may be wider:
+    /// the natural widths grow (never shrink) for those on screen so their
+    /// values are not cut.
+    fn measure(&mut self, width: u16, body_height: usize) {
+        let n = self.columns.len();
+        let sample = self.rows.len().min(WIDTH_SAMPLE_ROWS);
+        let m = &mut self.measured;
+        if m.content.len() != n || m.rows > sample {
+            // New columns, or rows gone (an added row undone).
+            *m = Measured {
+                content: vec![0; n],
+                ..Measured::default()
+            };
+        }
+        if width > m.bound {
+            // A wider pane: only the columns cut at the old bound can need
+            // more (every column the first time, the bound being 0).
+            let old = m.bound;
+            m.bound = width;
+            let bound = usize::from(width);
+            for (i, c) in self.columns.iter().enumerate() {
+                if m.content[i] < old {
+                    continue;
+                }
+                let mut w = header_width(c, bound);
+                for v in self.rows[..m.rows].iter().filter_map(|r| r.get(i)) {
+                    w = w.max(display_width(v, bound));
+                    #[cfg(test)]
+                    {
+                        m.values += 1;
+                    }
+                }
+                m.content[i] = to_u16(w.min(bound));
+            }
+            m.window = None;
+        }
+        // Rows of the sample that arrived since.
+        let bound = usize::from(m.bound);
+        for row in &self.rows[m.rows..sample] {
+            for (c, v) in m.content.iter_mut().zip(row.iter()) {
+                *c = (*c).max(to_u16(display_width(v, bound).min(bound)));
+                #[cfg(test)]
+                {
+                    m.values += 1;
+                }
+            }
+        }
+        m.rows = sample;
+
+        // The rows on screen, when the sample does not cover them, once
+        // per window of rows.
         let end = (self.row_offset + body_height).min(self.shown());
         if end <= WIDTH_SAMPLE_ROWS && self.index.is_none() {
-            return; // already covered by the sample
+            return;
         }
         let start = if self.index.is_none() {
             self.row_offset.max(WIDTH_SAMPLE_ROWS)
         } else {
             self.row_offset
         };
-        for i in start..end {
-            let Some(row) = self.row_at(i) else { break };
-            let grown: Vec<u16> = row.iter().map(|v| clamp_width(display_width(v))).collect();
-            for (i, (w, g)) in self.widths.iter_mut().zip(grown).enumerate() {
+        let window = Some((self.version, start, end));
+        if self.measured.window == window {
+            return;
+        }
+        self.measured.window = window;
+        for r in start..end {
+            let Some(row) = self.raw(r).and_then(|raw| self.rows.get(raw)) else {
+                break;
+            };
+            for (i, v) in row.iter().enumerate().take(n) {
+                let w = display_width(v, bound).min(bound);
+                let m = &mut self.measured;
+                m.content[i] = m.content[i].max(to_u16(w));
+                #[cfg(test)]
+                {
+                    m.values += 1;
+                }
                 if !self.sized.get(i).copied().unwrap_or(false) {
-                    *w = (*w).max(g);
+                    self.widths[i] = self.widths[i].max(clamp_width(w));
                 }
             }
         }
     }
 
-    /// Adjusts offsets so the selected cell is visible.
-    fn scroll_into_view(&mut self, width: u16, body_height: usize) {
+    /// The width each column is drawn at in a pane `width` cells wide.
+    ///
+    /// A column is drawn at its natural width (`widths`). When the
+    /// columns shown take less than the pane, the room left goes to the
+    /// columns whose content is wider than their width, the least-cut
+    /// first (the one that needs the fewest cells to be whole; the
+    /// leftmost of equals), each up to its content's width: as many columns
+    /// as the room allows become whole, rather than all of them a little
+    /// less cut. Columns sized by hand get nothing.
+    ///
+    /// Derived at each render from the measured content, never stored as a
+    /// column's width, so a narrower pane takes the room back. Only the
+    /// columns that fit are walked, so thousands of columns cost no more.
+    fn shown_widths(&self, width: u16) -> Vec<u16> {
+        let room = usize::from(width);
+        let need = |i: usize| -> u16 {
+            let content = self.measured.content.get(i).copied().unwrap_or(0);
+            // A sorted column's name has its arrow two cells after it.
+            let arrow = match (self.sort.or(self.server_sort), self.columns.get(i)) {
+                (Some((c, _)), Some(col)) if c == i => {
+                    to_u16((header_width(col, room) + 2).min(room))
+                }
+                _ => 0,
+            };
+            content.max(arrow)
+        };
+        let sized = |i: usize| self.sized.get(i).copied().unwrap_or(false);
+        let mut shown = self.widths.clone();
+        // What the columns shown take with the gaps between them, until
+        // they don't fit (in `usize`: thousands of columns overflow 16
+        // bits), and the cut ones as (cells short, position, column).
+        let mut used = 0usize;
+        let mut cut = Vec::new();
+        for (pos, &i) in self.order.iter().enumerate() {
+            if self.is_hidden(i) {
+                continue;
+            }
+            let Some(&w) = shown.get(i) else { continue };
+            if used > 0 {
+                used += usize::from(COL_GAP);
+            }
+            used += usize::from(w);
+            if used > room {
+                return shown;
+            }
+            let short = need(i).saturating_sub(w);
+            if short > 0 && !sized(i) {
+                cut.push((short, pos, i));
+            }
+        }
+        cut.sort_unstable();
+        let mut spare = room - used;
+        for (short, _, i) in cut {
+            if spare == 0 {
+                break;
+            }
+            let give = usize::from(short).min(spare);
+            shown[i] = shown[i].saturating_add(to_u16(give));
+            spare -= give;
+        }
+        shown
+    }
+
+    /// Whether every column shown fits in `width` cells at the widths drawn.
+    fn all_fit(&self, width: u16) -> bool {
+        let mut used = 0usize;
+        for &i in &self.order {
+            if self.is_hidden(i) {
+                continue;
+            }
+            if used > 0 {
+                used += usize::from(COL_GAP);
+            }
+            used += usize::from(self.shown.get(i).copied().unwrap_or(0));
+            if used > usize::from(width) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Adjusts the row offset so the selected row is visible.
+    fn scroll_rows_into_view(&mut self, body_height: usize) {
         if self.row < self.row_offset {
             self.row_offset = self.row;
         } else if body_height > 0 && self.row >= self.row_offset + body_height {
             self.row_offset = self.row + 1 - body_height;
+        }
+    }
+
+    /// Adjusts the column offset so the selected column is visible at the
+    /// widths drawn (`shown`); when every column fits, none is scrolled off
+    /// (a pane made wider brings back the columns left of the window).
+    fn scroll_cols_into_view(&mut self, width: u16) {
+        if self.all_fit(width) {
+            self.col_offset = 0;
+            return;
         }
         // Offsets are screen positions (display order).
         let pos = self.position(self.col);
@@ -1063,7 +1263,7 @@ impl Results {
                 first = p;
                 continue;
             }
-            used += usize::from(self.widths.get(i).copied().unwrap_or(0) + COL_GAP);
+            used += usize::from(self.shown.get(i).copied().unwrap_or(0)) + usize::from(COL_GAP);
             if used > room && p < pos {
                 break;
             }
@@ -1086,16 +1286,57 @@ fn clamp_width(w: usize) -> u16 {
         .clamp(MIN_COL_WIDTH, MAX_COL_WIDTH)
 }
 
-/// Display width of a value in the grid, bounded so huge cells stay cheap.
-fn display_width(v: &Value) -> usize {
-    match v {
-        Value::Text(s) | Value::Json(s) | Value::Other(s) => s
-            .chars()
-            .take(MAX_COL_WIDTH as usize + 1)
-            .map(|c| c.width().unwrap_or(1))
-            .sum(),
-        other => other.to_string().width(),
+fn to_u16(w: usize) -> u16 {
+    u16::try_from(w).unwrap_or(u16::MAX)
+}
+
+/// Width of a value as the grid draws it (see [`put`]), measured no further
+/// than `bound` cells: anything wider is reported as `bound + 1` or so, and
+/// a value of megabytes costs no more than one as wide as the pane.
+fn display_width(v: &Value, bound: usize) -> usize {
+    measure(v, bound).0
+}
+
+/// Width of a column's header (its name, its type), bounded like values.
+fn header_width(c: &Column, bound: usize) -> usize {
+    measure(&c.name, bound)
+        .0
+        .max(measure(&type_label(&c.type_name), bound).0)
+}
+
+/// `(width, characters walked)` of `v`'s text as drawn, control characters
+/// made printable, walking until it is wider than `bound` cells or
+/// `4 * (bound + 1)` characters were walked: text of zero-width characters
+/// (combining marks) is cut short as well; it is cut when drawn anyway.
+/// Formats into a writer that stops early, so no value is turned into a
+/// whole string to be measured.
+fn measure(v: &dyn std::fmt::Display, bound: usize) -> (usize, usize) {
+    struct Meter {
+        width: usize,
+        walked: usize,
+        bound: usize,
     }
+    impl std::fmt::Write for Meter {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            for c in s.chars() {
+                self.width += super::printable(c).width().unwrap_or(0);
+                self.walked += 1;
+                if self.width > self.bound || self.walked >= 4 * (self.bound + 1) {
+                    // Stops the formatting: the rest is never shown.
+                    return Err(std::fmt::Error);
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut m = Meter {
+        width: 0,
+        walked: 0,
+        bound,
+    };
+    // An error here only means the meter stopped early.
+    let _ = write!(m, "{v}");
+    (m.width, m.walked)
 }
 
 /// Whether a column type holds a single number, as the built-in adapters
@@ -1487,6 +1728,210 @@ mod tests {
         let mut buf = Buffer::empty(area);
         r.render(area, &mut buf, &Theme::default());
         assert!(line(&buf, 0).contains("column_9"), "{}", line(&buf, 0));
+    }
+
+    /// A result of text columns named `names`, with `rows`.
+    fn text_result(names: &[&str], rows: &[&[&str]]) -> Results {
+        let mut r = Results::default();
+        r.set_columns(names.iter().map(|n| Column::new(*n, "")).collect());
+        r.append(
+            rows.iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|v| Value::text(*v))
+                        .collect::<Vec<_>>()
+                        .into()
+                })
+                .collect(),
+        );
+        r
+    }
+
+    /// Draws `r` in a pane `width` wide and returns the buffer.
+    fn draw(r: &mut Results, width: u16) -> Buffer {
+        let area = Rect::new(0, 0, width, 6);
+        let mut buf = Buffer::empty(area);
+        r.render(area, &mut buf, &Theme::default());
+        buf
+    }
+
+    /// The natural widths and what is drawn before this change: the widest
+    /// value, at most 40 cells.
+    const LONG: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-";
+
+    #[test]
+    fn one_long_column_in_a_wide_pane_is_shown_whole() {
+        assert_eq!(LONG.len(), 64);
+        let mut r = text_result(&["id", "note", "x"], &[&["1", LONG, "y"]]);
+        let buf = draw(&mut r, 120);
+        assert_eq!(r.shown_column_widths(), [3, 64, 3]);
+        assert_eq!(line(&buf, 2), format!("1    {LONG}  y"));
+        // The natural width is today's: the room is not remembered.
+        assert_eq!(r.column_widths(), [3, 40, 3]);
+    }
+
+    #[test]
+    fn two_cut_columns_share_the_room_the_least_cut_first() {
+        let a = "a".repeat(70); // 30 short of whole
+        let b = "b".repeat(50); // 10 short
+        let mut r = text_result(&["a", "b"], &[&[&a, &b]]);
+        // 40 + 2 + 40 = 82: 18 cells left, 10 make `b` whole, 8 go to `a`.
+        draw(&mut r, 100);
+        assert_eq!(r.shown_column_widths(), [48, 50]);
+        // Room for both.
+        draw(&mut r, 122);
+        assert_eq!(r.shown_column_widths(), [70, 50]);
+        // More room than needed: nothing beyond the content.
+        draw(&mut r, 200);
+        assert_eq!(r.shown_column_widths(), [70, 50]);
+    }
+
+    #[test]
+    fn a_column_sized_by_hand_is_left_as_set() {
+        let mut r = text_result(&["a", "b"], &[&[LONG, LONG]]);
+        r.resize_column(-4); // from 40, before any render
+        draw(&mut r, 200);
+        assert_eq!(r.shown_column_widths(), [36, 64]);
+        // `}` widens from the width drawn, not from the natural one.
+        r.move_by(0, 1);
+        r.resize_column(4);
+        draw(&mut r, 200);
+        assert_eq!(r.shown_column_widths(), [36, 68]);
+    }
+
+    #[test]
+    fn a_pane_made_narrower_goes_back_to_todays_widths() {
+        let mut r = text_result(&["id", "note", "x"], &[&["1", LONG, "y"]]);
+        draw(&mut r, 50);
+        let today = r.shown_column_widths().to_vec();
+        assert_eq!(today, [3, 40, 3]);
+        draw(&mut r, 160);
+        assert_eq!(r.shown_column_widths(), [3, 64, 3]);
+        draw(&mut r, 50);
+        assert_eq!(r.shown_column_widths(), today);
+        // Between: whatever room there is, and no more.
+        draw(&mut r, 60);
+        assert_eq!(r.shown_column_widths(), [3, 50, 3]);
+    }
+
+    #[test]
+    fn more_columns_than_fit_change_nothing() {
+        let row: Vec<&str> = (0..6).map(|_| LONG).collect();
+        let mut r = text_result(&["a", "b", "c", "d", "e", "f"], &[&row]);
+        let buf = draw(&mut r, 150);
+        assert_eq!(r.shown_column_widths(), [40; 6]);
+        assert_eq!(r.col_scroll(), (6, 0, 4), "the fourth is cut at the edge");
+        assert!(line(&buf, 2).starts_with(&format!("{}…  ", &LONG[..39])));
+    }
+
+    #[test]
+    fn a_long_value_costs_no_more_than_the_panes_width_to_measure() {
+        let long = Value::text("x".repeat(10_000));
+        assert_eq!(measure(&long, 120), (121, 121));
+        // Zero-width characters are cut short too.
+        let marks = Value::text("\u{301}".repeat(10_000));
+        assert!(measure(&marks, 120).1 <= 4 * 121);
+        // And the grid measures it so: one value as wide as the pane.
+        let mut r = text_result(&["v"], &[&[&"y".repeat(10_000)]]);
+        draw(&mut r, 120);
+        assert_eq!(r.shown_column_widths(), [120]);
+    }
+
+    #[test]
+    fn a_frame_of_a_large_result_measures_nothing_again() {
+        let mut r = Results::default();
+        r.set_columns(vec![Column::new("id", "integer"), Column::new("v", "")]);
+        r.append(
+            (0..100_000)
+                .map(|i| vec![Value::Int(i), Value::text(format!("value {i}"))].into())
+                .collect(),
+        );
+        draw(&mut r, 100);
+        let first = r.measured.values;
+        assert_eq!(first, 2 * WIDTH_SAMPLE_ROWS, "the sample, once");
+        draw(&mut r, 100);
+        assert_eq!(r.measured.values, first, "a second frame measures nothing");
+        draw(&mut r, 60);
+        assert_eq!(r.measured.values, first, "nor does a narrower pane");
+        // Far down: the rows on screen, once.
+        r.last_row();
+        draw(&mut r, 100);
+        let after = r.measured.values;
+        assert_eq!(after, first + 2 * 4);
+        draw(&mut r, 100);
+        assert_eq!(r.measured.values, after);
+    }
+
+    #[test]
+    fn wide_characters_and_escape_sequences_count_as_drawn() {
+        // Ten wide characters take 20 cells; an escape sequence is drawn
+        // with its control character made visible, one cell each.
+        let wide = "日本語のテキストです";
+        let escape = "\u{1b}[31mred\u{1b}[0m\u{7}";
+        let mut r = text_result(&["w", "e"], &[&[wide, escape]]);
+        let buf = draw(&mut r, 80);
+        assert_eq!(r.shown_column_widths(), [20, 13]);
+        assert_eq!(buf[(22, 2)].symbol(), "�");
+        assert_eq!(
+            line(&buf, 2).replace(' ', ""),
+            format!("{wide}�[31mred�[0m�")
+        );
+        // Past the old cap of 40 cells, the same: 30 wide characters whole.
+        let long = "語".repeat(30);
+        let mut r = text_result(&["w", "e"], &[&[&long, escape]]);
+        let buf = draw(&mut r, 80);
+        assert_eq!(r.shown_column_widths(), [60, 13]);
+        assert_eq!(buf[(62, 2)].symbol(), "�");
+        assert_eq!(
+            line(&buf, 2).replace(' ', ""),
+            format!("{long}�[31mred�[0m�")
+        );
+    }
+
+    #[test]
+    fn mouse_header_selection_and_scroll_use_the_widths_drawn() {
+        let mut r = text_result(&["id", "note", "x"], &[&["1", LONG, "y"], &["2", "z", "w"]]);
+        let buf = draw(&mut r, 120);
+        // `x` starts after 3 + 2 + 64 + 2 = 71 cells, header and cells.
+        assert_eq!(line(&buf, 0), format!("id   note{}x", " ".repeat(62)));
+        assert_eq!(r.click(71, 0), Some(Hit::Header(2)));
+        assert_eq!(
+            r.click(60, 3),
+            Some(Hit::Cell(1, 1)),
+            "inside the widened column"
+        );
+        // A range over the first two columns is drawn across all of `note`.
+        r.click(0, 2);
+        r.drag_to(60, 3);
+        let buf = draw(&mut r, 120);
+        let theme = Theme::default();
+        assert_eq!(buf[(60, 2)].bg, theme.selection.bg.unwrap_or_default());
+        assert_ne!(buf[(71, 2)].bg, buf[(60, 2)].bg);
+        assert_eq!(r.col_scroll(), (3, 0, 3));
+    }
+
+    #[test]
+    fn a_wider_pane_brings_back_columns_scrolled_off() {
+        let row: Vec<&str> = (0..4).map(|_| "0123456789").collect();
+        let mut r = text_result(&["a", "b", "c", "d"], &[&row]);
+        r.last_col();
+        draw(&mut r, 20);
+        assert_eq!(r.col_scroll().1, 3);
+        let buf = draw(&mut r, 60);
+        assert_eq!(r.col_scroll(), (4, 0, 4));
+        assert!(line(&buf, 0).starts_with("a "));
+    }
+
+    #[test]
+    fn no_width_panics_on_any_pane() {
+        let mut r = text_result(&["id", "note"], &[&["1", LONG]]);
+        for width in [0, 1, 2, 3, 5, 44, 300] {
+            for height in [0, 1, 2, 3, 6] {
+                let area = Rect::new(0, 0, width, height);
+                let mut buf = Buffer::empty(area);
+                r.render(area, &mut buf, &Theme::default());
+            }
+        }
     }
 
     #[test]

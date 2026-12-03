@@ -1793,6 +1793,44 @@ fn column_width_bytes_as_text_and_suspend() {
     assert_eq!(h.app.suspend, cfg!(unix));
 }
 
+/// A long column takes the room the pane has, and gives it back when the
+/// catalog comes back.
+#[test]
+fn a_long_column_follows_the_pane() {
+    use tablecli_core::{Column, Value};
+    let long: String = ('a'..='z').cycle().take(80).collect();
+    let mut h = Harness::new(120, 24);
+    h.app.dismiss_overlays();
+    let tab = &mut h.app.tabs[0];
+    tab.begin_result_set(
+        0,
+        vec![
+            Column::new("id", "integer"),
+            Column::new("note", "text"),
+            Column::new("n", "integer"),
+        ],
+    );
+    tab.streaming().append(vec![
+        vec![Value::Int(1), Value::text(long.clone()), Value::Int(7)].into(),
+    ]);
+    h.app.focus = Focus::Results;
+    h.app.show_catalog = true;
+    h.draw();
+    // Room for some of it: 7 + 2 + 40 + 2 + 7 cells, and the rest to `note`.
+    let cut = format!("{}…", &long[..67]);
+    assert!(
+        h.contains(&cut),
+        "catalog shown: what room there is\n{}",
+        h.screen()
+    );
+    h.app.toggle_catalog();
+    h.draw();
+    assert!(h.contains(&long), "catalog hidden: whole\n{}", h.screen());
+    h.app.toggle_catalog();
+    h.draw();
+    assert!(h.contains(&cut), "catalog back: cut again\n{}", h.screen());
+}
+
 /// Saved connections group by folder; `y` duplicates one into a new form.
 #[test]
 fn folders_and_duplicate_in_the_picker() {

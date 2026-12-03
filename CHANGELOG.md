@@ -143,6 +143,48 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — The grid's columns use the width there is
+
+A column was as wide as its widest value among the first 1,000 rows, at
+most 40 cells, whatever the pane: a 64-character value was cut at 40
+with half the pane empty beside it. Now, when the columns shown take
+less than the pane, the room left goes to the columns whose values are
+cut, each up to its widest value (milestone 30.1):
+
+- **The least-cut first.** The room goes first to the column that needs
+  the fewest cells to be whole, then the next; what is left when one
+  cannot be made whole goes to it. Sharing the room evenly would leave
+  every long column a little less cut and none of them readable; this
+  order makes as many columns whole as the room allows, which is what
+  a cut column costs the reader (a value that cannot be read without
+  opening it).
+- **Derived, not remembered.** The widths drawn are worked out at each
+  render from the columns' natural widths (unchanged: the header and
+  values, capped at 40) and the pane's width, and never written back,
+  so a narrower pane (a resize, the catalog shown again, the zoom left)
+  gives exactly the old widths back. With more columns than fit, nothing
+  changes: the cap stays and the grid scrolls sideways. The horizontal
+  scroll, mouse hits, the header, range selection and the scrollbar all
+  use the widths drawn. When every column fits, none stays scrolled off
+  to the left (a pane made wider used to keep them hidden).
+- **A column sized by hand stays as set**, and `{` `}` now start from
+  the width drawn rather than the natural one.
+- **What it costs.** A value is measured as drawn (display width, wide
+  characters as two cells, control characters as the one cell they are
+  drawn as), and only as far as the widest pane seen: a 10,000-character
+  value costs no more than the pane's width, and text of zero-width
+  characters is cut short as well. Values are measured into a writer
+  that stops early, so none is turned into a whole string to be
+  measured. The measures are kept with the result: a frame measures
+  nothing again; new rows of the 1,000-row sample are measured once
+  as they arrive, a narrower pane measures nothing, a wider one only
+  the columns cut at the old width, and the rows on screen past the
+  sample once for each scroll position and change of the rows (they used
+  to be measured on every frame). The incremental measure is kept by row count rather than by
+  the rows' version counter, which also changes on edits and sorts and
+  would have measured the whole sample again for each streamed batch.
+
+### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
 ### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
 
 Milestone 30 is planned ([the plan](docs/plans/milestone-30.md)), from
