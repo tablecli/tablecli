@@ -136,6 +136,14 @@ pub async fn postgres_with(settings: &[&str]) -> Option<TestDb> {
 /// MySQL 8.4, or the image in `TABLECLI_TEST_MYSQL_IMAGE` (for example
 /// `mariadb:11`). `TABLECLI_TEST_MYSQL_URL` to use your own server.
 pub async fn mysql() -> Option<TestDb> {
+    mysql_with(&[]).await
+}
+
+/// [`mysql`], its server started with `options` (each a server option,
+/// for example `--performance-schema=OFF`: both images pass options to
+/// the server). A server of your own (`TABLECLI_TEST_MYSQL_URL`) is used
+/// as it is.
+pub async fn mysql_with(options: &[&str]) -> Option<TestDb> {
     const VAR: &str = "TABLECLI_TEST_MYSQL_URL";
     if let Some(db) = from_env(VAR) {
         return Some(db);
@@ -149,6 +157,12 @@ pub async fn mysql() -> Option<TestDb> {
         .with_wait_for(WaitFor::message_on_stderr("port: 3306  "))
         .with_env_var("MYSQL_ROOT_PASSWORD", "tablecli")
         .with_env_var("MARIADB_ROOT_PASSWORD", "tablecli");
+    // Without options the image's own command (the server) is kept.
+    let image = if options.is_empty() {
+        image
+    } else {
+        image.with_cmd(options.iter().map(|o| (*o).to_owned()))
+    };
     let (c, host, port) = start("MySQL", VAR, image, 3306).await?;
     Some(TestDb {
         url: format!("mysql://root:tablecli@{host}:{port}/mysql?tls=disable"),

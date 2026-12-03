@@ -20,8 +20,12 @@
 //! A statement whose reply counts warnings gets a message saying how many
 //! (`SHOW WARNINGS` lists them); nothing is run to read them, so the
 //! user's next statement answers as if tablecli weren't there.
+//!
+//! Its dashboard ([`dashboard`]) is written for the server it reaches,
+//! MySQL or MariaDB, and runs on a connection of its own.
 
 mod catalog;
+mod dashboard;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -51,7 +55,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
-        dashboard: tablecli_core::DashboardSupport::None,
+        dashboard: tablecli_core::DashboardSupport::OwnConnection,
     },
     url_schemes: &["mysql", "mariadb"],
     file_extensions: &[],
@@ -786,6 +790,16 @@ impl Connection for MyConnection {
         let path = path.clone();
         self.with_meta(async move |conn| catalog::ddl(conn, &path).await)
             .await
+    }
+
+    /// Learned on the side session, so nothing runs on the one that runs
+    /// statements (which, when the dashboard couldn't have a connection of
+    /// its own, is the user's).
+    async fn dashboard(&self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        let server = self
+            .with_meta(async |conn| dashboard::server(conn).await)
+            .await?;
+        Ok(Some(dashboard::pages(&server)))
     }
 
     fn transport(&self) -> Option<Transport> {

@@ -257,6 +257,69 @@ It is now sized for both borders, and when it is taller than the
 screen it scrolls, keeping the selected entry whole, with a scrollbar.
 The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
 for the maintenance list to use too.
+### 2026-12-03 — MySQL and MariaDB: the dashboard
+
+MySQL and MariaDB get a dashboard (milestone 28.6), on a connection of
+its own like Postgres's. Before writing its pages the adapter looks, on
+its side session (never the session that runs the user's statements),
+at the flavour (`version()`), at `@@performance_schema`, at whether the
+user has `PROCESS` (a probe of `information_schema.INNODB_TRX`, which
+needs it: a probe is right also when the privilege comes from a role),
+at whether it may read the performance schema's tables, and at whether
+the server replicates. The pages:
+
+- **Overview**: version, uptime, threads connected of `max_connections`,
+  threads running, the most connections since start, queries per second
+  (`Questions`, declared a counter), slow queries, the InnoDB buffer
+  pool's hit ratio and the data in it of `innodb_buffer_pool_size`, row
+  lock waits, refused connections, bytes received and sent per second.
+  `SHOW GLOBAL STATUS` can't be a subquery, so the values are read from
+  `performance_schema.global_status` on MySQL (filled there also with
+  the performance schema off) and `information_schema.GLOBAL_STATUS` on
+  MariaDB (gone from MySQL 8), pivoted into one row.
+- **Sessions**: the process list, running sessions first; the dashboard's
+  own is marked. MySQL reads `performance_schema.processlist`, since
+  `information_schema.PROCESSLIST` is deprecated there and warns, and
+  falls back to the latter with the performance schema off; MariaDB
+  reads `information_schema.PROCESSLIST`. Actions `KILL QUERY {id}` and
+  `KILL {id}`, both writing. Without `PROCESS` the server shows the
+  user's own sessions only, and the page's line says so and how to grant
+  it.
+- **Locks**: each InnoDB transaction waiting for a row lock and the one
+  holding it, with both queries and the table. MySQL:
+  `performance_schema.data_lock_waits` joined to
+  `information_schema.INNODB_TRX`; MariaDB:
+  `information_schema.INNODB_LOCK_WAITS` (removed from MySQL 8) joined
+  to `INNODB_TRX` and `INNODB_LOCKS`. A note instead without `PROCESS`,
+  and on MySQL with the performance schema off (`data_lock_waits` would
+  be empty, which reads as "nobody waits") or without `SELECT` on it.
+  Actions: kill the blocking session, the blocking query, the waiting
+  query.
+- **Tables**: data, index and free bytes, rows and engine from
+  `information_schema.TABLES`; its line says that MySQL keeps these for
+  `information_schema_stats_expiry` (a day by default).
+- **Queries**: `performance_schema.events_statements_summary_by_digest`;
+  a note saying what to do when the performance schema is off (MariaDB's
+  default), the user can't read it, or the `statements_digest` consumer
+  is disabled.
+- **Replication**, when the server is a replica: MySQL's
+  `performance_schema.replication_*` tables; MariaDB's
+  `information_schema.SLAVE_STATUS`, or, on a MariaDB without that table
+  (10.11 has none), `SHOW ALL SLAVES STATUS`, the one page that is a
+  `SHOW`, because nothing else says it there. **Replicas**, when
+  replicas read this server's binary log (`Binlog Dump` sessions). Both
+  are left out on a server without them. On MySQL with the performance
+  schema off a replica isn't recognised, and without `PROCESS` its
+  replicas aren't seen.
+
+Every query passes the read-only guard as it is (a unit test over every
+form of every page). The integration tests (`tests/dashboard.rs`) run on
+MySQL 8.4 and MariaDB 11 (CI's MariaDB step runs them too, with the
+crate's own test that runs every form of every page, the replica ones
+included, on the server); they were also run on MariaDB 10.11, and the
+replication pages were checked by hand on a source and a replica of each
+flavour. `tablecli-testdb` gets `mysql_with` to start the server with
+options (`--performance-schema=OFF`).
 
 ### 2026-12-03 — A dashboard's rows page can be a chart
 
