@@ -24,7 +24,7 @@
 use mysql_async::Conn;
 use mysql_async::prelude::Queryable;
 use tablecli_core::Result;
-use tablecli_core::dashboard::{Dashboard, Figure, Page, Unit};
+use tablecli_core::dashboard::{Dashboard, Figure, Maintenance, Page, Unit};
 
 use crate::query_error;
 
@@ -271,6 +271,7 @@ pub(crate) fn pages(server: &Server) -> Dashboard {
     if let Some(p) = replicas(server) {
         pages.push(p);
     }
+    pages.push(maintenance(server));
     Dashboard { pages }
 }
 
@@ -656,6 +657,79 @@ fn replicas(server: &Server) -> Option<Page> {
     ))
 }
 
+/// One maintenance action. `{table}` is the table it works on.
+fn action(name: &str, about: &str, locks: &str, statement: &str) -> Maintenance {
+    Maintenance {
+        name: name.to_owned(),
+        about: about.to_owned(),
+        locks: locks.to_owned(),
+        statement: statement.to_owned(),
+        ..Maintenance::default()
+    }
+}
+
+/// Table maintenance, said as each flavour's documentation says it of
+/// InnoDB (the sources are in the changelog).
+fn maintenance(server: &Server) -> Page {
+    let actions = match server.flavour {
+        Flavour::MySql => vec![
+            action(
+                "Analyze",
+                "Refreshes the index statistics the optimizer uses, by sampling each index.",
+                "Takes a read lock on the table while it runs: reads go on, writes wait \
+                 (it samples, so it is usually quick).",
+                "ANALYZE TABLE {table}",
+            ),
+            action(
+                "Optimize",
+                "Rebuilds the table (as ALTER TABLE … FORCE), which updates index statistics \
+                 and frees unused space in the clustered index.",
+                "Online: reads and writes go on, and an exclusive lock is taken only briefly \
+                 at its start and end; a table with a FULLTEXT index is copied instead, and \
+                 writes wait.",
+                "OPTIMIZE TABLE {table}",
+            ),
+            action(
+                "Check",
+                "Checks the table's index pages and each of their entries for errors.",
+                "Reads the whole table; on a large table other sessions may be blocked while \
+                 it runs.",
+                "CHECK TABLE {table}",
+            ),
+        ],
+        Flavour::MariaDb => vec![
+            action(
+                "Analyze",
+                "Refreshes the index statistics (the key distribution) the optimizer uses.",
+                "Doesn't block on InnoDB: reads and writes go on (since MariaDB 10.6.16).",
+                "ANALYZE TABLE {table}",
+            ),
+            action(
+                "Optimize",
+                "Rebuilds the table and refreshes its statistics (MariaDB answers “doing \
+                 recreate + analyze instead”), which frees unused space.",
+                "Online on InnoDB: reads and writes go on while it rebuilds; on a table with \
+                 a FULLTEXT index, writes wait until it ends.",
+                "OPTIMIZE TABLE {table}",
+            ),
+            action(
+                "Check",
+                "Checks the table for errors; if it finds one in an InnoDB table, the server \
+                 may shut down to keep the error from spreading.",
+                "Reads the whole table; other sessions may be blocked while it runs.",
+                "CHECK TABLE {table}",
+            ),
+        ],
+    };
+    Page::actions(
+        "Maintenance",
+        "Table maintenance",
+        "What each statement does to a table and what it locks while it runs. They work \
+         on one table at a time.",
+        actions,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,7 +790,14 @@ mod tests {
         let plain = server(Flavour::MySql);
         assert_eq!(
             names(&plain),
-            ["Overview", "Sessions", "Locks", "Tables", "Queries"]
+            [
+                "Overview",
+                "Sessions",
+                "Locks",
+                "Tables",
+                "Queries",
+                "Maintenance"
+            ]
         );
         let both = Server {
             replica: Replica::Tables,
@@ -868,6 +949,27 @@ mod tests {
                     panic!("{}: {e}\n{sql}", p.name);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn maintenance_names_its_table_and_says_what_it_locks() {
+        for flavour in [Flavour::MySql, Flavour::MariaDb] {
+            let d = pages(&server(flavour));
+            let m = d.pages.last().expect("a page");
+            let Content::Actions(actions) = &m.content else {
+                panic!("maintenance is actions");
+            };
+            let statements: Vec<&str> = actions.iter().map(|a| a.statement.as_str()).collect();
+            assert_eq!(
+                statements,
+                [
+                    "ANALYZE TABLE {table}",
+                    "OPTIMIZE TABLE {table}",
+                    "CHECK TABLE {table}"
+                ]
+            );
+            assert!(actions.iter().all(|a| !a.locks.is_empty()));
         }
     }
 }

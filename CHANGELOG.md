@@ -257,6 +257,40 @@ It is now sized for both borders, and when it is taller than the
 screen it scrolls, keeping the selected entry whole, with a scrollbar.
 The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
 for the maintenance list to use too.
+### 2026-12-03 — MySQL and MariaDB: maintenance, with what each locks
+
+The dashboard's last page lists `ANALYZE TABLE`, `OPTIMIZE TABLE` and
+`CHECK TABLE`, each with what it does and what it locks on InnoDB,
+written per flavour. They are declared as data, not run yet (28.5 makes
+them run); each works on one table, written `{table}` in its statement,
+for the table the action is run on. What each sentence rests on:
+
+- MySQL `ANALYZE TABLE`: the MySQL 8.4 manual, *ANALYZE TABLE
+  Statement* ("During the analysis, the table is locked with a read lock
+  for InnoDB and MyISAM"; random dives into each index).
+- MariaDB `ANALYZE TABLE`: the MariaDB documentation, *ANALYZE TABLE*
+  ("During the analysis, InnoDB will allow reads/writes"; non-blocking
+  from 10.6.16).
+- MySQL `OPTIMIZE TABLE`: the MySQL 8.4 manual, *OPTIMIZE TABLE
+  Statement* (mapped to `ALTER TABLE … FORCE`; online DDL, an exclusive
+  lock only briefly in the prepare and commit phases; a table with a
+  `FULLTEXT` index is copied instead).
+- MariaDB `OPTIMIZE TABLE`: its documentation doesn't say what it locks
+  on InnoDB since defragmentation was removed in 11.1. The sentence rests
+  on running it: on MariaDB 11.8 (and MySQL 8.4) it answers "Table does
+  not support optimize, doing recreate + analyze instead", reads and
+  writes from another session went on while it rebuilt a table of six
+  million rows, and on a table with a `FULLTEXT` index the write waited
+  until it ended while reads went on.
+- `CHECK TABLE`: the MySQL 8.4 manual, *CHECK TABLE Statement* (index
+  pages and each key entry; "other threads may be blocked during CHECK
+  TABLE execution" on large InnoDB tables), and the MariaDB
+  documentation, *CHECK TABLE* ("other threads may be blocked"; "MariaDB
+  might shut down" on an error in an InnoDB table).
+
+The integration test runs each statement on a table of MySQL 8.4 and of
+MariaDB 11.
+
 ### 2026-12-03 — MySQL and MariaDB: the dashboard
 
 MySQL and MariaDB get a dashboard (milestone 28.6), on a connection of

@@ -31,7 +31,7 @@ Three rules for the whole milestone:
 | 28.3 | The dashboard: where it is and how it behaves | Done |
 | 28.4 | Postgres | Done |
 | 28.5 | Maintenance, with what each action does | Done |
-| 28.6 | MySQL and MariaDB | Planned |
+| 28.6 | MySQL and MariaDB | Done |
 | 28.7 | SQLite and DuckDB | Planned |
 | 28.8 | Docs, and a recording | Planned |
 
@@ -285,6 +285,19 @@ Queries (statement digests of the performance schema, when it is on),
 Replication. Maintenance: `ANALYZE TABLE`, `OPTIMIZE TABLE`,
 `CHECK TABLE`, each with what it locks on InnoDB. Where MariaDB differs,
 the page is written for both and tested on both.
+
+Done: as planned, tested on MySQL 8.4 and MariaDB 11 (and 10.11).
+Where it differs or adds: the overview also shows threads running, the
+most connections since start, the buffer pool's data of its size, row
+lock waits, refused connections, and bytes in and out per second; slow
+queries are a total since start. Replication is two pages, each left
+out when it doesn't apply: Replication (this server as a replica) and
+Replicas (the replicas reading its binary log). Locks is a note on MySQL
+with the performance schema off, where `data_lock_waits` stays empty.
+Maintenance entries are data, not run yet (28.5); their statements name
+the table as `{table}`. On a MariaDB without
+`information_schema.SLAVE_STATUS` the Replication page is
+`SHOW ALL SLAVES STATUS`, the one `SHOW` among the pages.
 
 ## 28.7 SQLite and DuckDB
 
