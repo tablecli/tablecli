@@ -5,6 +5,7 @@ mod app;
 mod browse;
 mod catalog_cache;
 mod catalog_menu;
+mod chart;
 mod columns;
 mod commands;
 mod compare;

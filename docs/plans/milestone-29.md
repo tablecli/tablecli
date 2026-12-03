@@ -14,7 +14,7 @@ moves the cursor or colours the terminal).
 
 | # | Task | Status |
 |---|---|---|
-| 29.1 | What to draw: the guess | Planned |
+| 29.1 | What to draw: the guess | Done |
 | 29.2 | The switch between grid and chart | Planned |
 | 29.3 | Bars | Planned |
 | 29.4 | Lines | Planned |

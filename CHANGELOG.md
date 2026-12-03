@@ -317,6 +317,27 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — What a chart of a result draws first
+
+The first step of charts from results (milestone 29.1): a function,
+`chart::guess`, from a result's columns to a chart's settings (what goes
+across, what goes up, lines or bars), following the table of [the
+plan](docs/plans/milestone-29.md). It draws nothing, so every row of the
+table is checked by a test on its own.
+
+- **What a column holds comes from its values,** nulls aside, as the
+  grid decides which columns to right-align: integers, floats and
+  decimals are numbers; dates and timestamps are time. A text column
+  whose values all read as numbers stays text, since the database said
+  what it is. Only when a column has no value but nulls does its type's
+  name decide, so a column of nulls typed `integer` still counts as
+  numbers (and draws nothing).
+- **Keys are left out of the guess:** a column the grid marks as a key
+  and one named `id` or ending in `_id`. A line of order IDs tells
+  nothing. They stay choosable by hand.
+- **A result whose only numbers are keys is still offered a chart,**
+  with nothing up until a column is chosen, rather than no chart at all:
+  the switch appears for any number column, as the plan says.
 
 ### 2026-12-03 — Charts are planned too, and the dashboard gets its own connection
 
