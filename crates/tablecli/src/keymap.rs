@@ -501,6 +501,32 @@ mod tests {
         }
     }
 
+    /// `F` (fit the column) is no other key of the results pane, of a
+    /// dashboard (whose keys work on its grid) or of every pane, in either
+    /// preset, nor a global key handled in code.
+    #[test]
+    fn the_fit_key_is_free_in_both_presets() {
+        assert!(!"123?qHLMBz<>+=-_tWUT]'[cn".contains('F'));
+        for info in ACTIONS.iter().filter(|i| {
+            matches!(i.scope, Scope::Results | Scope::Global | Scope::Dashboard)
+                && i.action != Action::FitColumn
+        }) {
+            assert!(!key_tokens(info.keys).any(|k| k == "F"), "{info:?}");
+        }
+        for (name, texts) in MODELESS {
+            let info = find_action(name).expect("resolves");
+            if matches!(
+                info.scope,
+                Scope::Results | Scope::Global | Scope::Dashboard
+            ) {
+                assert!(
+                    !texts.iter().any(|t| *t == "F" || *t == "shift+f"),
+                    "{name}"
+                );
+            }
+        }
+    }
+
     /// The chart's own keys (`a` across, `u` up, `m` as, `p` the grid) are
     /// no global key in either preset, nor one of the grid's keys that go
     /// on working on a chart (copy, export, filter, pages).

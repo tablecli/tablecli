@@ -43,6 +43,8 @@ pub(crate) struct Results {
     shown: Vec<u16>,
     /// Columns' whole widths, measured as far as the pane could show.
     measured: Measured,
+    /// Columns sized to their content (`F`), whatever the room.
+    fitted: Vec<bool>,
     numeric: Vec<bool>,
     /// Selected cell (the cursor).
     row: usize,
@@ -197,6 +199,7 @@ impl Results {
         self.numeric = vec![false; columns.len()];
         self.hidden = vec![false; columns.len()];
         self.sized = vec![false; columns.len()];
+        self.fitted = vec![false; columns.len()];
         self.order = (0..columns.len()).collect();
         self.columns = columns;
     }
@@ -227,6 +230,51 @@ impl Results {
         if let Some(s) = self.sized.get_mut(col) {
             *s = true;
         }
+        if let Some(f) = self.fitted.get_mut(col) {
+            *f = false;
+        }
+    }
+
+    /// `F`: sizes the cursor's column to its widest value, at most the
+    /// pane's width (worked out at each render, so it follows the pane);
+    /// again, gives it back to the automatic width. A width set by hand is
+    /// let go either way. Returns whether the column is now fitted.
+    pub(crate) fn fit_column(&mut self) -> bool {
+        let col = self.col;
+        let Some(fitted) = self.fitted.get_mut(col) else {
+            return false;
+        };
+        *fitted = !*fitted;
+        let now = *fitted;
+        if self.sized.get(col).copied().unwrap_or(false) {
+            self.sized[col] = false;
+            self.restore_natural_width(col);
+        }
+        now
+    }
+
+    /// Works out column `col`'s natural width again from its header and
+    /// the sample (when a width set by hand is let go).
+    fn restore_natural_width(&mut self, col: usize) {
+        let Some(c) = self.columns.get(col) else {
+            return;
+        };
+        let bound = usize::from(MAX_COL_WIDTH);
+        let values = self
+            .rows
+            .iter()
+            .take(WIDTH_SAMPLE_ROWS)
+            .filter_map(|r| r.get(col))
+            .map(|v| display_width(v, bound))
+            .max()
+            .unwrap_or(0);
+        let header = c.name.width().max(type_label(&c.type_name).width());
+        if let Some(w) = self.widths.get_mut(col) {
+            *w = clamp_width(header.max(values));
+        }
+        // The rows on screen beyond the sample count again at the next
+        // render.
+        self.measured.window = None;
     }
 
     fn is_hidden(&self, col: usize) -> bool {
@@ -1150,8 +1198,9 @@ impl Results {
 
     /// The width each column is drawn at in a pane `width` cells wide.
     ///
-    /// A column is drawn at its natural width (`widths`). When the
-    /// columns shown take less than the pane, the room left goes to the
+    /// A column is drawn at its natural width (`widths`), a fitted one
+    /// (`F`) at its content's width, at most the pane's. When the columns
+    /// shown then take less than the pane, the room left goes to the
     /// columns whose content is wider than their width, the least-cut
     /// first (the one that needs the fewest cells to be whole; the
     /// leftmost of equals), each up to its content's width: as many columns
@@ -1174,8 +1223,20 @@ impl Results {
             };
             content.max(arrow)
         };
+        let fitted = |i: usize| self.fitted.get(i).copied().unwrap_or(false);
         let sized = |i: usize| self.sized.get(i).copied().unwrap_or(false);
-        let mut shown = self.widths.clone();
+        let mut shown: Vec<u16> = self
+            .widths
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| {
+                if fitted(i) {
+                    need(i).max(MIN_COL_WIDTH).min(width.max(1))
+                } else {
+                    w
+                }
+            })
+            .collect();
         // What the columns shown take with the gaps between them, until
         // they don't fit (in `usize`: thousands of columns overflow 16
         // bits), and the cut ones as (cells short, position, column).
@@ -1194,7 +1255,7 @@ impl Results {
                 return shown;
             }
             let short = need(i).saturating_sub(w);
-            if short > 0 && !sized(i) {
+            if short > 0 && !fitted(i) && !sized(i) {
                 cut.push((short, pos, i));
             }
         }
@@ -1923,8 +1984,34 @@ mod tests {
     }
 
     #[test]
+    fn fit_sizes_one_column_and_again_gives_it_back() {
+        let row: Vec<&str> = (0..4).map(|_| LONG).collect();
+        let mut r = text_result(&["a", "b", "c", "d"], &[&row]);
+        r.move_by(0, 1);
+        assert!(r.fit_column());
+        draw(&mut r, 100);
+        assert_eq!(r.shown_column_widths(), [40, 64, 40, 40]);
+        // At most the pane's width.
+        draw(&mut r, 30);
+        assert_eq!(r.shown_column_widths()[1], 30);
+        // A width set by hand is let go; again, automatic.
+        r.resize_column(4);
+        assert!(r.fit_column());
+        assert!(!r.fit_column());
+        draw(&mut r, 100);
+        assert_eq!(r.shown_column_widths(), [40; 4]);
+        // The last column fitted: the scroll makes room for all of it.
+        r.last_col();
+        r.fit_column();
+        let buf = draw(&mut r, 100);
+        assert_eq!(r.col_scroll(), (4, 3, 1));
+        assert_eq!(line(&buf, 2), LONG);
+    }
+
+    #[test]
     fn no_width_panics_on_any_pane() {
         let mut r = text_result(&["id", "note"], &[&["1", LONG]]);
+        r.fit_column();
         for width in [0, 1, 2, 3, 5, 44, 300] {
             for height in [0, 1, 2, 3, 6] {
                 let area = Rect::new(0, 0, width, height);

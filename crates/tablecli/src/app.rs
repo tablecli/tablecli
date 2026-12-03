@@ -3252,6 +3252,7 @@ impl App {
             KeyCode::Char('D') => self.duplicate_row(),
             KeyCode::Char('{') => self.tabs[self.tab].results_mut().resize_column(-4),
             KeyCode::Char('}') => self.tabs[self.tab].results_mut().resize_column(4),
+            KeyCode::Char('F') => self.fit_column(),
             KeyCode::Char('X') => self.open_columns(),
             KeyCode::Char('A') => r.select_all(),
             KeyCode::Char('p') if !ctrl => self.toggle_chart(),

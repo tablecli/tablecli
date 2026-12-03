@@ -1793,10 +1793,10 @@ fn column_width_bytes_as_text_and_suspend() {
     assert_eq!(h.app.suspend, cfg!(unix));
 }
 
-/// A long column takes the room the pane has, and gives it back when the
-/// catalog comes back.
+/// A long column takes the room the pane has, gives it back when the
+/// catalog comes back, and `F` (in the hint bar) fits it whatever the room.
 #[test]
-fn a_long_column_follows_the_pane() {
+fn a_long_column_follows_the_pane_and_f_fits_it() {
     use tablecli_core::{Column, Value};
     let long: String = ('a'..='z').cycle().take(80).collect();
     let mut h = Harness::new(120, 24);
@@ -1823,12 +1823,19 @@ fn a_long_column_follows_the_pane() {
         "catalog shown: what room there is\n{}",
         h.screen()
     );
+    assert!(h.contains("Fit (F)"), "{}", h.screen());
     h.app.toggle_catalog();
     h.draw();
     assert!(h.contains(&long), "catalog hidden: whole\n{}", h.screen());
     h.app.toggle_catalog();
     h.draw();
     assert!(h.contains(&cut), "catalog back: cut again\n{}", h.screen());
+    // `F` on the long column: whole, the other columns scrolled.
+    h.keys("lF");
+    assert!(h.contains(&long), "fitted\n{}", h.screen());
+    assert!(h.contains("note fits its widest value"), "{}", h.screen());
+    h.key(KeyCode::Char('F'));
+    assert!(h.contains(&cut), "automatic again\n{}", h.screen());
 }
 
 /// Saved connections group by folder; `y` duplicates one into a new form.

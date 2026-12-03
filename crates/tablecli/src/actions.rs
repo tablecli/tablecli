@@ -128,6 +128,8 @@ pub(crate) enum Action {
     FollowKey,
     ReferencingRows,
     HideColumn,
+    /// The cursor's column sized to its widest value, or back.
+    FitColumn,
     ViewRow,
     DuplicateRow,
     Columns,
@@ -486,6 +488,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         true,
     ),
     a(
+        A::FitColumn,
+        S::Results,
+        "F",
+        "Fit the column to its widest value (again: automatic width)",
+        true,
+    ),
+    a(
         A::ToggleChart,
         S::Results,
         "p, click Chart",
@@ -693,6 +702,7 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::ViewCell => ("View", "⏎"),
         A::CopyCell => ("Copy", "y"),
         A::Export => ("Export", "E"),
+        A::FitColumn => ("Fit", "F"),
         A::SortColumn => ("Sort", "s"),
         A::FilterRows => ("Filter", "/"),
         A::CatalogSearch => ("Find", "/"),
@@ -842,6 +852,7 @@ impl App {
             A::FilterRows => self.open_filter(),
             A::ReferencingRows => self.open_referencing(),
             A::HideColumn => self.hide_column(),
+            A::FitColumn => self.fit_column(),
             A::ViewRow => self.view_row(),
             A::DuplicateRow => self.duplicate_row(),
             A::Columns => self.open_columns(),

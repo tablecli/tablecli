@@ -17,7 +17,7 @@ the mouse from something on screen, and names from the database are data.
 
 | # | Task | Status |
 |---|---|---|
-| 30.1 | Columns use the width there is | Planned |
+| 30.1 | Columns use the width there is | Done |
 | 30.2 | The diagram is on screen | Planned |
 | 30.3 | A diagram at three levels of detail | Planned |
 | 30.4 | A table and what is around it, and jumps | Planned |
@@ -59,6 +59,12 @@ pane made narrower goes back to today's widths; more columns than fit
 changes nothing; a value of 10,000 characters costs no more than the
 pane's width to measure; wide characters and a column of escape sequences
 are counted by display width.
+
+Done: the key is `F`. "Its widest loaded value" is the widest among the
+same 1,000 rows and the rows on screen, as the cost rule says, not every
+loaded row: a 100,000-row result is not walked to fit one column. `{` `}`
+start from the width drawn, and a pane made wide enough for every column
+scrolls back to the first.
 
 ## 30.2 The diagram is on screen
 

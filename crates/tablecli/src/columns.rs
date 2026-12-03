@@ -74,6 +74,21 @@ impl App {
         }
     }
 
+    /// `F`: sizes the cursor's column to its widest value, or gives it back
+    /// to the automatic width.
+    pub(crate) fn fit_column(&mut self) {
+        let r = self.tabs[self.tab].results_mut();
+        let Some(name) = r.selected_column().map(|c| c.name.clone()) else {
+            return;
+        };
+        let message = if r.fit_column() {
+            format!("{name} fits its widest value (F again: automatic width)")
+        } else {
+            format!("{name} has its automatic width again")
+        };
+        self.status = Some(Outcome::Info(message));
+    }
+
     /// `x`: hide the cursor's column.
     pub(crate) fn hide_column(&mut self) {
         let r = self.tabs[self.tab].results_mut();

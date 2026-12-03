@@ -143,6 +143,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — `F` fits one column
+
+When the columns do not all fit, none gets spare room, and a long value
+stays cut at 40 cells. `F` in the results pane sizes the cursor's column
+to its widest value (among the same 1,000 rows and the rows on screen
+that size every column, so a large result is not walked for it), at most
+the pane's width; the others scroll. `F` again gives it back its
+automatic width. Like the automatic widths, the fitted width is worked
+out at each render, so it follows the pane rather than being a number
+stored once. A width set by hand with `{` `}` is let go by `F`, and
+`{` `}` on a fitted column start from its width and set it by hand.
+It is in the `?` menu, the hint bar (`Fit`) and `[keys]` as
+`fit_column`. `F` is free in the results pane, on a dashboard's grid and
+among the global keys in both presets (a test checks the tables); in the
+editor it formats SQL, which is another pane. This finishes milestone
+30.1.
+
 ### 2026-12-03 — The grid's columns use the width there is
 
 A column was as wide as its widest value among the first 1,000 rows, at
