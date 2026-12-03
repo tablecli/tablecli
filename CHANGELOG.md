@@ -143,6 +143,35 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A plan for what administrators ask a server first
+
+Milestone 28 is planned ([the plan](docs/plans/milestone-28.md)): a
+dashboard per connection (sessions, locks, queries per second, sizes,
+slow queries), maintenance actions that each say what they do and lock,
+and the messages a server sends back (`NOTICE`, `RAISE`), which are
+dropped today. Postgres first, then MySQL and MariaDB, SQLite and DuckDB.
+
+Why this, and why now: a reader of the first announcement said they use
+such a tool where they have no pgAdmin, and a comparison with pgAdmin
+showed that everything it has for the daily state of a server is typed
+SQL here. Three decisions in the plan:
+
+- **On screen, not behind a key.** A button in the top bar and a first
+  row under each connection in the catalog. A feature only a key opens is
+  found by those who read the manual.
+- **Pages are data an adapter returns** (a title, a query, a shape,
+  actions on a row), so an adapter or a plugin gets a dashboard without a
+  change to the binary.
+- **Nothing runs on its own.** A page asks the server when it is shown; no
+  connection is polled in the background, which would put queries nobody
+  asked for on a production server.
+
+Charts from results and a schema diff follow as milestones 29 and 30,
+outlined in [the plans' roadmap](docs/plans/README.md). The order: the
+dashboard answers what was asked for, charts then give its figures a line
+over time, and the diff is the largest of the three because it ends in a
+script that alters a schema.
+
 ### 2026-12-02 — Why lazysql's time is the same at 1,000 and 10,000 rows
 
 The [comparison page](docs/comparison.md) said lazysql takes 36 ms to the

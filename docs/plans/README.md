@@ -184,6 +184,14 @@ without a message (done): three such tests failed on a busy CI machine
 on the first day CI ran on every push: see
 [milestone-27.md](milestone-27.md).
 
+## Milestone 28
+
+The server at a glance (planned): a dashboard per connection (sessions,
+locks, queries per second, sizes, slow queries) that is on screen and not
+behind a key, maintenance actions that say what they do, and the
+messages a server sends back, for Postgres, MySQL and MariaDB, SQLite and
+DuckDB: see [milestone-28.md](milestone-28.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -196,6 +204,22 @@ is still missing is listed at the end of
 
 ### Planned
 
+After milestone 28, in this order; each gets its own plan when its turn
+comes.
+
+- **Charts from results** (milestone 29): a `Grid | Chart` switch in the
+  results pane whenever a result has a number column. The axes are
+  guessed (a date or text column across, the number columns up; bars for
+  a few names, a line for time) and can be changed from labels on the
+  chart. Drawn with ratatui's own chart widgets, from the rows loaded.
+  The dashboard's figures get a line over time from the same code.
+- **Schema diff** (milestone 30): two schemas or databases, on one
+  connection or two, compared table by table from what the structure
+  page already reads (columns, keys, indexes, checks, triggers): what was
+  added, removed and changed, the definitions side by side. Then a script
+  that turns one into the other, put in the editor and never run by the
+  diff itself, with the steps that lose data (a drop, a narrower type)
+  written as comments.
 - **Query across connections** through the DuckDB plugin: DuckDB attaches
   Postgres, MySQL and SQLite databases as schemas, so one query can join
   them. tablecli would generate the `ATTACH` statements from saved
