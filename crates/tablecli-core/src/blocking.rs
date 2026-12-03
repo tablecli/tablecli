@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 
 use crate::adapter::{Canceller, Connection, TransactionFlag};
 use crate::catalog::{CatalogEntry, ObjectPath};
+use crate::dashboard::Dashboard;
 use crate::error::{Error, Result};
 use crate::sink::{BlockingRowSink, ExecSummary, RowSink};
 
@@ -44,6 +45,11 @@ pub trait BlockingConnection: 'static {
     fn canceller(&self) -> Option<Canceller> {
         None
     }
+
+    /// See [`Connection::dashboard`].
+    fn dashboard(&mut self) -> Result<Option<Dashboard>> {
+        Ok(None)
+    }
 }
 
 enum Command {
@@ -59,6 +65,9 @@ enum Command {
     Ddl {
         path: ObjectPath,
         reply: oneshot::Sender<Result<Option<String>>>,
+    },
+    Dashboard {
+        reply: oneshot::Sender<Result<Option<Dashboard>>>,
     },
 }
 
@@ -103,6 +112,9 @@ where
                     }
                     Command::Ddl { path, reply } => {
                         let _ = reply.send(conn.ddl(&path));
+                    }
+                    Command::Dashboard { reply } => {
+                        let _ = reply.send(conn.dashboard());
                     }
                 }
             }
@@ -153,6 +165,10 @@ impl Connection for BlockingBridge {
 
     fn transaction_open(&self) -> Option<bool> {
         self.transaction.get()
+    }
+
+    async fn dashboard(&self) -> Result<Option<Dashboard>> {
+        self.call(|reply| Command::Dashboard { reply }).await
     }
 
     fn canceller(&self) -> Option<Canceller> {
@@ -231,6 +247,7 @@ mod tests {
         let children = conn.children(&ObjectPath::root()).await.expect("children");
         assert_eq!(children[0].name, "t2", "state persists across calls");
         assert!(conn.ddl(&ObjectPath::root()).await.expect("ddl").is_none());
+        assert!(conn.dashboard().await.expect("dashboard").is_none());
     }
 
     /// Says a transaction is open after `begin` until `end`, failed or not.
@@ -258,6 +275,31 @@ mod tests {
         fn transaction_open(&self) -> Option<bool> {
             Some(self.open)
         }
+
+        /// A page saying whether a transaction is open: answered on the
+        /// worker thread, with the connection's state.
+        fn dashboard(&mut self) -> Result<Option<Dashboard>> {
+            let open = if self.open { "open" } else { "closed" };
+            Ok(Some(Dashboard {
+                pages: vec![crate::dashboard::Page::note("T", "T", "t", open)],
+            }))
+        }
+    }
+
+    /// A blocking connection's dashboard reaches the async side.
+    #[tokio::test]
+    async fn the_dashboard_is_asked_on_the_worker_thread() {
+        let conn = spawn_blocking_connection("test", || Ok(Tracked { open: false }))
+            .await
+            .expect("open");
+        conn.execute("begin", RowSink::channel(None).0)
+            .await
+            .expect("begin");
+        let d = conn.dashboard().await.expect("asked").expect("a dashboard");
+        assert_eq!(
+            d.pages[0].content,
+            crate::dashboard::Content::Note("open".into())
+        );
     }
 
     /// What the connection says after a statement is there as soon as the

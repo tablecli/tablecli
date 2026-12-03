@@ -6,6 +6,11 @@
 //! SQLite's driver is blocking, so the connection implements
 //! [`BlockingConnection`] and runs on its own thread via
 //! [`spawn_blocking_connection`].
+//!
+//! Its dashboard ([`dashboard`]) is about the file, on the tab's
+//! connection.
+
+mod dashboard;
 
 use std::io::Read;
 use std::path::Path;
@@ -33,7 +38,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
-        dashboard: tablecli_core::DashboardSupport::None,
+        dashboard: tablecli_core::DashboardSupport::SameConnection,
     },
     url_schemes: &["sqlite", "sqlite3"],
     file_extensions: &["db", "sqlite", "sqlite3", "db3"],
@@ -370,6 +375,13 @@ impl BlockingConnection for SqliteConnection {
     fn canceller(&self) -> Option<Canceller> {
         let handle = self.conn.get_interrupt_handle();
         Some(Canceller::from_fn(move || handle.interrupt()))
+    }
+
+    /// Whether this SQLite has `dbstat` decides the Tables page: preparing
+    /// a statement that names it reads nothing.
+    fn dashboard(&mut self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        let dbstat = self.conn.prepare("SELECT 1 FROM dbstat LIMIT 1").is_ok();
+        Ok(Some(dashboard::pages(dbstat)))
     }
 }
 

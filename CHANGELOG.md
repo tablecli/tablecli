@@ -257,6 +257,48 @@ It is now sized for both borders, and when it is taller than the
 screen it scrolls, keeping the selected entry whole, with a scrollbar.
 The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
 for the maintenance list to use too.
+### 2026-12-03 — SQLite: the dashboard
+
+SQLite gets a dashboard on the tab's connection (milestone 28.7), about
+the file of the `main` database:
+
+- **Overview**: what the catalog's Database info shows (file, size,
+  pages, free pages as a share of them, page size, journal mode,
+  encoding, `user_version`) and the SQLite version, read from the
+  table-valued pragma functions in one `SELECT`, which passes the
+  read-only guard where a `PRAGMA` statement with an argument would not.
+  Those functions mostly take no schema and read `main`; the dashboard
+  is about `main` only, and an attached database keeps its Database info
+  in the catalog: a choice of database inside the dashboard would need a
+  way to choose that core's pages don't have.
+- **Tables**: each table with its indexes by the pages they take,
+  largest first, from `dbstat`. That table is a compile-time option
+  (`SQLITE_ENABLE_DBSTAT_VTAB`); the bundled SQLite has it, which the
+  tests check by running it. A SQLite without it (only a build against
+  another library) gets a note saying why there are no sizes.
+- **Maintenance**: integrity check, foreign key check, Analyze,
+  `PRAGMA optimize`, a WAL checkpoint (`TRUNCATE`) and Vacuum, as data
+  (28.5 makes them run). What each sentence rests on: integrity check,
+  foreign key check, optimize and `wal_checkpoint`, sqlite.org's
+  *Pragma statements* page (what each checks or does, the 100-error
+  limit, "does not find FOREIGN KEY errors", TRUNCATE "blocks concurrent
+  writers … but allows readers to proceed", a no-op outside WAL mode);
+  Analyze, *ANALYZE* (`sqlite_stat1`, a full scan of every index);
+  Vacuum, *VACUUM* (up to twice the file's size free, rowids may change,
+  fails with a transaction open or a lock that prevents writes); who
+  waits for whom, *Write-Ahead Logging* ("readers do not block writers",
+  "only one writer at a time") and *File Locking And Concurrency In
+  SQLite Version 3* (a writer "might have to wait" for readers' SHARED
+  locks before it commits). That the foreign key check works with
+  enforcement off is not in the documentation: the test checks it.
+
+The catalog's Database info, Integrity check and Vacuum entries stay as
+they were. Core's `BlockingConnection` gets a `dashboard` method (`None`
+by default), answered on the worker thread like `ddl`: without it an
+adapter on a blocking driver had no way to give pages. The tests run
+every page on a new file, one in WAL mode and an empty database in
+memory, and every maintenance statement in both journal modes.
+
 ### 2026-12-03 — MySQL and MariaDB: maintenance, with what each locks
 
 The dashboard's last page lists `ANALYZE TABLE`, `OPTIMIZE TABLE` and
