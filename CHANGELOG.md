@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — SQLite's tables by size: a share of the file to one decimal
+
+The Tables page of the SQLite dashboard showed each table's share of the
+file as the division gave it (`39.285714285714285`). It is rounded to
+one decimal in the query: the figure is there to compare tables at a
+glance, and the digits after the first say nothing at that size. Found
+by looking at the page; the test of the page now checks it.
+
 ### 2026-12-03 — The dashboard's figures over time
 
 The overview keeps the readings it takes while it is shown, the last

@@ -141,6 +141,10 @@ async fn every_page_reads(conn: &Arc<dyn Connection>) -> Dashboard {
     let (columns, rows) = read(conn, page(&d, "Tables").sql().expect("dbstat")).await;
     for row in &rows {
         assert!(matches!(cell(&columns, row, "bytes"), Value::Int(n) if *n > 0));
+        // A share of the file to one decimal, not to fifteen.
+        let share = cell(&columns, row, "percent_of_file").to_string();
+        let decimals = share.split_once('.').map_or(0, |(_, d)| d.len());
+        assert!(decimals <= 1, "percent_of_file reads {share}");
     }
     d
 }

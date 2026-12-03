@@ -85,9 +85,9 @@ fn tables(dbstat: bool) -> Page {
        sum(CASE WHEN m.type = 'table' THEN d.pgsize ELSE 0 END) AS table_bytes,
        sum(CASE WHEN m.type = 'index' THEN d.pgsize ELSE 0 END) AS index_bytes,
        sum(m.type = 'index') AS indexes,
-       sum(d.pgsize) * 100.0 / (SELECT c.page_count * s.page_size
-                                  FROM pragma_page_count() c,
-                                       pragma_page_size() s) AS percent_of_file
+       round(sum(d.pgsize) * 100.0 / (SELECT c.page_count * s.page_size
+                                        FROM pragma_page_count() c,
+                                             pragma_page_size() s), 1) AS percent_of_file
   FROM dbstat('{SCHEMA}', 1) d
   JOIN {schema}.sqlite_master m ON m.name = d.name
  GROUP BY m.tbl_name
