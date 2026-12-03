@@ -472,6 +472,7 @@ impl Screen {
                 entries: vec![crate::maintenance::Entry {
                     action: tablecli_core::dashboard::Maintenance::new(NASTY, NASTY, NASTY, NASTY),
                     sql: NASTY.into(),
+                    object: Some(NASTY.into()),
                 }],
                 selected: 0,
                 why: None,
@@ -492,6 +493,7 @@ impl Screen {
                             NASTY, NASTY, NASTY, NASTY,
                         ),
                         sql: NASTY.into(),
+                        object: Some(NASTY.into()),
                     }),
                 },
             },

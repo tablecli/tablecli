@@ -1238,6 +1238,7 @@ async fn an_open_transaction_refuses_what_cannot_run_in_one() {
     let entry = crate::maintenance::Entry {
         action: Maintenance::new("Vacuum", "a", "b", "VACUUM (VERBOSE)").outside_transaction(),
         sql: "VACUUM (VERBOSE)".into(),
+        object: None,
     };
     app.run_maintenance(0, &entry);
     settle(&mut app, &mut rx).await;
@@ -1284,10 +1285,13 @@ async fn a_tables_menu_offers_its_maintenance_with_the_name_quoted() {
     let sql: Vec<&str> = entries.iter().map(|e| e.sql.as_str()).collect();
     assert_eq!(sql, [r#"VACUUM (VERBOSE) "public"."Odd Name""#]);
     m.click(&mut app, "1  Vacuum", Left);
+    let Some(Overlay::Confirm { message, .. }) = app.overlay.clone() else {
+        panic!("asks first:\n{}", m.screen());
+    };
+    // The question names the table, as the catalog does.
     assert!(
-        matches!(app.overlay, Some(Overlay::Confirm { .. })),
-        "{}",
-        m.screen()
+        message.starts_with("Vacuum “Odd Name” on Fake?"),
+        "{message}"
     );
     m.click(&mut app, "y run", Left);
     settle(&mut app, &mut rx).await;

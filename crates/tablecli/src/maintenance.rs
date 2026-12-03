@@ -28,6 +28,9 @@ use crate::ui::catalog::SessionId;
 pub(crate) struct Entry {
     pub(crate) action: Maintenance,
     pub(crate) sql: String,
+    /// The table or materialized view it works on, as the catalog names
+    /// it; `None` for the database.
+    pub(crate) object: Option<String>,
 }
 
 /// Why maintenance isn't offered on a read-only connection.
@@ -64,6 +67,7 @@ impl App {
             .map(|action| Entry {
                 sql: action.statement.clone(),
                 action,
+                object: None,
             })
             .collect::<Vec<_>>();
         let on = self
@@ -107,6 +111,7 @@ impl App {
         let Some(scope) = path.last().and_then(|p| ActionScope::of(p.kind)) else {
             return;
         };
+        let object = path.last().map(|p| p.name.clone());
         if let Some(why) = self.maintenance_refused(session) {
             self.push_overlay(Overlay::Maintenance {
                 session,
@@ -161,7 +166,11 @@ impl App {
                         }
                     }
                     let sql = action.for_object(&action.statement, dialect, &path)?;
-                    out.push(Entry { action, sql });
+                    out.push(Entry {
+                        action,
+                        sql,
+                        object: object.clone(),
+                    });
                 }
                 Ok(out)
             }
@@ -251,8 +260,13 @@ impl App {
         // Wrapped: the dialog cuts what is wider than the screen.
         let w = |t: &str| crate::ui::dashboard::wrap(t, 70).join("\n");
         let mut message = format!(
-            "{} on {}?\n{}\n{}\n\n  {}",
+            "{}{} on {}?\n{}\n{}\n\n  {}",
             a.name,
+            entry
+                .object
+                .as_deref()
+                .map(|o| format!(" “{o}”"))
+                .unwrap_or_default(),
             s.label,
             w(&a.about),
             w(&format!("Locks: {}", a.locks)),

@@ -143,6 +143,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A table's action names the table in its question
+
+The confirmation of a table's or a materialized view's maintenance
+action asked `Vacuum on <connection>?`, and only the statement below
+said which table. It now asks `Vacuum “orders” on <connection>?`: the
+action, the object as the catalog names it, then the connection. An
+action on the database asks as before; its description names the
+database.
+
 ### 2026-12-03 — The dashboard's strip hides a page only when it must
 
 The strip kept room for a "N ›" marker after every label, even when the
