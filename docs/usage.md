@@ -515,7 +515,7 @@ the catalog (`Enter`, a double-click), in the connection's actions menu
   as a page); the Dashboard button brings the pages back.
 - A page asks the server when you first show it, and when you refresh it
   (`r`, or a click on `↻` at the end of the strip). The switch next to it,
-  `every 5 s`, repeats the page shown (`R`); it stops when another tab is
+  `every 5 s` (`5 s` when the pages need the room), repeats the page shown (`R`); it stops when another tab is
   in front, when the connection closes, and after an error. Nothing else
   asks: a dashboard in a tab behind sends no query, and one restored at
   the next start says what it is and asks nothing until you load it

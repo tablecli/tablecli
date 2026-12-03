@@ -900,12 +900,12 @@ async fn every_part_is_reachable_with_the_mouse_at_80_by_24() {
     assert_eq!(adapter.log.on(2).len(), before + 1, "read again");
     // The repeat switch.
     m.draw(&mut app);
-    m.click(&mut app, "every 5 s", Left);
+    m.click(&mut app, "5 s ", Left);
     settle(&mut app, &mut rx).await;
     m.draw(&mut app);
     assert!(dash(&app).repeat);
-    assert!(m.find("● every 5 s").is_some(), "{}", m.screen());
-    m.click(&mut app, "every 5 s", Left);
+    assert!(m.find("● 5 s").is_some(), "{}", m.screen());
+    m.click(&mut app, "5 s ", Left);
     assert!(!dash(&app).repeat, "a second click stops it");
     // The row's actions are in the hint bar.
     app.status = None;
@@ -978,11 +978,7 @@ async fn a_rows_page_can_be_drawn_as_a_chart() {
     assert_eq!(adapter.log.on(2).len(), before + 1, "read again");
     assert!(app.tabs[app.tab].chart_shown(), "still a chart");
     m.draw(&mut app);
-    assert!(
-        m.find("every 5 s").is_some(),
-        "the strip stays:\n{}",
-        m.screen()
-    );
+    assert!(m.find("5 s ").is_some(), "the strip stays:\n{}", m.screen());
 }
 
 /// Every entry of the row's menu shows its description; on a screen too
@@ -1018,6 +1014,83 @@ async fn the_row_menu_shows_every_description() {
         "{}",
         small.screen()
     );
+}
+
+/// An app with a dashboard tab in front whose pages are Postgres', known.
+fn app_with_postgres_pages() -> App {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    let names = [
+        "Overview",
+        "Sessions",
+        "Locks",
+        "Tables",
+        "Indexes",
+        "Queries",
+        "Roles",
+        "Maintenance",
+    ];
+    let pages = Pages {
+        pages: names.iter().map(|n| Page::note(n, n, n, n)).collect(),
+    };
+    app.tabs[0].dashboard = Some(Box::new(crate::dashboard::Dashboard::with_pages(0, pages)));
+    app.dismiss_overlays();
+    app
+}
+
+/// The strip hides a page only when the labels truly don't fit: in a
+/// 96-column pane every page shows (the repeat's words give way first);
+/// at the pane width of an 80-column terminal some hide, and the marker
+/// counts them right.
+#[test]
+fn the_strip_hides_pages_only_when_they_do_not_fit() {
+    let mut app = app_with_postgres_pages();
+    let mut m = Mouse::new(130, 30);
+    m.draw(&mut app);
+    let strip = m
+        .screen()
+        .lines()
+        .find(|l| l.contains("↻"))
+        .unwrap_or_default()
+        .to_owned();
+    assert!(strip.contains("Maintenance"), "{strip}");
+    assert!(!strip.contains('›'), "{strip}");
+    assert!(strip.contains('↻') && strip.contains("5 s"), "{strip}");
+    // 80 columns: hiding, counted right.
+    let mut m = Mouse::new(80, 24);
+    m.draw(&mut app);
+    let strip = m
+        .screen()
+        .lines()
+        .find(|l| l.contains("↻"))
+        .unwrap_or_default()
+        .to_owned();
+    let shown = [
+        "Overview",
+        "Sessions",
+        "Locks",
+        "Tables",
+        "Indexes",
+        "Queries",
+        "Roles",
+        "Maintenance",
+    ]
+    .iter()
+    .filter(|n| strip.contains(&format!(" {n} ")))
+    .count();
+    let hidden: usize = strip
+        .split(" › ")
+        .next()
+        .and_then(|s| s.rsplit(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("a marker: {strip}"));
+    assert_eq!(shown + hidden, 8, "{strip}");
+    assert!(strip.contains('↻'), "{strip}");
 }
 
 // ----- maintenance ----------------------------------------------------------------

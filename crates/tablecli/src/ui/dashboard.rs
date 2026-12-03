@@ -462,13 +462,15 @@ pub(crate) fn page_text(d: &Dashboard) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-/// The refresh control and the repeat switch, as drawn.
-fn controls(d: &Dashboard) -> (&'static str, String) {
+/// The refresh control and the repeat switch, as drawn; `short` when
+/// the pages need the room (`○ 5 s`).
+fn controls(d: &Dashboard, short: bool) -> (&'static str, String) {
     let every = crate::dashboard::REPEAT_EVERY.as_secs();
-    let switch = if d.repeat {
-        format!(" ● every {every} s ")
+    let mark = if d.repeat { '●' } else { '○' };
+    let switch = if short {
+        format!(" {mark} {every} s ")
     } else {
-        format!(" ○ every {every} s ")
+        format!(" {mark} every {every} s ")
     };
     (" ↻ ", switch)
 }
@@ -493,7 +495,15 @@ pub(crate) fn draw_strip(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> R
         .map(|name| TabLabel::new(format!(" {} ", clean(name))))
         .collect();
     let active = d.page;
-    let (refresh, switch) = controls(d);
+    // The pages' labels, with a column between them: when they don't fit
+    // beside the long controls, the controls give up their words first.
+    let labels_w: usize = labels.iter().map(|l| l.text.width() + 1).sum::<usize>();
+    let long = {
+        let (r, sw) = controls(d, false);
+        r.width() + sw.width() + 2
+    };
+    let short = labels_w.saturating_sub(1) + long > usize::from(row.width);
+    let (refresh, switch) = controls(d, short);
     let on = d.repeat;
     let refresh_w = u16::try_from(refresh.width()).unwrap_or(3);
     let switch_w = u16::try_from(switch.width()).unwrap_or(14);

@@ -83,6 +83,9 @@ impl TabStrip<'_> {
     /// The first tab shown: the earliest from which everything up to the
     /// active one fits, leaving room for both markers and `+`.
     fn first_shown(&self, width: u16) -> usize {
+        if self.all_fit(0, width) {
+            return 0;
+        }
         let active = self.active.min(self.labels.len().saturating_sub(1));
         let reserve = 14 + if self.add { ADD_W } else { 0 };
         let room = width.saturating_sub(reserve);
@@ -98,6 +101,17 @@ impl TabStrip<'_> {
             start -= 1;
         }
         start
+    }
+
+    /// Whether the tabs from `from` on, and `+`, fit in `room` columns
+    /// (the last tab needs no gap after it): then no marker is needed.
+    fn all_fit(&self, from: usize, room: u16) -> bool {
+        let tabs: u32 = self.labels[from.min(self.labels.len())..]
+            .iter()
+            .map(|l| u32::from(self.step(l)))
+            .sum();
+        let add = if self.add { u32::from(ADD_W) } else { 0 };
+        tabs.saturating_sub(u32::from(!self.add && !self.close)) + add <= u32::from(room)
     }
 
     /// Draws the strip into the one-row `area` and returns where each
@@ -131,7 +145,12 @@ impl TabStrip<'_> {
             // remain after it (else just `+`).
             let add = if self.add { ADD_W } else { 0 };
             let tail = if rest > 1 { marker_w + 1 + add } else { add };
-            if x.saturating_add(self.step(label)).saturating_add(tail) > area.right() && i > start {
+            // No room kept for a marker that isn't needed: the rest fits.
+            let rest_fits = self.all_fit(i, area.right().saturating_sub(x));
+            if !rest_fits
+                && x.saturating_add(self.step(label)).saturating_add(tail) > area.right()
+                && i > start
+            {
                 buf.set_stringn(x, y, &marker, usize::from(marker_w), theme.button);
                 hits.push((Rect::new(x, y, marker_w, 1), StripHit::Reveal(i)));
                 x += marker_w + 1;

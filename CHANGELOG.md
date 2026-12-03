@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — The dashboard's strip hides a page only when it must
+
+The strip kept room for a "N ›" marker after every label, even when the
+labels left would all have fit: in a 96-column pane it showed seven of
+Postgres' pages and hid Maintenance, the page people come for, behind
+"1 ›", with empty room before the refresh. A tab strip now keeps room
+for a marker only when what is left doesn't fit (and starts from the
+first tab whenever all fit), and the dashboard's repeat switch reads
+`○ 5 s` rather than `○ every 5 s` when the pages need its room. At the
+pane width of an 80-column terminal pages still hide, counted right.
+
 ### 2026-12-03 — Maintenance, with what each action does
 
 The dashboard's Maintenance page runs its actions, and a table's catalog
