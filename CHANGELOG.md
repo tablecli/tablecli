@@ -143,6 +143,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A recording of charts in the README
+
+`docs/demo/chart.gif` (1 MB), recorded from `docs/demo/chart.tape` on the
+demo shop database, is shown under the README's feature list: revenue by
+week drawn as a line, a marker reading values off it, the pane zoomed,
+then revenue by category drawn as bars. Why a second recording and not a
+longer first one: the first is already 3 MB and shows the product as a
+whole; a chart is the one feature a sentence describes badly. Preparing
+it is what showed that a date computed in SQLite was drawn as bars (the
+entry below). Milestone 29's tasks 29.1 to 29.5 and 29.7 are done; 29.6,
+the dashboard's figures over time, waits for milestone 28.
+
 ### 2026-12-03 — A text column of ISO dates counts as time
 
 A query by week on SQLite (`select date(ordered_at, 'weekday 0', '-6

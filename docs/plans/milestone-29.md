@@ -20,7 +20,7 @@ moves the cursor or colours the terminal).
 | 29.4 | Lines | Done |
 | 29.5 | Choosing columns, reading a value | Done |
 | 29.6 | The dashboard's figures over time | Planned |
-| 29.7 | Docs, and a recording | Planned |
+| 29.7 | Docs, and a recording | Done |
 
 No new dependency: ratatui 0.30 already has a line chart with Braille
 markers, bars and sparklines in the build tablecli uses.
@@ -151,8 +151,11 @@ shown.
 README's feature list, the feature checklist, and a recording: a query
 by day, one click, a line.
 
-The docs are written (usage, README, feature checklist, architecture);
-the recording is still to make, so the task stays Planned.
+Done: the docs (usage, README, feature checklist, architecture) and the
+recording, `docs/demo/chart.gif` from `docs/demo/chart.tape`, on the demo
+shop database: revenue by week as a line, a marker reading values, then
+revenue by category as bars. The recording uses the key (`p`): the tool
+that records it has no mouse.
 
 ## Checked by doing
 

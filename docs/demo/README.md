@@ -18,6 +18,10 @@ connections and history are never shown or changed.
 Tools: `vhs` (which needs `ttyd` and `ffmpeg`), the `sqlite3` CLI, and a
 `tablecli` build (`cargo build --release`, then put `target/release` on `PATH`).
 
+`chart.tape` records `chart.gif` the same way (`vhs docs/demo/chart.tape`):
+a query by week drawn as a line, then one by category drawn as bars. It is
+shown under the README's feature list.
+
 `demo.gif` is committed and shown at the top of the README. Re-record it
 when the UI changes visibly, rather than on every change: each version
 stays in git history (about 3 MB).

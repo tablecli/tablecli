@@ -88,6 +88,8 @@ install, delete `tablecli-duckdb`: everything else works.
   with `:theme`, change any colour.
 - 🤖 **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
 
+![tablecli charts: revenue by week as a line with a marker reading a value, then revenue by category as bars](docs/demo/chart.gif)
+
 ## Install
 
 macOS and Linux:
