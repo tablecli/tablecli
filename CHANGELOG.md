@@ -143,6 +143,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — The results pane shows what the server said
+
+What a statement's server says (milestone 28.1) is now on screen, with
+nothing behind a key. A statement without a result set shows its
+messages under its outcome (`OK · 3 ms`, then `INFO: vacuuming …` line by
+line); in a script, the messages of each such statement stay, each under
+its own outcome, rather than being replaced by the next statement's
+`OK`. A statement with rows gets a page of its messages in the results
+pane's strip, right after its rows, labelled with the count
+(`#2 · 3 messages`), so the strip is there even for a single statement;
+`J`/`K`, the wheel and a click switch to it as to any page, and `y`
+copies it. Once a script has rows, the messages of a statement without
+rows are a page too, where that statement ran. A statement that fails
+shows what the server said before the error under it (`RAISE NOTICE`
+then `RAISE EXCEPTION`). Each message is one line, severity first, its
+detail and hint on lines of their own; control characters in it are shown
+as a cell shows them (`�`), so an escape sequence from the server can't
+reach the terminal. When a statement sent more than it keeps, the last
+line says how many more came. The messages are shown when the statement
+ends, not as they come: a page that changes under the reader while a long
+statement runs was not worth the complexity yet.
+
 ### 2026-12-03 — MySQL and MariaDB pass a statement's warnings on
 
 The server's reply to a statement counts its warnings (a truncated

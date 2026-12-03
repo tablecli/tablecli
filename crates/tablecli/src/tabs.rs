@@ -49,6 +49,14 @@ pub(crate) struct Tab {
     error_page: Option<usize>,
     /// That error page is the one shown (else the result set `active`).
     on_error_page: bool,
+    /// The server's messages of the statement running, until it ends.
+    pub(crate) statement_messages: Vec<tablecli_core::Message>,
+    /// Statements of the latest run that had messages (see [`Tab::pages`]),
+    /// at most [`MAX_RESULT_SETS`].
+    notes: Vec<Note>,
+    /// The note shown, while notes are pages (before the result set
+    /// `active`, after the error page).
+    on_note: Option<usize>,
     pub(crate) running: Option<Running>,
     /// Id of the tab's latest query run; older messages are ignored.
     pub(crate) run_id: u64,
@@ -69,6 +77,26 @@ pub(crate) struct Tab {
     /// A saved view this build doesn't understand (from a newer tablecli),
     /// written back unchanged.
     pub(crate) unknown_view: Option<String>,
+}
+
+/// A statement's messages, as a page of the results pane.
+#[derive(Debug)]
+pub(crate) struct Note {
+    pub(crate) statement: usize,
+    /// Messages, those not kept included.
+    pub(crate) count: u64,
+    pub(crate) view: crate::view::TextView,
+}
+
+/// A page of the results pane's strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// A result set, by index.
+    Set(usize),
+    /// A statement's messages, by index into the notes.
+    Note(usize),
+    /// The error that ended the run.
+    Error,
 }
 
 /// A run on a table's rows (a browse step, a preview) changes the tab
@@ -121,6 +149,9 @@ impl Tab {
             view: crate::view::View::Grid,
             error_page: None,
             on_error_page: false,
+            statement_messages: Vec::new(),
+            notes: Vec::new(),
+            on_note: None,
             running: None,
             run_id: 0,
             file: None,
@@ -158,6 +189,9 @@ impl Tab {
         self.view = crate::view::View::Grid;
         self.error_page = None;
         self.on_error_page = false;
+        self.statement_messages.clear();
+        self.notes.clear();
+        self.on_note = None;
         // Running something in the tab replaces what was to be rebuilt.
         self.pending_view = None;
         self.unknown_view = None;
@@ -186,9 +220,84 @@ impl Tab {
             self.sets.push(fresh);
         }
         self.active = self.sets.len() - 1;
+        self.on_note = None;
         let set = &mut self.sets[self.active];
         set.set_columns(columns);
         set.statement = statement;
+    }
+
+    /// Statement `statement`'s messages (`count` of them, those not kept
+    /// included) as a page: after its rows, or, for a statement without
+    /// rows, in statement order among the result sets. Not shown by itself.
+    pub(crate) fn add_note(&mut self, statement: usize, count: u64, text: String) {
+        if self.notes.len() >= MAX_RESULT_SETS {
+            self.notes.remove(0);
+            self.on_note = self.on_note.and_then(|k| k.checked_sub(1));
+        }
+        self.notes.push(Note {
+            statement,
+            count,
+            view: crate::view::TextView::new(crate::view::Tone::Success, text),
+        });
+    }
+
+    /// The notes of the latest run, in statement order.
+    pub(crate) fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    /// Notes are pages once the run has rows to show (before that, a
+    /// statement's messages are under its outcome), while the pane shows
+    /// the run: its grid, or its error page.
+    fn notes_shown(&self) -> bool {
+        !self.notes.is_empty()
+            && self.any_result_set()
+            && (matches!(self.view, crate::view::View::Grid) || self.error_page().is_some())
+    }
+
+    /// The pages of the latest run: each result set followed by the
+    /// messages of its statement, the messages of a statement without
+    /// rows where it ran, then the error page.
+    pub(crate) fn pages(&self) -> Vec<Page> {
+        let mut pages = Vec::with_capacity(self.sets.len() + self.notes.len() + 1);
+        if self.notes_shown() {
+            let mut notes = self.notes.iter().enumerate().peekable();
+            for (i, set) in self.sets.iter().enumerate() {
+                while let Some((k, _)) = notes.next_if(|(_, n)| n.statement < set.statement) {
+                    pages.push(Page::Note(k));
+                }
+                pages.push(Page::Set(i));
+                while let Some((k, _)) = notes.next_if(|(_, n)| n.statement == set.statement) {
+                    pages.push(Page::Note(k));
+                }
+            }
+            pages.extend(notes.map(|(k, _)| Page::Note(k)));
+        } else {
+            pages.extend((0..self.sets.len()).map(Page::Set));
+        }
+        if self.error_page().is_some() {
+            pages.push(Page::Error);
+        }
+        pages
+    }
+
+    /// The page shown.
+    fn current(&self) -> Page {
+        if self.on_error_page && self.error_page().is_some() {
+            Page::Error
+        } else if let Some(k) = self.on_note.filter(|_| self.notes_shown()) {
+            Page::Note(k)
+        } else {
+            Page::Set(self.active)
+        }
+    }
+
+    /// The text of the message shown: a note's, or the pane's message.
+    pub(crate) fn message_text(&self) -> Option<&str> {
+        match self.current() {
+            Page::Note(k) => Some(&self.notes[k].view.text),
+            _ => self.view.message_text(),
+        }
     }
 
     /// The set rows are streaming into: always the newest.
@@ -223,18 +332,15 @@ impl Tab {
             .filter(|_| matches!(self.view, crate::view::View::Text(_)))
     }
 
-    /// Pages of the latest run: one per result set, then the error page.
+    /// Pages of the latest run (see [`Tab::pages`]).
     pub(crate) fn page_count(&self) -> usize {
-        self.sets.len() + usize::from(self.error_page().is_some())
+        self.pages().len()
     }
 
-    /// The page shown: a result set's index, or the error page's (last).
+    /// The index of the page shown in [`Tab::pages`].
     pub(crate) fn page(&self) -> usize {
-        if self.on_error_page && self.error_page().is_some() {
-            self.sets.len()
-        } else {
-            self.active
-        }
+        let current = self.current();
+        self.pages().iter().position(|p| *p == current).unwrap_or(0)
     }
 
     /// Statement `statement` failed after earlier ones returned rows: its
@@ -248,6 +354,9 @@ impl Tab {
     /// The view drawn in the pane, unless it's the grid: the message or
     /// diagram, or the error page while it's the page shown.
     pub(crate) fn pane(&mut self) -> Option<&mut dyn crate::view::PaneView> {
+        if let Page::Note(k) = self.current() {
+            return Some(&mut self.notes[k].view);
+        }
         if self.error_page().is_some() && !self.on_error_page {
             return None;
         }
@@ -256,6 +365,9 @@ impl Tab {
 
     /// The scope of [`Tab::pane`], if any.
     pub(crate) fn pane_scope(&self) -> Option<crate::actions::Scope> {
+        if let Page::Note(_) = self.current() {
+            return Some(crate::actions::Scope::Message);
+        }
         if self.error_page().is_some() && !self.on_error_page {
             return None;
         }
@@ -274,14 +386,23 @@ impl Tab {
         true
     }
 
-    /// Shows page `index` (a result set, or the error page after them), if
-    /// it exists.
+    /// Shows page `index` of [`Tab::pages`], if it exists.
     pub(crate) fn show_result(&mut self, index: usize) {
-        if index < self.sets.len() {
-            self.active = index;
-            self.on_error_page = false;
-        } else if index == self.sets.len() && self.error_page().is_some() {
-            self.on_error_page = true;
+        match self.pages().get(index) {
+            Some(&Page::Set(i)) => {
+                self.active = i;
+                self.on_note = None;
+                self.on_error_page = false;
+            }
+            Some(&Page::Note(k)) => {
+                self.on_note = Some(k);
+                self.on_error_page = false;
+            }
+            Some(Page::Error) => {
+                self.on_note = None;
+                self.on_error_page = true;
+            }
+            None => {}
         }
     }
 
@@ -619,6 +740,7 @@ impl Tab {
         self.view = crate::view::View::Text(crate::view::TextView::new(tone, text));
         self.error_page = None;
         self.on_error_page = false;
+        self.on_note = None;
     }
 }
 

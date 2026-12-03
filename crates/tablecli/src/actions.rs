@@ -735,7 +735,7 @@ impl App {
             A::DiagramFind => self.open_diagram_find(),
             A::DiagramCopy => self.copy_diagram(),
             A::DiagramOpen => self.open_diagram_table(),
-            A::MessageCopy => match self.tabs[self.tab].view.message_text() {
+            A::MessageCopy => match self.tabs[self.tab].message_text() {
                 Some(text) => {
                     let text = text.to_owned();
                     self.copy(&text, "the message");

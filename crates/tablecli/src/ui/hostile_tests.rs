@@ -225,6 +225,13 @@ impl Screen {
         // A message in a third.
         s.app.new_tab(Some(NASTY.into()));
         s.app.tabs[s.app.tab].show_message(Tone::Error, NASTY);
+        // The server's messages, as a page after a result set, in a fourth.
+        s.app.new_tab(Some(NASTY.into()));
+        let tab = &mut s.app.tabs[s.app.tab];
+        tab.begin_result_set(0, vec![tablecli_core::Column::new(NASTY, NASTY)]);
+        let said = [tablecli_core::Message::new(NASTY, NASTY)];
+        tab.add_note(0, 1, crate::messages::lines(&said, 0));
+        tab.show_result(1);
         for tab in &mut s.app.tabs {
             tab.name = NASTY.into();
             tab.editor.set_text(&format!("select '{NASTY}'"));

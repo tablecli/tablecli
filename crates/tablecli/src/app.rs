@@ -407,6 +407,29 @@ pub(crate) struct Running {
 }
 
 impl Running {
+    /// A run of `total` statements on session 0, as a test feeds its
+    /// messages to the app.
+    #[cfg(test)]
+    pub(crate) fn of(total: usize) -> Self {
+        Self {
+            history: false,
+            started: Instant::now(),
+            canceller: None,
+            total,
+            current: 0,
+            session: 0,
+            schema_changed: false,
+            statements: vec![String::new(); total],
+            connection_label: String::new(),
+            profile_id: None,
+            adapter_id: "sqlite",
+            keep_results_until: None,
+            apply_error: None,
+            waiting: None,
+            without_transaction: false,
+        }
+    }
+
     /// Still running the statements of an apply, before the re-read.
     fn keeping_results(&self) -> bool {
         self.keep_results_until
@@ -917,6 +940,9 @@ impl App {
             }
             return;
         }
+        // The server's messages: a page after the statement's rows, or
+        // under its outcome.
+        let messages = std::mem::take(&mut self.tabs[ti].statement_messages);
         match result {
             Ok(summary) => {
                 if !summary.has_result_set
@@ -924,11 +950,17 @@ impl App {
                 {
                     r.schema_changed = true;
                 }
+                let dropped = summary.messages_dropped;
+                let count = messages.len() as u64 + dropped;
+                let said = (count > 0).then(|| crate::messages::lines(&messages, dropped));
                 if summary.has_result_set {
                     let set = self.tabs[ti].streaming();
                     set.summary = Some(summary);
                     set.elapsed = Some(elapsed);
-                } else if !self.tabs[ti].any_result_set() {
+                    if let Some(said) = said {
+                        self.tabs[ti].add_note(index, count, said);
+                    }
+                } else {
                     let total = self.tabs[ti].running.as_ref().map_or(1, |r| r.total);
                     let what = match summary.rows_affected {
                         Some(n) => format!("{n} row{} affected", plural(n)),
@@ -939,10 +971,23 @@ impl App {
                     } else {
                         String::new()
                     };
-                    self.tabs[ti].show_message(
-                        crate::view::Tone::Success,
-                        format!("{prefix}{what} · {}", fmt_duration(elapsed)),
-                    );
+                    let outcome = format!("{prefix}{what} · {}", fmt_duration(elapsed));
+                    let quiet = said.is_none();
+                    if let Some(said) = said {
+                        self.tabs[ti].add_note(index, count, format!("{outcome}\n{said}"));
+                    }
+                    if !self.tabs[ti].any_result_set() {
+                        // The messages of the run's statements so far stay
+                        // on screen, each under its outcome.
+                        let mut text = said_before(&self.tabs[ti]);
+                        if quiet {
+                            if !text.is_empty() {
+                                text.push_str("\n\n");
+                            }
+                            text.push_str(&outcome);
+                        }
+                        self.tabs[ti].show_message(crate::view::Tone::Success, text);
+                    }
                 }
             }
             Err(e) => {
@@ -954,13 +999,24 @@ impl App {
                 };
                 self.tabs[ti].discard_partial(index);
                 let message = format!("{prefix}{e}");
+                // What the server said before the error, under it.
+                let mut page = message.clone();
+                if !messages.is_empty() {
+                    page.push_str("\n\n");
+                    page.push_str(&crate::messages::lines(&messages, 0));
+                }
                 if self.tabs[ti].any_result_set() {
                     // Earlier statements' results stay, as pages before
                     // the error's.
-                    self.tabs[ti].show_error_page(index, message.clone());
+                    self.tabs[ti].show_error_page(index, page);
                     self.status = Some(Outcome::Error(message));
                 } else {
-                    self.tabs[ti].show_message(crate::view::Tone::Error, message);
+                    let mut text = said_before(&self.tabs[ti]);
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&page);
+                    self.tabs[ti].show_message(crate::view::Tone::Error, text);
                 }
             }
         }
@@ -1030,6 +1086,7 @@ impl App {
     fn on_query_msg(&mut self, ti: usize, msg: QueryMsg) {
         match msg {
             QueryMsg::Started { index } => {
+                self.tabs[ti].statement_messages.clear();
                 if let Some(r) = &mut self.tabs[ti].running {
                     r.current = index;
                     // The edits are in: the re-read replaces the grid.
@@ -1064,7 +1121,9 @@ impl App {
                 self.apply_hidden(ti);
             }
             QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
-            QueryMsg::Event(ResultEvent::Message(_)) => {}
+            // Bounded by the sink (`MAX_MESSAGES`); shown when the
+            // statement ends.
+            QueryMsg::Event(ResultEvent::Message(m)) => self.tabs[ti].statement_messages.push(m),
             QueryMsg::StatementDone {
                 index,
                 result,
@@ -3938,6 +3997,16 @@ async fn run_statements(
         }
     }
     send(QueryMsg::Finished);
+}
+
+/// The messages of a run's statements so far, each under its outcome,
+/// for a run that has no rows to show them beside.
+fn said_before(tab: &crate::tabs::Tab) -> String {
+    tab.notes()
+        .iter()
+        .map(|n| n.view.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 fn plural(n: u64) -> &'static str {

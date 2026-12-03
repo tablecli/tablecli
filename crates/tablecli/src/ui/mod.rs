@@ -368,30 +368,47 @@ fn draw_view(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
 }
 
-/// When a run has several pages (result sets, then the error that ended
-/// it), draws them as a [`tabstrip::TabStrip`] on the first row of `inner`
-/// (clickable, the shown one highlighted; `J`/`K` or the wheel switch) and
-/// returns the area left for the page.
+/// When a run has several pages (result sets, the server's messages of
+/// its statements, then the error that ended it), draws them as a
+/// [`tabstrip::TabStrip`] on the first row of `inner` (clickable, the shown
+/// one highlighted; `J`/`K` or the wheel switch) and returns the area left
+/// for the page.
 fn draw_result_sets(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
+    use crate::tabs::Page;
     use tabstrip::{StripHit, TabLabel, TabStrip};
     let tab = &app.tabs[app.tab];
-    if tab.page_count() < 2 || inner.height < 3 {
+    let pages = tab.pages();
+    if pages.len() < 2 || inner.height < 3 {
         return inner;
     }
     let theme = app.theme.clone();
     let (sets, _) = tab.result_sets();
     let page = tab.page();
-    let mut labels: Vec<TabLabel> = sets.iter().map(|r| TabLabel::new(page_label(r))).collect();
-    if let Some(statement) = tab.error_page() {
-        // In the error colour: as the background when shown (the active
-        // tab's text stays readable on it), else as the text.
-        let style = match (theme.error.fg, page == sets.len()) {
-            (Some(c), true) => theme.tab_active.bg(c),
-            (Some(c), false) => theme.tab.fg(c),
-            (None, true) => theme.tab_active,
-            (None, false) => theme.tab,
-        };
-        labels.push(TabLabel::new(format!(" #{} failed ", statement + 1)).styled(style));
+    let mut labels = Vec::with_capacity(pages.len());
+    for (i, p) in pages.iter().enumerate() {
+        labels.push(match *p {
+            Page::Set(k) => TabLabel::new(page_label(&sets[k])),
+            Page::Note(k) => {
+                let note = &tab.notes()[k];
+                TabLabel::new(format!(
+                    " #{} · {} ",
+                    note.statement + 1,
+                    crate::messages::count(note.count)
+                ))
+            }
+            Page::Error => {
+                let statement = tab.error_page().unwrap_or_default();
+                // In the error colour: as the background when shown (the
+                // active tab's text stays readable on it), else as the text.
+                let style = match (theme.error.fg, page == i) {
+                    (Some(c), true) => theme.tab_active.bg(c),
+                    (Some(c), false) => theme.tab.fg(c),
+                    (None, true) => theme.tab_active,
+                    (None, false) => theme.tab,
+                };
+                TabLabel::new(format!(" #{} failed ", statement + 1)).styled(style)
+            }
+        });
     }
     let row = Rect::new(inner.x, inner.y, inner.width, 1);
     app.areas.result_pages = row;
