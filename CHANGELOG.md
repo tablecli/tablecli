@@ -143,6 +143,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A restored dashboard waits to be asked
+
+A dashboard tab that was in front when tablecli closed opened its
+connection and read its page at the next start, without being asked:
+"shown" counted as asked, and a restored tab in front is shown at once.
+The rule is that nothing runs on its own, and a restored browsed table
+already follows it. A restored dashboard now does the same: it says what
+it is (the dashboard of which connection, on which page) and how to load
+it, its page's label stands in the strip, and it opens no second
+connection and sends nothing until `Enter` in the pane, `r`, a click on
+`↻` or on its label, or the Dashboard button. A dashboard opened during
+the session loads at once, as before.
+
 ### 2026-12-03 — The row's actions menu shows every description
 
 The menu of a dashboard row's actions was sized one row short (two

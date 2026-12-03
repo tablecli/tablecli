@@ -518,7 +518,9 @@ the catalog (`Enter`, a double-click), in the connection's actions menu
   `every 5 s`, repeats the page shown (`R`); it stops when another tab is
   in front, when the connection closes, and after an error. Nothing else
   asks: a dashboard in a tab behind sends no query, and one restored at
-  the next start asks nothing until shown. The query timeout applies.
+  the next start says what it is and asks nothing until you load it
+  (`Enter`, `r`, `↻` or its page label), even in front: like a restored
+  table, it opens no connection on its own. The query timeout applies.
 - **Figures** (Overview) show a value in a readable unit and a bar where
   there is a maximum. A counter is a rate between two readings, a second
   apart, and shows `…` until the second.

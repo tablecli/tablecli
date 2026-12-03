@@ -535,11 +535,11 @@ impl Tab {
         self.editor.set_text(&text);
         self.pending_view = pending;
         self.unknown_view = unknown;
-        // A dashboard asks nothing until it is shown (`dashboard.rs`).
+        // A dashboard asks nothing until asked to load (`dashboard.rs`).
         if let (Some(session), Some(crate::view::SavedView::Dashboard { page })) =
             (self.session, &self.pending_view)
         {
-            self.dashboard = Some(Box::new(crate::dashboard::Dashboard::new(
+            self.dashboard = Some(Box::new(crate::dashboard::Dashboard::restored(
                 session,
                 page.clone(),
             )));
@@ -642,6 +642,13 @@ impl App {
             let mut tab = Tab::new(self.next_tab_id, st.name.clone(), Some(id), &self.theme);
             tab.editor.set_tab_length(self.tab_width);
             tab.apply_saved(st);
+            if let Some(d) = tab.dashboard.as_deref_mut() {
+                d.connection = self
+                    .sessions
+                    .get(id)
+                    .map(|s| s.label.clone())
+                    .unwrap_or_default();
+            }
             tab.editor.jump_to(st.cursor.0, st.cursor.1);
             if st.active {
                 active = start + i;

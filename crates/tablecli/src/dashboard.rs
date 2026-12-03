@@ -204,6 +204,10 @@ pub(crate) struct Dashboard {
     pub(crate) drawn_rows: usize,
     /// The page whose SQL was put in the editor last.
     in_editor: Option<usize>,
+    /// Restored at start and not asked to load yet: nothing runs.
+    parked: bool,
+    /// The connection's name, for what a restored dashboard says.
+    pub(crate) connection: String,
 }
 
 impl Dashboard {
@@ -226,7 +230,43 @@ impl Dashboard {
             scroll: Scroll::default(),
             drawn_rows: 0,
             in_editor: None,
+            parked: false,
+            connection: String::new(),
         }
+    }
+
+    /// A dashboard restored at start, on `page`: it says what it is and
+    /// waits to be asked (`Enter`, `r`, `↻`, its page label) before it
+    /// opens a connection or sends anything.
+    pub(crate) fn restored(session: SessionId, page: Option<String>) -> Self {
+        Self {
+            parked: true,
+            ..Self::new(session, page)
+        }
+    }
+
+    /// Restored and not asked to load yet.
+    #[cfg(test)]
+    pub(crate) fn parked(&self) -> bool {
+        self.parked
+    }
+
+    /// The user asked: a restored dashboard may load now.
+    pub(crate) fn unpark(&mut self) {
+        self.parked = false;
+    }
+
+    /// The labels of the strip: its pages, or, restored and not loaded,
+    /// the page it was on.
+    pub(crate) fn labels(&self) -> Vec<String> {
+        if self.parked {
+            return vec![self.want.clone().unwrap_or_else(|| "Dashboard".into())];
+        }
+        self.pages
+            .iter()
+            .take(self.page_count())
+            .map(|p| p.spec.name.clone())
+            .collect()
     }
 
     /// The page shown, once the pages are known.
@@ -272,7 +312,9 @@ impl Dashboard {
 
     /// Pages in the strip.
     pub(crate) fn page_count(&self) -> usize {
-        if matches!(self.stage, Stage::Ready) {
+        if self.parked {
+            1
+        } else if matches!(self.stage, Stage::Ready) {
             self.pages.len()
         } else {
             0
@@ -282,6 +324,11 @@ impl Dashboard {
     /// Shows page `i` (it is read, if it never was, by
     /// [`App::dashboard_if_needed`]).
     pub(crate) fn select(&mut self, i: usize) {
+        if self.parked {
+            // A click on its label loads it.
+            self.parked = false;
+            return;
+        }
         if i < self.page_count() && i != self.page {
             self.page = i;
             self.scroll = Scroll::default();
@@ -381,6 +428,21 @@ impl Dashboard {
     /// What the pane says before the pages are known.
     pub(crate) fn stage_text(&self) -> Option<(bool, String)> {
         match &self.stage {
+            Stage::Waiting if self.parked => {
+                let of = if self.connection.is_empty() {
+                    "this connection".to_owned()
+                } else {
+                    format!("“{}”", self.connection)
+                };
+                let page = self.want.as_deref().unwrap_or("its first page");
+                Some((
+                    false,
+                    format!(
+                        "The dashboard of {of}, on {page}: nothing is read until you ask.\n\n\
+                         Enter, r, ↻ or a click on the page's label loads it."
+                    ),
+                ))
+            }
             Stage::Waiting => Some((false, "Shown once connected…".into())),
             Stage::Opening => Some((false, "Opening a connection for the dashboard…".into())),
             Stage::Asking => Some((false, "Asking the server what it has…".into())),
@@ -428,6 +490,9 @@ impl PaneView for Dashboard {
     }
 
     fn on_key(&mut self, key: &KeyEvent) -> Handled {
+        if self.parked && key.code == KeyCode::Enter && key.modifiers.is_empty() {
+            return Handled::Do(Action::DashboardRefresh);
+        }
         if let Some(action) = key_action(key) {
             return Handled::Do(action);
         }
@@ -608,6 +673,7 @@ impl App {
         self.select_tab(ti);
         if let Some(d) = &mut self.tabs[ti].dashboard {
             d.shown = true;
+            d.unpark();
         }
         self.dashboard_to_editor(ti);
         self.set_focus(Focus::Results);
@@ -645,6 +711,7 @@ impl App {
             return;
         }
         match d.stage {
+            Stage::Waiting if d.parked => {}
             Stage::Waiting => self.start_dashboard(ti),
             Stage::Ready if d.in_flight.is_none() => {
                 if d.current().is_some_and(|p| p.read == Read::NotRun) {
@@ -1022,6 +1089,10 @@ impl App {
             return self.open_dashboard_for(session);
         }
         match d.stage {
+            Stage::Waiting if d.parked => {
+                d.unpark();
+                self.dashboard_if_needed();
+            }
             Stage::Failed(_) => {
                 d.stage = Stage::Waiting;
                 self.dashboard_if_needed();
@@ -1043,6 +1114,7 @@ impl App {
             self.status = Some(Outcome::Error("No dashboard in this tab".into()));
             return;
         };
+        d.unpark();
         if d.repeat {
             d.stop_repeat();
             self.status = Some(Outcome::Info("The dashboard no longer repeats".into()));

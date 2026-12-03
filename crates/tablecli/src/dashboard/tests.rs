@@ -244,6 +244,14 @@ impl Connection for FakeConn {
 
 /// An app connected to `adapter` (its connection is number 1).
 pub(crate) async fn app_on(adapter: &'static Fake) -> (App, UnboundedReceiver<Msg>) {
+    app_with_state(adapter, None).await
+}
+
+/// [`app_on`], with `state` as its `state.db` (tabs saved by another).
+async fn app_with_state(
+    adapter: &'static Fake,
+    state: Option<tablecli_store::StateDb>,
+) -> (App, UnboundedReceiver<Msg>) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(
         tx,
@@ -251,6 +259,7 @@ pub(crate) async fn app_on(adapter: &'static Fake) -> (App, UnboundedReceiver<Ms
         None,
         Arc::new(tablecli_store::MemoryStore::default()),
     );
+    app.state = state;
     app.init_connections(Some(crate::connections::StartTarget::Adhoc(
         adapter,
         tablecli_core::ParsedTarget::default(),
@@ -606,12 +615,87 @@ async fn a_saved_dashboard_asks_nothing_until_shown() {
     app.select_tab(0);
     settle(&mut app, &mut rx).await;
     assert_eq!(adapter.log.ran(), Vec::new(), "nothing asked");
-    // Shown: it asks, and shows the page it was on.
+    // Shown, it still waits to be asked.
     app.select_tab(1);
     app.dashboard_if_needed();
     settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.ran(), Vec::new(), "nothing asked when shown");
+    assert!(dash(&app).parked());
+    // Asked: it loads, on the page it was on.
+    app.dashboard_refresh();
+    settle(&mut app, &mut rx).await;
     assert_eq!(adapter.log.on(2), ["dashboard()", "SELECT sessions"]);
     assert_eq!(dash(&app).page_name().as_deref(), Some("Sessions"));
+}
+
+/// How a restored dashboard is asked to load.
+#[derive(Clone, Copy, Debug)]
+enum Ask {
+    Enter,
+    R,
+    ClickRefresh,
+    ClickLabel,
+}
+
+/// With the dashboard in front when tablecli closed, the next start
+/// shows what it is and how to load it, and opens no connection and
+/// sends nothing until asked, by any of the ways it says.
+#[tokio::test]
+async fn a_restored_dashboard_waits_to_be_asked() {
+    use crossterm::event::{Event, KeyCode, KeyEvent, MouseButton};
+    for ask in [Ask::Enter, Ask::R, Ask::ClickRefresh, Ask::ClickLabel] {
+        let first = fake(DashboardSupport::OwnConnection);
+        let (mut app, mut rx) = app_with_state(
+            first,
+            Some(tablecli_store::StateDb::in_memory().expect("db")),
+        )
+        .await;
+        app.open_dashboard();
+        settle(&mut app, &mut rx).await;
+        app.perform(crate::actions::Action::ShowResult(1));
+        settle(&mut app, &mut rx).await;
+        app.persist_tabs();
+        let state = app.state.take();
+
+        let adapter = fake(DashboardSupport::OwnConnection);
+        let (mut app, mut rx) = app_with_state(adapter, state).await;
+        let mut m = Mouse::new(100, 30);
+        m.draw(&mut app);
+        settle(&mut app, &mut rx).await;
+        assert!(
+            dash(&app).parked(),
+            "{ask:?}: the dashboard tab is in front"
+        );
+        assert!(
+            !adapter.log.ran().iter().any(|(_, s)| s == "dashboard()"),
+            "{ask:?}: nothing asked: {:?}",
+            adapter.log.ran()
+        );
+        assert_eq!(
+            adapter.log.opened.load(Ordering::SeqCst),
+            1,
+            "no second connection"
+        );
+        let screen = m.screen();
+        assert!(
+            screen.contains("The dashboard of “Fake”, on Sessions"),
+            "{screen}"
+        );
+        assert!(screen.contains("Enter, r, ↻"), "{screen}");
+        app.set_focus(crate::app::Focus::Results);
+        match ask {
+            Ask::Enter => app.on_event(Event::Key(KeyEvent::from(KeyCode::Enter))),
+            Ask::R => app.on_event(Event::Key(KeyEvent::from(KeyCode::Char('r')))),
+            Ask::ClickRefresh => m.click(&mut app, "↻", MouseButton::Left),
+            Ask::ClickLabel => m.click(&mut app, " Sessions ", MouseButton::Left),
+        }
+        settle(&mut app, &mut rx).await;
+        assert_eq!(
+            adapter.log.on(2),
+            ["dashboard()", "SELECT sessions"],
+            "{ask:?} loads it"
+        );
+    }
 }
 
 #[tokio::test]

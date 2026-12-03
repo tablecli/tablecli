@@ -75,7 +75,9 @@ A page asks the server when it is first shown and when the user refreshes
 it. A switch repeats the page shown every 5 seconds, off at first, and
 stops when another tab is in front, when the connection is lost, and
 after an error. A tab in the background asks nothing; a dashboard tab
-restored at start asks nothing until it is shown.
+restored at start asks nothing, and opens no connection, until the user
+asks it to load (`Enter`, `r`, `↻`, its page label), even when it is the
+tab in front, as a restored browsed table waits for `Enter`.
 
 The timer of the repeat (and of the overview's second reading, a second
 after the first, for its rates) is a deadline the event loop waits for,

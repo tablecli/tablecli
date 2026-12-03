@@ -445,10 +445,9 @@ pub(crate) fn draw_strip(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> R
     let row = Rect::new(inner.x, inner.y, inner.width, 1);
     app.areas.result_pages = row;
     let labels: Vec<TabLabel> = d
-        .pages
+        .labels()
         .iter()
-        .take(d.page_count())
-        .map(|p| TabLabel::new(format!(" {} ", clean(&p.spec.name))))
+        .map(|name| TabLabel::new(format!(" {} ", clean(name))))
         .collect();
     let active = d.page;
     let (refresh, switch) = controls(d);
