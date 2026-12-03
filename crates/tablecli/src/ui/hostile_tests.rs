@@ -40,6 +40,67 @@ fn nasty_json() -> String {
     .to_string()
 }
 
+/// A dashboard whose page names, titles, figures, rows, row actions and
+/// note are [`NASTY`], read once, showing page `page`.
+fn nasty_dashboard(page: usize) -> crate::dashboard::Dashboard {
+    use tablecli_core::dashboard::{Dashboard, Figure, Maintenance, Page, Unit};
+    use tablecli_core::{Column, Value};
+    let pages = Dashboard {
+        pages: vec![
+            Page::figures(
+                NASTY,
+                NASTY,
+                NASTY,
+                "select 1",
+                vec![
+                    Figure::new("t", NASTY, Unit::Text),
+                    Figure::new("n", NASTY, Unit::Count).of("m"),
+                    Figure::new("c", NASTY, Unit::Count).counter(),
+                ],
+            ),
+            Page::rows(NASTY, NASTY, NASTY, "select 2").action(NASTY, NASTY, "select 3", true),
+            Page::note(NASTY, NASTY, NASTY, NASTY),
+            Page::actions(
+                NASTY,
+                NASTY,
+                NASTY,
+                vec![Maintenance {
+                    name: NASTY.into(),
+                    about: NASTY.into(),
+                    locks: NASTY.into(),
+                    statement: NASTY.into(),
+                }],
+            ),
+        ],
+    };
+    let mut d = crate::dashboard::Dashboard::with_pages(0, pages);
+    let columns = vec![
+        Column::new("t", "text"),
+        Column::new("n", "int"),
+        Column::new("m", "int"),
+        Column::new("c", "int"),
+    ];
+    d.pages[0].samples.push(crate::dashboard::Sample {
+        at: std::time::Instant::now(),
+        columns,
+        row: vec![
+            Value::Text(NASTY.into()),
+            Value::Int(5),
+            Value::Int(10),
+            Value::Int(3),
+        ]
+        .into(),
+    });
+    d.pages[0].read = crate::dashboard::Read::Done;
+    d.pages[1].results.refresh_rows(
+        vec![Column::new(NASTY, NASTY)],
+        vec![vec![Value::Text(NASTY.into())].into()],
+    );
+    d.pages[1].read = crate::dashboard::Read::Done;
+    d.select(page);
+    d
+}
+
 /// Every overlay kind, numbered; no wildcard, so a new overlay must be
 /// added here (and then drawn, or the test fails).
 fn overlay_kind(o: &Overlay) -> usize {
@@ -69,9 +130,10 @@ fn overlay_kind(o: &Overlay) -> usize {
         Overlay::Connections { .. } => 22,
         Overlay::History { .. } => 23,
         Overlay::ChartPick { .. } => 24,
+        Overlay::RowActions { .. } => 25,
     }
 }
-const OVERLAY_KINDS: usize = 25;
+const OVERLAY_KINDS: usize = 26;
 
 /// Every results view, numbered (as [`overlay_kind`]).
 fn view_kind(v: &View) -> usize {
@@ -253,6 +315,13 @@ impl Screen {
         let said = [tablecli_core::Message::new(NASTY, NASTY)];
         tab.add_note(0, 1, crate::messages::lines(&said, 0));
         tab.show_result(1);
+        // Dashboards whose pages, figures, rows and actions are hostile:
+        // one on its figures, one on its rows (with their actions).
+        for page in [0, 1] {
+            s.app.new_tab(Some(NASTY.into()));
+            let tab = &mut s.app.tabs[s.app.tab];
+            tab.dashboard = Some(Box::new(nasty_dashboard(page)));
+        }
         for tab in &mut s.app.tabs {
             tab.name = NASTY.into();
             tab.editor.set_text(&format!("select '{NASTY}'"));
@@ -394,6 +463,7 @@ impl Screen {
                 filter: None,
                 selected: 0,
             },
+            Overlay::RowActions { selected: 0 },
             Overlay::Connections {
                 filter: Some(NASTY.into()),
                 selected: 0,

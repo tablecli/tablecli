@@ -269,6 +269,12 @@ pub(crate) enum SavedView {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         columns: Vec<SavedColumn>,
     },
+    /// The connection's dashboard (`dashboard.rs`), on the page shown. It
+    /// asks nothing of the server until it is shown again.
+    Dashboard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<String>,
+    },
 }
 
 /// A browsed table's sort.
@@ -313,6 +319,11 @@ pub(crate) struct SavedPick {
 }
 
 impl SavedView {
+    /// A dashboard tab, showing `page`.
+    pub(crate) fn dashboard(page: Option<String>) -> Self {
+        Self::Dashboard { page }
+    }
+
     pub(crate) fn diagram(
         parent: &tablecli_core::ObjectPath,
         picks: &[tablecli_core::erd::Pick],

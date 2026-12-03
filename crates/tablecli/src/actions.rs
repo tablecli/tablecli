@@ -21,6 +21,9 @@ pub(crate) enum Scope {
     Message,
     /// The results pane showing a result set as a chart.
     Chart,
+    /// The results pane showing a dashboard (`dashboard.rs`); on a rows
+    /// page the grid's keys apply too.
+    Dashboard,
 }
 
 impl Scope {
@@ -41,6 +44,7 @@ impl Scope {
             Self::Diagram => "Diagram",
             Self::Message => "Message",
             Self::Chart => "Chart",
+            Self::Dashboard => "Dashboard",
         }
     }
 
@@ -160,6 +164,13 @@ pub(crate) enum Action {
     ChartAs,
     /// The grid, on the row under the chart's marker.
     ChartRow,
+    /// The dashboard of the connection in use (`dashboard.rs`).
+    Dashboard,
+    DashboardRefresh,
+    DashboardRepeat,
+    DashboardRowMenu,
+    /// Row action N of the dashboard page shown (from the hint bar).
+    DashboardRowPick(usize),
 }
 
 /// Registry entry.
@@ -501,6 +512,28 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     ),
     // Message (an outcome or an error in the results pane)
     a(A::MessageCopy, S::Message, "y", "Copy the message", true),
+    // Dashboard
+    a(
+        A::DashboardRefresh,
+        S::Dashboard,
+        "r, click ↻",
+        "Read the page again",
+        true,
+    ),
+    a(
+        A::DashboardRepeat,
+        S::Dashboard,
+        "R, click the switch",
+        "Repeat the page every 5 s while shown (again: stop)",
+        true,
+    ),
+    a(
+        A::DashboardRowMenu,
+        S::Dashboard,
+        "m, right-click",
+        "Actions on the row: cancel its query, end its session…",
+        true,
+    ),
     // Global
     a(A::Connections, S::Global, "c", "Connections", false),
     a(A::NewConnection, S::Global, "n", "New connection", false),
@@ -584,6 +617,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         false,
     ),
     a(
+        A::Dashboard,
+        S::Global,
+        "F10, :dashboard",
+        "Dashboard: sessions, locks, activity of the connection",
+        false,
+    ),
+    a(
         A::Command,
         S::Global,
         ":",
@@ -631,6 +671,7 @@ pub(crate) fn run_key_long() -> &'static str {
 pub(crate) static TOP_BAR: &[(Action, &str, &str)] = &[
     (A::Connections, "Connections", "c"),
     (A::History, "History", "H"),
+    (A::Dashboard, "Dashboard", "F10"),
     // The key is filled in when drawn ([`run_key`]).
     (A::Run, "▶ Run", "⌥⏎"),
     (A::Keys, "Keys", "?"),
@@ -663,6 +704,9 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::ChartUp => ("Up", "u"),
         A::ChartAs => ("As", "m"),
         A::ToggleChart => ("Chart", "p"),
+        A::DashboardRefresh => ("Refresh", "r"),
+        A::DashboardRepeat => ("Repeat", "R"),
+        A::DashboardRowMenu => ("Actions", "m"),
         _ => (info.label, info.keys),
     }
 }
@@ -819,6 +863,15 @@ impl App {
             A::DiagramFind => self.open_diagram_find(),
             A::DiagramCopy => self.copy_diagram(),
             A::DiagramOpen => self.open_diagram_table(),
+            A::MessageCopy if self.tabs[self.tab].dashboard_shown().is_some() => {
+                match self.tabs[self.tab]
+                    .dashboard_shown()
+                    .and_then(|d| d.message_text())
+                {
+                    Some(text) => self.copy(&text, "the page"),
+                    None => self.copy_cell(),
+                }
+            }
             A::MessageCopy => match self.tabs[self.tab].message_text() {
                 Some(text) => {
                     let text = text.to_owned();
@@ -832,10 +885,17 @@ impl App {
             },
             A::NextResult => {
                 self.tabs[self.tab].switch_result(1);
+                self.dashboard_if_needed();
             }
             A::PrevResult => {
                 self.tabs[self.tab].switch_result(-1);
+                self.dashboard_if_needed();
             }
+            A::Dashboard => self.open_dashboard(),
+            A::DashboardRefresh => self.dashboard_refresh(),
+            A::DashboardRepeat => self.dashboard_toggle_repeat(),
+            A::DashboardRowMenu => self.open_row_actions(),
+            A::DashboardRowPick(i) => self.pick_row_action(i),
             A::About => self.push_overlay(crate::app::Overlay::About),
             A::AskQuestion => self.open_link(&crate::ui::about::discussions_url()),
             A::ToggleTransactionMode => self.toggle_transaction_mode(),
@@ -844,6 +904,7 @@ impl App {
             A::ShowResult(i) => {
                 self.tabs[self.tab].show_result(i);
                 self.set_focus(Focus::Results);
+                self.dashboard_if_needed();
             }
             A::ToggleChart => self.toggle_chart(),
             A::ShowChart => self.show_chart(true),

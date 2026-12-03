@@ -37,6 +37,8 @@ pub(crate) enum Command {
     Reopen,
     /// `:tabs`: every tab, to pick one.
     Tabs,
+    /// `:dashboard`: the connection's dashboard.
+    Dashboard,
     /// `:compare [tab] [by col, …]` (`compare.rs`).
     Compare {
         tab: Option<usize>,
@@ -128,6 +130,7 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         "chart" | "plot" => Ok(Command::Chart(true)),
         "grid" => Ok(Command::Chart(false)),
         "tabs" => Ok(Command::Tabs),
+        "dashboard" => Ok(Command::Dashboard),
         "erd" | "diagram" => Ok(Command::Diagram(tablecli_core::erd::Pick::parse(
             arg.as_deref().unwrap_or_default(),
         ))),
@@ -205,6 +208,7 @@ impl App {
             Ok(Command::Reopen) => self.reopen_tab(),
             Ok(Command::Tabs) => self.open_tab_list(),
             Ok(Command::Chart(on)) => self.show_chart(on),
+            Ok(Command::Dashboard) => self.open_dashboard(),
             Ok(Command::Diagram(picks)) => self.open_diagram(picks),
             Ok(Command::Compare { tab, key }) => self.compare(tab, key),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),

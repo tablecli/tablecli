@@ -103,6 +103,8 @@ pub(crate) enum Msg {
     Connected {
         session: SessionId,
         result: Result<Arc<dyn Connection>, String>,
+        /// How to open another connection like it (the dashboard's).
+        again: Option<Arc<crate::tunnel::Again>>,
     },
     /// Result of the connection form's "test" action.
     FormTested(Result<String, String>),
@@ -175,6 +177,11 @@ pub(crate) enum Msg {
         session: SessionId,
         table: String,
         result: Result<u64, String>,
+    },
+    /// A dashboard's task reports (`dashboard.rs`).
+    Dashboard {
+        tab: u64,
+        msg: crate::dashboard::DashMsg,
     },
 }
 
@@ -300,6 +307,8 @@ pub(crate) enum Overlay {
         /// Matches for `filter`, newest first (queried when it changes).
         items: Vec<tablecli_store::HistoryEntry>,
     },
+    /// Actions on the selected row of a dashboard page (`m`, right-click).
+    RowActions { selected: usize },
 }
 
 impl Overlay {
@@ -376,6 +385,12 @@ pub(crate) enum ConfirmAction {
         then: crate::connections::TrustThen,
         /// First line of the review shown (it scrolls).
         scroll: u16,
+    },
+    /// Run a dashboard row action (`dashboard.rs`) on its connection.
+    DashboardRow {
+        tab: u64,
+        sql: String,
+        label: String,
     },
     CloseTab(u64),
     Quit,
@@ -645,6 +660,9 @@ pub(crate) struct App {
     pub(crate) turns: HashMap<SessionId, Holder>,
     /// Runs waiting for their connection's turn, oldest first.
     queued: Vec<Queued>,
+    /// How to open another connection like each connected session's (the
+    /// dashboard's own, ADR 0020).
+    pub(crate) reconnect: HashMap<SessionId, Arc<crate::tunnel::Again>>,
     pub(crate) should_quit: bool,
 }
 
@@ -711,6 +729,7 @@ impl App {
             next_run_id: 0,
             turns: HashMap::new(),
             queued: Vec::new(),
+            reconnect: HashMap::new(),
             should_quit: false,
         };
         app.new_tab(None);
@@ -765,8 +784,29 @@ impl App {
     // ----- messages -----------------------------------------------------------
 
     pub(crate) fn on_msg(&mut self, msg: Msg) {
+        self.handle_msg(msg);
+        // A dashboard in front may need its pages or a reading now.
+        self.dashboard_if_needed();
+    }
+
+    fn handle_msg(&mut self, msg: Msg) {
         match msg {
-            Msg::Connected { session, result } => self.on_connected(session, result),
+            Msg::Connected {
+                session,
+                result,
+                again,
+            } => {
+                match again {
+                    Some(again) if result.is_ok() => {
+                        self.reconnect.insert(session, again);
+                    }
+                    _ => {
+                        self.reconnect.remove(&session);
+                    }
+                }
+                self.on_connected(session, result);
+            }
+            Msg::Dashboard { tab, msg } => self.on_dashboard_msg(tab, msg),
             Msg::FormTested(result) => {
                 if let Some(form) = &mut self.form {
                     form.message = Some(match result {
@@ -813,6 +853,13 @@ impl App {
                         self.spawn_load(request);
                     }
                 } else {
+                    let support = self
+                        .sessions
+                        .get(session)
+                        .map(|s| s.adapter.info().capabilities.dashboard)
+                        .unwrap_or_default();
+                    let result =
+                        result.map(|e| crate::dashboard::with_catalog_row(support, &path, e));
                     for request in self.catalog.loaded(session, &path, result) {
                         self.spawn_load(request);
                     }
@@ -1212,6 +1259,7 @@ impl App {
 
     pub(crate) fn on_event(&mut self, event: Event) {
         self.handle_event(event);
+        self.dashboard_if_needed();
         // Reaching the end of a browsed table loads more of it.
         if self.focus == Focus::Results && self.form.is_none() {
             self.maybe_load_more();
@@ -1460,7 +1508,12 @@ impl App {
             }
             if self.overlay.is_some() {
                 let row = self.areas.menu_rows.iter().find(|(r, _)| r.contains(pos));
-                if let (Some(&(_, i)), Some(Overlay::CatalogMenu { .. })) = (row, &self.overlay) {
+                if let (Some(&(_, i)), Some(Overlay::RowActions { .. })) = (row, &self.overlay) {
+                    self.close_overlay();
+                    self.pick_row_action(i);
+                } else if let (Some(&(_, i)), Some(Overlay::CatalogMenu { .. })) =
+                    (row, &self.overlay)
+                {
                     let pick = self.catalog_menu_actions().get(i).copied();
                     self.close_overlay();
                     if let Some(action) = pick {
@@ -1596,6 +1649,21 @@ impl App {
                         crate::ui::results::Hit::Cell(..) => {}
                     }
                 }
+                // A right-click on a dashboard's row: its actions, as in the catalog.
+                if hit == Some(Focus::Results)
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Down(crossterm::event::MouseButton::Right)
+                    )
+                    && self.tabs[self.tab]
+                        .dashboard
+                        .as_deref()
+                        .is_some_and(|d| d.grid().is_some())
+                {
+                    self.selecting = false;
+                    self.open_row_actions();
+                    return;
+                }
                 let clicked = if hit == Some(Focus::Catalog) {
                     self.catalog.click(mouse.column, mouse.row)
                 } else {
@@ -1619,7 +1687,7 @@ impl App {
                     }
                     // Double-click: open relations in a tab, toggle others.
                     if self.is_double_click(mouse.column, mouse.row) {
-                        if self.open_other_database() {
+                        if self.open_other_database() || self.open_dashboard_row() {
                             return;
                         }
                         let relation = self
@@ -1832,6 +1900,7 @@ impl App {
             KeyCode::F(5) => return self.run_selection(),
             KeyCode::F(6) => return self.run_all(),
             KeyCode::F(8) => return self.open_history(),
+            KeyCode::F(10) => return self.open_dashboard(),
             KeyCode::Char(c @ '1'..='3') if alt => return self.focus_number(c),
             _ => {}
         }
@@ -2753,6 +2822,10 @@ impl App {
     }
 
     pub(crate) fn on_overlay_key(&mut self, key: KeyEvent) {
+        if matches!(self.overlay, Some(Overlay::RowActions { .. })) {
+            self.on_row_actions_key(key);
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::History { .. })) {
             self.on_history_key(key);
             return;
@@ -3009,6 +3082,9 @@ impl App {
                         self.trust_project(session, then);
                     }
                     ConfirmAction::Quit => self.should_quit = true,
+                    ConfirmAction::DashboardRow { tab, sql, label } => {
+                        self.run_row_action(tab, sql, label);
+                    }
                     ConfirmAction::CloseTab(id) => self.close_tab_id(id),
                     ConfirmAction::Import(plan) => self.run_import(*plan),
                     ConfirmAction::DeleteSavedQuery(name) => self.delete_saved_query(&name),
@@ -3085,6 +3161,9 @@ impl App {
     }
 
     fn on_results_key(&mut self, key: KeyEvent) -> bool {
+        if self.dashboard_grid_key(&key) {
+            return true;
+        }
         let ctrl = crate::keys::cmd(&key);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let r = self.tabs[self.tab].results_mut();
@@ -3148,7 +3227,7 @@ impl App {
         if matches!(
             key.code,
             KeyCode::Enter | KeyCode::Char('o' | 'l') | KeyCode::Right
-        ) && self.open_other_database()
+        ) && (self.open_other_database() || self.open_dashboard_row())
         {
             return true;
         }
@@ -3265,6 +3344,9 @@ impl App {
     /// Opens the selected table/view in a new tab named after it, with its
     /// preview query, and runs it.
     pub(crate) fn open_selected_in_tab(&mut self) {
+        if self.open_dashboard_row() {
+            return;
+        }
         let Some(sel) = self.catalog.selection() else {
             return;
         };
@@ -3690,6 +3772,7 @@ impl App {
             Holder::Import => "an import".into(),
             Holder::Export => "an export".into(),
             Holder::Explain => "a query plan".into(),
+            Holder::Dashboard { .. } => "the dashboard".into(),
         }
     }
 
@@ -3815,6 +3898,10 @@ pub(crate) enum Holder {
     Import,
     Export,
     Explain,
+    /// A dashboard page without a connection of its own, of tab `tab`.
+    Dashboard {
+        tab: u64,
+    },
 }
 
 /// A run waiting for its connection's turn.

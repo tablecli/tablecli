@@ -132,7 +132,7 @@ pub(crate) async fn run(
     // Nothing runs yet: a signal just ends it (a tunnel being opened is
     // stopped with it).
     let conn = tokio::select! {
-        conn = connect => conn?,
+        conn = connect => conn?.0,
         signal = signals.recv() => return Err(Stopped::Signal(signal)),
     };
     if let Some(setup) = &job.setup {

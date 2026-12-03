@@ -22,6 +22,7 @@ pub(crate) enum MenuAction {
     IntegrityCheck,
     Vacuum,
     Diagram,
+    Dashboard,
 }
 
 impl MenuAction {
@@ -40,6 +41,7 @@ impl MenuAction {
             Self::IntegrityCheck => "Integrity check",
             Self::Vacuum => "Vacuum (rebuild the file, reclaim space)…",
             Self::Diagram => "Diagram of the foreign keys (Mermaid)",
+            Self::Dashboard => "Dashboard: sessions, locks, activity",
         }
     }
 
@@ -58,6 +60,7 @@ impl MenuAction {
             Self::IntegrityCheck => 'k',
             Self::Vacuum => 'v',
             Self::Diagram => 'e',
+            Self::Dashboard => 'b',
         }
     }
 }
@@ -151,6 +154,10 @@ impl App {
             return Vec::new();
         };
         let info = session.adapter.info();
+        // The Dashboard row: it opens, and that is all.
+        if crate::dashboard::is_catalog_row(&sel.path) {
+            return vec![MenuAction::Dashboard, MenuAction::Refresh];
+        }
         let relation = sel.kind.is_some_and(ObjectKind::is_relation);
         let named = !matches!(sel.kind, Some(ObjectKind::Folder) | None);
         let mut actions = Vec::new();
@@ -171,6 +178,10 @@ impl App {
             actions.push(MenuAction::ShowDdl);
         }
         actions.push(MenuAction::Refresh);
+        // The connection itself: its dashboard.
+        if sel.kind.is_none() && info.capabilities.dashboard.exists() {
+            actions.push(MenuAction::Dashboard);
+        }
         // A diagram of what's under a connection, database or schema.
         if matches!(
             sel.kind,
@@ -300,6 +311,7 @@ impl App {
                 });
             }
             MenuAction::Diagram => self.open_diagram(Vec::new()),
+            MenuAction::Dashboard => self.open_dashboard_for(sel.session),
             MenuAction::CountRows => {
                 if let Some(q) = qualified {
                     self.run(vec![format!("SELECT count(*) FROM {q}")]);
@@ -346,6 +358,7 @@ mod tests {
             MenuAction::IntegrityCheck,
             MenuAction::Vacuum,
             MenuAction::Diagram,
+            MenuAction::Dashboard,
         ];
         let mut keys: Vec<char> = all.iter().map(|a| a.key()).collect();
         keys.sort_unstable();

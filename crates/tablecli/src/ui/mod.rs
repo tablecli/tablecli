@@ -5,6 +5,7 @@ pub(crate) mod about;
 pub(crate) mod catalog;
 pub(crate) mod chart;
 pub(crate) mod complete;
+pub(crate) mod dashboard;
 pub(crate) mod diagram;
 pub(crate) mod editor;
 pub(crate) mod form;
@@ -250,7 +251,11 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     // Parts of the title, each with the order it is dropped in when the
     // pane is too narrow for all of them (highest first; see `fit_title`).
-    let mut parts: Vec<(u8, Vec<Span<'static>>)> = vec![(0, vec![Span::raw(" [3] Results ")])];
+    let label = match app.tabs[app.tab].dashboard_shown() {
+        Some(d) => dashboard::grid_title(d),
+        None => " [3] Results ".to_owned(),
+    };
+    let mut parts: Vec<(u8, Vec<Span<'static>>)> = vec![(0, vec![Span::raw(label)])];
     if app.tabs[app.tab].results().has_result_set() {
         let n = app.tabs[app.tab].results().loaded_rows();
         let summary = app.tabs[app.tab].results().summary.as_ref();
@@ -460,6 +465,10 @@ fn draw_view(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
 /// one highlighted; `J`/`K` or the wheel switch) and returns the area left
 /// for the page.
 fn draw_result_sets(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
+    // A dashboard: its pages, and its refresh and repeat controls.
+    if app.tabs[app.tab].dashboard_shown().is_some() {
+        return dashboard::draw_strip(frame, app, inner);
+    }
     use crate::tabs::Page;
     use tabstrip::{StripHit, TabLabel, TabStrip};
     let tab = &app.tabs[app.tab];
@@ -482,6 +491,8 @@ fn draw_result_sets(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
                     crate::messages::count(note.count)
                 ))
             }
+            // Drawn by `dashboard::draw_strip` above.
+            Page::Dash(_) => TabLabel::new(" "),
             Page::Error => {
                 let statement = tab.error_page().unwrap_or_default();
                 // In the error colour: as the background when shown (the
@@ -534,6 +545,10 @@ fn page_label(r: &crate::ui::results::Results) -> String {
     )
 }
 
+/// Columns the top bar keeps for the connection on its right before its
+/// buttons drop their keys.
+const TOP_BAR_CONNECTION: u16 = 24;
+
 /// Top bar: app name, clickable buttons with underlined shortcut letters,
 /// and the active connection on the right.
 fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
@@ -553,17 +568,36 @@ fn draw_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         crate::actions::Action::About,
     ));
     x = nx + 1;
-    for &(action, label, key) in crate::actions::TOP_BAR {
-        let key = if action == crate::actions::Action::Run {
+    let key_of = |action, key| {
+        if action == crate::actions::Action::Run {
             crate::actions::run_key()
         } else {
             key
+        }
+    };
+    // Every button with its key when that leaves room for the connection;
+    // else without keys (the `?` menu has them), so all stay visible.
+    let full: u16 = crate::actions::TOP_BAR
+        .iter()
+        .map(|&(a, l, k)| button_width(l, key_of(a, k)) + 1)
+        .sum();
+    let compact = x + full + TOP_BAR_CONNECTION > area.right();
+    for &(action, label, key) in crate::actions::TOP_BAR {
+        let key = key_of(action, key);
+        let width = if compact {
+            unicode_width::UnicodeWidthStr::width(label) as u16 + 2
+        } else {
+            button_width(label, key)
         };
-        let width = button_width(label, key);
         if x + width > area.right() {
             break;
         }
-        draw_button(buf, &theme, x, area.y, label, key);
+        if compact {
+            buf.set_style(Rect::new(x, area.y, width, 1), theme.button);
+            buf.set_stringn(x + 1, area.y, label, width as usize, theme.button);
+        } else {
+            draw_button(buf, &theme, x, area.y, label, key);
+        }
         app.areas
             .clickable
             .push((Rect::new(x, area.y, width, 1), action));
@@ -738,6 +772,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         }
     }
 
+    let row_hints = dashboard::row_hints(app);
     // Hints: (keys, label, action to run on click).
     let mut hints: Vec<(&str, &str, Option<crate::actions::Action>)> =
         if app.overlay.is_some() || app.form.is_some() {
@@ -771,6 +806,10 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                     (key, label, Some(i.action))
                 })
                 .collect();
+            // A dashboard row's actions, first.
+            for (i, (key, label, action)) in row_hints.iter().enumerate() {
+                hints.insert(i, (key.as_str(), label.as_str(), Some(*action)));
+            }
             if tx.open {
                 hints.insert(
                     0,
@@ -883,6 +922,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         Overlay::CopyAs => draw_copy_as(frame, app),
         Overlay::About => about::draw(frame, app),
         Overlay::CatalogMenu { selected } => draw_catalog_menu(frame, app, *selected),
+        Overlay::RowActions { selected } => dashboard::draw_row_actions(frame, app, *selected),
         Overlay::Find { text } => draw_prompt(
             frame,
             app,
@@ -1518,6 +1558,7 @@ fn draw_confirm(frame: &mut Frame<'_>, app: &mut App, message: &str, action: &mu
         ConfirmAction::DeleteSavedQuery(_) => "delete",
         ConfirmAction::DiscardEditsAndRun { .. } => "run",
         ConfirmAction::RunProtected { .. } => "run",
+        ConfirmAction::DashboardRow { .. } => "run",
     };
     let destructive = matches!(
         yes.to_ascii_lowercase().as_str(),

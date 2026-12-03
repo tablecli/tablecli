@@ -11,6 +11,7 @@ mod commands;
 mod compare;
 mod connections;
 mod crash;
+mod dashboard;
 mod demo;
 mod docker;
 mod edit;
@@ -852,6 +853,12 @@ async fn event_loop(
             }
             _ = tick.tick(), if app.is_busy() => {}
             _ = persist.tick() => app.persist_tabs(),
+            // A dashboard's next reading (its repeat, the second reading of
+            // its rates): a deadline here, not a task (ADR 0020).
+            () = tokio::time::sleep_until(
+                app.dashboard_due()
+                    .map_or_else(tokio::time::Instant::now, tokio::time::Instant::from_std),
+            ), if app.dashboard_due().is_some() => app.dashboard_timer(),
             () = tokio::time::sleep_until(crash_at.unwrap_or_else(tokio::time::Instant::now)),
                 if crash_at.is_some() => panic!("crash requested with --crash=main"),
         }

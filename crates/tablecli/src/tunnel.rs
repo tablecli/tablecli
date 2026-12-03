@@ -549,13 +549,74 @@ pub(crate) fn open(dest: &str, host: &str, port: u16) -> Result<Tunnel, String> 
     }
 }
 
+/// What opening another connection like an open one takes (the
+/// dashboard's, ADR 0020): the settings as they were used (`${env:…}`
+/// read, the tunnel's local address in place of the server's), the
+/// secrets it was opened with, and the tunnel and before-connect
+/// processes it goes through. So a second connection runs no command
+/// again, asks no keychain or password command again, and goes through
+/// the same tunnel.
+pub(crate) struct Again {
+    adapter: &'static dyn Adapter,
+    values: OptionValues,
+    secrets: BTreeMap<String, SecretString>,
+    /// The first connection's processes, held by it, not here: once it is
+    /// closed they stop, and the way to its server is gone.
+    keep: Option<Weak<Vec<Tunnel>>>,
+}
+
+impl std::fmt::Debug for Again {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // No values or secrets: a password may be in either.
+        f.debug_struct("Again")
+            .field("adapter", &self.adapter.info().id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Again {
+    /// Opens another connection, through the same tunnel.
+    pub(crate) async fn connect(&self) -> Result<Arc<dyn Connection>, String> {
+        let keep = match &self.keep {
+            None => None,
+            Some(weak) => Some(
+                weak.upgrade()
+                    .ok_or("its connection was closed, and its tunnel with it")?,
+            ),
+        };
+        let secrets = crate::connections::clone_secrets(&self.secrets);
+        let config = ConnectConfig::new(self.adapter.options(), self.values.clone(), secrets)
+            .map_err(|e| e.to_string())?;
+        let inner = self
+            .adapter
+            .connect(config)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(match keep {
+            None => inner,
+            Some(keep) => Arc::new(Tunneled { inner, _keep: keep }),
+        })
+    }
+}
+
 /// Connects with `adapter`, through a tunnel when `values` has an `ssh`
 /// destination. Used for connecting and for the form's Test button.
 pub(crate) async fn connect(
     adapter: &'static dyn Adapter,
+    values: OptionValues,
+    secrets: BTreeMap<String, SecretString>,
+) -> Result<Arc<dyn Connection>, String> {
+    connect_again(adapter, values, secrets)
+        .await
+        .map(|(conn, _)| conn)
+}
+
+/// [`connect`], also returning how to open another connection like it.
+pub(crate) async fn connect_again(
+    adapter: &'static dyn Adapter,
     mut values: OptionValues,
     mut secrets: BTreeMap<String, SecretString>,
-) -> Result<Arc<dyn Connection>, String> {
+) -> Result<(Arc<dyn Connection>, Again), String> {
     // `${env:NAME}` in any setting (also for the form's Test button).
     crate::connections::interpolate_all(&mut values, &mut secrets)?;
     // A command to run first (port-forward, VPN, `docker compose up -d`).
@@ -591,13 +652,7 @@ pub(crate) async fn connect(
         .map(|d| d.trim().to_owned())
         .filter(|d| !d.is_empty());
     let Some(dest) = dest else {
-        let config =
-            ConnectConfig::new(adapter.options(), values, secrets).map_err(|e| e.to_string())?;
-        let inner = adapter.connect(config).await.map_err(|e| e.to_string())?;
-        if keep.is_empty() {
-            return Ok(inner);
-        }
-        return Ok(Arc::new(Tunneled { inner, _keep: keep }));
+        return connect_with(adapter, values, secrets, keep).await;
     };
     if !supports(adapter) {
         return Err(format!(
@@ -622,18 +677,42 @@ pub(crate) async fn connect(
         .map_err(|e| e.to_string())??;
     values.insert("host".into(), "127.0.0.1".into());
     values.insert("port".into(), tunnel.local_port.to_string());
-    let config =
-        ConnectConfig::new(adapter.options(), values, secrets).map_err(|e| e.to_string())?;
-    let inner = adapter.connect(config).await.map_err(|e| e.to_string())?;
     keep.push(tunnel);
-    Ok(Arc::new(Tunneled { inner, _keep: keep }))
+    connect_with(adapter, values, secrets, keep).await
+}
+
+/// Connects with the settings as they are to be used, wrapping the
+/// connection with the processes it needs, and keeps what connecting
+/// again takes.
+async fn connect_with(
+    adapter: &'static dyn Adapter,
+    values: OptionValues,
+    secrets: BTreeMap<String, SecretString>,
+    keep: Vec<Tunnel>,
+) -> Result<(Arc<dyn Connection>, Again), String> {
+    let kept = crate::connections::clone_secrets(&secrets);
+    let config = ConnectConfig::new(adapter.options(), values.clone(), secrets)
+        .map_err(|e| e.to_string())?;
+    let inner = adapter.connect(config).await.map_err(|e| e.to_string())?;
+    let mut again = Again {
+        adapter,
+        values,
+        secrets: kept,
+        keep: None,
+    };
+    if keep.is_empty() {
+        return Ok((inner, again));
+    }
+    let keep = Arc::new(keep);
+    again.keep = Some(Arc::downgrade(&keep));
+    Ok((Arc::new(Tunneled { inner, _keep: keep }), again))
 }
 
 /// A connection and the processes it needs (ssh, a port-forward), which
-/// stop when it is dropped.
+/// stop when the last connection holding them is dropped.
 struct Tunneled {
     inner: Arc<dyn Connection>,
-    _keep: Vec<Tunnel>,
+    _keep: Arc<Vec<Tunnel>>,
 }
 
 impl std::fmt::Debug for Tunneled {
@@ -658,6 +737,12 @@ impl Connection for Tunneled {
 
     async fn plan(&self, sql: &str, analyze: bool) -> tablecli_core::Result<Option<Vec<String>>> {
         self.inner.plan(sql, analyze).await
+    }
+
+    async fn dashboard(
+        &self,
+    ) -> tablecli_core::Result<Option<tablecli_core::dashboard::Dashboard>> {
+        self.inner.dashboard().await
     }
 
     fn canceller(&self) -> Option<Canceller> {

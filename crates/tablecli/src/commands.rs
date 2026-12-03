@@ -94,6 +94,12 @@ pub(crate) static COMMANDS: &[CommandInfo] = &[
         "Draw the result as a chart (one with a number column)",
     ),
     c("grid", "", false, "Back to the grid from a chart"),
+    c(
+        "dashboard",
+        "",
+        false,
+        "The connection's dashboard: sessions, locks, activity",
+    ),
     c("suspend", "", false, "Back to the shell (fg returns)"),
 ];
 

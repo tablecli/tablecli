@@ -1,0 +1,583 @@
+//! Drawing the dashboard (`dashboard.rs`): its strip of pages with the
+//! refresh and repeat controls at its end, a figures page, a list of
+//! actions, a note, the row actions menu, and the row actions in the hint
+//! bar. Text from the server (a version, an error) and from the adapter
+//! (names, titles) is shown with control characters made harmless.
+
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+use tablecli_core::Value;
+use tablecli_core::dashboard::{Content, Figures, Unit};
+use unicode_width::UnicodeWidthStr;
+
+use crate::actions::Action;
+use crate::app::App;
+use crate::dashboard::{Dashboard, PageState, Read, Sample};
+use crate::ui::theme::Theme;
+
+/// Shown for a rate until there are two readings.
+pub(crate) const PENDING: &str = "…";
+
+/// Width of a figure's bar, its ends included.
+const BAR_W: usize = 12;
+
+/// `text` with every control character made harmless (one line).
+fn clean(text: &str) -> String {
+    text.chars().map(super::printable).collect()
+}
+
+/// The pane's title.
+pub(crate) fn title(d: &Dashboard, theme: &Theme) -> Vec<Span<'static>> {
+    let mut spans = vec![Span::raw(" [3] Dashboard ")];
+    if let Some(p) = d.current() {
+        spans.push(Span::styled("· ", theme.dim));
+        spans.push(Span::raw(format!("{} ", clean(&p.spec.title))));
+        match (&p.read, p.elapsed) {
+            (Read::Loading, _) => spans.push(Span::styled("· reading… ", theme.dim)),
+            (Read::Done, Some(e)) => spans.push(Span::styled(
+                format!("· {} ", crate::app::fmt_duration(e)),
+                theme.dim,
+            )),
+            _ => {}
+        }
+    }
+    spans
+}
+
+/// The first part of the results pane's title over a dashboard's grid.
+pub(crate) fn grid_title(d: &Dashboard) -> String {
+    match d.current() {
+        Some(p) => format!(" [3] Dashboard · {} ", clean(&p.spec.title)),
+        None => " [3] Dashboard ".into(),
+    }
+}
+
+/// A number from a value, if it holds one.
+pub(crate) fn number(v: &Value) -> Option<f64> {
+    match v {
+        Value::Int(i) => Some(*i as f64),
+        Value::UInt(u) => Some(*u as f64),
+        Value::Float(f) if f.is_finite() => Some(*f),
+        Value::Decimal(s) | Value::Text(s) | Value::Other(s) => s.trim().parse().ok(),
+        Value::Bool(b) => Some(f64::from(u8::from(*b))),
+        _ => None,
+    }
+}
+
+/// `n` in a readable unit: `412 MiB`, `87 %`, `3 min`, `12,345`.
+pub(crate) fn format(unit: Unit, n: f64) -> String {
+    match unit {
+        Unit::Bytes => bytes(n),
+        Unit::Percent if n.fract() == 0.0 || n >= 100.0 => format!("{n:.0} %"),
+        Unit::Percent => format!("{n:.1} %"),
+        Unit::Seconds => seconds(n),
+        Unit::Count | Unit::Text => count(n),
+    }
+}
+
+/// A rate per second of `unit`: `23 /s`, `1.5 MiB/s`.
+pub(crate) fn rate(unit: Unit, per_second: f64) -> String {
+    match unit {
+        Unit::Bytes => format!("{}/s", bytes(per_second)),
+        _ if per_second == 0.0 => "0 /s".into(),
+        _ if per_second < 10.0 => format!("{per_second:.1} /s"),
+        _ => format!("{} /s", count(per_second.round())),
+    }
+}
+
+fn count(n: f64) -> String {
+    if n.fract() != 0.0 && n.abs() < 100.0 {
+        return format!("{n:.1}");
+    }
+    let whole = n.round() as i64;
+    let digits = whole.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + 1);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if whole < 0 {
+        out.insert(0, '-');
+    }
+    out
+}
+
+fn bytes(n: f64) -> String {
+    const UNITS: [&str; 6] = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let mut v = n.max(0.0);
+    let mut u = 0;
+    while v >= 1024.0 && u + 1 < UNITS.len() {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 {
+        format!("{v:.0} {}", UNITS[0])
+    } else if v < 10.0 {
+        format!("{v:.1} {}", UNITS[u])
+    } else {
+        format!("{v:.0} {}", UNITS[u])
+    }
+}
+
+fn seconds(n: f64) -> String {
+    let s = n.max(0.0);
+    if s < 60.0 {
+        return if s < 10.0 && s.fract() != 0.0 {
+            format!("{s:.1} s")
+        } else {
+            format!("{s:.0} s")
+        };
+    }
+    let total = s as u64;
+    let (d, h, m) = (total / 86_400, total / 3600 % 24, total / 60 % 60);
+    if d > 0 {
+        format!("{d} d {h} h")
+    } else if h > 0 {
+        format!("{h} h {m} min")
+    } else {
+        format!("{m} min {} s", total % 60)
+    }
+}
+
+/// One figure as shown: its label, its value, and how full its bar is.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Cell {
+    pub(crate) label: String,
+    pub(crate) value: String,
+    pub(crate) bar: Option<f64>,
+}
+
+/// The figures of `page` from its last two readings: a counter as the
+/// rate between them (`…` until there are two), a value with a maximum
+/// as `n of max` and a bar.
+pub(crate) fn cells(page: &PageState, figures: &Figures) -> Vec<Cell> {
+    let cur = page.samples.last();
+    let prev = (page.samples.len() >= 2).then(|| &page.samples[page.samples.len() - 2]);
+    figures
+        .figures
+        .iter()
+        .map(|f| {
+            let value = cur.and_then(|s| s.get(&f.column));
+            let n = value.and_then(number);
+            let mut bar = None;
+            let text = if f.counter {
+                counter_rate(prev, cur, &f.column)
+                    .map_or_else(|| PENDING.to_owned(), |r| rate(f.unit, r))
+            } else {
+                match (value, n) {
+                    (None | Some(Value::Null), _) => "–".to_owned(),
+                    (Some(v), _) if f.unit == Unit::Text => clean(&v.to_string()),
+                    (Some(v), None) => clean(&v.to_string()),
+                    (Some(_), Some(n)) => {
+                        let max = f
+                            .max
+                            .as_deref()
+                            .and_then(|m| cur.and_then(|s| s.get(m)))
+                            .and_then(number);
+                        match max {
+                            Some(max) if max > 0.0 => {
+                                bar = Some((n / max).clamp(0.0, 1.0));
+                                format!("{} of {}", format(f.unit, n), format(f.unit, max))
+                            }
+                            _ => {
+                                if f.unit == Unit::Percent {
+                                    bar = Some((n / 100.0).clamp(0.0, 1.0));
+                                }
+                                format(f.unit, n)
+                            }
+                        }
+                    }
+                }
+            };
+            Cell {
+                label: clean(&f.label),
+                value: text,
+                bar,
+            }
+        })
+        .collect()
+}
+
+/// The rate of counter `column` between two readings; `None` until there
+/// are two, or when it went down (the statistics were reset).
+fn counter_rate(prev: Option<&Sample>, cur: Option<&Sample>, column: &str) -> Option<f64> {
+    let (prev, cur) = (prev?, cur?);
+    let a = number(prev.get(column)?)?;
+    let b = number(cur.get(column)?)?;
+    let dt = cur.at.saturating_duration_since(prev.at).as_secs_f64();
+    (b >= a && dt > 0.0).then(|| (b - a) / dt)
+}
+
+/// `▕████░░░░▏` for `fill` (0 to 1).
+fn bar(fill: f64) -> String {
+    let inner = BAR_W - 2;
+    let full = ((fill * inner as f64).round() as usize).min(inner);
+    format!("▕{}{}▏", "█".repeat(full), "░".repeat(inner - full))
+}
+
+/// Cells laid out in as many columns as fit `width`, wrapping to more
+/// rows when narrower.
+fn figure_lines(cells: &[Cell], width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let label_w = cells
+        .iter()
+        .map(|c| c.label.width())
+        .max()
+        .unwrap_or(0)
+        .min(24);
+    let value_w = cells
+        .iter()
+        .map(|c| c.value.width())
+        .max()
+        .unwrap_or(0)
+        .min(24);
+    let with_bar = cells.iter().any(|c| c.bar.is_some());
+    let cell_w = label_w + 2 + value_w + if with_bar { 1 + BAR_W } else { 0 };
+    let gap = 4;
+    let cols = ((width + gap) / (cell_w + gap)).max(1);
+    let mut lines = Vec::new();
+    for chunk in cells.chunks(cols) {
+        let mut spans = Vec::new();
+        for (i, c) in chunk.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" ".repeat(gap)));
+            }
+            let label = elide(&c.label, label_w);
+            let pad = label_w.saturating_sub(label.width());
+            spans.push(Span::styled(
+                format!("{label}{}  ", " ".repeat(pad)),
+                theme.dim,
+            ));
+            let value = elide(&c.value, value_w.max(1));
+            let pad = value_w.saturating_sub(value.width());
+            let style = if c.value == PENDING {
+                theme.dim
+            } else {
+                Style::default().add_modifier(Modifier::BOLD)
+            };
+            spans.push(Span::raw(" ".repeat(pad)));
+            spans.push(Span::styled(value, style));
+            match c.bar {
+                Some(fill) => {
+                    let style = if fill >= 0.9 {
+                        theme.error
+                    } else {
+                        theme.accent
+                    };
+                    spans.push(Span::styled(format!(" {}", bar(fill)), style));
+                }
+                None if with_bar && i + 1 < chunk.len() => {
+                    spans.push(Span::raw(" ".repeat(1 + BAR_W)));
+                }
+                None => {}
+            }
+        }
+        lines.push(Line::from(spans));
+    }
+    lines
+}
+
+/// `text` cut to `width` columns, with `…` when cut.
+fn elide(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        if out.width() + c.to_string().width() + 1 > width {
+            break;
+        }
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+/// `text` wrapped at word boundaries to `width` columns (long words cut),
+/// every line made harmless.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(8);
+    let mut out = Vec::new();
+    for raw in crate::messages::harmless(text).lines() {
+        let mut line = String::new();
+        for word in raw.split(' ') {
+            let w = word.width();
+            if !line.is_empty() && line.width() + 1 + w > width {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            if w > width {
+                for c in word.chars() {
+                    if line.width() + 1 > width {
+                        out.push(std::mem::take(&mut line));
+                    }
+                    line.push(c);
+                }
+            } else {
+                line.push_str(word);
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// The lines of what the pane shows for `d` at `width`.
+pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let styled = |text: &str, style: Style| -> Vec<Line<'static>> {
+        wrap(text, width)
+            .into_iter()
+            .map(|l| Line::styled(l, style))
+            .collect()
+    };
+    if let Some((error, text)) = d.stage_text() {
+        return styled(&text, if error { theme.error } else { theme.dim });
+    }
+    let Some(p) = d.current() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if !p.spec.about.is_empty() {
+        out.extend(styled(&p.spec.about, theme.dim));
+    }
+    if let Some(why) = &d.shared_why {
+        out.extend(styled(
+            &format!("On the tab's connection: {why}."),
+            theme.accent,
+        ));
+    }
+    if !out.is_empty() {
+        out.push(Line::raw(""));
+    }
+    match (&p.read, &p.spec.content) {
+        (_, Content::Note(note)) => out.extend(styled(note, Style::default())),
+        (_, Content::Actions(list)) => {
+            for a in list {
+                out.push(Line::styled(
+                    clean(&a.name),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ));
+                out.extend(styled(&format!("  {}", a.about), Style::default()));
+                out.extend(styled(&format!("  Locks: {}", a.locks), theme.dim));
+                out.extend(styled(&format!("  {}", a.statement), theme.accent));
+                out.push(Line::raw(""));
+            }
+            out.extend(styled(
+                "Copy a statement from the editor to run it; running them from here comes next.",
+                theme.dim,
+            ));
+        }
+        (Read::Failed(e), _) => out.extend(styled(e, theme.error)),
+        (Read::NotRun | Read::Loading, Content::Rows(_)) => {
+            out.extend(styled("Reading…", theme.dim));
+        }
+        (Read::Done, Content::Rows(_)) => out.extend(styled("No rows.", theme.dim)),
+        (_, Content::Figures(f)) if p.samples.is_empty() => {
+            out.extend(styled("Reading…", theme.dim));
+            let _ = f;
+        }
+        (_, Content::Figures(f)) => out.extend(figure_lines(&cells(p, f), width, theme)),
+    }
+    out
+}
+
+/// Draws the page into `area`, scrolled.
+pub(crate) fn render(d: &mut Dashboard, area: Rect, buf: &mut Buffer, theme: &Theme) {
+    let lines = lines(d, usize::from(area.width), theme);
+    d.drawn_rows = lines.len();
+    d.scroll.viewport = (usize::from(area.width), usize::from(area.height));
+    d.scroll.clamp((usize::from(area.width), lines.len()));
+    let top = d.scroll.offset.1;
+    let shown: Vec<Line<'static>> = lines
+        .into_iter()
+        .skip(top)
+        .take(usize::from(area.height))
+        .collect();
+    Paragraph::new(shown).render(area, buf);
+}
+
+/// The page as text, for copying.
+pub(crate) fn page_text(d: &Dashboard) -> Option<String> {
+    let theme = Theme::default();
+    let text: Vec<String> = lines(d, 100, &theme)
+        .iter()
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        })
+        .collect();
+    let text = text.join("\n");
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The refresh control and the repeat switch, as drawn.
+fn controls(d: &Dashboard) -> (&'static str, String) {
+    let every = crate::dashboard::REPEAT_EVERY.as_secs();
+    let switch = if d.repeat {
+        format!(" ● every {every} s ")
+    } else {
+        format!(" ○ every {every} s ")
+    };
+    (" ↻ ", switch)
+}
+
+/// The dashboard's strip on the first row of `inner`: its pages as labels
+/// (a click shows one), then `↻` and the repeat switch at its end, always
+/// in view. Returns the area left for the page.
+pub(crate) fn draw_strip(frame: &mut Frame<'_>, app: &mut App, inner: Rect) -> Rect {
+    use super::tabstrip::{StripHit, TabLabel, TabStrip};
+    let Some(d) = app.tabs[app.tab].dashboard_shown() else {
+        return inner;
+    };
+    if inner.height < 2 || inner.width < 4 {
+        return inner;
+    }
+    let theme = app.theme.clone();
+    let row = Rect::new(inner.x, inner.y, inner.width, 1);
+    app.areas.result_pages = row;
+    let labels: Vec<TabLabel> = d
+        .pages
+        .iter()
+        .take(d.page_count())
+        .map(|p| TabLabel::new(format!(" {} ", clean(&p.spec.name))))
+        .collect();
+    let active = d.page;
+    let (refresh, switch) = controls(d);
+    let on = d.repeat;
+    let refresh_w = u16::try_from(refresh.width()).unwrap_or(3);
+    let switch_w = u16::try_from(switch.width()).unwrap_or(14);
+    let controls_w = (refresh_w + switch_w + 1).min(row.width);
+    let strip = Rect::new(row.x, row.y, row.width.saturating_sub(controls_w + 1), 1);
+    let buf = frame.buffer_mut();
+    if !labels.is_empty() && strip.width >= 4 {
+        let hits = TabStrip {
+            labels: &labels,
+            active,
+            close: false,
+            add: false,
+        }
+        .render(strip, buf, &theme);
+        for (rect, hit) in hits {
+            if let StripHit::Select(i) | StripHit::Reveal(i) = hit {
+                app.areas.clickable.push((rect, Action::ShowResult(i)));
+            }
+        }
+    }
+    let x = row.right().saturating_sub(controls_w);
+    let (end, _) = buf.set_stringn(x, row.y, refresh, usize::from(refresh_w), theme.key);
+    app.areas
+        .clickable
+        .push((Rect::new(x, row.y, end - x, 1), Action::DashboardRefresh));
+    let sx = end + 1;
+    if sx < row.right() {
+        let style = if on { theme.tab_active } else { theme.tab };
+        let room = usize::from(row.right() - sx);
+        let (end, _) = buf.set_stringn(sx, row.y, &switch, room, style);
+        app.areas
+            .clickable
+            .push((Rect::new(sx, row.y, end - sx, 1), Action::DashboardRepeat));
+    }
+    Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1)
+}
+
+/// The row actions offered, as hints: (key, label, action).
+pub(crate) fn row_hints(app: &App) -> Vec<(String, String, Action)> {
+    app.dashboard_row_actions()
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            (
+                format!("m {}", i + 1),
+                clean(&a.label),
+                Action::DashboardRowPick(i),
+            )
+        })
+        .collect()
+}
+
+/// The menu of the row's actions (`m`, a right-click on a row): each with
+/// what it does; one that writes in the error colour.
+pub(crate) fn draw_row_actions(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
+    use super::modal::{Modal, Size, hint};
+    let actions = app.dashboard_row_actions();
+    let w = actions
+        .iter()
+        .flat_map(|a| [a.label.width() + 8, a.about.width() + 8])
+        .chain([40])
+        .max()
+        .unwrap_or(40);
+    let w = u16::try_from(w).unwrap_or(u16::MAX);
+    let h = u16::try_from(actions.len() * 2 + 1).unwrap_or(u16::MAX);
+    let (_, inner) = Modal::new("Actions on the row", Size::Fit(w, h))
+        .hints(vec![hint("⏎", "choose").primary(), hint("Esc", "close")])
+        .draw(frame, app);
+    let theme = app.theme.clone();
+    let buf = frame.buffer_mut();
+    app.areas.menu_rows.clear();
+    for (i, a) in actions.iter().enumerate() {
+        let y = inner.y + u16::try_from(i * 2).unwrap_or(u16::MAX);
+        if y >= inner.bottom() {
+            break;
+        }
+        let rect = Rect::new(inner.x, y, inner.width, 2).intersection(inner);
+        let style = if a.writes {
+            theme.error
+        } else {
+            Style::default()
+        };
+        let label = format!("{}  {}", i + 1, clean(&a.label));
+        super::put_in(buf, inner, inner.x + 1, y, &label, usize::MAX, style);
+        super::put_in(
+            buf,
+            inner,
+            inner.x + 4,
+            y + 1,
+            clean(&a.about),
+            usize::MAX,
+            theme.dim,
+        );
+        if i == selected {
+            buf.set_style(rect, theme.list_selected);
+        }
+        app.areas.menu_rows.push((rect, i));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_read_in_their_unit() {
+        assert_eq!(format(Unit::Bytes, 412.0 * 1024.0 * 1024.0), "412 MiB");
+        assert_eq!(format(Unit::Bytes, 1536.0), "1.5 KiB");
+        assert_eq!(format(Unit::Bytes, 12.0), "12 bytes");
+        assert_eq!(format(Unit::Percent, 87.0), "87 %");
+        assert_eq!(format(Unit::Percent, 99.94), "99.9 %");
+        assert_eq!(format(Unit::Seconds, 3.0), "3 s");
+        assert_eq!(format(Unit::Seconds, 250.0), "4 min 10 s");
+        assert_eq!(format(Unit::Seconds, 7300.0), "2 h 1 min");
+        assert_eq!(format(Unit::Seconds, 200_000.0), "2 d 7 h");
+        assert_eq!(format(Unit::Count, 1_234_567.0), "1,234,567");
+        assert_eq!(rate(Unit::Count, 23.4), "23 /s");
+        assert_eq!(rate(Unit::Count, 0.0), "0 /s");
+        assert_eq!(rate(Unit::Count, 0.5), "0.5 /s");
+        assert_eq!(bar(0.5), "▕█████░░░░░▏");
+    }
+
+    #[test]
+    fn wrapping_keeps_words_and_cuts_long_ones() {
+        assert_eq!(wrap("one two three", 8), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghijkl", 8), ["abcdefgh", "ijkl"]);
+        assert_eq!(wrap("a\x1b[2Jb", 20), ["a�[2Jb"]);
+    }
+}

@@ -460,8 +460,11 @@ impl Catalog {
             .filter(|n| n.session == session)
             .filter_map(|n| {
                 let e = n.entry.as_ref()?;
-                // Files are named by their location: not identifiers.
-                if matches!(e.kind, ObjectKind::Folder | ObjectKind::File) {
+                // Files are named by their location: not identifiers; the
+                // Dashboard row is no object.
+                if crate::dashboard::is_catalog_row(&n.path)
+                    || matches!(e.kind, ObjectKind::Folder | ObjectKind::File)
+                {
                     return None;
                 }
                 let parent = n

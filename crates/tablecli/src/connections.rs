@@ -66,7 +66,7 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn clone_secrets(s: &BTreeMap<String, SecretString>) -> BTreeMap<String, SecretString> {
+pub(crate) fn clone_secrets(s: &BTreeMap<String, SecretString>) -> BTreeMap<String, SecretString> {
     s.iter()
         .map(|(k, v)| (k.clone(), SecretString::from(v.expose_secret().to_owned())))
         .collect()
@@ -165,6 +165,7 @@ pub(crate) fn secret_keys(adapter: &dyn Adapter) -> Vec<&'static str> {
 /// Connects with `values`: the secret comes from `password_command` if set,
 /// else from the secret store for a saved profile, else from `secrets` (a
 /// URL's password); through an SSH tunnel when `values` asks for one.
+/// Also returns how to open another connection like it (the dashboard's).
 pub(crate) async fn open_connection(
     adapter: &'static dyn Adapter,
     values: tablecli_core::OptionValues,
@@ -172,7 +173,7 @@ pub(crate) async fn open_connection(
     profile_id: Option<String>,
     password_command: Option<String>,
     store: Arc<dyn tablecli_store::SecretStore>,
-) -> Result<Arc<dyn Connection>, String> {
+) -> Result<(Arc<dyn Connection>, crate::tunnel::Again), String> {
     if let Some(cmd) = password_command {
         // The command's output is the password; nothing is stored.
         let secret = tokio::task::spawn_blocking(move || run_password_command(&cmd))
@@ -197,7 +198,7 @@ pub(crate) async fn open_connection(
             }
         }
     }
-    crate::tunnel::connect(adapter, values, secrets).await
+    crate::tunnel::connect_again(adapter, values, secrets).await
 }
 
 impl App {
@@ -512,9 +513,14 @@ impl App {
                 store,
             )
             .await;
+            let (result, again) = match result {
+                Ok((conn, again)) => (Ok(conn), Some(Arc::new(again))),
+                Err(e) => (Err(e), None),
+            };
             let _ = tx.send(Msg::Connected {
                 session: id,
                 result,
+                again,
             });
         });
     }
@@ -660,6 +666,8 @@ impl App {
     /// catalog (collapsed, ready to reconnect); an unsaved one is removed
     /// from it — closing it is the only way to make it go away.
     pub(crate) fn disconnect(&mut self, id: SessionId) {
+        // Its dashboards close their own connections and stop.
+        self.dashboard_disconnected(id);
         let Some(s) = self.sessions.get_mut(id) else {
             return;
         };

@@ -80,6 +80,9 @@ pub(crate) struct Tab {
     /// The charts of the last run's result sets, by position, with their
     /// columns: the next run's sets take them over (`chart.rs`).
     kept_charts: Vec<Option<(Vec<tablecli_core::Column>, crate::chart::Chart)>>,
+    /// The connection's dashboard, when this is its tab (`dashboard.rs`):
+    /// while shown, its pages are the pane's pages.
+    pub(crate) dashboard: Option<Box<crate::dashboard::Dashboard>>,
 }
 
 /// A statement's messages, as a page of the results pane.
@@ -100,6 +103,8 @@ pub(crate) enum Page {
     Note(usize),
     /// The error that ended the run.
     Error,
+    /// A page of the dashboard, by index.
+    Dash(usize),
 }
 
 /// A run on a table's rows (a browse step, a preview) changes the tab
@@ -136,7 +141,7 @@ impl Tab {
         self.source = Some(next.source);
     }
 
-    fn new(
+    pub(crate) fn new(
         id: u64,
         name: String,
         session: Option<SessionId>,
@@ -165,11 +170,20 @@ impl Tab {
             pending_view: None,
             unknown_view: None,
             kept_charts: Vec::new(),
+            dashboard: None,
         }
     }
 
     /// The result set shown in the grid.
     pub(crate) fn results(&self) -> &Results {
+        // A dashboard's rows page is the grid.
+        if let Some(r) = self
+            .dashboard
+            .as_deref()
+            .and_then(crate::dashboard::Dashboard::grid)
+        {
+            return r;
+        }
         // `sets` is never empty (invariant kept by every method below).
         &self.sets[self.active]
     }
@@ -180,6 +194,13 @@ impl Tab {
     }
 
     pub(crate) fn results_mut(&mut self) -> &mut Results {
+        if let Some(r) = self
+            .dashboard
+            .as_deref_mut()
+            .and_then(crate::dashboard::Dashboard::grid_mut)
+        {
+            return r;
+        }
         &mut self.sets[self.active]
     }
 
@@ -190,6 +211,11 @@ impl Tab {
 
     /// Forgets every result set (a new run starts).
     pub(crate) fn clear_results(&mut self) {
+        // A statement run in a dashboard's tab: its result is shown, the
+        // dashboard waits behind its button.
+        if let Some(d) = &mut self.dashboard {
+            d.hide();
+        }
         self.view = crate::view::View::Grid;
         self.error_page = None;
         self.on_error_page = false;
@@ -268,6 +294,9 @@ impl Tab {
     /// messages of its statement, the messages of a statement without
     /// rows where it ran, then the error page.
     pub(crate) fn pages(&self) -> Vec<Page> {
+        if let Some(d) = self.dashboard_shown() {
+            return (0..d.page_count()).map(Page::Dash).collect();
+        }
         let mut pages = Vec::with_capacity(self.sets.len() + self.notes.len() + 1);
         if self.notes_shown() {
             let mut notes = self.notes.iter().enumerate().peekable();
@@ -292,6 +321,9 @@ impl Tab {
 
     /// The page shown.
     fn current(&self) -> Page {
+        if let Some(d) = self.dashboard_shown() {
+            return Page::Dash(d.page);
+        }
         if self.on_error_page && self.error_page().is_some() {
             Page::Error
         } else if let Some(k) = self.on_note.filter(|_| self.notes_shown()) {
@@ -302,6 +334,11 @@ impl Tab {
     }
 
     /// The text of the message shown: a note's, or the pane's message.
+    /// The dashboard, while it is what the pane shows.
+    pub(crate) fn dashboard_shown(&self) -> Option<&crate::dashboard::Dashboard> {
+        self.dashboard.as_deref().filter(|d| d.shown)
+    }
+
     pub(crate) fn message_text(&self) -> Option<&str> {
         match self.current() {
             Page::Note(k) => Some(&self.notes[k].view.text),
@@ -363,6 +400,19 @@ impl Tab {
     /// The view drawn in the pane, unless it's the grid: the message or
     /// diagram, or the error page while it's the page shown.
     pub(crate) fn pane(&mut self) -> Option<&mut dyn crate::view::PaneView> {
+        if self
+            .dashboard
+            .as_deref()
+            .is_some_and(crate::dashboard::Dashboard::is_pane)
+        {
+            return self
+                .dashboard
+                .as_deref_mut()
+                .map(|d| d as &mut dyn crate::view::PaneView);
+        }
+        if self.dashboard_shown().is_some() {
+            return None; // its rows page: the grid
+        }
         if let Page::Note(k) = self.current() {
             return Some(&mut self.notes[k].view);
         }
@@ -381,6 +431,9 @@ impl Tab {
 
     /// The scope of [`Tab::pane`], if any.
     pub(crate) fn pane_scope(&self) -> Option<crate::actions::Scope> {
+        if self.dashboard_shown().is_some() {
+            return Some(crate::actions::Scope::Dashboard);
+        }
         if let Page::Note(_) = self.current() {
             return Some(crate::actions::Scope::Message);
         }
@@ -449,6 +502,11 @@ impl Tab {
                 self.on_note = None;
                 self.on_error_page = true;
             }
+            Some(&Page::Dash(k)) => {
+                if let Some(d) = &mut self.dashboard {
+                    d.select(k);
+                }
+            }
             None => {}
         }
     }
@@ -460,6 +518,16 @@ impl Tab {
         self.editor.set_text(&text);
         self.pending_view = pending;
         self.unknown_view = unknown;
+        // A dashboard asks nothing until it is shown (`dashboard.rs`).
+        if let (Some(session), Some(crate::view::SavedView::Dashboard { page })) =
+            (self.session, &self.pending_view)
+        {
+            self.dashboard = Some(Box::new(crate::dashboard::Dashboard::new(
+                session,
+                page.clone(),
+            )));
+            self.pending_view = None;
+        }
         if let Some(state) = self
             .pending_view
             .as_ref()
@@ -486,9 +554,14 @@ impl Tab {
         // Not rebuilt yet: as it was saved; else the view's own; else what
         // a newer build saved, untouched.
         let view = self
-            .pending_view
+            .dashboard
             .as_ref()
-            .map(crate::view::SavedView::to_json)
+            .map(|d| crate::view::SavedView::dashboard(d.page_name()).to_json())
+            .or_else(|| {
+                self.pending_view
+                    .as_ref()
+                    .map(crate::view::SavedView::to_json)
+            })
             .or_else(|| self.view.saved().map(|v| v.to_json()))
             .or_else(|| self.saved_browse().map(|v| v.to_json()))
             .or_else(|| self.unknown_view.clone());
@@ -666,6 +739,8 @@ impl App {
             return;
         }
         self.tab = index.min(self.tabs.len() - 1);
+        // A dashboard behind no longer repeats.
+        self.dashboard_left_front();
         if let Some(session) = self.tabs[self.tab].session
             && self.sessions.get(session).is_some_and(|s| !s.removed)
         {
@@ -731,6 +806,9 @@ impl App {
         }
         // A run waiting for its turn never starts.
         self.forget_queued(tab.id);
+        // A dashboard's own connection is closed with its tab.
+        let (id, dashboard) = (tab.id, tab.dashboard);
+        self.dashboard_closed(id, dashboard);
         // Stop a query that would otherwise stream into nowhere (a waiting
         // one has no canceller: the run that has the turn is left alone).
         if let Some(c) = tab.running.and_then(|r| r.canceller) {

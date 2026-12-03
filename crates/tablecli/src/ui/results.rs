@@ -288,6 +288,24 @@ impl Results {
         self.order = order;
     }
 
+    /// Replaces the rows with a new reading of the same query (a dashboard
+    /// page read again): the cursor, scroll, sort, filter, hidden columns
+    /// and widths stay when the columns are the same.
+    pub(crate) fn refresh_rows(&mut self, columns: Vec<Column>, rows: Vec<Row>) {
+        if columns == self.columns {
+            self.rows.clear();
+            self.pending = Pending::default();
+            self.anchor = None;
+        } else {
+            self.set_columns(columns);
+        }
+        self.append(rows);
+        if self.index.is_some() {
+            self.rebuild_view();
+        }
+        self.row = self.row.min(self.shown().saturating_sub(1));
+    }
+
     pub(crate) fn append(&mut self, rows: Vec<Row>) {
         let sample = WIDTH_SAMPLE_ROWS
             .saturating_sub(self.rows.len())

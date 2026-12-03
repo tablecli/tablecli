@@ -250,8 +250,50 @@ fn top_bar_buttons_in_order_and_visible_at_80_columns() {
         };
         assert!(pos("tablecli") < pos("Connections"));
         assert!(pos("Connections") < pos("History"));
-        assert!(pos("History") < pos("Run"));
+        assert!(pos("History") < pos("Dashboard"));
+        assert!(pos("Dashboard") < pos("Run"));
         assert!(pos("Run") < pos("Keys"));
+    }
+    // Connected, at 80 columns: every button and the connection.
+    let mut h = Harness::new(80, 24).with_connections(&["prod"]);
+    h.app.dismiss_overlays();
+    h.app.active = Some(0);
+    h.app.sessions[0].conn = Some(Arc::new(Quiet));
+    h.draw();
+    let top = h.row(0);
+    for label in [
+        "Connections",
+        "History",
+        "Dashboard",
+        "Run",
+        "Keys",
+        "● prod",
+    ] {
+        assert!(top.contains(label), "{label:?} missing at 80 cols: {top:?}");
+    }
+    // Wide enough, the buttons show their keys too.
+    let h = Harness::new(140, 24);
+    assert!(h.row(0).contains("Dashboard (F10)"), "{}", h.row(0));
+}
+
+/// A connection that answers nothing (for drawing a connected session).
+struct Quiet;
+
+#[tablecli_core::async_trait]
+impl tablecli_core::Connection for Quiet {
+    async fn execute(
+        &self,
+        _sql: &str,
+        sink: tablecli_core::RowSink,
+    ) -> tablecli_core::Result<tablecli_core::ExecSummary> {
+        Ok(sink.finish(None).await)
+    }
+
+    async fn children(
+        &self,
+        _parent: &tablecli_core::ObjectPath,
+    ) -> tablecli_core::Result<Vec<tablecli_core::CatalogEntry>> {
+        Ok(Vec::new())
     }
 }
 

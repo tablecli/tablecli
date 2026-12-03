@@ -311,7 +311,12 @@ impl Keymap {
         self.bindings
             .iter()
             .filter(|b| b.chord == chord && !(inserting && b.chord.is_plain_char()))
-            .filter(|b| b.scope == Scope::Global || b.scope == pane)
+            // The dashboard's actions are the results pane's.
+            .filter(|b| {
+                b.scope == Scope::Global
+                    || b.scope == pane
+                    || (b.scope == Scope::Dashboard && pane == Scope::Results)
+            })
             .min_by_key(|b| (b.preset, b.scope == Scope::Global))
             .map(|b| b.action)
     }

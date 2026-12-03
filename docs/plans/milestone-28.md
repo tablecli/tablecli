@@ -27,8 +27,8 @@ Three rules for the whole milestone:
 | # | Task | Status |
 |---|---|---|
 | 28.1 | Messages from the server are shown | Done |
-| 28.2 | An adapter says what its dashboard has | Planned |
-| 28.3 | The dashboard: where it is and how it behaves | Planned |
+| 28.2 | An adapter says what its dashboard has | Done |
+| 28.3 | The dashboard: where it is and how it behaves | Done |
 | 28.4 | Postgres | Planned |
 | 28.5 | Maintenance, with what each action does | Planned |
 | 28.6 | MySQL and MariaDB | Planned |
@@ -137,6 +137,16 @@ marks it as tablecli's own. If it cannot be opened (the server is at its
 limit of connections), the dashboard says so and uses the tab's
 connection. A file database (SQLite, DuckDB) uses the tab's connection.
 
+Done: as planned (ADR 0020), except that whether the dashboard wants a
+connection of its own is a capability (`Capabilities::dashboard`: none,
+the tab's connection, its own) rather than part of `dashboard()`'s
+answer: the application must know before asking, since on a server the
+question itself goes over that connection. The plugin capabilities are
+`dashboard` and `dashboard_own_connection`. Without a connection of its
+own, a page takes the tab's connection's turn, like a plan. An Actions
+page is shown as a list (name, what it does, what it locks, the
+statement), not run yet (28.5).
+
 ## 28.3 The dashboard: where it is and how it behaves
 
 Where it is:
@@ -182,6 +192,16 @@ How it behaves:
   the next start it asks nothing of the server until it is shown.
 - Closing the tab closes the dashboard's connection. A signal that ends
   tablecli closes it like the others.
+
+Done: as planned. The keys: `F10` opens it (free in both presets), `r`
+refreshes, `R` switches the repeat, `m` opens the row's actions; on a
+rows page `r` is the dashboard's, not the grid's View row (still in the
+`?` menu). The repeat stops (it doesn't resume when the tab comes back
+in front). On an 80-column top bar the buttons drop their keys, so all
+of them and the connection show. When a long status message leaves no
+room, the hint bar drops the row actions before `Keys` and `Quit`; they
+stay in the row's menu. Its timers are deadlines of the event loop, not
+tasks, so a test settles while the repeat is on.
 
 ## 28.4 Postgres
 

@@ -203,6 +203,56 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — The dashboard tab
+
+A connection whose adapter has a dashboard gets one, in a tab of its own
+named after the connection (asking again shows that tab). It is opened
+from things on screen: a **Dashboard** button in the top bar after
+History, a **Dashboard** row first under the connection in the catalog
+(`Enter`, a double-click), the connection's actions menu, and also
+`:dashboard`, the `?` menu and `F10`, which is free in both key presets.
+On an 80-column terminal the top bar's buttons drop their keys, so every
+button and the connection still show.
+
+The pages are labels in the results pane's strip, with `↻` (refresh,
+`r`) and a repeat switch (`every 5 s`, off at first, `R`) at its end. A
+page asks the server when first shown and on refresh; the repeat reads
+the page shown every 5 seconds and stops when another tab is in front,
+when the connection closes, and after an error. A figures page reads
+twice, a second apart, and shows `…` for a rate until then; it draws each
+figure as a label, a value in a readable unit (`412 MiB`, `87 %`,
+`23 /s`), and a bar where there is a maximum, in as many columns as fit.
+Both timers are deadlines of the event loop, not tasks: a tab in the
+background sends nothing, and a test's `settle` returns while the repeat
+is on (it then fires the timer itself, `App::dashboard_timer`).
+
+A rows page is the grid itself: its `Results` is what the tab hands out
+as its result set while the page is shown, so sort, filter, copy, export
+and the cell viewer work unchanged, and a refresh keeps the cursor, sort
+and filter. It loads at most 1,000 rows and says so when there are more.
+Its row actions are in the hint bar and in a menu on the row (`m`, a
+right-click); each shows its statement (the row's values written as
+literals) and description and asks before it runs, with the production
+warning when the connection asks before writes. Those that write are not
+offered in read-only mode.
+
+The editor holds the SQL of the page shown, put there once per page so
+what is typed stays; running it gives an ordinary result in the tab, and
+the Dashboard button brings the pages back. Pages are not runs: they
+don't wait for the tab's statement or show in the history, and the query
+timeout applies to them.
+
+On a server the pages run on a connection of their own, opened when the
+dashboard is first shown from the session's settings as they were used
+(`tunnel::Again`): through the same SSH tunnel or before-connect
+process, which the second connection keeps alive too, with the secrets
+the first was opened with, so no command runs again and no password is
+asked again. It is closed with the tab, when the session disconnects,
+and, like the others, when tablecli ends. If it can't be opened, every
+page says so and runs on the tab's connection, taking its turn like a
+plan does. A dashboard tab is saved with the others and, at the next
+start, asks nothing until it is shown.
+
 ### 2026-12-03 — ADR 0020: the dashboard
 
 How the dashboard is built is written down in

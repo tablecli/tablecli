@@ -1,0 +1,825 @@
+//! The dashboard in the app, against a fake adapter whose connections say
+//! which of them ran what: the pages, where they run, when they ask, the
+//! grid of a rows page, row actions, saving and closing.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tablecli_core::dashboard::{Dashboard as Pages, Figure, Maintenance, Page, Unit};
+use tablecli_core::{
+    Adapter, AdapterInfo, Capabilities, CatalogEntry, Column, ConnectConfig, Connection,
+    DashboardSupport, Dialect, Error, ExecSummary, ObjectPath, OptionSpec, Result, RowSink, Value,
+    async_trait,
+};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::app::{App, ConfirmAction, Msg, Outcome, Overlay};
+use crate::test_support::{pump_until, settle};
+
+/// What the fake connections did: (connection number, statement), and
+/// which connections were closed.
+#[derive(Default)]
+pub(crate) struct Log {
+    ran: Mutex<Vec<(usize, String)>>,
+    closed: Mutex<Vec<usize>>,
+    opened: AtomicUsize,
+    /// Connections after this many fail to open (the server's limit).
+    pub(crate) limit: AtomicUsize,
+    /// Each reading of the figures adds this to the counter.
+    reads: AtomicUsize,
+}
+
+impl Log {
+    pub(crate) fn ran(&self) -> Vec<(usize, String)> {
+        // Never poisoned: nothing panics while holding it.
+        self.ran.lock().expect("log").clone()
+    }
+
+    /// Statements run on connection `n`.
+    pub(crate) fn on(&self, n: usize) -> Vec<String> {
+        self.ran()
+            .into_iter()
+            .filter(|(c, _)| *c == n)
+            .map(|(_, s)| s)
+            .collect()
+    }
+
+    pub(crate) fn closed(&self) -> Vec<usize> {
+        self.closed.lock().expect("log").clone()
+    }
+}
+
+pub(crate) struct Fake {
+    info: &'static AdapterInfo,
+    pub(crate) log: Arc<Log>,
+}
+
+/// A fake adapter with a dashboard (on a connection of its own).
+pub(crate) fn fake(support: DashboardSupport) -> &'static Fake {
+    let info = Box::leak(Box::new(AdapterInfo {
+        id: "fake",
+        name: "Fake",
+        dialect: Dialect::Postgres,
+        capabilities: Capabilities {
+            cancel: false,
+            ddl: false,
+            transactions: false,
+            dashboard: support,
+        },
+        url_schemes: &[],
+        file_extensions: &[],
+    }));
+    let log = Arc::new(Log::default());
+    log.limit.store(usize::MAX, Ordering::SeqCst);
+    Box::leak(Box::new(Fake { info, log }))
+}
+
+#[async_trait]
+impl Adapter for Fake {
+    fn info(&self) -> &'static AdapterInfo {
+        self.info
+    }
+
+    fn options(&self) -> &'static [OptionSpec] {
+        &[]
+    }
+
+    async fn connect(&self, _config: ConnectConfig) -> Result<Arc<dyn Connection>> {
+        let n = self.log.opened.fetch_add(1, Ordering::SeqCst) + 1;
+        if n > self.log.limit.load(Ordering::SeqCst) {
+            return Err(Error::Connect("too many connections".into()));
+        }
+        Ok(Arc::new(FakeConn {
+            n,
+            log: self.log.clone(),
+        }))
+    }
+}
+
+struct FakeConn {
+    n: usize,
+    log: Arc<Log>,
+}
+
+pub(crate) const NASTY: &str = "x\x1b]0;PWNED\x07y\x1b[2Jz\u{9b}1m";
+
+pub(crate) fn pages() -> Pages {
+    Pages {
+        pages: vec![
+            Page::figures(
+                "Overview",
+                "The server at a glance",
+                "How busy it is",
+                "SELECT figures",
+                vec![
+                    Figure::new("version", "Version", Unit::Text),
+                    Figure::new("used", "Connections", Unit::Count).of("max"),
+                    Figure::new("xact", "Transactions", Unit::Count).counter(),
+                    Figure::new("size", "Size", Unit::Bytes),
+                ],
+            ),
+            Page::rows(
+                "Sessions",
+                "Who is connected",
+                "One row per session",
+                "SELECT sessions",
+            )
+            .action(
+                "Cancel the query",
+                "Stops what the session runs",
+                "SELECT cancel({pid})",
+                true,
+            )
+            .action("Look", "Reads more about it", "SELECT look({pid})", false),
+            Page::rows(
+                "Broken",
+                "Broken",
+                "A view the role can't read",
+                "SELECT broken",
+            ),
+            Page::rows("Big", "Big", "More rows than are loaded", "SELECT big"),
+            Page::note(
+                "Queries",
+                "Statements",
+                "What ran",
+                "CREATE EXTENSION pg_stat_statements",
+            ),
+            Page::actions(
+                "Maintenance",
+                "Maintenance",
+                "Upkeep",
+                vec![Maintenance {
+                    name: "Analyze".into(),
+                    about: "Refreshes the planner's statistics".into(),
+                    locks: "Nothing that blocks".into(),
+                    statement: "ANALYZE".into(),
+                }],
+            ),
+        ],
+    }
+}
+
+#[async_trait]
+impl Connection for FakeConn {
+    async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+        self.log
+            .ran
+            .lock()
+            .expect("log")
+            .push((self.n, sql.to_owned()));
+        match sql {
+            "SELECT figures" => {
+                let k = self.log.reads.fetch_add(1, Ordering::SeqCst) as i64;
+                sink.set_columns(
+                    ["version", "used", "max", "xact", "size"]
+                        .iter()
+                        .map(|c| Column::new(*c, "int8"))
+                        .collect(),
+                );
+                let _ = sink
+                    .push(vec![
+                        Value::Text(format!("17.6 {NASTY}").into()),
+                        Value::Int(12),
+                        Value::Int(100),
+                        Value::Int(1000 + 10 * k),
+                        Value::Int(412 * 1024 * 1024),
+                    ])
+                    .await;
+            }
+            "SELECT sessions" => {
+                sink.set_columns(vec![
+                    Column::new("pid", "int4"),
+                    Column::new("query", "text"),
+                ]);
+                for (pid, q) in [(101, "select 1"), (202, "select pg_sleep(60)")] {
+                    let _ = sink
+                        .push(vec![Value::Int(pid), Value::Text(q.into())])
+                        .await;
+                }
+            }
+            "SELECT big" => {
+                sink.set_columns(vec![Column::new("n", "int4")]);
+                for i in 0..1500 {
+                    if sink.push(vec![Value::Int(i)]).await.is_break() {
+                        break;
+                    }
+                }
+            }
+            "SELECT broken" => {
+                return Err(Error::Query(
+                    "ERROR: permission denied for view secret".into(),
+                ));
+            }
+            s if s.starts_with("SELECT cancel(") || s.starts_with("SELECT look(") => {
+                sink.set_columns(vec![Column::new("ok", "bool")]);
+                let _ = sink.push(vec![Value::Bool(true)]).await;
+            }
+            _ => {}
+        }
+        Ok(sink.finish(None).await)
+    }
+
+    async fn children(&self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+        Ok(vec![CatalogEntry::branch(
+            tablecli_core::ObjectKind::Schema,
+            "public",
+        )])
+    }
+
+    async fn dashboard(&self) -> Result<Option<Pages>> {
+        self.log
+            .ran
+            .lock()
+            .expect("log")
+            .push((self.n, "dashboard()".into()));
+        Ok(Some(pages()))
+    }
+
+    async fn close(&self) -> Result<()> {
+        self.log.closed.lock().expect("log").push(self.n);
+        Ok(())
+    }
+}
+
+/// An app connected to `adapter` (its connection is number 1).
+pub(crate) async fn app_on(adapter: &'static Fake) -> (App, UnboundedReceiver<Msg>) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+        adapter,
+        tablecli_core::ParsedTarget::default(),
+    )));
+    settle(&mut app, &mut rx).await;
+    app.dismiss_overlays();
+    assert!(app.sessions[0].conn.is_some(), "{:?}", app.status);
+    (app, rx)
+}
+
+fn dash(app: &App) -> &crate::dashboard::Dashboard {
+    app.tabs[app.tab]
+        .dashboard
+        .as_deref()
+        .expect("a dashboard tab in front")
+}
+
+/// The figures as drawn: (label, value).
+fn figures(app: &App) -> Vec<(String, String)> {
+    let d = dash(app);
+    let p = d.current().expect("a page");
+    let tablecli_core::dashboard::Content::Figures(f) = &p.spec.content else {
+        panic!("not a figures page");
+    };
+    crate::ui::dashboard::cells(p, f)
+        .into_iter()
+        .map(|c| (c.label, c.value))
+        .collect()
+}
+
+fn value<'a>(figures: &'a [(String, String)], label: &str) -> &'a str {
+    &figures
+        .iter()
+        .find(|(l, _)| l == label)
+        .unwrap_or_else(|| panic!("no {label} in {figures:?}"))
+        .1
+}
+
+#[tokio::test]
+async fn opening_reads_the_first_page_on_a_connection_of_its_own() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs.len(), 2, "a tab of its own");
+    assert_eq!(app.tabs[app.tab].name, "Fake", "named after the connection");
+    assert!(dash(&app).has_own_connection());
+    // Nothing of the dashboard on the tab's connection: all on its own.
+    assert_eq!(adapter.log.on(1), Vec::<String>::new());
+    assert_eq!(adapter.log.on(2), ["dashboard()", "SELECT figures"]);
+    // The editor holds the page's SQL.
+    assert_eq!(app.tabs[app.tab].editor.text(), "SELECT figures");
+    // A counter is a rate: not shown until the second reading.
+    let f = figures(&app);
+    assert_eq!(value(&f, "Transactions"), crate::ui::dashboard::PENDING);
+    assert_eq!(value(&f, "Connections"), "12 of 100");
+    assert_eq!(value(&f, "Size"), "412 MiB");
+    assert!(!value(&f, "Version").contains('\x1b'), "harmless");
+    // The second reading is due a second later, on the event loop's timer.
+    let due = app.dashboard_due().expect("a second reading is due");
+    let wait = due.saturating_duration_since(std::time::Instant::now());
+    assert!(wait > Duration::from_millis(500) && wait <= Duration::from_secs(1));
+    app.dashboard_timer();
+    settle(&mut app, &mut rx).await;
+    let f = figures(&app);
+    assert!(value(&f, "Transactions").ends_with("/s"), "{f:?}");
+    // No more is due: the repeat is off.
+    assert_eq!(app.dashboard_due(), None);
+
+    // Asking again shows the same tab.
+    app.select_tab(0);
+    app.open_dashboard_for(0);
+    assert_eq!(app.tabs.len(), 2);
+    assert_eq!(app.tab, 1);
+}
+
+#[tokio::test]
+async fn a_rows_page_is_the_grid_with_its_sort_and_filter() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    let ti = app.tab;
+    assert_eq!(app.tabs[ti].editor.text(), "SELECT sessions");
+    assert!(app.tabs[ti].pane().is_none(), "the grid, not a view");
+    assert_eq!(app.tabs[ti].results().row_count(), 2);
+    // The grid's own filter and sort work on it, and survive a refresh.
+    app.tabs[ti].results_mut().set_filter("sleep");
+    assert_eq!(app.tabs[ti].results().row_count(), 1);
+    app.dashboard_refresh();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs[ti].results().row_count(), 1, "the filter stays");
+    assert_eq!(app.tabs[ti].results().filter_text(), "sleep");
+    assert_eq!(
+        adapter.log.on(2),
+        [
+            "dashboard()",
+            "SELECT figures",
+            "SELECT sessions",
+            "SELECT sessions"
+        ]
+    );
+    // What is typed in the editor stays: the page's SQL goes there once.
+    app.tabs[ti].editor.set_text("select mine");
+    app.dashboard_if_needed();
+    assert_eq!(app.tabs[ti].editor.text(), "select mine");
+}
+
+#[tokio::test]
+async fn a_failing_page_says_why_and_the_others_still_work() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(2));
+    settle(&mut app, &mut rx).await;
+    let text = dash(&app).message_text().expect("a message");
+    assert!(text.contains("permission denied for view secret"), "{text}");
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs[app.tab].results().row_count(), 2);
+}
+
+#[tokio::test]
+async fn a_rows_page_loads_at_most_a_thousand_rows_and_says_so() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(3));
+    settle(&mut app, &mut rx).await;
+    let r = app.tabs[app.tab].results();
+    assert_eq!(r.row_count(), 1000);
+    assert!(r.summary.as_ref().is_some_and(|s| s.truncated));
+}
+
+#[tokio::test]
+async fn row_actions_ask_first_and_put_the_row_in_as_a_literal() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    let labels: Vec<String> = app
+        .dashboard_row_actions()
+        .into_iter()
+        .map(|a| a.label)
+        .collect();
+    assert_eq!(labels, ["Cancel the query", "Look"]);
+    app.open_row_actions();
+    assert!(matches!(app.overlay, Some(Overlay::RowActions { .. })));
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    let Some(Overlay::Confirm { message, action }) = app.overlay.clone() else {
+        panic!("asks first: {:?}", app.overlay);
+    };
+    assert!(message.contains("SELECT cancel(101)"), "{message}");
+    assert!(message.contains("Stops what the session runs"), "{message}");
+    assert!(matches!(action, ConfirmAction::DashboardRow { .. }));
+    assert!(!adapter.log.on(2).iter().any(|s| s.contains("cancel")));
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    settle(&mut app, &mut rx).await;
+    assert!(
+        adapter.log.on(2).contains(&"SELECT cancel(101)".to_owned()),
+        "{:?}",
+        adapter.log.ran()
+    );
+    assert!(
+        matches!(&app.status, Some(Outcome::Info(m)) if m.contains("Cancel the query: done")),
+        "{:?}",
+        app.status
+    );
+    // The page is read again after it.
+    assert_eq!(
+        adapter.log.on(2).last().map(String::as_str),
+        Some("SELECT sessions")
+    );
+}
+
+#[tokio::test]
+async fn read_only_offers_no_action_that_writes() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.read_only = true;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    let labels: Vec<String> = app
+        .dashboard_row_actions()
+        .into_iter()
+        .map(|a| a.label)
+        .collect();
+    assert_eq!(labels, ["Look"], "only the one that reads");
+    // Nor in the hint bar.
+    let hints = crate::ui::dashboard::row_hints(&app);
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].1, "Look");
+}
+
+#[tokio::test]
+async fn the_repeat_reads_only_while_the_tab_is_in_front() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::DashboardRepeat);
+    // Settles while repeating: no task waits for the next reading.
+    settle(&mut app, &mut rx).await;
+    let due = app.dashboard_due().expect("repeating");
+    let wait = due.saturating_duration_since(std::time::Instant::now());
+    assert!(wait > Duration::from_secs(4) && wait <= Duration::from_secs(5));
+    let before = adapter.log.ran().len();
+    app.dashboard_timer();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.ran().len(), before + 1, "read again");
+    assert!(app.dashboard_due().is_some(), "and due again");
+    // Another tab in front: the repeat stops, and nothing is read.
+    app.select_tab(0);
+    assert_eq!(app.dashboard_due(), None);
+    let before = adapter.log.ran();
+    app.dashboard_timer();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.ran(), before, "nothing from the tab behind");
+    app.select_tab(1);
+    assert!(!dash(&app).repeat, "stopped, not paused");
+    assert_eq!(app.dashboard_due(), None);
+}
+
+#[tokio::test]
+async fn an_error_stops_the_repeat() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(2));
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::DashboardRepeat);
+    settle(&mut app, &mut rx).await;
+    assert!(!dash(&app).repeat);
+    assert_eq!(app.dashboard_due(), None);
+}
+
+#[tokio::test]
+async fn closing_the_tab_closes_its_connection() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    let id = app.tabs[app.tab].id;
+    app.close_tab_id(id);
+    // The close is a task of its own, which sends the app nothing.
+    let log = adapter.log.clone();
+    pump_until(
+        &mut app,
+        &mut rx,
+        "the dashboard's connection to close",
+        |_| !log.closed().is_empty(),
+    )
+    .await;
+    assert_eq!(adapter.log.closed(), [2]);
+    assert!(app.sessions[0].conn.is_some(), "the tab's connection stays");
+}
+
+#[tokio::test]
+async fn disconnecting_closes_the_dashboards_connection() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.disconnect(0);
+    let log = adapter.log.clone();
+    pump_until(
+        &mut app,
+        &mut rx,
+        "the dashboard's connection to close",
+        |_| log.closed().contains(&2),
+    )
+    .await;
+    assert!(app.reconnect.is_empty());
+}
+
+#[tokio::test]
+async fn without_a_connection_of_its_own_it_says_so_and_takes_the_turn() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    adapter.log.limit.store(1, Ordering::SeqCst);
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    let why = dash(&app).shared_why.clone().expect("says why");
+    assert!(why.contains("too many connections"), "{why}");
+    assert_eq!(adapter.log.on(1), ["dashboard()", "SELECT figures"]);
+    let text = dash(&app).message_text().unwrap_or_default();
+    assert!(text.contains("On the tab's connection"), "{text}");
+    assert!(app.turns.is_empty(), "the turn is given back");
+}
+
+#[tokio::test]
+async fn running_its_sql_gives_a_result_and_the_button_brings_it_back() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    app.run(vec!["SELECT sessions".into()]);
+    settle(&mut app, &mut rx).await;
+    let ti = app.tab;
+    assert!(
+        app.tabs[ti].dashboard_shown().is_none(),
+        "an ordinary result"
+    );
+    assert_eq!(app.tabs[ti].results().row_count(), 2);
+    assert_eq!(
+        adapter.log.on(1),
+        ["SELECT sessions"],
+        "a run, on the tab's connection"
+    );
+    app.perform(crate::actions::Action::Dashboard);
+    assert!(app.tabs[ti].dashboard_shown().is_some());
+    assert_eq!(app.tabs.len(), 2);
+}
+
+#[tokio::test]
+async fn a_saved_dashboard_asks_nothing_until_shown() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    let saved = app.tabs[app.tab].snapshot(false);
+    assert_eq!(
+        saved.view.as_deref(),
+        Some(r#"{"kind":"dashboard","page":"Sessions"}"#)
+    );
+
+    // A new run: the tab comes back behind another one.
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    let theme = crate::ui::theme::Theme::default();
+    let mut tab = crate::tabs::Tab::new(9, "Fake".into(), Some(0), &theme);
+    tab.apply_saved(&saved);
+    app.tabs.push(tab);
+    app.select_tab(0);
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.ran(), Vec::new(), "nothing asked");
+    // Shown: it asks, and shows the page it was on.
+    app.select_tab(1);
+    app.dashboard_if_needed();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.on(2), ["dashboard()", "SELECT sessions"]);
+    assert_eq!(dash(&app).page_name().as_deref(), Some("Sessions"));
+}
+
+#[tokio::test]
+async fn the_catalog_has_a_dashboard_row_first_only_with_a_dashboard() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    settle(&mut app, &mut rx).await;
+    app.catalog.first();
+    app.catalog.move_by(1);
+    let sel = app.catalog.selection().expect("a row under the connection");
+    assert_eq!(sel.name, tablecli_core::DASHBOARD);
+    assert!(crate::dashboard::is_catalog_row(&sel.path));
+    // Not offered to autocomplete as a name.
+    assert!(
+        !app.catalog
+            .names(0)
+            .iter()
+            .any(|(_, n, _)| *n == tablecli_core::DASHBOARD)
+    );
+    // Opened like a table.
+    app.open_selected_in_tab();
+    settle(&mut app, &mut rx).await;
+    assert!(app.tabs[app.tab].dashboard_shown().is_some());
+
+    let plain = fake(DashboardSupport::None);
+    let (mut app, mut rx) = app_on(plain).await;
+    settle(&mut app, &mut rx).await;
+    app.catalog.first();
+    app.catalog.move_by(1);
+    assert_eq!(
+        app.catalog.selection().map(|s| s.name).as_deref(),
+        Some("public")
+    );
+    app.open_dashboard();
+    assert_eq!(app.tabs.len(), 1, "no dashboard to open");
+}
+
+// ----- with the mouse only ------------------------------------------------------
+
+/// The app drawn on a terminal of its own, driven by clicks.
+struct Mouse {
+    term: ratatui::Terminal<ratatui::backend::TestBackend>,
+}
+
+impl Mouse {
+    fn new(w: u16, h: u16) -> Self {
+        Self {
+            term: ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h))
+                .expect("test terminal"),
+        }
+    }
+
+    fn draw(&mut self, app: &mut App) {
+        self.term.draw(|f| crate::ui::draw(f, app)).expect("draw");
+    }
+
+    fn screen(&self) -> String {
+        let b = self.term.backend().buffer();
+        (0..b.area.height)
+            .map(|y| {
+                (0..b.area.width)
+                    .map(|x| b[(x, y)].symbol())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Where `text` is on screen, from row `top` down (columns in cells).
+    fn find_below(&self, text: &str, top: u16) -> Option<(u16, u16)> {
+        let b = self.term.backend().buffer();
+        let want: Vec<String> = text.chars().map(|c| c.to_string()).collect();
+        for y in top..b.area.height {
+            for x in 0..b.area.width {
+                let fits = want.iter().enumerate().all(|(i, c)| {
+                    let cx = x + i as u16;
+                    cx < b.area.width && b[(cx, y)].symbol() == c
+                });
+                if fits {
+                    return Some((x, y));
+                }
+            }
+        }
+        None
+    }
+
+    fn find(&self, text: &str) -> Option<(u16, u16)> {
+        self.find_below(text, 0)
+    }
+
+    fn click(&mut self, app: &mut App, text: &str, button: crossterm::event::MouseButton) {
+        let (x, y) = self
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} not on screen:\n{}", self.screen()));
+        self.click_at(app, x, y, button);
+    }
+
+    fn click_at(&mut self, app: &mut App, x: u16, y: u16, button: crossterm::event::MouseButton) {
+        use crossterm::event::{Event, KeyModifiers, MouseEvent, MouseEventKind};
+        for kind in [MouseEventKind::Down(button), MouseEventKind::Up(button)] {
+            app.on_event(Event::Mouse(MouseEvent {
+                kind,
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            }));
+        }
+        self.draw(app);
+    }
+}
+
+/// Everything from something drawn on screen, at 80 × 24: the top bar's
+/// button, the page labels, the refresh and the repeat at the end of the
+/// strip, a right-click on a row, its menu, the confirmation; then the
+/// catalog's Dashboard row.
+#[tokio::test]
+async fn every_part_is_reachable_with_the_mouse_at_80_by_24() {
+    use crossterm::event::MouseButton::{Left, Right};
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    let mut m = Mouse::new(80, 24);
+    m.draw(&mut app);
+    m.click(&mut app, "Dashboard", Left);
+    settle(&mut app, &mut rx).await;
+    m.draw(&mut app);
+    assert!(
+        app.tabs[app.tab].dashboard_shown().is_some(),
+        "{}",
+        m.screen()
+    );
+    // The overview is readable at this size.
+    for text in [
+        "Connections",
+        "12 of 100",
+        "Size",
+        "412 MiB",
+        "Transactions",
+    ] {
+        assert!(
+            m.find(text).is_some(),
+            "{text:?} not shown:\n{}",
+            m.screen()
+        );
+    }
+    // A page label.
+    m.click(&mut app, "Sessions", Left);
+    settle(&mut app, &mut rx).await;
+    m.draw(&mut app);
+    assert!(m.find("pg_sleep").is_some(), "{}", m.screen());
+    // The refresh at the end of the strip.
+    let before = adapter.log.on(2).len();
+    m.click(&mut app, "↻", Left);
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.on(2).len(), before + 1, "read again");
+    // The repeat switch.
+    m.draw(&mut app);
+    m.click(&mut app, "every 5 s", Left);
+    settle(&mut app, &mut rx).await;
+    m.draw(&mut app);
+    assert!(dash(&app).repeat);
+    assert!(m.find("● every 5 s").is_some(), "{}", m.screen());
+    m.click(&mut app, "every 5 s", Left);
+    assert!(!dash(&app).repeat, "a second click stops it");
+    // The row's actions are in the hint bar.
+    app.status = None;
+    m.draw(&mut app);
+    assert!(
+        m.find("Cancel the query").is_some(),
+        "in the hint bar:\n{}",
+        m.screen()
+    );
+    // A right-click on a row: its menu.
+    let (x, y) = m.find("pg_sleep").expect("the row");
+    m.click_at(&mut app, x, y, Right);
+    assert!(
+        matches!(app.overlay, Some(Overlay::RowActions { .. })),
+        "{}",
+        m.screen()
+    );
+    m.click(&mut app, "Cancel the query", Left);
+    assert!(
+        matches!(app.overlay, Some(Overlay::Confirm { .. })),
+        "{}",
+        m.screen()
+    );
+    assert!(m.find("SELECT cancel(202)").is_some(), "{}", m.screen());
+    m.click(&mut app, "y run", Left);
+    settle(&mut app, &mut rx).await;
+    assert!(
+        adapter.log.on(2).contains(&"SELECT cancel(202)".to_owned()),
+        "{:?}",
+        adapter.log.ran()
+    );
+    // Closed, then opened again from the catalog's row (a double-click).
+    let id = app.tabs[app.tab].id;
+    app.close_tab_id(id);
+    m.draw(&mut app);
+    let (x, y) = m
+        .find_below("Dashboard", 1)
+        .unwrap_or_else(|| panic!("the catalog's row:\n{}", m.screen()));
+    m.click_at(&mut app, x, y, Left);
+    m.click_at(&mut app, x, y, Left);
+    settle(&mut app, &mut rx).await;
+    assert!(
+        app.tabs[app.tab].dashboard_shown().is_some(),
+        "a double-click on the row opens it:\n{}",
+        m.screen()
+    );
+}
