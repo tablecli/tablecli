@@ -143,6 +143,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
+
+Milestone 30 is planned ([the plan](docs/plans/milestone-30.md)), from
+what a reader of the announcement wrote the day the dashboard landed:
+the diagram is the feature they liked most and the one they had to look
+for; it should condense, and show a table with what is around it and let
+one jump from table to table; and wide columns are cut in the results
+pane with room to spare beside them. Three decisions:
+
+- **Spare width goes to the columns that are cut**, worked out from the
+  pane at hand and given back when it narrows, so nothing has to be set
+  and nothing is remembered wrongly. The cap of 40 cells stays where
+  columns do not all fit.
+- **A diagram is read around a table.** `name+` existed; it becomes the
+  way through a large schema, with two steps, a jump to any table shown
+  and a way back. A diagram of sixty tables at once is a picture nobody
+  reads.
+- **Font size, fonts**: not planned. They are the terminal's.
+
+The schema diff becomes milestone 31.
+
 ### 2026-12-03 — The dashboard in the README, with a recording
 
 The README's feature list has the dashboard, and under it

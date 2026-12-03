@@ -200,6 +200,13 @@ columns (lines over time, bars for names), columns chosen from labels on
 the chart, and the dashboard's figures over time: see
 [milestone-29.md](milestone-29.md).
 
+## Milestone 30
+
+What a first reader asked for (planned): results columns that use the
+width there is, the diagram on screen in the catalog, a diagram at three
+levels of detail, and a table with what is around it, walked from table
+to table: see [milestone-30.md](milestone-30.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -212,9 +219,9 @@ is still missing is listed at the end of
 
 ### Planned
 
-After milestones 28 and 29; each gets its own plan when its turn comes.
+After milestone 30; each gets its own plan when its turn comes.
 
-- **Schema diff** (milestone 30): two schemas or databases, on one
+- **Schema diff** (milestone 31): two schemas or databases, on one
   connection or two, compared table by table from what the structure
   page already reads (columns, keys, indexes, checks, triggers): what was
   added, removed and changed, the definitions side by side. Then a script
