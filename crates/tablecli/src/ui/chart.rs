@@ -11,7 +11,7 @@ use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::actions::{Action, Scope};
-use crate::chart::{Across, Chart, Shape, TimeForm, axis_value, human, time_form, time_label};
+use crate::chart::{Across, Chart, Shape, TimeForm, axis_time_form, axis_value, human, time_label};
 use crate::ui::theme::Theme;
 use crate::view::{Axis, Bar, Handled, PaneView, Scroll};
 
@@ -392,7 +392,7 @@ impl Chart {
         let form = self
             .data
             .time
-            .then(|| time_form(&[x.0, (x.0 + x.1) / 2.0, x.1]));
+            .then(|| axis_time_form(&[x.0, (x.0 + x.1) / 2.0, x.1], self.data.months));
         let [left, middle, right] =
             [x.0, (x.0 + x.1) / 2.0, x.1].map(|v| self.across_label(v, x.1 - x.0, form));
         // Left first, then right, then the middle, each only with a column
@@ -1264,6 +1264,28 @@ pub(crate) mod tests {
         assert_eq!(order, [3, 2, 1, 0], "shown rows, by day");
     }
 
+    /// Text of months (`2024-01`, as `strftime('%Y-%m', …)` gives) draws a
+    /// line over time, labelled as months.
+    #[test]
+    fn text_of_months_draws_a_line_labelled_by_month() {
+        let rows: Vec<Vec<Value>> = (1..=12)
+            .map(|m| vec![Value::text(format!("2024-{m:02}")), Value::Int(m * 10)])
+            .collect();
+        let mut r = charted(&["month:", "revenue:"], rows, None);
+        assert_eq!(
+            r.chart.settings.as_ref().map(|s| s.shape),
+            Some(Shape::Lines),
+            "lines, not bars"
+        );
+        let l = lines(&render(&mut r, 50, 10));
+        assert!(
+            l[9].starts_with("    2024-01") || l[9].contains(" 2024-01"),
+            "{l:#?}"
+        );
+        assert!(l[9].ends_with("2024-12"), "{l:#?}");
+        assert!(!l[9].contains("2024-01-01"), "months, not days: {l:#?}");
+    }
+
     #[test]
     fn axis_labels_take_the_shortest_form_of_time() {
         let ts = |texts: &[&str]| -> Vec<Vec<Value>> {
@@ -2053,9 +2075,9 @@ mod run_tests {
         settle(&mut app, &mut rx).await;
         assert!(app.tabs[app.tab].chart_shown());
         assert_eq!(
-            settings(&app).map(|s| (s.up, s.shape)),
-            Some((vec![2], Shape::Bars)),
-            "SQLite's dates are text: bars by the first text column"
+            settings(&app).map(|s| (s.across, s.up, s.shape)),
+            Some((Across::Column(0), vec![2], Shape::Lines)),
+            "SQLite's dates are text of ISO dates: lines over the first"
         );
         // A result without numbers: the grid.
         app.run(vec!["select 'x' as name".into()]);

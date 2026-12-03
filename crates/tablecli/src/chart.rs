@@ -37,14 +37,25 @@ pub(crate) enum Kind {
 
 /// The kind of a column from its non-null values; with none, from its
 /// type's name (a column of nulls typed `integer` still holds numbers).
+///
+/// Text whose every value is an ISO 8601 date, timestamp or month
+/// ([`iso_text`]) counts as time: SQLite has no date type, and a query
+/// that formats a date itself (`strftime`, `DATE_FORMAT`, `to_char`)
+/// returns text on any database, so for dates the database often cannot
+/// say what the column is. Numbers held as text stay text: a database
+/// that has number types said what the column is.
 pub(crate) fn kind_of<'a>(values: impl IntoIterator<Item = &'a Value>, type_name: &str) -> Kind {
     let mut kind = None;
+    let mut all_iso = true;
     for v in values {
         let k = match v {
             Value::Null => continue,
             Value::Int(_) | Value::UInt(_) | Value::Float(_) | Value::Decimal(_) => Kind::Number,
             Value::Date(_) | Value::Timestamp(_) | Value::TimestampTz(_) => Kind::Time,
-            Value::Text(_) => Kind::Text,
+            Value::Text(s) => {
+                all_iso = all_iso && iso_text(s).is_some();
+                Kind::Text
+            }
             _ => Kind::Other,
         };
         match kind {
@@ -53,7 +64,90 @@ pub(crate) fn kind_of<'a>(values: impl IntoIterator<Item = &'a Value>, type_name
             Some(_) => return Kind::Other,
         }
     }
-    kind.unwrap_or_else(|| kind_of_type(type_name))
+    match kind {
+        Some(Kind::Text) if all_iso => Kind::Time,
+        Some(k) => k,
+        None => kind_of_type(type_name),
+    }
+}
+
+/// Text that is an ISO 8601 date or time, strictly, as seconds since 1970
+/// UTC: `YYYY-MM-DD`; `YYYY-MM-DD HH:MM[:SS[.fff]]` (or with `T`); either
+/// with a zone (`Z`, `+02`, `+02:00`); or `YYYY-MM`, a month, placed at its
+/// first day. The date must exist (`2024-02-30` is text). Nothing looser:
+/// not a year alone, not `01/02/2024`, not a time of day alone.
+pub(crate) fn iso_text(text: &str) -> Option<f64> {
+    let b = text.as_bytes();
+    let digits =
+        |r: std::ops::Range<usize>| b.get(r).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
+    let num = |r: std::ops::Range<usize>| -> i64 {
+        b[r].iter().fold(0, |n, d| n * 10 + i64::from(d - b'0'))
+    };
+    // `YYYY-MM`, then `-DD`.
+    if !(digits(0..4) && b.get(4) == Some(&b'-') && digits(5..7)) {
+        return None;
+    }
+    let (y, m) = (num(0..4), num(5..7));
+    if !(1..=12).contains(&m) {
+        return None;
+    }
+    if b.len() == 7 {
+        return Some(days_from_civil(y, m, 1) as f64 * 86_400.0);
+    }
+    if !(b.get(7) == Some(&b'-') && digits(8..10)) {
+        return None;
+    }
+    let d = num(8..10);
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let days = match m {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=days).contains(&d) {
+        return None;
+    }
+    if b.len() > 10 {
+        // ` HH:MM` or `THH:MM`, `:SS`, `.fff`, a zone.
+        if !(matches!(b[10], b' ' | b'T')
+            && digits(11..13)
+            && b.get(13) == Some(&b':')
+            && digits(14..16))
+        {
+            return None;
+        }
+        let mut i = 16;
+        if b.get(i) == Some(&b':') {
+            if !digits(i + 1..i + 3) {
+                return None;
+            }
+            i += 3;
+            if b.get(i) == Some(&b'.') {
+                let start = i + 1;
+                i = start;
+                while b.get(i).is_some_and(u8::is_ascii_digit) {
+                    i += 1;
+                }
+                if i == start {
+                    return None;
+                }
+            }
+        }
+        let zone = &b[i..];
+        let zone_ok = match zone {
+            [] | [b'Z'] => true,
+            [b'+' | b'-', h1, h2] => h1.is_ascii_digit() && h2.is_ascii_digit(),
+            [b'+' | b'-', h1, h2, b':', m1, m2] => {
+                [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit())
+            }
+            _ => false,
+        };
+        if !zone_ok || num(11..13) > 23 || num(14..16) > 59 {
+            return None;
+        }
+    }
+    parse_time(text)
 }
 
 /// A column's kind from its type's name alone.
@@ -295,6 +389,8 @@ pub(crate) fn number(v: &Value) -> Option<f64> {
 pub(crate) fn instant(v: &Value) -> Option<f64> {
     match v {
         Value::Date(s) | Value::Timestamp(s) | Value::TimestampTz(s) => parse_time(s),
+        // Text that counts as time (see `kind_of`).
+        Value::Text(s) => iso_text(s),
         _ => None,
     }
 }
@@ -392,6 +488,8 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 /// How much of a time an axis label shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TimeForm {
+    /// `2026-11`, for lines whose every point is a month (`Data::months`).
+    Month,
     /// `2026-11-09`
     Date,
     /// `2026-11-09 16:15`
@@ -431,6 +529,23 @@ pub(crate) fn time_form(ts: &[f64]) -> TimeForm {
     }
 }
 
+/// The form of the axis labels `ts` of lines over time: months when every
+/// point is a month (`months`) and the labels fall in different months,
+/// else [`time_form`].
+pub(crate) fn axis_time_form(ts: &[f64], months: bool) -> TimeForm {
+    let month = |t: f64| {
+        let (y, m, _) = civil_from_days((t / 86_400.0).floor() as i64);
+        y * 12 + m
+    };
+    let mut keys: Vec<i64> = ts.iter().map(|&t| month(t)).collect();
+    keys.sort_unstable();
+    if months && keys.windows(2).all(|w| w[0] != w[1]) {
+        TimeForm::Month
+    } else {
+        time_form(ts)
+    }
+}
+
 /// A time (seconds since 1970 UTC) as `form` shows it, in UTC.
 pub(crate) fn time_label(t: f64, form: TimeForm) -> String {
     if !t.is_finite() {
@@ -441,6 +556,7 @@ pub(crate) fn time_label(t: f64, form: TimeForm) -> String {
     let (y, m, d) = civil_from_days(days);
     let (h, min, s) = (of_day / 3600, of_day / 60 % 60, of_day % 60);
     match form {
+        TimeForm::Month => format!("{y:04}-{m:02}"),
         TimeForm::Date => format!("{y:04}-{m:02}-{d:02}"),
         TimeForm::DateMinute => format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}"),
         TimeForm::DateSecond => format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}"),
@@ -550,6 +666,9 @@ pub(crate) struct Data {
     pub(crate) y: (f64, f64),
     /// Values drawn (not null, finite).
     pub(crate) drawn: usize,
+    /// Lines over time whose every point is a month's first day (or a
+    /// `YYYY-MM`): labelled as months.
+    pub(crate) months: bool,
 }
 
 /// Reads what `settings` draw from `rows` shown rows; `value(i, col)` is
@@ -584,11 +703,20 @@ pub(crate) fn build<'a>(
         }
         Shape::Lines => {
             let mut points: Vec<Point> = (0..rows)
-                .filter_map(|row| {
-                    let x = across(row)?;
-                    if x.is_finite() {
-                        Some(Point { x, row })
-                    } else {
+                .filter_map(|row| match across(row) {
+                    Some(x) if x.is_finite() => Some(Point { x, row }),
+                    // A null across is left out as a null up is; a value
+                    // that can't be placed (NaN, a text date past the rows
+                    // sampled that doesn't read as one) is left out and
+                    // counted.
+                    None if matches!(
+                        settings.across,
+                        Across::Column(c) if value(row, c).is_null()
+                    ) =>
+                    {
+                        None
+                    }
+                    _ => {
                         data.skipped += 1;
                         None
                     }
@@ -596,6 +724,13 @@ pub(crate) fn build<'a>(
                 .collect();
             // Stable: rows with the same value across keep the grid's order.
             points.sort_by(|a, b| a.x.total_cmp(&b.x));
+            // Every point a month's first day: axis labels read as months.
+            data.months = time
+                && points.len() > 1
+                && points.iter().all(|p| {
+                    let (_, _, d) = civil_from_days((p.x / 86_400.0).floor() as i64);
+                    d == 1 && p.x.rem_euclid(86_400.0) == 0.0
+                });
             data.points = points;
         }
     }
@@ -1225,7 +1360,12 @@ mod tests {
         ] {
             assert_eq!(t(bad), None, "{bad}");
         }
-        assert_eq!(instant(&Value::text("2026-01-01")), None, "text is text");
+        assert_eq!(
+            instant(&Value::text("1970-01-02")),
+            Some(86_400.0),
+            "ISO text"
+        );
+        assert_eq!(instant(&Value::text("tomorrow")), None);
         assert_eq!(instant(&Value::Date("1970-01-02".into())), Some(86_400.0));
         assert_eq!(number(&Value::Decimal(" 12.50 ".into())), Some(12.5));
         assert_eq!(
@@ -1426,6 +1566,168 @@ mod tests {
     fn names_from_the_database_are_made_harmless() {
         assert_eq!(clean("a\x1b]0;x\x07b\nc"), "a�]0;x�b↵c");
         assert_eq!(clean(&"w".repeat(1000)).chars().count(), MAX_TEXT);
+    }
+
+    #[test]
+    fn iso_dates_in_text_read_strictly() {
+        let t = |s: &str| iso_text(s);
+        assert_eq!(t("1970-01-02"), Some(86_400.0));
+        assert_eq!(
+            t("1970-02"),
+            Some(31.0 * 86_400.0),
+            "a month: its first day"
+        );
+        assert_eq!(t("1970-01-01 01:02"), Some(3720.0));
+        assert_eq!(t("1970-01-01T01:02:03"), Some(3723.0));
+        assert_eq!(t("1970-01-01 01:02:03.25"), Some(3723.25));
+        assert_eq!(t("1970-01-01 02:00Z"), Some(7200.0));
+        assert_eq!(t("1970-01-01 02:00+02"), Some(0.0));
+        assert_eq!(t("1970-01-01T02:00:00+02:00"), Some(0.0));
+        assert_eq!(t("1970-01-01 00:00-01:30"), Some(5400.0));
+        assert_eq!(
+            t("2024-02-29"),
+            Some(parse_time("2024-02-29").expect("leap"))
+        );
+        for text in [
+            "",
+            "2024",
+            "24-01-01",
+            "2024-1-01",
+            "2024-01-1",
+            "01/02/2024",
+            "2024/01/02",
+            "12:30",
+            "12:30:00",
+            "2024-13-01",
+            "2024-13-40",
+            "2023-02-29",
+            "2024-04-31",
+            "2024-00",
+            "2024-01-00",
+            "2024-01-01 24:00",
+            "2024-01-01 12:60",
+            "2024-01-01 12",
+            "2024-01-01 12:00:0",
+            "2024-01-01 12:00:00.",
+            "2024-01-01 12:00 +02",
+            "2024-01-01 12:00+2",
+            "2024-01-01 12:00+0200",
+            "2024-01-01x",
+            " 2024-01-01",
+            "2024-01-01 ",
+            "2024-01-01 12:00 BC",
+            "２０２４-01-01",
+            "infinity",
+        ] {
+            assert_eq!(t(text), None, "{text:?}");
+        }
+    }
+
+    /// The guess on text that holds dates, as SQLite and formatted dates
+    /// give them.
+    #[test]
+    fn text_of_iso_dates_counts_as_time() {
+        let text = |values: &[&str]| -> Vec<Value> {
+            values
+                .iter()
+                .map(|v| {
+                    if v.is_empty() {
+                        Value::Null
+                    } else {
+                        Value::text(*v)
+                    }
+                })
+                .collect()
+        };
+        let guess_of = |across: &[Value], type_name: &str| {
+            let kinds = [kind_of(across, type_name), Kind::Number];
+            let columns = [Column::new("week", type_name), Column::new("revenue", "")];
+            guess(&columns, &kinds, &[false, false])
+        };
+        let lines = |across| {
+            Some(Settings {
+                across,
+                up: vec![1],
+                shape: Shape::Lines,
+            })
+        };
+        let bars = Some(Settings {
+            across: Across::Column(0),
+            up: vec![1],
+            shape: Shape::Bars,
+        });
+        // Dates as text, a null among them: lines over them.
+        let weeks = text(&["2024-01-01", "", "2024-01-08", "2024-01-15 00:00:00"]);
+        assert_eq!(kind_of(&weeks, ""), Kind::Time);
+        assert_eq!(guess_of(&weeks, ""), lines(Across::Column(0)));
+        // Months as text: lines.
+        let months = text(&["2024-01", "2024-02", "2024-03"]);
+        assert_eq!(guess_of(&months, ""), lines(Across::Column(0)));
+        // Mixed text stays text: bars.
+        let mixed = text(&["2024-01-01", "soon", "2024-01-08"]);
+        assert_eq!(kind_of(&mixed, ""), Kind::Text);
+        assert_eq!(guess_of(&mixed, ""), bars);
+        let wrong = text(&["2024-13-40", "2024-01-08"]);
+        assert_eq!(guess_of(&wrong, ""), bars, "not a real date");
+        // A sample of nulls is not time (no type: nothing to put across).
+        let nulls = text(&["", ""]);
+        assert_eq!(kind_of(&nulls, ""), Kind::Other);
+        assert_eq!(guess_of(&nulls, ""), lines(Across::Position));
+        // Numbers held as text are still text.
+        assert_eq!(kind_of(&text(&["12", "3.5"]), ""), Kind::Text);
+        // A column typed as a date is unchanged.
+        let dates = [Value::Date("2024-01-01".into())];
+        assert_eq!(kind_of(&dates, "date"), Kind::Time);
+        // The Across list says what it holds.
+        let names = ["week".to_owned(), "revenue".to_owned()];
+        let settings = lines(Across::Column(0)).expect("settings");
+        let hints: Vec<&str> =
+            choices(Pick::Across, &names, &[Kind::Time, Kind::Number], &settings)
+                .iter()
+                .map(|c| c.hint)
+                .collect();
+        assert_eq!(hints, ["1, 2, 3…", "time", "number"]);
+    }
+
+    /// A text date past the rows sampled that doesn't read as one is left
+    /// out and counted, not put anywhere.
+    #[test]
+    fn a_text_date_that_does_not_read_is_left_out_and_counted() {
+        let rows = [
+            [Value::text("2024-01-02"), Value::Int(2)],
+            [Value::text("someday"), Value::Int(9)],
+            [Value::Null, Value::Int(7)],
+            [Value::text("2024-01-01"), Value::Int(1)],
+        ];
+        let settings = Settings {
+            across: Across::Column(0),
+            up: vec![1],
+            shape: Shape::Lines,
+        };
+        let data = built(&rows, &settings, &[Kind::Time, Kind::Number]);
+        let order: Vec<usize> = data.points.iter().map(|p| p.row).collect();
+        assert_eq!(
+            order,
+            [3, 0],
+            "by date, the unreadable and the null left out"
+        );
+        assert_eq!(data.skipped, 1, "the unreadable one counted, not the null");
+        assert!(!data.months);
+        // Months: flagged for month labels.
+        let months = [
+            [Value::text("2024-01"), Value::Int(1)],
+            [Value::text("2024-03"), Value::Int(3)],
+        ];
+        assert!(built(&months, &settings, &[Kind::Time, Kind::Number]).months);
+        let t = |s: &str| iso_text(s).expect(s);
+        let ts = [
+            t("2024-01"),
+            (t("2024-01") + t("2024-12")) / 2.0,
+            t("2024-12"),
+        ];
+        assert_eq!(axis_time_form(&ts, true), TimeForm::Month);
+        assert_eq!(axis_time_form(&ts, false), TimeForm::Date);
+        assert_eq!(time_label(t("2024-12"), TimeForm::Month), "2024-12");
     }
 
     #[test]

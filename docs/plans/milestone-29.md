@@ -33,7 +33,20 @@ its own: from a result's columns and loaded rows to a chart's settings.
 A column **counts as numbers** when its values are integers, floats or
 decimals (nulls aside). It **counts as time** when they are dates or
 timestamps, with or without a zone. A text column whose every value
-parses as a number is still text: the database said what it is.
+parses as a number is still text: the database said what it is. Dates
+are the exception: a text column counts as time when every non-null
+value sampled (at least one) is an ISO 8601 date (`YYYY-MM-DD`), a date
+and time (`YYYY-MM-DD HH:MM[:SS[.fff]]` or with `T`, optionally with a
+zone `Z`, `+02`, `+02:00`) or a month (`YYYY-MM`, placed at its first
+day), and a real one. SQLite has no date type, and a query that formats
+a date itself returns text on any database: there the database cannot
+say what the column is.
+
+Done: text of ISO dates counts as time (the exception above, added after
+the first version, which drew a query by week on SQLite as 52 bars). A
+later row past the sample that doesn't read as a date is left out and
+counted in the title with the NaN values. Lines whose every point is a
+month are labelled as months (`2024-01`).
 
 | The result has | Across | Up | Drawn as |
 |---|---|---|---|

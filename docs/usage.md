@@ -606,7 +606,12 @@ The first chart is guessed from the columns:
 
 What a column holds comes from its values: integers, floats and decimals
 are numbers, dates and timestamps are time. A text column whose values
-read as numbers stays text. Keys (`PK`, `→ table` in the header) and
+read as numbers stays text, but one whose values are all ISO dates
+(`2024-01-15`), dates and times (`2024-01-15 10:30`, `2024-01-15T10:30:00Z`)
+or months (`2024-01`) counts as time: SQLite has no date type, and a
+query that formats its dates (`strftime`, `DATE_FORMAT`, `to_char`)
+returns text. A later row that doesn't read as a date is left out and
+counted in the title. Lines of months are labelled `2024-01`. Keys (`PK`, `→ table` in the header) and
 columns named `id` or ending in `_id` are left out of the guess; they can
 still be chosen.
 

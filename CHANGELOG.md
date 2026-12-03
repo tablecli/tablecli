@@ -143,6 +143,45 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A text column of ISO dates counts as time
+
+A query by week on SQLite (`select date(ordered_at, 'weekday 0', '-6
+days') as week, round(sum(total)) …`) drew 52 bars: SQLite has no date
+type, and a computed column has no declared type at all, so `week` was
+text, and text gives bars. The same happens on any database when the
+query formats the date itself (`strftime`, MySQL's `DATE_FORMAT`,
+Postgres' `to_char`), and "something by day" is the most common chart
+there is.
+
+A text column now counts as time when every non-null value in the rows
+already sampled (the first 1,000 loaded), and at least one, is an ISO
+8601 date in one of a few strict forms: `YYYY-MM-DD`; `YYYY-MM-DD
+HH:MM[:SS[.fff]]` or with `T`; either with a zone (`Z`, `+02`,
+`+02:00`); or `YYYY-MM`, a month, placed at its first day. The date must
+exist (`2024-13-40` and `2023-02-29` are text). Nothing looser: not a
+year alone, not `01/02/2024`, not a time of day alone.
+
+- **Why dates and not numbers held as text:** a database that has number
+  types said what a column is when it returns text, and the plan's rule
+  stands for numbers. For dates the database often cannot say: SQLite
+  has no such type, and a formatted date is text everywhere. The strict
+  forms keep text that merely looks like a date out (a code, a version).
+- **A later row that doesn't read** (past the sample) is left out of the
+  line and counted in the title with the NaN values, never placed
+  somewhere. Rows whose value across is null are left out as before,
+  uncounted; a date column whose value can't be placed (`infinity`) is
+  now counted too.
+- **Months read as months:** lines whose every point is a month's first
+  day (or a `YYYY-MM`) are labelled `2024-01` when the axis' labels fall
+  in different months; it fitted the "shortest form" code as one more
+  form.
+- The Across list says `time` for such a column; a column typed as a
+  date is unchanged.
+
+Checked on the demo database (`docs/demo/make-demo-db.sh`) at 80×24:
+the query above draws a line over the weeks, and a query by
+`strftime('%Y-%m', …)` a line labelled by month.
+
 ### 2026-12-03 — A page of messages offers no chart
 
 Charts and the server's messages were built side by side; together, a
