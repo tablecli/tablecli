@@ -24,14 +24,29 @@ pub(crate) fn draws(info: &tablecli_core::AdapterInfo) -> bool {
     info.capabilities.diagram
 }
 
-/// A diagram read and laid out, ready to show.
+pub(crate) use draw::Detail;
+
+/// A diagram of more tables than this opens at [`Detail::Keys`]: at
+/// Columns it would be mostly scrolling.
+pub(crate) const KEYS_PAST: usize = 40;
+
+/// The level a diagram of `tables` tables opens at.
+pub(crate) fn opening_detail(tables: usize) -> Detail {
+    if tables > KEYS_PAST {
+        Detail::Keys
+    } else {
+        Detail::Columns
+    }
+}
+
+/// A diagram read and laid out (in the background), ready to show.
 #[derive(Debug)]
 pub(crate) struct Loaded {
-    pub(crate) diagram: Diagram,
-    pub(crate) drawing: draw::Drawing,
-    /// What was asked for: the database or schema, and the tables.
-    pub(crate) parent: ObjectPath,
-    pub(crate) picks: Vec<Pick>,
+    /// Its tables drawn, with what was asked for (the database or schema,
+    /// and the tables).
+    pub(crate) view: DiagramView,
+    /// It opened at Keys because it is large (not saved at a level).
+    pub(crate) large: bool,
 }
 
 /// What [`App::draw_text_diagram`] did.
@@ -45,36 +60,123 @@ pub(crate) enum TextDiagram {
     Invalid(String),
 }
 
+/// The list a label of the diagram's first row opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Choose {
+    /// `Detail: columns ▾`: what a box shows.
+    Detail,
+}
+
+/// Where the last frame drew the first row's labels and the drawing.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Drawn {
+    pub(crate) labels: Vec<(ratatui::layout::Rect, crate::actions::Action)>,
+    /// The part of the pane showing the drawing (under the labels).
+    pub(crate) body: ratatui::layout::Rect,
+}
+
 /// The drawing shown in a tab's results pane, and where it's scrolled.
 #[derive(Debug, Default)]
 pub(crate) struct DiagramView {
+    /// The tables drawn, kept to draw them again at another level.
+    pub(crate) shown: std::sync::Arc<Diagram>,
+    pub(crate) detail: Detail,
     pub(crate) drawing: draw::Drawing,
+    /// The full diagram of what is drawn (every column), whatever the
+    /// level: what `y` copies and the editor holds.
     pub(crate) mermaid: String,
     pub(crate) tables: usize,
     pub(crate) links: usize,
     pub(crate) skipped: usize,
     /// The visible part of the drawing.
     pub(crate) scroll: crate::view::Scroll,
-    /// The table found with `/`, outlined.
+    /// The table found with `/` or clicked, outlined.
     pub(crate) found: Option<usize>,
     /// The connection the diagram was read from, and each table's path and
     /// name (by index), to open a table from it.
     pub(crate) session: Option<SessionId>,
     pub(crate) paths: Vec<(ObjectPath, String)>,
-    /// What was asked for (the database or schema, the tables), to
-    /// rebuild it after a restart; `None` when it didn't come from `:erd`.
-    pub(crate) source: Option<(ObjectPath, Vec<Pick>)>,
+    /// The database or schema it was read from, to rebuild it after a
+    /// restart; `None` when it didn't come from a database (Mermaid text).
+    pub(crate) parent: Option<ObjectPath>,
+    /// The tables asked for (all of them when empty).
+    pub(crate) picks: Vec<Pick>,
+    /// Said on the first row after the labels until the next change (a
+    /// level chosen for a large diagram).
+    pub(crate) note: Option<String>,
+    pub(crate) drawn: Drawn,
 }
 
 impl DiagramView {
+    /// `shown`, drawn at `detail`.
+    pub(crate) fn new(shown: Diagram, detail: Detail) -> Self {
+        let mut view = Self {
+            detail,
+            ..Self::default()
+        };
+        view.show(shown);
+        view
+    }
+
+    /// Draws `shown` instead of what was drawn, at the same level.
+    pub(crate) fn show(&mut self, shown: Diagram) {
+        self.drawing = draw::draw(&shown, self.detail);
+        self.mermaid = shown.mermaid();
+        self.tables = shown.tables.len();
+        self.links = shown.links().len();
+        self.skipped = shown.skipped;
+        self.paths = shown
+            .tables
+            .iter()
+            .map(|t| (t.path.clone(), t.name.clone()))
+            .collect();
+        self.found = None;
+        self.shown = std::sync::Arc::new(shown);
+    }
+
     /// The drawing's size: (columns, rows).
     pub(crate) fn content(&self) -> (usize, usize) {
         (self.drawing.width, self.drawing.height())
     }
 
+    /// Draws the same tables at `detail`: laid out again (smaller boxes
+    /// may fit where bigger ones scrolled), the lines unchanged. The
+    /// outlined table stays outlined and in view; without one, the table
+    /// nearest the middle of the view stays there.
+    pub(crate) fn set_detail(&mut self, detail: Detail) {
+        if detail == self.detail {
+            return;
+        }
+        let keep = self.found.or_else(|| self.near_middle());
+        self.detail = detail;
+        self.drawing = draw::draw(&self.shown, detail);
+        self.note = None;
+        if let Some(table) = keep {
+            self.scroll_to(table);
+        } else {
+            let content = self.content();
+            self.scroll.clamp(content);
+        }
+    }
+
+    /// The table whose box's middle is nearest the middle of the view.
+    fn near_middle(&self) -> Option<usize> {
+        let (ox, oy) = self.scroll.offset;
+        let (vw, vh) = self.scroll.viewport;
+        let (mx, my) = (ox + vw / 2, oy + vh / 2);
+        self.drawing
+            .boxes
+            .iter()
+            .min_by_key(|b| {
+                let (bx, by) = (b.x + b.width / 2, b.y + b.height / 2);
+                bx.abs_diff(mx).pow(2) + (by.abs_diff(my) * 2).pow(2)
+            })
+            .map(|b| b.table)
+    }
+
     /// Scrolls so table `table`'s box is in the middle (or as near as the
-    /// edges allow) and outlines it.
-    pub(crate) fn center_on(&mut self, table: usize) {
+    /// edges allow).
+    pub(crate) fn scroll_to(&mut self, table: usize) {
         let Some(b) = self.drawing.boxes.iter().find(|b| b.table == table) else {
             return;
         };
@@ -88,7 +190,29 @@ impl DiagramView {
         self.scroll.offset = (cx, cy);
         let content = self.content();
         self.scroll.clamp(content);
-        self.found = Some(table);
+    }
+
+    /// Scrolls so table `table`'s box is in the middle (or as near as the
+    /// edges allow) and outlines it.
+    pub(crate) fn center_on(&mut self, table: usize) {
+        if self.drawing.boxes.iter().any(|b| b.table == table) {
+            self.scroll_to(table);
+            self.found = Some(table);
+        }
+    }
+
+    /// The entries of `choose`'s list.
+    pub(crate) fn entries(&self, choose: Choose) -> Vec<crate::ui::labels::Entry> {
+        match choose {
+            Choose::Detail => Detail::ALL
+                .into_iter()
+                .map(|d| crate::ui::labels::Entry {
+                    label: d.name().to_owned(),
+                    hint: d.about().to_owned(),
+                    chosen: d == self.detail,
+                })
+                .collect(),
+        }
     }
 
     /// Table labels matching `query` (fuzzy), best first; all, in order,
@@ -193,7 +317,7 @@ impl App {
             return;
         };
         let session = sel.session;
-        self.request_diagram(session, parent, picks, None);
+        self.request_diagram(session, parent, picks, None, None);
     }
 
     /// Whether the catalog's selection has a diagram: a table, or a
@@ -258,7 +382,7 @@ impl App {
         }
         let shown = self.tabs.iter().position(|t| {
             t.view.diagram().is_some_and(|v| {
-                v.session == Some(session) && v.source.as_ref().is_some_and(|s| s.0.is_root())
+                v.session == Some(session) && v.parent.as_ref().is_some_and(ObjectPath::is_root)
             })
         });
         if let Some(ti) = shown {
@@ -266,17 +390,19 @@ impl App {
             self.set_focus(Focus::Results);
             return;
         }
-        self.request_diagram(session, ObjectPath::root(), Vec::new(), None);
+        self.request_diagram(session, ObjectPath::root(), Vec::new(), None, None);
     }
 
     /// Reads and lays out the diagram in the background; it arrives as
-    /// [`Msg::Diagram`], for a new tab or to redraw tab `tab` (by id).
+    /// [`Msg::Diagram`], for a new tab or to redraw tab `tab` (by id), at
+    /// `detail` when it was saved at one.
     fn request_diagram(
         &mut self,
         id: SessionId,
         parent: ObjectPath,
         picks: Vec<Pick>,
         tab: Option<u64>,
+        detail: Option<Detail>,
     ) {
         let Some(session) = self.sessions.get(id) else {
             return;
@@ -296,16 +422,19 @@ impl App {
         self.status = Some(Outcome::Info(format!("Reading the tables of {title}…")));
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let result = tablecli_core::erd::diagram(conn.as_ref(), dialect, &parent, &picks)
+            let result = tablecli_core::erd::read(conn.as_ref(), dialect, &parent, &picks)
                 .await
-                .map(|diagram| {
-                    // About 10 ms for the 300-table maximum.
-                    let drawing = draw::draw(&diagram);
+                .map(|read| {
+                    let tables = read.shown.tables.len();
+                    let level = detail.unwrap_or_else(|| opening_detail(tables));
+                    // Laid out here: about 10 ms for the 300-table maximum.
+                    let mut view = DiagramView::new(read.shown, level);
+                    view.session = Some(id);
+                    view.parent = Some(parent);
+                    view.picks = picks;
                     Box::new(Loaded {
-                        diagram,
-                        drawing,
-                        parent,
-                        picks,
+                        view,
+                        large: detail.is_none() && level == Detail::Keys,
                     })
                 })
                 .map_err(|e| e.to_string());
@@ -346,7 +475,10 @@ impl App {
             return;
         };
         match saved.as_diagram() {
-            Some((parent, picks)) => self.request_diagram(session, parent, picks, Some(id)),
+            Some((parent, picks)) => {
+                let detail = saved.diagram_detail();
+                self.request_diagram(session, parent, picks, Some(id), detail);
+            }
             None => self.tabs[self.tab].show_message(
                 crate::view::Tone::Error,
                 "This diagram was saved by a newer tablecli; :erd draws it again",
@@ -365,12 +497,7 @@ impl App {
         if tab.is_some() && into.is_none() {
             return; // the tab was closed meanwhile
         }
-        let Loaded {
-            diagram,
-            drawing,
-            parent,
-            picks,
-        } = match result {
+        let Loaded { mut view, large } = match result {
             Ok(d) => *d,
             Err(e) => {
                 let message = format!("Diagram: {e}");
@@ -382,7 +509,7 @@ impl App {
                 return;
             }
         };
-        if diagram.tables.is_empty() {
+        if view.tables == 0 {
             let message = format!("No tables in {title}");
             if let Some(i) = into {
                 self.tabs[i].show_message(crate::view::Tone::Success, message.clone());
@@ -390,21 +517,16 @@ impl App {
             self.status = Some(Outcome::Info(message));
             return;
         }
-        let mermaid = diagram.mermaid();
-        let view = DiagramView {
-            drawing,
-            tables: diagram.tables.len(),
-            links: diagram.links().len(),
-            skipped: diagram.skipped,
-            mermaid: mermaid.clone(),
-            session: Some(session),
-            paths: diagram
-                .tables
-                .iter()
-                .map(|t| (t.path.clone(), t.name.clone()))
-                .collect(),
-            source: Some((parent, picks)),
-            ..DiagramView::default()
+        let mermaid = view.mermaid.clone();
+        let said = if large {
+            let note = format!(
+                "{} tables: drawn at keys; d (or a click on Detail) shows the columns",
+                view.tables
+            );
+            view.note = Some(note.clone());
+            Some(note)
+        } else {
+            None
         };
         if let Some(i) = into {
             // Redrawn in place: the text follows the database as it is now.
@@ -414,12 +536,13 @@ impl App {
             }
             tab.view = crate::view::View::Diagram(Box::new(view));
             if i == self.tab {
-                self.status = Some(Outcome::Info(
-                    "Diagram redrawn from the database: / finds a table, Enter opens it".into(),
-                ));
+                self.status = Some(Outcome::Info(said.unwrap_or_else(|| {
+                    "Diagram redrawn from the database: / finds a table, Enter opens it".into()
+                })));
             }
             return;
         }
+        let skipped = view.skipped;
         self.active = Some(session);
         self.new_tab(Some(format!("{title} diagram")));
         let tab = &mut self.tabs[self.tab];
@@ -427,12 +550,13 @@ impl App {
         tab.view = crate::view::View::Diagram(Box::new(view));
         self.insert = false;
         self.set_focus(Focus::Results);
-        self.status = Some(Outcome::Info(if diagram.skipped > 0 {
+        self.status = Some(Outcome::Info(if skipped > 0 {
             format!(
-                "Diagram of the first {} tables ({} more left out): / finds a table, Enter opens it",
+                "Diagram of the first {} tables ({skipped} more left out): / finds a table, Enter opens it",
                 tablecli_core::erd::MAX_TABLES,
-                diagram.skipped
             )
+        } else if let Some(said) = said {
+            said
         } else {
             "Diagram: / finds a table, Enter opens it, y copies the Mermaid".to_owned()
         }));
@@ -502,22 +626,17 @@ impl App {
             );
             return TextDiagram::Drawn;
         }
-        // About 10 ms for 300 tables.
-        let drawing = draw::draw(&diagram);
-        let view = DiagramView {
-            drawing,
-            tables: diagram.tables.len(),
-            links: diagram.links().len(),
-            mermaid: text,
-            // Not from a connection: Enter looks the table up by name.
-            session: None,
-            paths: diagram
-                .tables
-                .iter()
-                .map(|t| (t.path.clone(), t.name.clone()))
-                .collect(),
-            ..DiagramView::default()
-        };
+        // About 10 ms for 300 tables. Not from a connection: Enter looks
+        // the table up by name. A large one opens at Keys, as from `:erd`.
+        let detail = opening_detail(diagram.tables.len());
+        let mut view = DiagramView::new(diagram, detail);
+        view.mermaid = text;
+        if detail == Detail::Keys {
+            view.note = Some(format!(
+                "{} tables: drawn at keys; d (or a click on Detail) shows the columns",
+                view.tables
+            ));
+        }
         self.tabs[i].view = crate::view::View::Diagram(Box::new(view));
         TextDiagram::Drawn
     }
@@ -575,6 +694,71 @@ impl App {
             .map(|v| v.mermaid.clone())
         {
             self.copy(&text, "the Mermaid diagram");
+        }
+    }
+
+    /// The list of a label of the diagram's first row (`d`, a click on
+    /// `Detail`), on the current choice.
+    pub(crate) fn open_diagram_choose(&mut self, choose: Choose) {
+        let Some(view) = self.tabs[self.tab].view.diagram() else {
+            return;
+        };
+        let selected = view
+            .entries(choose)
+            .iter()
+            .position(|e| e.chosen)
+            .unwrap_or(0);
+        self.push_overlay(Overlay::DiagramChoose { choose, selected });
+    }
+
+    /// The list of a diagram's label: `↑↓` select, `Enter` (or a click)
+    /// takes one, `Esc` closes.
+    pub(crate) fn on_diagram_choose_key(&mut self, key: KeyEvent) {
+        let n = match (&self.overlay, self.tabs[self.tab].view.diagram()) {
+            (Some(Overlay::DiagramChoose { choose, .. }), Some(view)) => {
+                view.entries(*choose).len()
+            }
+            _ => return self.close_overlay(),
+        };
+        let Some(Overlay::DiagramChoose { choose, selected }) = &mut self.overlay else {
+            return;
+        };
+        if crate::ui::labels::move_in_list(selected, n, key.code) {
+            return;
+        }
+        let (choose, i) = (*choose, *selected);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.close_overlay(),
+            KeyCode::Enter => self.take_diagram_choice(choose, i),
+            _ => {}
+        }
+    }
+
+    /// A click on entry `i` of a diagram's list.
+    pub(crate) fn click_diagram_choose(&mut self, i: usize) {
+        if let Some(Overlay::DiagramChoose { selected, .. }) = &mut self.overlay {
+            *selected = i;
+        }
+        self.on_diagram_choose_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    }
+
+    /// Takes entry `i` of `choose`'s list, and closes it.
+    fn take_diagram_choice(&mut self, choose: Choose, i: usize) {
+        self.close_overlay();
+        let Some(view) = self.tabs[self.tab].view.diagram_mut() else {
+            return;
+        };
+        match choose {
+            Choose::Detail => {
+                if let Some(&detail) = Detail::ALL.get(i) {
+                    view.set_detail(detail);
+                    self.status = Some(Outcome::Info(format!(
+                        "Diagram at {}: {}",
+                        detail.name(),
+                        detail.about()
+                    )));
+                }
+            }
         }
     }
 
@@ -761,14 +945,15 @@ mod text_tests {
         // A drawing from `:erd` whose text is unchanged stays as it is,
         // with what it needs to be rebuilt from the database.
         let mut view = crate::ui::diagram::tests::view(2);
-        let source = (ObjectPath::root(), Pick::parse("orders+"));
-        view.source = Some(source.clone());
+        view.parent = Some(ObjectPath::root());
+        view.picks = Pick::parse("orders+");
         view.mermaid = format!("{SHOP}\n");
         a.tabs[0].view = View::Diagram(Box::new(view));
         a.tabs[0].editor.set_text(SHOP);
         a.run_all();
         let kept = a.tabs[0].view.diagram().expect("kept");
-        assert_eq!(kept.source, Some(source));
+        assert_eq!(kept.parent, Some(ObjectPath::root()));
+        assert_eq!(kept.picks, Pick::parse("orders+"));
     }
 
     #[test]

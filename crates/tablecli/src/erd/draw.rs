@@ -3,7 +3,8 @@
 //! table down to the one holding the key. The layout (levels, order within
 //! a level, line routing) is `ascii-dag`'s (ADR 0014); this module sizes
 //! and paints the boxes and keeps where each one landed, for colouring and
-//! for finding a table.
+//! for finding a table. At a lower [`Detail`] the boxes hold less and are
+//! smaller; the same layout places them, so the lines are the same.
 
 use ascii_dag::render::engine::{NodePaintCtx, NodeRegion};
 use ascii_dag::{CustomNode, Graph, RenderOptions};
@@ -16,6 +17,45 @@ const MAX_TYPE: usize = 20;
 /// Most columns listed in a box; past it, key columns first, then `… N
 /// more`.
 const MAX_COLUMNS: usize = 24;
+
+/// How much a box shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Detail {
+    /// The table's name and its columns (up to [`MAX_COLUMNS`], keys
+    /// first).
+    #[default]
+    Columns,
+    /// The name, the primary key and the foreign key columns.
+    Keys,
+    /// The name only.
+    Names,
+}
+
+impl Detail {
+    pub(crate) const ALL: [Self; 3] = [Self::Columns, Self::Keys, Self::Names];
+
+    /// As shown on the diagram's first row and saved with the tab.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Columns => "columns",
+            Self::Keys => "keys",
+            Self::Names => "names",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.name() == name)
+    }
+
+    /// What a box holds at this level, for the list.
+    pub(crate) fn about(self) -> &'static str {
+        match self {
+            Self::Columns => "every column, keys first",
+            Self::Keys => "primary and foreign keys",
+            Self::Names => "the table's name",
+        }
+    }
+}
 
 /// A table's box in the drawing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,9 +136,15 @@ fn cut(text: &str, width: usize) -> String {
 }
 
 /// A box's contents: the column lines (aligned name, type, keys) and where
-/// the type and keys start.
-fn box_lines(diagram: &Diagram, i: usize) -> (Vec<String>, usize, usize) {
-    let columns = diagram.columns(i);
+/// the type and keys start. At [`Detail::Keys`], only the key columns; at
+/// [`Detail::Names`], none.
+fn box_lines(diagram: &Diagram, i: usize, detail: Detail) -> (Vec<String>, usize, usize) {
+    let mut columns = diagram.columns(i);
+    match detail {
+        Detail::Columns => {}
+        Detail::Keys => columns.retain(|(_, m)| *m != KeyMark::None),
+        Detail::Names => columns.clear(),
+    }
     let shown: Vec<_> = if columns.len() > MAX_COLUMNS {
         // Keys first in their order, then the others, up to the cap.
         let keys = columns.iter().filter(|(_, m)| *m != KeyMark::None);
@@ -145,33 +191,41 @@ fn box_lines(diagram: &Diagram, i: usize) -> (Vec<String>, usize, usize) {
     (lines, 2 + name_w + 2, 2 + name_w + 2 + type_w + 2)
 }
 
-/// Paints a table box: frame, name, a rule, then the payload's lines.
+/// Paints a table box: frame, name, a rule, then the payload's lines; a
+/// box of three rows is the name alone, without the rule.
 fn paint(region: &mut NodeRegion<'_, '_>, ctx: NodePaintCtx<'_>) {
     region.frame();
     region.write_str(2, 1, ctx.label);
-    region.hrule(0, region.width() - 1, 2);
+    if region.height() > 3 {
+        region.hrule(0, region.width() - 1, 2);
+    }
     for (i, line) in ctx.payload.lines().enumerate() {
         region.write_str(2, 3 + i, line);
     }
 }
 
-/// Lays out and draws `diagram`.
-pub(crate) fn draw(diagram: &Diagram) -> Drawing {
+/// Lays out and draws `diagram` at `detail`.
+pub(crate) fn draw(diagram: &Diagram, detail: Detail) -> Drawing {
     let labels: Vec<String> = (0..diagram.tables.len())
         .map(|i| cut(&diagram.label(i), 48))
         .collect();
     let contents: Vec<(String, usize, usize, usize, usize)> = (0..diagram.tables.len())
         .map(|i| {
-            let (lines, type_x, key_x) = box_lines(diagram, i);
+            let (lines, type_x, key_x) = box_lines(diagram, i, detail);
             let inner = lines
                 .iter()
                 .map(|l| l.width())
                 .chain([labels[i].width()])
                 .max()
                 .unwrap_or(0);
-            // Frame + one space each side; frame, name, rule, lines, frame.
+            // Frame + one space each side; frame, name, rule, lines, frame
+            // (a name alone, below Columns: frame, name, frame).
             let width = inner + 4;
-            let height = lines.len() + 4;
+            let height = if lines.is_empty() && detail != Detail::Columns {
+                3
+            } else {
+                lines.len() + 4
+            };
             (lines.join("\n"), width, height, type_x, key_x)
         })
         .collect();
@@ -347,7 +401,7 @@ mod tests {
             ],
             skipped: 0,
         };
-        let d = draw(&diagram);
+        let d = draw(&diagram, Detail::Columns);
         let t = text(&d);
         assert_eq!(d.boxes.len(), 5, "{t}");
         for b in &d.boxes {
@@ -385,7 +439,7 @@ mod tests {
             tables: vec![t],
             skipped: 0,
         };
-        let d = draw(&diagram);
+        let d = draw(&diagram, Detail::Columns);
         let t = text(&d);
         let controls: Vec<char> = d
             .rows
@@ -401,13 +455,111 @@ mod tests {
         assert_eq!(d.boxes[0].height, 2 + 4, "{t}");
     }
 
+    fn shop() -> Diagram {
+        Diagram {
+            tables: vec![
+                table("customers", &[], 3),
+                table("orders", &["customers"], 2),
+                table("products", &[], 2),
+                table("items", &["orders", "products"], 1),
+                table("notes", &[], 2),
+            ],
+            skipped: 0,
+        }
+    }
+
+    /// Where each table's box is relative to the others: its layer (rank
+    /// by row) and its order in the layer.
+    fn arrangement(d: &Drawing) -> Vec<(usize, usize, usize)> {
+        let mut ys: Vec<usize> = d.boxes.iter().map(|b| b.y).collect();
+        ys.sort_unstable();
+        ys.dedup();
+        let mut out: Vec<(usize, usize, usize)> = d
+            .boxes
+            .iter()
+            .map(|b| {
+                let layer = ys.iter().position(|&y| y == b.y).unwrap_or(0);
+                let order = d.boxes.iter().filter(|o| o.y == b.y && o.x < b.x).count();
+                (b.table, layer, order)
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn keys_and_names_draw_smaller_boxes_in_the_same_layout() {
+        let diagram = shop();
+        let columns = draw(&diagram, Detail::Columns);
+        let keys = draw(&diagram, Detail::Keys);
+        let names = draw(&diagram, Detail::Names);
+        let (tc, tk, tn) = (text(&columns), text(&keys), text(&names));
+        // Keys: the name, the primary key and the foreign keys only.
+        assert!(tc.contains("note_0") && !tk.contains("note_0"), "{tk}");
+        assert!(tk.contains("customers_id  integer  FK"), "{tk}");
+        assert!(tk.contains("id  integer  PK"), "{tk}");
+        // Names: the name alone, in a box of three rows without a rule.
+        assert!(!tn.contains("id  integer"), "{tn}");
+        assert!(names.boxes.iter().all(|b| b.height == 3), "{tn}");
+        for b in &names.boxes {
+            let name: String = names.rows[b.y + 1][b.x + 2..b.x + 2 + b.label.chars().count()]
+                .iter()
+                .collect();
+            assert_eq!(name, b.label, "{tn}");
+        }
+        // Smaller each time, the tables arranged the same, the same lines.
+        assert!(names.height() < keys.height() && keys.height() < columns.height());
+        assert!(names.width <= keys.width && keys.width <= columns.width);
+        assert_eq!(arrangement(&columns), arrangement(&keys));
+        assert_eq!(arrangement(&columns), arrangement(&names));
+        let arrows = |t: &str| t.matches('↓').count();
+        assert_eq!(arrows(&tc), arrows(&tk), "{tc}\n{tk}");
+        assert_eq!(arrows(&tc), arrows(&tn), "{tc}\n{tn}");
+        // A table without keys, at Keys: its name alone too.
+        let notes = keys
+            .boxes
+            .iter()
+            .find(|b| b.label == "notes")
+            .expect("drawn");
+        assert_eq!(notes.height, 5, "notes has an id primary key: {tk}");
+        let mut lone = table("lone", &[], 2);
+        lone.info.columns.retain(|c| c.name != "id");
+        let d = draw(
+            &Diagram {
+                tables: vec![lone],
+                skipped: 0,
+            },
+            Detail::Keys,
+        );
+        assert_eq!(d.boxes[0].height, 3, "{}", text(&d));
+    }
+
+    #[test]
+    fn hostile_names_are_cleaned_and_cut_at_every_level() {
+        let long = "x".repeat(200);
+        let mut t = table(&format!("a\x1b]0;PWNED\x07{long}"), &[], 0);
+        t.info.columns[0].name = format!("id\x1b[31m{long}");
+        let diagram = Diagram {
+            tables: vec![t],
+            skipped: 0,
+        };
+        for detail in Detail::ALL {
+            let d = draw(&diagram, detail);
+            let controls = d.rows.iter().flatten().filter(|c| c.is_control()).count();
+            assert_eq!(controls, 0, "{detail:?}\n{}", text(&d));
+            // Names are cut at 48 columns, column names at 32.
+            assert!(d.width <= 48 + 4 + 32 + 30, "{detail:?}: {}", d.width);
+            assert!(d.boxes[0].label.ends_with('…'));
+        }
+    }
+
     #[test]
     fn wide_tables_list_keys_and_say_how_many_more() {
         let diagram = Diagram {
             tables: vec![table("parent", &[], 0), table("wide", &["parent"], 60)],
             skipped: 0,
         };
-        let d = draw(&diagram);
+        let d = draw(&diagram, Detail::Columns);
         let t = text(&d);
         assert!(t.contains("parent_id"), "{t}");
         assert!(t.contains("… 39 more"), "{t}");

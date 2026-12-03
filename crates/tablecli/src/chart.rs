@@ -1088,14 +1088,11 @@ impl App {
         };
         let pick = *pick;
         let n = self.tabs[self.tab].results().chart.choices(pick).len();
+        if crate::ui::labels::move_in_list(selected, n, key.code) {
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.close_overlay(),
-            KeyCode::Down | KeyCode::Char('j') => {
-                *selected = (*selected + 1).min(n.saturating_sub(1))
-            }
-            KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
-            KeyCode::Home | KeyCode::Char('g') => *selected = 0,
-            KeyCode::End | KeyCode::Char('G') => *selected = n.saturating_sub(1),
             KeyCode::Char(' ') if pick == Pick::Up => {
                 let i = *selected;
                 self.take_chart_choice(pick, i);

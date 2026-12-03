@@ -1030,6 +1030,40 @@ mod view_state_tests {
         assert_eq!(back, Some((parent, Pick::parse("orders+ x"))));
     }
 
+    /// A diagram tab as 0.1.0 saved it, without the fields added since
+    /// (the level of detail, the steps), restores: at the level the
+    /// diagram opens at, one step around its table.
+    #[test]
+    fn a_diagram_saved_by_0_1_0_still_loads() {
+        let old = r#"{"kind":"diagram","parent":[{"kind":"schema","name":"public"}],"tables":[{"name":"orders","neighbours":true}]}"#;
+        let (text, pending, unknown) = restored_view(&saved("erDiagram", Some(old)));
+        assert_eq!(text, "erDiagram");
+        assert_eq!(unknown, None);
+        let pending = pending.expect("read");
+        assert_eq!(pending.diagram_detail(), None);
+        assert_eq!(
+            pending.as_diagram(),
+            Some((
+                ObjectPath::root().child(ObjectKind::Schema, "public"),
+                Pick::parse("orders+")
+            ))
+        );
+        // A level saved since reads back; one this build doesn't know is
+        // the level the diagram opens at.
+        let names =
+            SavedView::diagram_at(&ObjectPath::root(), &[], Some(crate::erd::Detail::Names));
+        assert_eq!(
+            names.to_json(),
+            r#"{"kind":"diagram","parent":[],"tables":[],"detail":"names"}"#
+        );
+        let back = SavedView::from_json(&names.to_json()).expect("read");
+        assert_eq!(back.diagram_detail(), Some(crate::erd::Detail::Names));
+        let later = r#"{"kind":"diagram","parent":[],"detail":"pictures"}"#;
+        let back = SavedView::from_json(later).expect("read");
+        assert_eq!(back.diagram_detail(), None);
+        assert!(back.as_diagram().is_some());
+    }
+
     #[test]
     fn restoring_reads_the_view_upgrades_old_tabs_and_keeps_unknown_ones() {
         // Saved with a view.
@@ -1068,7 +1102,9 @@ mod view_state_tests {
         );
         tab.pending_view = None;
         let mut view = crate::ui::diagram::tests::view(2);
-        view.source = diagram().as_diagram();
+        let (parent, picks) = diagram().as_diagram().expect("a diagram");
+        view.parent = Some(parent);
+        view.picks = picks;
         tab.view = crate::view::View::Diagram(Box::new(view));
         assert_eq!(tab.snapshot(true).view, Some(diagram().to_json()), "drawn");
         tab.view = crate::view::View::Grid;

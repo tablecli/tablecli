@@ -229,6 +229,29 @@ cut, each up to its widest value (milestone 30.1):
   would have measured the whole sample again for each streamed batch.
 
 ### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
+### 2026-12-03 — A diagram at three levels of detail
+
+A box listed a table's columns (up to 24); on a small screen a schema
+was mostly scrolling. The diagram's first row now has a label,
+`Detail: columns ▾`, a click (or `d`) away from three levels: **columns**
+(as before), **keys** (the name, the primary key and the foreign key
+columns) and **names** (the name alone, in a box of three rows). The
+same layout places the smaller boxes, so the lines between tables do not
+change; it is done again at each level, so a schema that scrolled may
+fit whole at names. The outlined table stays outlined and in view (or,
+without one, the table nearest the middle of the view stays there).
+
+A diagram of more than 40 tables opens at keys and says so on its first
+row and in the status bar, with how to change it. The level is saved
+with the tab, as an optional field written only when it isn't the level
+the diagram opens at; a tab saved by 0.1.0, without it, restores at that
+level. The Mermaid text in the editor stays the full diagram, whatever
+the level: it is what goes into documents.
+
+The chart's first-row labels and their lists (milestone 29) moved into
+`ui/labels.rs`, which both views now draw with, so the diagram's labels
+look and behave as the chart's do rather than as a copy of them.
+
 ### 2026-12-03 — `:erd orders++`: steps around a table, as a number
 
 `:erd orders+` drew `orders` with the tables it references and those

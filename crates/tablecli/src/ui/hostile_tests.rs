@@ -133,9 +133,10 @@ fn overlay_kind(o: &Overlay) -> usize {
         Overlay::ChartPick { .. } => 24,
         Overlay::RowActions { .. } => 25,
         Overlay::Maintenance { .. } => 26,
+        Overlay::DiagramChoose { .. } => 27,
     }
 }
-const OVERLAY_KINDS: usize = 27;
+const OVERLAY_KINDS: usize = 28;
 
 /// Every results view, numbered (as [`overlay_kind`]).
 fn view_kind(v: &View) -> usize {
@@ -310,6 +311,17 @@ impl Screen {
         s.app.catalog.first();
         s.app.run_command(":erd");
         s.settle().await;
+        // Again at Keys and at Names, the table's name in boxes of other
+        // sizes; and a note on the first row.
+        for detail in [crate::erd::Detail::Keys, crate::erd::Detail::Names] {
+            s.app.catalog.first();
+            s.app.run_command(":erd");
+            s.settle().await;
+            let view = s.app.tabs[s.app.tab].view.diagram_mut();
+            let view = view.expect("the diagram is drawn");
+            view.set_detail(detail);
+            view.note = Some(NASTY.into());
+        }
         // A message in a third.
         s.app.new_tab(Some(NASTY.into()));
         s.app.tabs[s.app.tab].show_message(Tone::Error, NASTY);
@@ -413,6 +425,10 @@ impl Screen {
             Overlay::TabList {
                 query: String::new(),
                 selected: 0,
+            },
+            Overlay::DiagramChoose {
+                choose: crate::erd::Choose::Detail,
+                selected: 2,
             },
             Overlay::ChartPick {
                 pick: crate::chart::Pick::Across,

@@ -260,6 +260,11 @@ pub(crate) enum Overlay {
     Themes { selected: usize, before: Box<Theme> },
     /// Finding a table in a diagram (`/` on the drawing).
     DiagramFind { query: String, selected: usize },
+    /// The list of a diagram's label: its level of detail.
+    DiagramChoose {
+        choose: crate::erd::Choose,
+        selected: usize,
+    },
     /// Every tab, to pick one (`'`, `:tabs`).
     TabList { query: String, selected: usize },
     /// A chart's list of what goes across, up, or how it draws.
@@ -1551,6 +1556,10 @@ impl App {
                     (row, &self.overlay)
                 {
                     self.click_diagram_find(i);
+                } else if let (Some(&(_, i)), Some(Overlay::DiagramChoose { .. })) =
+                    (row, &self.overlay)
+                {
+                    self.click_diagram_choose(i);
                 } else if let (Some(&(_, i)), Some(Overlay::TabList { .. })) = (row, &self.overlay)
                 {
                     self.click_tab_list(i);
@@ -2889,6 +2898,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::DiagramFind { .. })) {
             self.on_diagram_find_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::DiagramChoose { .. })) {
+            self.on_diagram_choose_key(key);
             return;
         }
         if matches!(self.overlay, Some(Overlay::TabList { .. })) {

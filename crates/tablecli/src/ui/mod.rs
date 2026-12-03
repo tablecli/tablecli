@@ -13,6 +13,7 @@ pub(crate) mod form;
 mod hostile_tests;
 pub(crate) mod json;
 pub(crate) mod json_tree;
+pub(crate) mod labels;
 pub(crate) mod menu_list;
 pub(crate) mod modal;
 pub(crate) mod results;
@@ -1004,6 +1005,9 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
         }
         Overlay::TabList { query, selected } => draw_tab_list(frame, app, query, *selected),
         Overlay::ChartPick { pick, selected } => chart::draw_pick(frame, app, *pick, *selected),
+        Overlay::DiagramChoose { choose, selected } => {
+            diagram::draw_choose(frame, app, *choose, *selected);
+        }
         Overlay::Themes { selected, .. } => draw_themes(frame, app, *selected),
         Overlay::References { items, selected } => draw_references(frame, app, items, *selected),
         Overlay::Columns { selected } => draw_columns(frame, app, *selected),

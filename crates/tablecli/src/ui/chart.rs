@@ -8,10 +8,11 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::actions::{Action, Scope};
 use crate::chart::{Across, Chart, Shape, TimeForm, axis_time_form, axis_value, human, time_label};
+use crate::ui::labels::{Entry, Label, cut, draw_list, draw_row, put};
 use crate::ui::theme::Theme;
 use crate::view::{Axis, Bar, Handled, PaneView, Scroll};
 
@@ -93,27 +94,6 @@ impl BarsFit {
         }
         fit
     }
-}
-
-/// `text` cut to `width` columns, with `…` when cut.
-fn cut(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_owned();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = c.width().unwrap_or(0);
-        if used + w + 1 > width {
-            break;
-        }
-        out.push(c);
-        used += w;
-    }
-    if width > 0 {
-        out.push('…');
-    }
-    out
 }
 
 /// Partial blocks, an eighth of a cell more each.
@@ -520,37 +500,25 @@ impl Chart {
         // "Across: " "Up: " "As: ", three " ▾" and two gaps.
         let fixed = 8 + 4 + 4 + 3 * 2 + 2 * 2;
         let room = usize::from(row.width).saturating_sub(fixed + shape.len());
-        let labels: [(Action, &str, String); 3] = if room >= 6 {
+        let labels = if room >= 6 {
             let a = cut(
                 &across,
                 room.saturating_sub(up.width().min(room / 2)).max(1),
             );
             let u = cut(&up, room.saturating_sub(a.width()).max(1));
             [
-                (Action::ChartAcross, "Across: ", a),
-                (Action::ChartUp, "Up: ", u),
-                (Action::ChartAs, "As: ", shape.to_owned()),
+                Label::list(Action::ChartAcross, "Across: ", a),
+                Label::list(Action::ChartUp, "Up: ", u),
+                Label::list(Action::ChartAs, "As: ", shape),
             ]
         } else {
             [
-                (Action::ChartAcross, "Across", String::new()),
-                (Action::ChartUp, "Up", String::new()),
-                (Action::ChartAs, "As", String::new()),
+                Label::list(Action::ChartAcross, "Across", ""),
+                Label::list(Action::ChartUp, "Up", ""),
+                Label::list(Action::ChartAs, "As", ""),
             ]
         };
-        let mut x = row.x;
-        for (action, prefix, value) in labels {
-            let start = x;
-            put(buf, &mut x, row, prefix, theme.dim);
-            put(buf, &mut x, row, &value, Style::default());
-            put(buf, &mut x, row, " ▾", theme.key);
-            if x > start {
-                self.drawn
-                    .labels
-                    .push((Rect::new(start, row.y, x - start, 1), action));
-            }
-            put(buf, &mut x, row, "  ", Style::default());
-        }
+        self.drawn.labels = draw_row(buf, row, &labels, theme);
     }
 
     /// The second row: at the marker, the value across and each value up
@@ -641,111 +609,32 @@ impl Chart {
     }
 }
 
-/// The list of a chart's label, drawn as the catalog's actions menu is: a
-/// row per entry (a click takes it), what it holds at the right; `Up`'s
-/// entries with a tick box.
+/// The list of a chart's label (`ui/labels.rs`); `Up`'s entries with a
+/// tick box.
 pub(crate) fn draw_pick(
     frame: &mut ratatui::Frame<'_>,
     app: &mut crate::app::App,
     pick: crate::chart::Pick,
     selected: usize,
 ) {
-    use super::modal::{Modal, Size, hint};
     use crate::chart::Pick;
-    let choices = app.tabs[app.tab].results().chart.choices(pick);
-    let ticks = pick == Pick::Up;
-    let label = |c: &crate::chart::Choice| {
-        if ticks {
-            format!("[{}] {}", if c.chosen { "x" } else { " " }, c.label)
-        } else {
-            c.label.clone()
-        }
-    };
-    let width = choices
-        .iter()
-        .map(|c| label(c).width() + c.hint.width() + 6)
-        .chain([34])
-        .max()
-        .unwrap_or(34)
-        .min(usize::from(u16::MAX)) as u16;
-    let height = u16::try_from(choices.len().max(1))
-        .unwrap_or(u16::MAX)
-        .saturating_add(2);
-    let hints = if ticks {
-        vec![
-            hint("Space", "tick").primary(),
-            hint("⏎", "done"),
-            hint("Esc", "close"),
-        ]
-    } else {
-        vec![hint("⏎", "pick").primary(), hint("Esc", "close")]
-    };
+    let entries: Vec<Entry> = app.tabs[app.tab]
+        .results()
+        .chart
+        .choices(pick)
+        .into_iter()
+        .map(|c| Entry {
+            label: c.label,
+            hint: c.hint.to_owned(),
+            chosen: c.chosen,
+        })
+        .collect();
     let title = match pick {
         Pick::Across => "Across: what runs along the chart",
         Pick::Up => "Up: the numbers drawn",
         Pick::As => "As",
     };
-    let (_, inner) = Modal::new(title, Size::Fit(width, height.min(30)))
-        .hints(hints)
-        .draw(frame, app);
-    let theme = app.theme.clone();
-    let buf = frame.buffer_mut();
-    app.areas.menu_rows.clear();
-    if choices.is_empty() {
-        let mut x = inner.x;
-        let row = Rect::new(inner.x, inner.y, inner.width, 1.min(inner.height));
-        put(buf, &mut x, row, " Nothing to choose here", theme.dim);
-        return;
-    }
-    let rows = usize::from(inner.height);
-    let selected = selected.min(choices.len() - 1);
-    let offset = selected.saturating_sub(rows.saturating_sub(1));
-    for (n, c) in choices.iter().enumerate().skip(offset).take(rows) {
-        let y = inner.y + (n - offset) as u16;
-        let rect = Rect::new(inner.x, y, inner.width, 1);
-        let mut x = inner.x + 1;
-        let style = if c.chosen && !ticks {
-            theme.key
-        } else {
-            Style::default()
-        };
-        // The name is cut with `…` to keep the column of what each holds,
-        // unless that would leave the name almost nothing.
-        let hint_w = c.hint.width();
-        let room = usize::from(inner.width).saturating_sub(1 + 2 + hint_w + 1);
-        let show_hint = hint_w > 0 && room >= 8;
-        let text = if show_hint {
-            cut(&label(c), room)
-        } else {
-            label(c)
-        };
-        put(buf, &mut x, rect, &text, style);
-        if show_hint {
-            let mut hx = inner.right().saturating_sub(hint_w as u16 + 1);
-            put(buf, &mut hx, rect, c.hint, theme.dim);
-        }
-        if n == selected {
-            buf.set_style(rect, theme.list_selected);
-        }
-        app.areas.menu_rows.push((rect, n));
-    }
-    super::list_scrollbar(
-        buf,
-        Rect::new(inner.right(), inner.y, 1, inner.height),
-        (choices.len(), offset, rows),
-        &theme,
-    );
-}
-
-/// Writes `text` at `x` on `row`, cut at the row's end, and moves `x`
-/// past it.
-fn put(buf: &mut Buffer, x: &mut u16, row: Rect, text: &str, style: Style) {
-    let room = usize::from(row.right().saturating_sub(*x));
-    if room == 0 || text.is_empty() {
-        return;
-    }
-    let (end, _) = buf.set_stringn(*x, row.y, text, room, style);
-    *x = end.min(row.right());
+    draw_list(frame, app, title, &entries, pick == Pick::Up, selected);
 }
 
 impl PaneView for Chart {

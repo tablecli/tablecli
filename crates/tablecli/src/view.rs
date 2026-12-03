@@ -252,11 +252,16 @@ impl PaneView for TextView {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum SavedView {
-    /// `:erd`: the database or schema drawn, and the tables asked for.
+    /// `:erd`: the database or schema drawn, the tables asked for (a
+    /// table and its steps, for a diagram drawn around one), and the level
+    /// of detail when it isn't the one the diagram opens at. Each field
+    /// added after 0.1.0 is optional, so tabs saved by 0.1.0 restore.
     Diagram {
         parent: Vec<SavedSegment>,
         #[serde(default)]
         tables: Vec<SavedPick>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     /// A table opened from the catalog (`browse.rs`): its filter and sort,
     /// and with a filter the columns it needs to become a `WHERE`.
@@ -333,6 +338,15 @@ impl SavedView {
         parent: &tablecli_core::ObjectPath,
         picks: &[tablecli_core::erd::Pick],
     ) -> Self {
+        Self::diagram_at(parent, picks, None)
+    }
+
+    /// A diagram saved at `detail` (`None`: at the level it opens at).
+    pub(crate) fn diagram_at(
+        parent: &tablecli_core::ObjectPath,
+        picks: &[tablecli_core::erd::Pick],
+        detail: Option<crate::erd::Detail>,
+    ) -> Self {
         use tablecli_core::ObjectKind;
         Self::Diagram {
             parent: parent
@@ -355,6 +369,18 @@ impl SavedView {
                     steps: (p.steps > 1).then_some(p.steps),
                 })
                 .collect(),
+            detail: detail.map(|d| d.name().to_owned()),
+        }
+    }
+
+    /// The level a diagram was saved at; `None` for the one it opens at
+    /// (or a level this build doesn't know).
+    pub(crate) fn diagram_detail(&self) -> Option<crate::erd::Detail> {
+        match self {
+            Self::Diagram {
+                detail: Some(d), ..
+            } => crate::erd::Detail::from_name(d),
+            _ => None,
         }
     }
 
@@ -364,7 +390,7 @@ impl SavedView {
         &self,
     ) -> Option<(tablecli_core::ObjectPath, Vec<tablecli_core::erd::Pick>)> {
         use tablecli_core::{ObjectKind, ObjectPath};
-        let Self::Diagram { parent, tables } = self else {
+        let Self::Diagram { parent, tables, .. } = self else {
             return None;
         };
         let mut path = ObjectPath::root();

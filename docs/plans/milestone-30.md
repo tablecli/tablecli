@@ -19,7 +19,7 @@ the mouse from something on screen, and names from the database are data.
 |---|---|---|
 | 30.1 | Columns use the width there is | Done |
 | 30.2 | The diagram is on screen | Done |
-| 30.3 | A diagram at three levels of detail | Planned |
+| 30.3 | A diagram at three levels of detail | Done |
 | 30.4 | A table and what is around it, and jumps | Planned |
 | 30.5 | Docs | Planned |
 | 30.6 | SQL piped in runs | Done |
@@ -117,6 +117,14 @@ and with a key:
   is mostly scrolling.
 - The Mermaid text in the editor stays the full diagram: it is what is
   copied into documents.
+
+Done: `d` or a click on `Detail: columns ▾` opens the list (as the
+chart's labels do; both are drawn by `ui/labels.rs`). Without an
+outlined table, the table nearest the middle of the view stays there
+across a change of level. A level is saved only when it isn't the one
+the diagram opens at, so a large diagram saved at Keys opens at Keys
+again and a small one at Columns writes nothing new. A table without
+keys is its name alone at Keys, as at Names.
 
 ## 30.4 A table and what is around it, and jumps
 

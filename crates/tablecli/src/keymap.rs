@@ -564,6 +564,38 @@ mod tests {
         }
     }
 
+    /// The diagram's own keys are none of the keys that scroll it, no key
+    /// of every pane (in code or in the registry), and no key the modeless
+    /// preset gives the results pane or every pane: the view takes them
+    /// before the app, so each would hide one.
+    #[test]
+    fn the_diagrams_keys_are_free_in_both_presets() {
+        let diagram_keys = ["d"];
+        // Scrolling (`view::Scroll::key`) and the diagram's older keys.
+        let taken = "jkhlHL gG0^$/y";
+        // Global single keys handled in code (`App::on_key`).
+        let global = "123?qHLMBz<>+=-_tWUT]'[cn";
+        for k in diagram_keys {
+            assert!(!taken.contains(k) && !global.contains(k), "{k}");
+        }
+        for info in ACTIONS.iter().filter(|i| {
+            i.scope == Scope::Global
+                || (i.scope == Scope::Diagram && !matches!(i.action, Action::DiagramDetail))
+        }) {
+            for k in diagram_keys {
+                assert!(!key_tokens(info.keys).any(|t| t == k), "{info:?}");
+            }
+        }
+        for (name, texts) in MODELESS {
+            let info = find_action(name).expect("resolves");
+            if matches!(info.scope, Scope::Results | Scope::Global) {
+                for k in diagram_keys {
+                    assert!(!texts.contains(&k), "{name}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn modeless_preset_resolves_and_the_user_wins() {
         for (name, texts) in MODELESS {

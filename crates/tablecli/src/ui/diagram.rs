@@ -14,8 +14,45 @@ use crate::actions::{Action, Scope};
 use crate::app::App;
 use crate::erd::DiagramView;
 use crate::erd::draw::Cell;
+use crate::ui::labels::{GAP, Label, cut, draw_row, put};
 use crate::ui::theme::Theme;
 use crate::view::{Axis, Bar, Handled, PaneView};
+
+impl DiagramView {
+    /// The first row's labels for a row `width` wide: the full form when
+    /// it fits, else short ones that stay clickable.
+    pub(crate) fn labels(&self, width: usize) -> Vec<Label> {
+        let full = vec![Label::list(
+            Action::DiagramDetail,
+            "Detail: ",
+            self.detail.name(),
+        )];
+        let used: usize = full.iter().map(|l| l.width() + GAP).sum();
+        if used <= width {
+            return full;
+        }
+        vec![Label::list(Action::DiagramDetail, "Detail", "")]
+    }
+
+    /// Draws the first row: the labels, then the note, dim, if one fits.
+    fn render_labels(&mut self, row: Rect, buf: &mut Buffer, theme: &Theme) {
+        let labels = self.labels(usize::from(row.width));
+        self.drawn.labels = draw_row(buf, row, &labels, theme);
+        if let Some(note) = &self.note {
+            let used: usize = labels.iter().map(|l| l.width() + GAP).sum();
+            let x = row
+                .x
+                .saturating_add(u16::try_from(used).unwrap_or(u16::MAX));
+            if x < row.right() {
+                let room = usize::from(row.right() - x);
+                let mut at = x;
+                // Notes hold table names: cleaned and cut like a box's.
+                let text: String = note.chars().map(crate::ui::printable).collect();
+                put(buf, &mut at, row, &cut(&text, room), theme.dim);
+            }
+        }
+    }
+}
 
 impl PaneView for DiagramView {
     fn title(&self, theme: &Theme) -> Vec<Span<'static>> {
@@ -43,8 +80,16 @@ impl PaneView for DiagramView {
         Scope::Diagram
     }
 
+    /// The labels on the first row; the drawing under them.
     fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        self.scroll.viewport = (usize::from(area.width), usize::from(area.height));
+        self.drawn = crate::erd::Drawn::default();
+        if area.is_empty() {
+            return;
+        }
+        self.render_labels(Rect::new(area.x, area.y, area.width, 1), buf, theme);
+        let body = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
+        self.drawn.body = body;
+        self.scroll.viewport = (usize::from(body.width), usize::from(body.height));
         let content = self.content();
         self.scroll.clamp(content);
         let (sx, sy) = self.scroll.offset;
@@ -64,13 +109,13 @@ impl PaneView for DiagramView {
             }
         };
         // Only the visible part is copied.
-        for row in 0..usize::from(area.height) {
+        for row in 0..usize::from(body.height) {
             let y = sy + row;
             let (Some(chars), Some(cells)) = (self.drawing.rows.get(y), self.drawing.cells.get(y))
             else {
                 break;
             };
-            for col in 0..usize::from(area.width) {
+            for col in 0..usize::from(body.width) {
                 let x = sx + col;
                 let (Some(&ch), Some(&cell)) = (chars.get(x), cells.get(x)) else {
                     break;
@@ -86,7 +131,7 @@ impl PaneView for DiagramView {
                 {
                     st = theme.accent.add_modifier(Modifier::BOLD);
                 }
-                let pos = (area.x + col as u16, area.y + row as u16);
+                let pos = (body.x + col as u16, body.y + row as u16);
                 // `draw` cleaned the texts; this holds whatever it's given.
                 buf[pos].set_char(crate::ui::printable(ch)).set_style(st);
             }
@@ -112,6 +157,7 @@ impl PaneView for DiagramView {
         match key.code {
             KeyCode::Char('/') if plain => Handled::Do(Action::DiagramFind),
             KeyCode::Char('y') if plain => Handled::Do(Action::DiagramCopy),
+            KeyCode::Char('d') if plain => Handled::Do(Action::DiagramDetail),
             KeyCode::Enter => Handled::Do(Action::DiagramOpen),
             KeyCode::Esc if self.found.is_some() => {
                 self.found = None;
@@ -129,17 +175,27 @@ impl PaneView for DiagramView {
     }
 
     fn saved(&self) -> Option<crate::view::SavedView> {
-        self.source
+        // The level, when it isn't the one the diagram opens at.
+        let detail =
+            (self.detail != crate::erd::opening_detail(self.tables)).then_some(self.detail);
+        self.parent
             .as_ref()
-            .map(|(parent, picks)| crate::view::SavedView::diagram(parent, picks))
+            .map(|parent| crate::view::SavedView::diagram_at(parent, &self.picks, detail))
     }
 
-    /// A click outlines the box under it (or clears the outline); a
-    /// double-click on a box opens its table.
-    fn on_click(&mut self, area: Rect, x: u16, y: u16, double: bool) -> Handled {
-        // `area` is the pane, border included.
-        let cx = usize::from(x.saturating_sub(area.x + 1)) + self.scroll.offset.0;
-        let cy = usize::from(y.saturating_sub(area.y + 1)) + self.scroll.offset.1;
+    /// A label opens its list; a click outlines the box under it (or
+    /// clears the outline); a double-click on a box opens its table.
+    fn on_click(&mut self, _area: Rect, x: u16, y: u16, double: bool) -> Handled {
+        let at = ratatui::layout::Position::new(x, y);
+        if let Some(&(_, action)) = self.drawn.labels.iter().find(|(r, _)| r.contains(at)) {
+            return Handled::Do(action);
+        }
+        let body = self.drawn.body;
+        if !body.contains(at) {
+            return Handled::Yes;
+        }
+        let cx = usize::from(x - body.x) + self.scroll.offset.0;
+        let cy = usize::from(y - body.y) + self.scroll.offset.1;
         self.found = self.drawing.box_at(cx, cy).map(|b| b.table);
         if self.found.is_some() && double {
             Handled::Do(Action::DiagramOpen)
@@ -147,6 +203,22 @@ impl PaneView for DiagramView {
             Handled::Yes
         }
     }
+}
+
+/// The list a label of the diagram opens (`ui/labels.rs`).
+pub(super) fn draw_choose(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    choose: crate::erd::Choose,
+    selected: usize,
+) {
+    let Some(entries) = app.tabs[app.tab].view.diagram().map(|v| v.entries(choose)) else {
+        return;
+    };
+    let title = match choose {
+        crate::erd::Choose::Detail => "Detail: what each table's box shows",
+    };
+    super::labels::draw_list(frame, app, title, &entries, false, selected);
 }
 
 /// The `/` popup: tables matching what's typed; Enter scrolls to one.
@@ -265,12 +337,7 @@ pub(crate) mod tests {
             })
             .collect();
         let diagram = Diagram { tables, skipped: 0 };
-        DiagramView {
-            drawing: crate::erd::draw::draw(&diagram),
-            tables: n,
-            links: n.saturating_sub(1),
-            ..DiagramView::default()
-        }
+        DiagramView::new(diagram, crate::erd::Detail::Columns)
     }
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -289,15 +356,17 @@ pub(crate) mod tests {
     #[test]
     fn draws_the_visible_part_and_scrolls_both_ways() {
         let mut v = view(6);
-        let shown = render(&mut v, 30, 8);
+        let shown = render(&mut v, 30, 9);
         assert!(shown.contains("t0"), "{shown}");
+        // The first row holds the labels; 8 rows of drawing under them.
+        assert!(shown.starts_with("Detail: columns ▾"), "{shown}");
         let [rows, _] = v.bars();
         let (total, _, visible) = rows.expect("taller than 8 rows");
         assert_eq!((total, visible), (v.drawing.height(), 8));
         assert_eq!(v.on_key(&key(KeyCode::Char('G'))), Handled::Yes);
-        render(&mut v, 30, 8);
+        render(&mut v, 30, 9);
         assert_eq!(v.scroll.offset.1, v.drawing.height() - 8);
-        assert!(render(&mut v, 30, 8).contains("t5"));
+        assert!(render(&mut v, 30, 9).contains("t5"));
         v.scroll_by(0, -1000);
         assert_eq!(v.scroll.offset, (0, 0));
         v.jump(Axis::Rows, 3);
@@ -324,6 +393,10 @@ pub(crate) mod tests {
             v.on_key(&key(KeyCode::Enter)),
             Handled::Do(Action::DiagramOpen)
         );
+        assert_eq!(
+            v.on_key(&key(KeyCode::Char('d'))),
+            Handled::Do(Action::DiagramDetail)
+        );
         // Esc clears an outline, else is left to the app (unzoom…).
         assert_eq!(v.on_key(&key(KeyCode::Esc)), Handled::No);
         v.found = Some(0);
@@ -340,7 +413,7 @@ pub(crate) mod tests {
         let mut v = view(2);
         render(&mut v, 60, 20);
         let b = v.drawing.boxes[0].clone();
-        // The pane's area includes its border: content starts at +1.
+        // The drawing starts under the labels' row.
         let pane = Rect::new(0, 0, 62, 22);
         let (x, y) = (b.x as u16 + 2, b.y as u16 + 2);
         assert_eq!(v.on_click(pane, x, y, false), Handled::Yes);
@@ -351,8 +424,13 @@ pub(crate) mod tests {
         );
         // Outside any box: the outline goes, nothing opens.
         let blank = v.drawing.width as u16 + 1;
-        assert_eq!(v.on_click(pane, blank, 1, true), Handled::Yes);
+        assert_eq!(v.on_click(pane, blank, 2, true), Handled::Yes);
         assert_eq!(v.found, None);
+        // The Detail label opens its list.
+        assert_eq!(
+            v.on_click(pane, 3, 0, false),
+            Handled::Do(Action::DiagramDetail)
+        );
     }
 
     #[test]
@@ -364,11 +442,11 @@ pub(crate) mod tests {
         let mut buf = Buffer::empty(area);
         v.render(area, &mut buf, &theme);
         let b = &v.drawing.boxes[0];
-        let corner = &buf[(b.x as u16, b.y as u16)];
+        let corner = &buf[(b.x as u16, b.y as u16 + 1)];
         assert_eq!(corner.symbol(), "┌");
         assert_eq!(Some(corner.fg), theme.accent.fg);
         let other = &v.drawing.boxes[1];
-        let corner = &buf[(other.x as u16, other.y as u16)];
+        let corner = &buf[(other.x as u16, other.y as u16 + 1)];
         assert_eq!(Some(corner.fg), theme.border.fg);
     }
 
@@ -386,7 +464,8 @@ pub(crate) mod tests {
             },
             ..DiagramView::default()
         };
-        assert_eq!(render(&mut v, 20, 1).trim_end(), "a�]0;x��� b");
+        let shown = render(&mut v, 20, 2);
+        assert_eq!(shown.lines().nth(1).map(str::trim_end), Some("a�]0;x��� b"));
     }
 
     #[test]

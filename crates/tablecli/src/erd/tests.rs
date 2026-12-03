@@ -11,6 +11,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::app::{App, Focus, Msg, Outcome, Overlay};
 use crate::test_support::settle;
+use crate::view::PaneView;
 
 /// A shop: customers, their orders, the orders' lines and the products
 /// they name; and a `notes` table linked to nothing.
@@ -91,6 +92,41 @@ impl Screen {
             let at = line.find(text)?;
             Some((line[..at].chars().count() as u16, y))
         })
+    }
+
+    /// Where `text` starts in the results pane (the diagram), from its top.
+    pub(crate) fn find_in_pane(&self, text: &str) -> Option<(u16, u16)> {
+        let pane = self.app.areas.results;
+        (pane.top()..pane.bottom()).find_map(|y| {
+            let line: String = self
+                .row(y)
+                .chars()
+                .skip(usize::from(pane.x))
+                .take(usize::from(pane.width))
+                .collect();
+            let at = line.find(text)?;
+            Some((pane.x + line[..at].chars().count() as u16, y))
+        })
+    }
+
+    /// Clicks the first cell of `text` in the results pane.
+    pub(crate) fn click_in_pane(&mut self, text: &str) {
+        let (x, y) = self
+            .find_in_pane(text)
+            .unwrap_or_else(|| panic!("{text:?} not in the pane:\n{}", self.screen()));
+        self.click_at(x, y);
+    }
+
+    /// The results pane's first row inside its border (the labels).
+    pub(crate) fn first_row(&self) -> String {
+        let pane = self.app.areas.results;
+        self.row(pane.y + 1)
+            .chars()
+            .skip(usize::from(pane.x + 1))
+            .take(usize::from(pane.width.saturating_sub(2)))
+            .collect::<String>()
+            .trim_end()
+            .to_owned()
     }
 
     fn mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) {
@@ -369,4 +405,135 @@ async fn two_steps_go_one_step_further() {
         ["customers", "items", "orders", "products"]
     );
     assert_eq!(s.app.tabs[s.app.tab].name, "customers+++ diagram");
+}
+
+/// `n` tables `t00`, `t01`… with a web of foreign keys: each references
+/// the tables at half and a third of its number.
+pub(crate) fn web(n: usize) -> Vec<String> {
+    (0..n)
+        .map(|i| {
+            let mut cols = vec![
+                "id integer primary key".to_owned(),
+                "name text".to_owned(),
+                "created text".to_owned(),
+            ];
+            for to in [i / 2, i / 3] {
+                if to < i && !cols.iter().any(|c| c.starts_with(&format!("t{to:02}_id"))) {
+                    cols.push(format!("t{to:02}_id integer references t{to:02}(id)"));
+                }
+            }
+            format!("create table t{i:02}({})", cols.join(", "))
+        })
+        .collect()
+}
+
+/// A diagram of more than 40 tables opens at Keys and says so, on its
+/// first row and in the status bar, with how to change it.
+#[tokio::test]
+async fn a_large_diagram_opens_at_keys_and_says_so() {
+    let schema = web(60);
+    let refs: Vec<&str> = schema.iter().map(String::as_str).collect();
+    let mut s = Screen::new(160, 40, &refs).await;
+    s.app.catalog.first();
+    s.app.run_command(":erd");
+    s.settle().await;
+    s.draw();
+    let view = s.diagram().expect("drawn");
+    assert_eq!(view.tables, 60);
+    assert_eq!(view.detail, crate::erd::Detail::Keys);
+    assert!(s.status().contains("drawn at keys"), "{}", s.status());
+    assert!(
+        s.first_row().starts_with("Detail: keys ▾"),
+        "{}",
+        s.first_row()
+    );
+    assert!(s.first_row().contains("60 tables"), "{}", s.first_row());
+    // Saved as it opens: no level written, it opens at Keys again.
+    assert_eq!(view.saved().and_then(|v| v.diagram_detail()), None);
+    // Forty tables open at Columns.
+    let schema = web(40);
+    let refs: Vec<&str> = schema.iter().map(String::as_str).collect();
+    let mut s = Screen::new(160, 40, &refs).await;
+    s.app.catalog.first();
+    s.app.run_command(":erd");
+    s.settle().await;
+    assert_eq!(
+        s.diagram().map(|v| v.detail),
+        Some(crate::erd::Detail::Columns)
+    );
+}
+
+/// The level is chosen from the first row's label with the mouse, or
+/// with `d`; the outlined table stays outlined and in view, the Mermaid
+/// text stays the full diagram, and the level is saved with the tab.
+#[tokio::test]
+async fn the_level_is_chosen_from_the_first_row_and_kept() {
+    use crate::erd::Detail;
+    let mut s = Screen::new(120, 40, SHOP).await;
+    s.app.catalog.first();
+    s.app.run_command(":erd");
+    s.settle().await;
+    s.draw();
+    let text = s.app.tabs[s.app.tab].editor.text();
+    assert!(
+        s.first_row().starts_with("Detail: columns ▾"),
+        "{}",
+        s.first_row()
+    );
+    // Find items with `/`: outlined.
+    s.app.set_focus(Focus::Results);
+    s.key(KeyCode::Char('/'));
+    for c in "items".chars() {
+        s.key(KeyCode::Char(c));
+    }
+    s.key(KeyCode::Enter);
+    let items = s.diagram().and_then(|v| v.found).expect("outlined");
+    s.click_in_pane("Detail: columns ▾");
+    assert!(matches!(s.app.overlay, Some(Overlay::DiagramChoose { .. })));
+    assert!(
+        s.find("every column, keys first").is_some(),
+        "{}",
+        s.screen()
+    );
+    s.click("names");
+    assert!(s.app.overlay.is_none());
+    let view = s.diagram().expect("drawn");
+    assert_eq!(view.detail, Detail::Names);
+    assert_eq!(view.found, Some(items), "still outlined");
+    let b = view
+        .drawing
+        .boxes
+        .iter()
+        .find(|b| b.table == items)
+        .expect("drawn");
+    let (ox, oy) = view.scroll.offset;
+    let (vw, vh) = view.scroll.viewport;
+    assert!(
+        b.x >= ox && b.x < ox + vw && b.y >= oy && b.y < oy + vh,
+        "in view"
+    );
+    assert!(s.first_row().starts_with("Detail: names ▾"));
+    // The text is the full diagram, columns and all.
+    assert_eq!(s.app.tabs[s.app.tab].editor.text(), text);
+    assert!(view.mermaid.contains("qty"), "{}", view.mermaid);
+    // Saved with the tab.
+    let saved = view.saved().expect("saved");
+    assert_eq!(saved.diagram_detail(), Some(Detail::Names));
+    // `d` opens the same list; ↑ and Enter take keys.
+    s.app.set_focus(Focus::Results);
+    s.key(KeyCode::Char('d'));
+    assert!(matches!(
+        s.app.overlay,
+        Some(Overlay::DiagramChoose { selected: 2, .. })
+    ));
+    s.key(KeyCode::Up);
+    s.key(KeyCode::Enter);
+    assert_eq!(s.diagram().map(|v| v.detail), Some(Detail::Keys));
+    // Restored after a restart: at the level it was saved at.
+    s.app.new_tab(Some("restored".into()));
+    s.app.tabs[s.app.tab].editor.set_text(&text);
+    s.app.tabs[s.app.tab].pending_view = Some(saved);
+    s.app.rebuild_view_if_needed();
+    s.settle().await;
+    assert_eq!(s.diagram().map(|v| v.detail), Some(Detail::Names));
 }

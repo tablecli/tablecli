@@ -153,6 +153,8 @@ pub(crate) enum Action {
     DiagramFind,
     DiagramCopy,
     DiagramOpen,
+    /// What a diagram's boxes show (its `Detail` label).
+    DiagramDetail,
     MessageCopy,
     TabList,
     /// The shown result set as a chart, or back to its grid.
@@ -524,6 +526,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         true,
     ),
     a(
+        A::DiagramDetail,
+        S::Diagram,
+        "d, click Detail",
+        "Level of detail: columns, keys only, or names only",
+        true,
+    ),
+    a(
         A::DiagramCopy,
         S::Diagram,
         "y",
@@ -728,6 +737,7 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::DashboardRefresh => ("Refresh", "r"),
         A::DashboardRepeat => ("Repeat", "R"),
         A::DashboardRowMenu => ("Actions", "m"),
+        A::DiagramDetail => ("Detail", "d"),
         _ => (info.label, info.keys),
     }
 }
@@ -876,7 +886,7 @@ impl App {
             A::DeleteRows => self.delete_rows(),
             A::UndoEdit => self.undo_edit(),
             A::ReviewEdits => self.review_edits(),
-            A::DiagramFind | A::DiagramCopy | A::DiagramOpen
+            A::DiagramFind | A::DiagramCopy | A::DiagramOpen | A::DiagramDetail
                 if self.tabs[self.tab].view.diagram().is_none() =>
             {
                 self.status = Some(crate::app::Outcome::Error(
@@ -886,6 +896,7 @@ impl App {
             A::DiagramFind => self.open_diagram_find(),
             A::DiagramCopy => self.copy_diagram(),
             A::DiagramOpen => self.open_diagram_table(),
+            A::DiagramDetail => self.open_diagram_choose(crate::erd::Choose::Detail),
             A::MessageCopy if self.tabs[self.tab].dashboard_shown().is_some() => {
                 match self.tabs[self.tab]
                     .dashboard_shown()

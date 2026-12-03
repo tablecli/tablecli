@@ -442,7 +442,7 @@ action or key) is reported at startup and the rest still applies.
 | Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `structure` `catalog_search` `catalog_menu` `diagram` `insert_name` `refresh` `copy_name` `edit_connection` `save_connection` `delete_connection` `disconnect` |
 | Editor | `start_typing` `run` `run_all` `find` `find_next` `find_prev` `save_file` `open_file` `external_editor` `toggle_comment` `format_sql` `explain` |
 | Results | `view_cell` `copy_cell` `copy_row` `copy_as` `select_range` `select_all` `sort_column` `filter_rows` `jump_column` `count_rows` `follow_key` `referencing_rows` `hide_column` `fit_column` `view_row` `columns` `edit_cell` `add_row` `duplicate_row` `delete_rows` `undo_edit` `review_edits` `export` `next_result` `prev_result` `toggle_chart` |
-| Diagram | `diagram_find` `diagram_open` `diagram_copy` |
+| Diagram | `diagram_find` `diagram_open` `diagram_copy` `diagram_detail` |
 | Chart | `chart_across` `chart_up` `chart_as` `chart_row` |
 | Message | `message_copy` |
 | Dashboard | `dashboard_refresh` `dashboard_repeat` `dashboard_row_menu` |
