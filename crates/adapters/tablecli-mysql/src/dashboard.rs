@@ -499,7 +499,7 @@ fn locks(server: &Server) -> Page {
 }
 
 fn tables() -> Page {
-    let total = "(COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0))";
+    let total = "CAST(COALESCE(DATA_LENGTH, 0) + COALESCE(INDEX_LENGTH, 0) AS UNSIGNED)";
     let sql = format!(
         "SELECT TABLE_SCHEMA AS `schema`,
        TABLE_NAME AS `table`,
@@ -560,14 +560,14 @@ fn queries(server: &Server) -> Page {
             "Statements grouped by their normalized text (the performance schema's \
              digests) since the server started or the table was truncated: calls, total and \
              mean time, rows sent and examined, the most time first.",
-            "SELECT SCHEMA_NAME AS db,
-       COUNT_STAR AS calls,
+            "SELECT COUNT_STAR AS calls,
        ROUND(SUM_TIMER_WAIT / 1000000000, 1) AS total_ms,
        ROUND(AVG_TIMER_WAIT / 1000000000, 2) AS mean_ms,
        SUM_ROWS_SENT AS rows_sent,
        SUM_ROWS_EXAMINED AS rows_examined,
-       LAST_SEEN AS last_seen,
-       DIGEST_TEXT AS query
+       DIGEST_TEXT AS query,
+       SCHEMA_NAME AS db,
+       LAST_SEEN AS last_seen
   FROM performance_schema.events_statements_summary_by_digest
  ORDER BY SUM_TIMER_WAIT DESC",
         ),

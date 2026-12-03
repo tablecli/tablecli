@@ -198,7 +198,8 @@ fn settings(engine: &Engine) -> Result<Page> {
         "Settings changed from their defaults",
         "Each setting whose value differs from a new DuckDB's (by SET, the connection's \
          options, or an extension), under its own name and not its aliases; \
-         temp_directory, whose default follows the file, is left out.",
+         temp_directory, whose default follows the file, is left out. No rows: none \
+         changed.",
         &sql,
     ))
 }

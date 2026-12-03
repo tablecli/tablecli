@@ -257,6 +257,17 @@ It is now sized for both borders, and when it is taller than the
 screen it scrolls, keeping the selected entry whole, with a scrollbar.
 The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
 for the maintenance list to use too.
+### 2026-12-03 — The new dashboards, as seen at 80 columns
+
+Looked at for real at 80 × 24 and at 200 × 40, on MySQL 8.4 and
+MariaDB 11 (a source and a replica of each), a SQLite file and a DuckDB
+file through the plugin. Two things changed: MySQL's Queries page put
+the schema (most often empty) first and the statement's text off the
+right edge, so the text now comes after the figures and the schema
+after it; and Tables' byte count read as a decimal (a sum of two
+unsigned columns), now an integer. DuckDB's Settings page says that no
+rows means nothing changed.
+
 ### 2026-12-03 — DuckDB and Files: the dashboard
 
 DuckDB gets a dashboard on the tab's connection (milestone 28.7), which
