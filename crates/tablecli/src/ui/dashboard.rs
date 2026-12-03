@@ -507,41 +507,82 @@ pub(crate) fn row_hints(app: &App) -> Vec<(String, String, Action)> {
 /// The menu of the row's actions (`m`, a right-click on a row): each with
 /// what it does; one that writes in the error colour.
 pub(crate) fn draw_row_actions(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
-    use super::modal::{Modal, Size, hint};
-    let actions = app.dashboard_row_actions();
-    let w = actions
+    let entries: Vec<Entry> = app
+        .dashboard_row_actions()
         .iter()
-        .flat_map(|a| [a.label.width() + 8, a.about.width() + 8])
-        .chain([40])
+        .map(|a| Entry {
+            label: clean(&a.label),
+            about: clean(&a.about),
+            danger: a.writes,
+        })
+        .collect();
+    draw_menu(frame, app, "Actions on the row", &entries, selected);
+}
+
+/// An entry of a two-line menu: its name, and what it does under it.
+pub(crate) struct Entry {
+    pub(crate) label: String,
+    pub(crate) about: String,
+    /// It writes: in the error colour.
+    pub(crate) danger: bool,
+}
+
+/// Rows of the inside of a two-line menu showing `n` entries, and the
+/// first entry shown so that `selected` is whole: (first, how many).
+pub(crate) fn menu_window(n: usize, selected: usize, rows: u16) -> (usize, usize) {
+    let fit = (usize::from(rows) / 2).max(1).min(n.max(1));
+    let first = (selected + 1)
+        .saturating_sub(fit)
+        .min(n.saturating_sub(fit));
+    (first, fit)
+}
+
+/// A menu whose entries take two rows each (name, then what it does),
+/// numbered; taller than the screen, it scrolls to keep the selected
+/// entry whole. The rows drawn are clickable (`menu_rows`).
+pub(crate) fn draw_menu(
+    frame: &mut Frame<'_>,
+    app: &mut App,
+    title: &str,
+    entries: &[Entry],
+    selected: usize,
+) {
+    use super::modal::{Modal, Size, hint};
+    let w = entries
+        .iter()
+        .flat_map(|e| [e.label.width() + 8, e.about.width() + 8])
+        .chain([40, title.width() + 6])
         .max()
         .unwrap_or(40);
     let w = u16::try_from(w).unwrap_or(u16::MAX);
-    let h = u16::try_from(actions.len() * 2 + 1).unwrap_or(u16::MAX);
-    let (_, inner) = Modal::new("Actions on the row", Size::Fit(w, h))
+    // Two borders around two rows an entry.
+    let h = u16::try_from(entries.len() * 2 + 2).unwrap_or(u16::MAX);
+    let (area, inner) = Modal::new(title, Size::Fit(w, h))
         .hints(vec![hint("⏎", "choose").primary(), hint("Esc", "close")])
         .draw(frame, app);
     let theme = app.theme.clone();
-    let buf = frame.buffer_mut();
     app.areas.menu_rows.clear();
-    for (i, a) in actions.iter().enumerate() {
-        let y = inner.y + u16::try_from(i * 2).unwrap_or(u16::MAX);
+    let (first, fit) = menu_window(entries.len(), selected, inner.height);
+    let buf = frame.buffer_mut();
+    for (row, (i, e)) in entries.iter().enumerate().skip(first).take(fit).enumerate() {
+        let y = inner.y + u16::try_from(row * 2).unwrap_or(u16::MAX);
         if y >= inner.bottom() {
             break;
         }
         let rect = Rect::new(inner.x, y, inner.width, 2).intersection(inner);
-        let style = if a.writes {
+        let style = if e.danger {
             theme.error
         } else {
             Style::default()
         };
-        let label = format!("{}  {}", i + 1, clean(&a.label));
+        let label = format!("{}  {}", i + 1, e.label);
         super::put_in(buf, inner, inner.x + 1, y, &label, usize::MAX, style);
         super::put_in(
             buf,
             inner,
             inner.x + 4,
             y + 1,
-            clean(&a.about),
+            &e.about,
             usize::MAX,
             theme.dim,
         );
@@ -549,6 +590,15 @@ pub(crate) fn draw_row_actions(frame: &mut Frame<'_>, app: &mut App, selected: u
             buf.set_style(rect, theme.list_selected);
         }
         app.areas.menu_rows.push((rect, i));
+    }
+    if fit < entries.len() {
+        let theme = app.theme.clone();
+        super::list_scrollbar(
+            frame.buffer_mut(),
+            Rect::new(area.right().saturating_sub(1), inner.y, 1, inner.height),
+            (entries.len(), first, fit),
+            &theme,
+        );
     }
 }
 

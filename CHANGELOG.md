@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — The row's actions menu shows every description
+
+The menu of a dashboard row's actions was sized one row short (two
+rows an entry, but one border counted), so the last entry's description
+was cut off: "End the session" on Sessions, the third action on Locks.
+It is now sized for both borders, and when it is taller than the
+screen it scrolls, keeping the selected entry whole, with a scrollbar.
+The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
+for the maintenance list to use too.
+
 ### 2026-12-03 — A dashboard's rows page can be a chart
 
 With charts merged, a dashboard's rows page is a result set as far as

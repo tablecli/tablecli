@@ -855,6 +855,41 @@ async fn a_rows_page_can_be_drawn_as_a_chart() {
     );
 }
 
+/// Every entry of the row's menu shows its description; on a screen too
+/// short for all of them it scrolls, and the selected one is whole.
+#[tokio::test]
+async fn the_row_menu_shows_every_description() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    app.open_row_actions();
+    let mut m = Mouse::new(80, 24);
+    m.draw(&mut app);
+    for text in [
+        "Cancel the query",
+        "Stops what the session runs",
+        "Look",
+        "Reads more about it",
+    ] {
+        assert!(m.find(text).is_some(), "{text:?} missing:\n{}", m.screen());
+    }
+    // Room for one entry: the second, selected, is the one shown, whole.
+    let mut small = Mouse::new(80, 6);
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Down,
+    ));
+    small.draw(&mut app);
+    assert!(small.find("Look").is_some(), "{}", small.screen());
+    assert!(
+        small.find("Reads more about it").is_some(),
+        "{}",
+        small.screen()
+    );
+}
+
 // ----- on a real Postgres ---------------------------------------------------------
 
 /// The shown row of the grid whose column `column` reads `pred`.
