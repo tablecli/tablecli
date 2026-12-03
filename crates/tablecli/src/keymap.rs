@@ -570,7 +570,7 @@ mod tests {
     /// before the app, so each would hide one.
     #[test]
     fn the_diagrams_keys_are_free_in_both_presets() {
-        let diagram_keys = ["d"];
+        let diagram_keys = ["d", "s", "a", "b", "f"];
         // Scrolling (`view::Scroll::key`) and the diagram's older keys.
         let taken = "jkhlHL gG0^$/y";
         // Global single keys handled in code (`App::on_key`).
@@ -580,7 +580,15 @@ mod tests {
         }
         for info in ACTIONS.iter().filter(|i| {
             i.scope == Scope::Global
-                || (i.scope == Scope::Diagram && !matches!(i.action, Action::DiagramDetail))
+                || (i.scope == Scope::Diagram
+                    && !matches!(
+                        i.action,
+                        Action::DiagramDetail
+                            | Action::DiagramSteps
+                            | Action::DiagramJump
+                            | Action::DiagramBack
+                            | Action::DiagramForward
+                    ))
         }) {
             for k in diagram_keys {
                 assert!(!key_tokens(info.keys).any(|t| t == k), "{info:?}");

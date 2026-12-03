@@ -155,6 +155,14 @@ pub(crate) enum Action {
     DiagramOpen,
     /// What a diagram's boxes show (its `Detail` label).
     DiagramDetail,
+    /// How far around the centre a diagram goes (its `Around` label).
+    DiagramSteps,
+    /// The diagram around the outlined table (`◎` on a box).
+    DiagramJump,
+    /// The diagram as it was before the last jump (`‹ Back`).
+    DiagramBack,
+    /// Undoes `DiagramBack` (`Forward ›`).
+    DiagramForward,
     MessageCopy,
     TabList,
     /// The shown result set as a chart, or back to its grid.
@@ -533,6 +541,34 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         true,
     ),
     a(
+        A::DiagramSteps,
+        S::Diagram,
+        "s, click Around",
+        "Steps around the centre: 1, 2, or the whole diagram",
+        true,
+    ),
+    a(
+        A::DiagramJump,
+        S::Diagram,
+        "a, click ◎ on a box",
+        "Jump: the diagram around the outlined table",
+        true,
+    ),
+    a(
+        A::DiagramBack,
+        S::Diagram,
+        "b, click ‹ Back",
+        "Back to the previous centre, level and place",
+        true,
+    ),
+    a(
+        A::DiagramForward,
+        S::Diagram,
+        "f, click Forward ›",
+        "Forward again after going back",
+        false,
+    ),
+    a(
         A::DiagramCopy,
         S::Diagram,
         "y",
@@ -738,6 +774,9 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::DashboardRepeat => ("Repeat", "R"),
         A::DashboardRowMenu => ("Actions", "m"),
         A::DiagramDetail => ("Detail", "d"),
+        A::DiagramSteps => ("Around", "s"),
+        A::DiagramJump => ("Jump", "a"),
+        A::DiagramBack => ("Back", "b"),
         _ => (info.label, info.keys),
     }
 }
@@ -886,7 +925,14 @@ impl App {
             A::DeleteRows => self.delete_rows(),
             A::UndoEdit => self.undo_edit(),
             A::ReviewEdits => self.review_edits(),
-            A::DiagramFind | A::DiagramCopy | A::DiagramOpen | A::DiagramDetail
+            A::DiagramFind
+            | A::DiagramCopy
+            | A::DiagramOpen
+            | A::DiagramDetail
+            | A::DiagramSteps
+            | A::DiagramJump
+            | A::DiagramBack
+            | A::DiagramForward
                 if self.tabs[self.tab].view.diagram().is_none() =>
             {
                 self.status = Some(crate::app::Outcome::Error(
@@ -897,6 +943,10 @@ impl App {
             A::DiagramCopy => self.copy_diagram(),
             A::DiagramOpen => self.open_diagram_table(),
             A::DiagramDetail => self.open_diagram_choose(crate::erd::Choose::Detail),
+            A::DiagramSteps => self.open_diagram_choose(crate::erd::Choose::Steps),
+            A::DiagramJump => self.diagram_jump(),
+            A::DiagramBack => self.diagram_back(false),
+            A::DiagramForward => self.diagram_back(true),
             A::MessageCopy if self.tabs[self.tab].dashboard_shown().is_some() => {
                 match self.tabs[self.tab]
                     .dashboard_shown()

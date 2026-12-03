@@ -81,7 +81,9 @@ impl Pick {
         format!("{}{}", self.name, "+".repeat(self.steps))
     }
 
-    fn matches(&self, path: &ObjectPath) -> bool {
+    /// Whether the table at `path` is one this pick names: by its name,
+    /// or `schema.name`, ignoring case.
+    pub fn matches(&self, path: &ObjectPath) -> bool {
         let Some(table) = path.last().map(|s| s.name.as_str()) else {
             return false;
         };

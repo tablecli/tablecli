@@ -322,6 +322,19 @@ impl Screen {
             view.set_detail(detail);
             view.note = Some(NASTY.into());
         }
+        // Around the table: its name in the first row's Around label, the
+        // history filled so Back and Forward are live.
+        s.app.catalog.first();
+        s.app
+            .open_diagram(vec![tablecli_core::erd::Pick::new(NASTY, 1)]);
+        s.settle().await;
+        {
+            let view = s.app.tabs[s.app.tab].view.diagram_mut();
+            let view = view.expect("drawn around the table");
+            assert!(view.centre().is_some(), "around it");
+            view.back.push(view.stop());
+            view.forward.push(view.stop());
+        }
         // A message in a third.
         s.app.new_tab(Some(NASTY.into()));
         s.app.tabs[s.app.tab].show_message(Tone::Error, NASTY);
@@ -429,6 +442,10 @@ impl Screen {
             Overlay::DiagramChoose {
                 choose: crate::erd::Choose::Detail,
                 selected: 2,
+            },
+            Overlay::DiagramChoose {
+                choose: crate::erd::Choose::Steps,
+                selected: 9,
             },
             Overlay::ChartPick {
                 pick: crate::chart::Pick::Across,

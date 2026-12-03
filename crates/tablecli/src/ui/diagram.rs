@@ -9,6 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use unicode_width::UnicodeWidthStr;
 
 use crate::actions::{Action, Scope};
 use crate::app::App;
@@ -18,20 +19,64 @@ use crate::ui::labels::{GAP, Label, cut, draw_row, put};
 use crate::ui::theme::Theme;
 use crate::view::{Axis, Bar, Handled, PaneView};
 
+/// The mark on a box's top border that redraws the diagram around it.
+pub(crate) const JUMP_MARK: char = '◎';
+
+/// Where box `b`'s jump mark is in the drawing.
+fn mark_at(b: &crate::erd::draw::Placed) -> (usize, usize) {
+    (b.x + b.width.saturating_sub(3), b.y)
+}
+
 impl DiagramView {
     /// The first row's labels for a row `width` wide: the full form when
-    /// it fits, else short ones that stay clickable.
+    /// it fits (the centre's name cut to the room left), else shorter
+    /// ones that stay clickable.
     pub(crate) fn labels(&self, width: usize) -> Vec<Label> {
-        let full = vec![Label::list(
-            Action::DiagramDetail,
-            "Detail: ",
-            self.detail.name(),
-        )];
-        let used: usize = full.iter().map(|l| l.width() + GAP).sum();
-        if used <= width {
-            return full;
+        let (around, steps) = self.around_text();
+        let (back, forward) = (!self.back.is_empty(), !self.forward.is_empty());
+        let detail = self.detail.name();
+        // (Detail spelt out, Back and Forward spelt out), shortest last.
+        let tier = |(long, words): (bool, bool), around: String| {
+            vec![
+                if long {
+                    Label::list(Action::DiagramDetail, "Detail: ", detail)
+                } else {
+                    Label::list(Action::DiagramDetail, "Detail", "")
+                },
+                Label::list(Action::DiagramSteps, around, steps.clone()),
+                Label::button(
+                    Action::DiagramBack,
+                    if words { "‹ Back" } else { "‹" },
+                    back,
+                ),
+                Label::button(
+                    Action::DiagramForward,
+                    if words { "Forward ›" } else { "›" },
+                    forward,
+                ),
+            ]
+        };
+        let total = |labels: &[Label]| labels.iter().map(|l| l.width() + GAP).sum::<usize>() - GAP;
+        // The Around label's prefix holds the centre's name: the longest
+        // form it fits in whole, else cut to fit, keeping a few letters.
+        let forms = [(true, true), (true, false), (false, false)];
+        let room = |form| width.saturating_sub(total(&tier(form, String::new())));
+        if let Some(&form) = forms.iter().find(|&&f| around.width() <= room(f)) {
+            return tier(form, around);
         }
-        vec![Label::list(Action::DiagramDetail, "Detail", "")]
+        for form in forms {
+            let room = room(form);
+            if room >= 12 {
+                let cut_name = cut(around.trim_end_matches(": "), room - 2);
+                return tier(form, format!("{cut_name}: "));
+            }
+        }
+        vec![
+            Label::list(Action::DiagramDetail, "Detail", ""),
+            Label::list(Action::DiagramSteps, "Around", ""),
+            Label::button(Action::DiagramBack, "‹", back),
+            Label::button(Action::DiagramForward, "›", forward),
+        ]
     }
 
     /// Draws the first row: the labels, then the note, dim, if one fits.
@@ -90,6 +135,13 @@ impl PaneView for DiagramView {
         let body = Rect::new(area.x, area.y + 1, area.width, area.height - 1);
         self.drawn.body = body;
         self.scroll.viewport = (usize::from(body.width), usize::from(body.height));
+        // Just read: the view starts on the outlined table (the centre).
+        if std::mem::take(&mut self.recentre)
+            && let Some(t) = self.found
+            && !body.is_empty()
+        {
+            self.scroll_to(t);
+        }
         let content = self.content();
         self.scroll.clamp(content);
         let (sx, sy) = self.scroll.offset;
@@ -97,6 +149,18 @@ impl PaneView for DiagramView {
             .found
             .and_then(|t| self.drawing.boxes.iter().find(|b| b.table == t))
             .cloned();
+        let centre = self
+            .centre()
+            .and_then(|t| self.drawing.boxes.iter().find(|b| b.table == t))
+            .cloned();
+        // A mark on every box but the centre's: a click on it jumps.
+        let marks: Vec<(usize, usize)> = self
+            .drawing
+            .boxes
+            .iter()
+            .filter(|b| centre.as_ref().is_none_or(|c| c.table != b.table) && b.width >= 5)
+            .map(mark_at)
+            .collect();
         let style = |cell: Cell| -> Style {
             match cell {
                 Cell::Blank | Cell::Column => Style::default(),
@@ -124,12 +188,20 @@ impl PaneView for DiagramView {
                     continue;
                 }
                 let mut st = style(cell);
-                if cell == Cell::Frame
-                    && found.as_ref().is_some_and(|b| {
-                        x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
-                    })
-                {
+                let within = |b: &crate::erd::draw::Placed| {
+                    x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height
+                };
+                // The centre stands out even when another table is outlined.
+                if cell == Cell::Frame && centre.as_ref().is_some_and(within) {
+                    st = theme.key.add_modifier(Modifier::BOLD);
+                }
+                if cell == Cell::Frame && found.as_ref().is_some_and(within) {
                     st = theme.accent.add_modifier(Modifier::BOLD);
+                }
+                let mut ch = ch;
+                if cell == Cell::Frame && marks.contains(&(x, y)) {
+                    ch = JUMP_MARK;
+                    st = theme.key;
                 }
                 let pos = (body.x + col as u16, body.y + row as u16);
                 // `draw` cleaned the texts; this holds whatever it's given.
@@ -158,6 +230,10 @@ impl PaneView for DiagramView {
             KeyCode::Char('/') if plain => Handled::Do(Action::DiagramFind),
             KeyCode::Char('y') if plain => Handled::Do(Action::DiagramCopy),
             KeyCode::Char('d') if plain => Handled::Do(Action::DiagramDetail),
+            KeyCode::Char('s') if plain => Handled::Do(Action::DiagramSteps),
+            KeyCode::Char('a') if plain => Handled::Do(Action::DiagramJump),
+            KeyCode::Char('b') if plain => Handled::Do(Action::DiagramBack),
+            KeyCode::Char('f') if plain => Handled::Do(Action::DiagramForward),
             KeyCode::Enter => Handled::Do(Action::DiagramOpen),
             KeyCode::Esc if self.found.is_some() => {
                 self.found = None;
@@ -183,8 +259,9 @@ impl PaneView for DiagramView {
             .map(|parent| crate::view::SavedView::diagram_at(parent, &self.picks, detail))
     }
 
-    /// A label opens its list; a click outlines the box under it (or
-    /// clears the outline); a double-click on a box opens its table.
+    /// A label opens its list (or goes back); a click on a box's `◎`
+    /// redraws the diagram around it; a click outlines the box under it
+    /// (or clears the outline); a double-click on a box opens its table.
     fn on_click(&mut self, _area: Rect, x: u16, y: u16, double: bool) -> Handled {
         let at = ratatui::layout::Position::new(x, y);
         if let Some(&(_, action)) = self.drawn.labels.iter().find(|(r, _)| r.contains(at)) {
@@ -196,7 +273,15 @@ impl PaneView for DiagramView {
         }
         let cx = usize::from(x - body.x) + self.scroll.offset.0;
         let cy = usize::from(y - body.y) + self.scroll.offset.1;
-        self.found = self.drawing.box_at(cx, cy).map(|b| b.table);
+        let hit = self.drawing.box_at(cx, cy).cloned();
+        self.found = hit.as_ref().map(|b| b.table);
+        if let Some(b) = hit
+            && mark_at(&b) == (cx, cy)
+            && b.width >= 5
+            && self.centre() != Some(b.table)
+        {
+            return Handled::Do(Action::DiagramJump);
+        }
         if self.found.is_some() && double {
             Handled::Do(Action::DiagramOpen)
         } else {
@@ -217,6 +302,7 @@ pub(super) fn draw_choose(
     };
     let title = match choose {
         crate::erd::Choose::Detail => "Detail: what each table's box shows",
+        crate::erd::Choose::Steps => "Around: how far from the centre",
     };
     super::labels::draw_list(frame, app, title, &entries, false, selected);
 }
@@ -283,6 +369,7 @@ pub(super) fn draw_find(frame: &mut Frame<'_>, app: &mut App, query: &str, selec
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::erd::Went;
     use crossterm::event::KeyModifiers;
     use tablecli_core::erd::{Diagram, DiagramTable};
     use tablecli_core::{ColumnInfo, ForeignKey, ObjectKind, ObjectPath, TableInfo};
@@ -359,7 +446,7 @@ pub(crate) mod tests {
         let shown = render(&mut v, 30, 9);
         assert!(shown.contains("t0"), "{shown}");
         // The first row holds the labels; 8 rows of drawing under them.
-        assert!(shown.starts_with("Detail: columns ▾"), "{shown}");
+        assert!(shown.starts_with("Detail ▾  Around ▾"), "narrow: {shown}");
         let [rows, _] = v.bars();
         let (total, _, visible) = rows.expect("taller than 8 rows");
         assert_eq!((total, visible), (v.drawing.height(), 8));
@@ -466,6 +553,117 @@ pub(crate) mod tests {
         };
         let shown = render(&mut v, 20, 2);
         assert_eq!(shown.lines().nth(1).map(str::trim_end), Some("a�]0;x��� b"));
+    }
+
+    /// A chain of six tables drawn around `t2` at one step, with every
+    /// table's keys held.
+    fn around_t2() -> DiagramView {
+        let mut v = view(6);
+        let all = std::sync::Arc::clone(&v.shown);
+        v.all = Some(all);
+        assert_eq!(
+            v.go(tablecli_core::erd::Pick::parse("t2+")),
+            Ok(Went::Drawn)
+        );
+        v.back.clear();
+        v
+    }
+
+    #[test]
+    fn the_first_row_names_the_centre_and_every_label_clicks() {
+        let mut v = around_t2();
+        let first = |v: &mut DiagramView, w: u16| -> String {
+            render(v, w, 12)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(
+            first(&mut v, 80),
+            "Detail: columns ▾  Around t2: 1 step ▾  ‹ Back  Forward ›"
+        );
+        // Each label is a click away from its action.
+        let pane = Rect::new(0, 0, 82, 14);
+        let actions: Vec<Action> = v.drawn.labels.iter().map(|l| l.1).collect();
+        assert_eq!(
+            actions,
+            [
+                Action::DiagramDetail,
+                Action::DiagramSteps,
+                Action::DiagramBack,
+                Action::DiagramForward
+            ]
+        );
+        for (rect, action) in v.drawn.labels.clone() {
+            assert_eq!(v.on_click(pane, rect.x, rect.y, false), Handled::Do(action));
+        }
+        // Narrower: shorter words, still four labels.
+        assert_eq!(first(&mut v, 35), "Detail ▾  Around t2: 1 step ▾  ‹  ›");
+        assert_eq!(first(&mut v, 22), "Detail ▾  Around ▾  ‹");
+        assert_eq!(v.drawn.labels.len(), 3, "cut at the row's end");
+        // Keys open the lists, jump and go back.
+        for (c, action) in [
+            ('s', Action::DiagramSteps),
+            ('a', Action::DiagramJump),
+            ('b', Action::DiagramBack),
+            ('f', Action::DiagramForward),
+        ] {
+            assert_eq!(v.on_key(&key(KeyCode::Char(c))), Handled::Do(action));
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_boxs_mark_jumps_and_the_centre_has_none() {
+        let mut v = around_t2();
+        let text = render(&mut v, 80, 40);
+        let centre = v.centre().expect("a centre");
+        assert_eq!(v.found, Some(centre), "outlined");
+        // A mark on t1 and t3, none on t2.
+        assert_eq!(text.matches(JUMP_MARK).count(), 2, "{text}");
+        let pane = Rect::new(0, 0, 82, 42);
+        let t1 = v
+            .drawing
+            .boxes
+            .iter()
+            .find(|b| b.label == "t1")
+            .cloned()
+            .expect("drawn");
+        let (mx, my) = mark_at(&t1);
+        let (x, y) = (mx as u16, my as u16 + 1);
+        assert_eq!(
+            v.on_click(pane, x, y, false),
+            Handled::Do(Action::DiagramJump)
+        );
+        assert_eq!(v.found, Some(t1.table), "the jump goes around it");
+        // Next to the mark: an outline only.
+        assert_eq!(v.on_click(pane, x - 1, y, false), Handled::Yes);
+        let t2 = v
+            .drawing
+            .boxes
+            .iter()
+            .find(|b| b.table == centre)
+            .cloned()
+            .expect("drawn");
+        let (mx, my) = mark_at(&t2);
+        assert_eq!(
+            v.on_click(pane, mx as u16, my as u16 + 1, false),
+            Handled::Yes,
+            "the centre has no mark"
+        );
+        // The jump itself, then back.
+        assert_eq!(v.jump_around(t1.table), Ok(Went::Drawn));
+        assert_eq!(
+            v.centre().map(|c| v.shown.tables[c].name.as_str()),
+            Some("t1")
+        );
+        assert_eq!(v.back(false), Ok(()));
+        assert_eq!(
+            v.centre().map(|c| v.shown.tables[c].name.as_str()),
+            Some("t2")
+        );
+        assert!(v.back(false).is_err(), "nothing before");
     }
 
     #[test]

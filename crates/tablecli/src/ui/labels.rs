@@ -44,6 +44,17 @@ impl Label {
         }
     }
 
+    /// A label acting at once, such as `‹ Back`.
+    pub(crate) fn button(action: Action, text: impl Into<String>, enabled: bool) -> Self {
+        Self {
+            action,
+            prefix: String::new(),
+            value: text.into(),
+            list: false,
+            enabled,
+        }
+    }
+
     /// Its width as drawn.
     pub(crate) fn width(&self) -> usize {
         self.prefix.width() + self.value.width() + if self.list { 2 } else { 0 }
@@ -85,13 +96,15 @@ pub(crate) fn draw_row(
 }
 
 /// Writes `text` at `x` on `row`, cut at the row's end, and moves `x`
-/// past it.
+/// past it. Control characters are replaced (labels hold names from the
+/// database).
 pub(crate) fn put(buf: &mut Buffer, x: &mut u16, row: Rect, text: &str, style: Style) {
     let room = usize::from(row.right().saturating_sub(*x));
     if room == 0 || text.is_empty() || row.height == 0 {
         return;
     }
-    let (end, _) = buf.set_stringn(*x, row.y, text, room, style);
+    let text: String = text.chars().map(crate::ui::printable).collect();
+    let (end, _) = buf.set_stringn(*x, row.y, &text, room, style);
     *x = end.min(row.right());
 }
 
@@ -245,13 +258,7 @@ mod tests {
         let mut buf = Buffer::empty(area);
         let labels = [
             Label::list(Action::ChartAcross, "Across: ", "day"),
-            Label {
-                action: Action::ChartAs,
-                prefix: String::new(),
-                value: "‹ Back".into(),
-                list: false,
-                enabled: false,
-            },
+            Label::button(Action::ChartAs, "‹ Back", false),
         ];
         let rects = draw_row(&mut buf, area, &labels, &Theme::default());
         assert_eq!(text(&buf).trim_end(), "Across: day ▾  ‹ Back");

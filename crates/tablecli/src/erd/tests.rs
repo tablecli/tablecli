@@ -537,3 +537,325 @@ async fn the_level_is_chosen_from_the_first_row_and_kept() {
     s.settle().await;
     assert_eq!(s.diagram().map(|v| v.detail), Some(Detail::Names));
 }
+
+// ----- a table and what is around it, and jumps ---------------------------
+
+/// The session's connection, counting what it is asked: every statement
+/// and every catalog listing.
+struct Counting {
+    inner: std::sync::Arc<dyn tablecli_core::Connection>,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[tablecli_core::async_trait]
+impl tablecli_core::Connection for Counting {
+    async fn execute(
+        &self,
+        sql: &str,
+        sink: tablecli_core::RowSink,
+    ) -> tablecli_core::Result<tablecli_core::ExecSummary> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.execute(sql, sink).await
+    }
+
+    async fn children(
+        &self,
+        parent: &tablecli_core::ObjectPath,
+    ) -> tablecli_core::Result<Vec<tablecli_core::CatalogEntry>> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.children(parent).await
+    }
+}
+
+impl Screen {
+    /// Puts a counting connection in front of the session's; returns the
+    /// count.
+    fn count_questions(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let inner = self.app.sessions[0].conn.clone().expect("connected");
+        self.app.sessions[0].conn = Some(std::sync::Arc::new(Counting {
+            inner,
+            asked: asked.clone(),
+        }));
+        asked
+    }
+
+    async fn erd(&mut self, command: &str) {
+        self.app.select_tab(0);
+        self.app.catalog.first();
+        self.app.run_command(command);
+        self.settle().await;
+        self.app.set_focus(Focus::Results);
+        self.draw();
+    }
+
+    /// Clicks the jump mark of `table`'s box (scrolling to it first).
+    fn click_mark(&mut self, table: &str) {
+        let view = self.app.tabs[self.app.tab]
+            .view
+            .diagram_mut()
+            .expect("a diagram");
+        let b = view
+            .drawing
+            .boxes
+            .iter()
+            .find(|b| b.label == table)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {table} box"));
+        view.scroll_to(b.table);
+        self.draw();
+        let view = self.diagram().expect("a diagram");
+        let body = view.drawn.body;
+        let (ox, oy) = view.scroll.offset;
+        let x = body.x + u16::try_from(b.x + b.width - 3 - ox).expect("on screen");
+        let y = body.y + u16::try_from(b.y - oy).expect("on screen");
+        let mark = self.row(y).chars().nth(usize::from(x));
+        assert_eq!(mark, Some('◎'), "{}", self.screen());
+        self.click_at(x, y);
+    }
+
+    fn centre(&self) -> Option<String> {
+        let v = self.diagram()?;
+        v.centre().map(|c| v.shown.tables[c].name.clone())
+    }
+}
+
+/// Opened around a table, the diagram reads every table's keys once; a
+/// walk of five jumps (with the mouse and with `a`), back to the start
+/// and forward again asks the database nothing.
+#[tokio::test]
+async fn a_walk_of_five_jumps_and_back_asks_nothing() {
+    let mut s = Screen::new(120, 40, SHOP).await;
+    let asked = s.count_questions();
+    s.erd(":erd orders+").await;
+    let read = asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(read > 0, "the keys were read");
+    assert_eq!(s.drawn(), ["customers", "items", "orders"]);
+    // The centre is outlined, in view, and named on the first row.
+    assert_eq!(s.centre().as_deref(), Some("orders"));
+    let v = s.diagram().expect("drawn");
+    assert_eq!(v.found, v.centre());
+    assert!(
+        s.first_row().contains("Around orders: 1 step ▾"),
+        "{}",
+        s.first_row()
+    );
+    // Five jumps: three with the mouse, two with `a`.
+    s.click_mark("items");
+    assert_eq!(s.centre().as_deref(), Some("items"));
+    assert_eq!(s.drawn(), ["items", "orders", "products"]);
+    s.click_mark("products");
+    assert_eq!(s.centre().as_deref(), Some("products"));
+    s.click_mark("items");
+    s.click_mark("orders");
+    let customers = s
+        .diagram()
+        .and_then(|v| v.shown.tables.iter().position(|t| t.name == "customers"))
+        .expect("drawn");
+    s.app.tabs[s.app.tab]
+        .view
+        .diagram_mut()
+        .expect("drawn")
+        .found = Some(customers);
+    s.key(KeyCode::Char('a'));
+    assert_eq!(s.centre().as_deref(), Some("customers"));
+    assert_eq!(s.drawn(), ["customers", "orders"]);
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        read,
+        "five jumps, no question"
+    );
+    // The editor follows what is drawn.
+    let text = s.app.tabs[s.app.tab].editor.text();
+    assert!(
+        text.contains("customers {") && !text.contains("items {"),
+        "{text}"
+    );
+    // Back five times, by key and by `‹ Back`: orders again.
+    for _ in 0..2 {
+        s.key(KeyCode::Char('b'));
+    }
+    for _ in 0..3 {
+        s.click_in_pane("‹ Back");
+    }
+    assert_eq!(s.centre().as_deref(), Some("orders"));
+    assert_eq!(s.drawn(), ["customers", "items", "orders"]);
+    s.key(KeyCode::Char('b'));
+    assert!(
+        s.status().contains("Nothing to go back to"),
+        "{}",
+        s.status()
+    );
+    // Forward again.
+    s.click_in_pane("Forward ›");
+    assert_eq!(s.centre().as_deref(), Some("items"));
+    s.key(KeyCode::Char('f'));
+    assert_eq!(s.centre().as_deref(), Some("products"));
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), read);
+}
+
+/// Back returns to the place and the level of detail it left.
+#[tokio::test]
+async fn back_returns_with_its_place_and_level() {
+    use crate::erd::Detail;
+    let schema = web(30);
+    let refs: Vec<&str> = schema.iter().map(String::as_str).collect();
+    let mut s = Screen::new(80, 24, &refs).await;
+    s.erd(":erd").await;
+    let view = s.app.tabs[s.app.tab].view.diagram_mut().expect("drawn");
+    view.set_detail(Detail::Names);
+    view.scroll.offset = (7, 5);
+    let t07 = view
+        .shown
+        .tables
+        .iter()
+        .position(|t| t.name == "t07")
+        .expect("drawn");
+    view.found = Some(t07);
+    s.draw();
+    let before = s.diagram().map(|v| (v.scroll.offset, v.found));
+    s.key(KeyCode::Char('a'));
+    assert_eq!(s.centre().as_deref(), Some("t07"));
+    s.key(KeyCode::Char('d'));
+    s.key(KeyCode::Char('g'));
+    s.key(KeyCode::Enter);
+    assert_eq!(s.diagram().map(|v| v.detail), Some(Detail::Columns));
+    s.key(KeyCode::Char('b'));
+    let view = s.diagram().expect("drawn");
+    assert_eq!(view.detail, Detail::Names);
+    assert!(view.picks.is_empty(), "the whole diagram");
+    assert_eq!(Some((view.scroll.offset, view.found)), before);
+}
+
+/// The Around label's list draws one step, two, or the whole diagram;
+/// leaving the centre for the whole diagram is a step back too.
+#[tokio::test]
+async fn steps_are_chosen_from_the_around_label() {
+    let mut s = Screen::new(120, 40, SHOP).await;
+    s.erd(":erd orders+").await;
+    s.click_in_pane("Around orders: 1 step ▾");
+    assert!(matches!(
+        s.app.overlay,
+        Some(Overlay::DiagramChoose { selected: 0, .. })
+    ));
+    s.click("2 steps");
+    assert_eq!(s.drawn(), ["customers", "items", "orders", "products"]);
+    assert!(s.first_row().contains("Around orders: 2 steps ▾"));
+    // A jump keeps the steps.
+    s.click_mark("products");
+    assert!(s.first_row().contains("Around products: 2 steps ▾"));
+    assert_eq!(s.drawn(), ["items", "orders", "products"]);
+    // `s` opens the list too: the whole diagram.
+    s.key(KeyCode::Char('s'));
+    s.key(KeyCode::Char('G'));
+    s.key(KeyCode::Enter);
+    assert_eq!(s.drawn().len(), 5);
+    assert!(
+        s.first_row().contains("Around: all tables ▾"),
+        "{}",
+        s.first_row()
+    );
+    assert_eq!(s.centre(), None);
+    s.click_in_pane("‹ Back");
+    assert_eq!(s.centre().as_deref(), Some("products"));
+    // From the whole diagram, one step around the outlined table.
+    s.click_in_pane("Forward ›");
+    s.key(KeyCode::Char('s'));
+    s.key(KeyCode::Char('g'));
+    s.key(KeyCode::Enter);
+    assert!(
+        s.status().contains("Outline a table first"),
+        "{}",
+        s.status()
+    );
+    s.click_mark("customers");
+    assert_eq!(s.drawn(), ["customers", "orders"]);
+    // The centre and the steps are saved with the tab (not the history).
+    let saved = s.diagram().and_then(|v| v.saved()).expect("saved");
+    assert_eq!(
+        saved.as_diagram().map(|(_, picks)| picks),
+        Some(tablecli_core::erd::Pick::parse("customers+"))
+    );
+}
+
+/// `:erd orders++` restores around orders at two steps.
+#[tokio::test]
+async fn the_centre_and_steps_restore_with_the_tab() {
+    let mut s = Screen::new(120, 40, SHOP).await;
+    s.erd(":erd orders++").await;
+    let saved = s.diagram().and_then(|v| v.saved()).expect("saved");
+    let text = s.app.tabs[s.app.tab].editor.text();
+    s.app.new_tab(Some("restored".into()));
+    s.app.tabs[s.app.tab].editor.set_text(&text);
+    s.app.tabs[s.app.tab].pending_view = Some(saved);
+    s.app.rebuild_view_if_needed();
+    s.settle().await;
+    s.draw();
+    assert_eq!(s.centre().as_deref(), Some("orders"));
+    assert!(
+        s.first_row().contains("Around orders: 2 steps ▾"),
+        "{}",
+        s.first_row()
+    );
+}
+
+/// A table without any foreign key, either way, draws alone and says so.
+#[tokio::test]
+async fn a_table_without_relationships_draws_alone_and_says_so() {
+    let mut s = Screen::new(120, 40, SHOP).await;
+    s.erd(":erd notes+").await;
+    assert_eq!(s.drawn(), ["notes"]);
+    assert!(
+        s.first_row().contains("notes has no relation"),
+        "{}",
+        s.first_row()
+    );
+    assert!(s.status().contains("no relationships"), "{}", s.status());
+}
+
+/// A diagram of named tables (no `+`) doesn't hold every table's keys:
+/// the first jump reads them once, and the ones after ask nothing.
+#[tokio::test]
+async fn a_diagram_of_named_tables_reads_the_keys_once_for_jumps() {
+    let mut s = Screen::new(120, 40, SHOP).await;
+    s.erd(":erd orders products").await;
+    let asked = s.count_questions();
+    s.click_mark("products");
+    s.settle().await;
+    s.draw();
+    assert_eq!(s.centre().as_deref(), Some("products"));
+    let read = asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(read > 0, "read once");
+    s.click_mark("items");
+    s.click_in_pane("‹ Back");
+    s.click_in_pane("‹ Back");
+    assert_eq!(s.drawn(), ["orders", "products"], "{}", s.status());
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), read);
+}
+
+/// The first row's labels at 80×24 with the catalog shown: all there,
+/// clickable, a long centre's name cut; and at any size nothing panics.
+#[tokio::test]
+async fn the_first_row_fits_a_small_screen() {
+    let long = "a_table_with_a_rather_long_name_for_a_small_screen";
+    let schema = [
+        format!("create table {long}(id integer primary key)"),
+        format!("create table b(id integer primary key, a integer references {long}(id))"),
+    ];
+    let refs: Vec<&str> = schema.iter().map(String::as_str).collect();
+    let mut s = Screen::new(80, 24, &refs).await;
+    s.erd(&format!(":erd {long}+")).await;
+    let row = s.first_row();
+    assert!(row.starts_with("Detail"), "{row}");
+    assert!(row.contains("…"), "{row}");
+    assert!(row.contains("‹") && row.contains("›"), "{row}");
+    let labels = s.diagram().map(|v| v.drawn.labels.len());
+    assert_eq!(labels, Some(4), "{row}");
+    for (w, h) in [(1, 1), (20, 4), (40, 6), (80, 24), (300, 80)] {
+        s.term.backend_mut().resize(w, h);
+        s.term
+            .resize(ratatui::layout::Rect::new(0, 0, w, h))
+            .expect("resize");
+        s.draw();
+    }
+}

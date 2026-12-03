@@ -20,7 +20,7 @@ the mouse from something on screen, and names from the database are data.
 | 30.1 | Columns use the width there is | Done |
 | 30.2 | The diagram is on screen | Done |
 | 30.3 | A diagram at three levels of detail | Done |
-| 30.4 | A table and what is around it, and jumps | Planned |
+| 30.4 | A table and what is around it, and jumps | Done |
 | 30.5 | Docs | Planned |
 | 30.6 | SQL piped in runs | Done |
 
@@ -153,6 +153,24 @@ schema.
 - **Saved** with the tab: the centre and the steps (the history is not).
 - A table without any foreign key, either way, draws alone and says it
   has no relationships.
+
+Done: the jump is a clickable mark, `◎`, on the top border of every box
+but the centre's, and the key `a` on the outlined table. A double-click
+on the name would not tell the jump apart from opening the rows: at the
+Names level a box is its name and nothing else, so `Enter` and a
+double-click anywhere on a box keep opening the table's rows, and a
+single click on the mark jumps. The first row reads `Detail: keys ▾
+Around orders: 1 step ▾  ‹ Back  Forward ›` (shorter words on a narrow
+pane, the centre's name cut last); `s` opens the steps list, `b` and `f`
+go back and forward. Without a centre the label reads `Around: all
+tables ▾` (or the tables named), and 1 or 2 steps go around the
+outlined table. A diagram of named tables without `+` (`:erd a b`)
+doesn't hold every table's keys: its first jump reads them once into
+the same tab, and the jumps after it ask nothing. The centre's frame is
+drawn in the key colour so it stands out when another table is
+outlined. Saved: the centre and the steps are the tab's table pick
+(`orders` with two steps), which 0.1.0 reads as one step around the
+same table.
 
 ## 30.5 Docs
 

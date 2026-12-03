@@ -229,6 +229,39 @@ cut, each up to its widest value (milestone 30.1):
   would have measured the whole sample again for each streamed batch.
 
 ### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
+### 2026-12-03 — A table and what is around it, and jumps from table to table
+
+A diagram of a large schema is now read around a table. `:erd orders+`,
+the catalog's `a` and Diagram around this table draw a table with what
+is one step away; its first row says where the diagram is and offers
+the rest, each a click away:
+
+- **`Around orders: 1 step ▾`** (or `s`): 1 step, 2 steps, or the whole
+  diagram. From the whole diagram, 1 or 2 steps go around the outlined
+  table.
+- **The centre stands out**: outlined, its frame in the key colour, and
+  the view starts on it. A table without any foreign key, either way,
+  draws alone and says so.
+- **Jump**: a click on the `◎` mark on any other box's top border, or `a`
+  on the outlined table, redraws the diagram around that table at the
+  same number of steps. A double-click on the name was the other way
+  the plan allowed; it cannot be told apart from opening the rows at the
+  Names level, where a box is only its name, so `Enter` and a
+  double-click on a box keep opening the rows, and the jump has a mark
+  of its own that works with the mouse alone.
+- **`‹ Back` and `Forward ›`** (or `b` and `f`) return to the previous
+  centre with its place and level of detail; leaving the centre for the
+  whole diagram is a step back too. The history is not saved; the centre
+  and the steps are, as the tab's table pick.
+
+No more questions to the database than before: a diagram of a whole
+database, or one opened around a table, holds every table's keys
+(`erd::read`), and a jump, a change of steps, back and forward draw from
+them without a query (a test counts what the connection is asked over a
+walk of five jumps and back). A diagram of named tables without `+`
+reads them once, at its first jump. The editor follows what is drawn, as
+the full Mermaid text of it; text written by hand stays as written.
+
 ### 2026-12-03 — A diagram at three levels of detail
 
 A box listed a table's columns (up to 24); on a small screen a schema

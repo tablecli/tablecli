@@ -65,6 +65,42 @@ pub(crate) enum TextDiagram {
 pub(crate) enum Choose {
     /// `Detail: columns ▾`: what a box shows.
     Detail,
+    /// `Around orders: 1 step ▾`: how far around the centre, or the
+    /// whole diagram.
+    Steps,
+}
+
+/// The choices of the steps list, in order: steps around the centre
+/// (`Some`), then the whole diagram (`None`).
+pub(crate) const STEP_CHOICES: [Option<usize>; 3] = [Some(1), Some(2), None];
+
+/// "1 step", "2 steps".
+pub(crate) fn steps_text(n: usize) -> String {
+    if n == 1 {
+        "1 step".to_owned()
+    } else {
+        format!("{n} steps")
+    }
+}
+
+/// A place the diagram was at, to go back (or forward) to: what was
+/// drawn, at which level, scrolled where, which table outlined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stop {
+    pub(crate) picks: Vec<Pick>,
+    pub(crate) detail: Detail,
+    pub(crate) offset: (usize, usize),
+    pub(crate) found: Option<ObjectPath>,
+}
+
+/// What a change of what is drawn (a jump, steps, back) came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Went {
+    /// Drawn, from the keys the view holds: nothing was asked.
+    Drawn,
+    /// The view doesn't hold every table's keys (`:erd a b`): they must
+    /// be read once, for these picks.
+    Read(Vec<Pick>),
 }
 
 /// Where the last frame drew the first row's labels and the drawing.
@@ -102,9 +138,20 @@ pub(crate) struct DiagramView {
     /// The tables asked for (all of them when empty).
     pub(crate) picks: Vec<Pick>,
     /// Said on the first row after the labels until the next change (a
-    /// level chosen for a large diagram).
+    /// level chosen for a large diagram, a table without relationships).
     pub(crate) note: Option<String>,
     pub(crate) drawn: Drawn,
+    /// Every table's keys under the parent, when they were read (or the
+    /// text's tables, for a diagram drawn from Mermaid): what a jump or a
+    /// change of steps draws from, without asking the database.
+    pub(crate) all: Option<std::sync::Arc<Diagram>>,
+    /// Where the diagram was before (last is the latest), and where `‹
+    /// Back` came from. Not saved.
+    pub(crate) back: Vec<Stop>,
+    pub(crate) forward: Vec<Stop>,
+    /// The next frame scrolls to the outlined table: set when the size of
+    /// the view isn't known yet (a diagram just read).
+    pub(crate) recentre: bool,
 }
 
 impl DiagramView {
@@ -137,6 +184,195 @@ impl DiagramView {
     /// The drawing's size: (columns, rows).
     pub(crate) fn content(&self) -> (usize, usize) {
         (self.drawing.width, self.drawing.height())
+    }
+
+    /// The table drawn around (one pick with steps): its index.
+    pub(crate) fn centre(&self) -> Option<usize> {
+        let [p] = self.picks.as_slice() else {
+            return None;
+        };
+        if p.steps == 0 {
+            return None;
+        }
+        let tables = &self.shown.tables;
+        tables
+            .iter()
+            .position(|t| t.name == p.name)
+            .or_else(|| tables.iter().position(|t| p.matches(&t.path)))
+    }
+
+    /// The steps around the centre; `None` without one.
+    pub(crate) fn steps(&self) -> Option<usize> {
+        self.centre().map(|_| self.picks[0].steps)
+    }
+
+    /// Table `i` of what is drawn as a pick: its name (qualified when the
+    /// diagram spans schemas) and `steps`.
+    fn pick_of(&self, i: usize, steps: usize) -> Option<Pick> {
+        let t = self.shown.tables.get(i)?;
+        let all = self.all.as_deref().unwrap_or(&self.shown);
+        let at = all.tables.iter().position(|o| o.path == t.path);
+        let name = at.map_or_else(|| self.shown.label(i), |a| all.label(a));
+        Some(Pick::new(name, steps))
+    }
+
+    /// Where the diagram is, to come back to.
+    pub(crate) fn stop(&self) -> Stop {
+        Stop {
+            picks: self.picks.clone(),
+            detail: self.detail,
+            offset: self.scroll.offset,
+            found: self
+                .found
+                .and_then(|i| self.shown.tables.get(i))
+                .map(|t| t.path.clone()),
+        }
+    }
+
+    /// Draws `picks` of every table's keys, the place it was at kept to
+    /// go back to; the centre outlined and in view. Asks nothing: without
+    /// the keys, says which picks must be read.
+    pub(crate) fn go(&mut self, picks: Vec<Pick>) -> Result<Went, String> {
+        let Some(all) = self.all.clone() else {
+            return Ok(Went::Read(picks));
+        };
+        let shown = all.pick(&picks).map_err(|e| e.to_string())?;
+        self.back.push(self.stop());
+        self.forward.clear();
+        self.arrive(picks, shown, None);
+        Ok(Went::Drawn)
+    }
+
+    /// Shows `shown` (drawn for `picks`): at `stop`'s level, place and
+    /// outline when coming back to one; else centred on the centre.
+    fn arrive(&mut self, picks: Vec<Pick>, shown: Diagram, stop: Option<Stop>) {
+        if let Some(stop) = &stop {
+            self.detail = stop.detail;
+        }
+        self.picks = picks;
+        self.show(shown);
+        self.note = None;
+        match stop {
+            Some(stop) => {
+                self.scroll.offset = stop.offset;
+                let content = self.content();
+                self.scroll.clamp(content);
+                self.found = stop
+                    .found
+                    .and_then(|p| self.shown.tables.iter().position(|t| t.path == p));
+            }
+            None => {
+                self.scroll.offset = (0, 0);
+                self.start();
+                if let Some(c) = self.found {
+                    self.center_on(c);
+                }
+            }
+        }
+    }
+
+    /// A diagram drawn around a table starts on it: outlined, and in view
+    /// from the first frame; one without relationships says so.
+    pub(crate) fn start(&mut self) {
+        let Some(c) = self.centre() else {
+            return;
+        };
+        self.found = Some(c);
+        self.recentre = true;
+        if !self.shown.linked(c) {
+            self.note = Some(format!(
+                "{} has no relationships: drawn alone",
+                self.shown.label(c)
+            ));
+        }
+    }
+
+    /// The diagram around table `i` of what is drawn, at the steps shown
+    /// (one from a diagram without a centre).
+    pub(crate) fn jump_around(&mut self, i: usize) -> Result<Went, String> {
+        if self.centre() == Some(i) {
+            return Err(format!("Drawn around {} already", self.shown.label(i)));
+        }
+        let steps = self.steps().unwrap_or(1);
+        let pick = self.pick_of(i, steps).ok_or("No such table")?;
+        self.go(vec![pick])
+    }
+
+    /// `steps` around the centre (or the outlined table, from a diagram
+    /// without a centre); `None`: the whole diagram.
+    pub(crate) fn set_steps(&mut self, steps: Option<usize>) -> Result<Went, String> {
+        let Some(steps) = steps else {
+            if self.picks.is_empty() {
+                return Err("The whole diagram is shown".into());
+            }
+            return self.go(Vec::new());
+        };
+        if self.steps() == Some(steps) {
+            return Err(format!("Already {} around", steps_text(steps)));
+        }
+        let Some(around) = self.centre().or(self.found) else {
+            return Err("Outline a table first (a click on its box, or / to find it)".into());
+        };
+        let pick = self.pick_of(around, steps).ok_or("No such table")?;
+        self.go(vec![pick])
+    }
+
+    /// Back to where the diagram was before the last change (`forward`:
+    /// the other way). Asks nothing: the places were drawn from the keys
+    /// the view holds.
+    pub(crate) fn back(&mut self, forward: bool) -> Result<(), String> {
+        let here = self.stop();
+        let Some(all) = self.all.clone() else {
+            return Err("Nothing to go back to".into());
+        };
+        let (from, to) = if forward {
+            (&mut self.forward, &mut self.back)
+        } else {
+            (&mut self.back, &mut self.forward)
+        };
+        let Some(stop) = from.pop() else {
+            return Err(if forward {
+                "Nothing to go forward to".into()
+            } else {
+                "Nothing to go back to: a jump (a, or ◎ on a box) draws another table".into()
+            });
+        };
+        to.push(here);
+        let shown = all.pick(&stop.picks).map_err(|e| e.to_string())?;
+        self.arrive(stop.picks.clone(), shown, Some(stop));
+        Ok(())
+    }
+
+    /// What the first row's Around label says: the centre and the steps,
+    /// or what is drawn without one.
+    pub(crate) fn around_text(&self) -> (String, String) {
+        match self.centre() {
+            Some(c) => (
+                // As its box names it: cleaned, and cut as long names are.
+                format!(
+                    "Around {}: ",
+                    crate::ui::labels::cut(
+                        &self
+                            .shown
+                            .label(c)
+                            .chars()
+                            .map(crate::ui::printable)
+                            .collect::<String>(),
+                        48
+                    )
+                ),
+                steps_text(self.picks[0].steps),
+            ),
+            None if self.picks.is_empty() => ("Around: ".into(), "all tables".into()),
+            None => (
+                "Around: ".into(),
+                self.picks
+                    .iter()
+                    .map(Pick::text)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            ),
+        }
     }
 
     /// Draws the same tables at `detail`: laid out again (smaller boxes
@@ -212,6 +448,25 @@ impl DiagramView {
                     chosen: d == self.detail,
                 })
                 .collect(),
+            Choose::Steps => {
+                let steps = self.steps();
+                STEP_CHOICES
+                    .into_iter()
+                    .map(|c| crate::ui::labels::Entry {
+                        label: c.map_or_else(|| "the whole diagram".to_owned(), steps_text),
+                        hint: match c {
+                            Some(1) => "what it references and what references it",
+                            Some(_) => "and the tables linked to those",
+                            None => "every table",
+                        }
+                        .to_owned(),
+                        chosen: match c {
+                            Some(n) => steps == Some(n),
+                            None => self.picks.is_empty(),
+                        },
+                    })
+                    .collect()
+            }
         }
     }
 
@@ -432,6 +687,8 @@ impl App {
                     view.session = Some(id);
                     view.parent = Some(parent);
                     view.picks = picks;
+                    view.all = read.all.map(std::sync::Arc::new);
+                    view.start();
                     Box::new(Loaded {
                         view,
                         large: detail.is_none() && level == Detail::Keys,
@@ -518,7 +775,9 @@ impl App {
             return;
         }
         let mermaid = view.mermaid.clone();
-        let said = if large {
+        let said = if let Some(note) = view.note.clone() {
+            Some(note)
+        } else if large {
             let note = format!(
                 "{} tables: drawn at keys; d (or a click on Detail) shows the columns",
                 view.tables
@@ -531,6 +790,12 @@ impl App {
         if let Some(i) = into {
             // Redrawn in place: the text follows the database as it is now.
             let tab = &mut self.tabs[i];
+            // Read for a jump (the keys weren't held): where it was before
+            // is a step back.
+            if let Some(old) = tab.view.diagram() {
+                view.back.clone_from(&old.back);
+                view.back.push(old.stop());
+            }
             if tab.editor.text() != mermaid {
                 tab.editor.set_text(&mermaid);
             }
@@ -629,8 +894,11 @@ impl App {
         // About 10 ms for 300 tables. Not from a connection: Enter looks
         // the table up by name. A large one opens at Keys, as from `:erd`.
         let detail = opening_detail(diagram.tables.len());
+        let all = std::sync::Arc::new(diagram.clone());
         let mut view = DiagramView::new(diagram, detail);
         view.mermaid = text;
+        // Jumps draw from the text's tables.
+        view.all = Some(all);
         if detail == Detail::Keys {
             view.note = Some(format!(
                 "{} tables: drawn at keys; d (or a click on Detail) shows the columns",
@@ -759,7 +1027,100 @@ impl App {
                     )));
                 }
             }
+            Choose::Steps => {
+                if let Some(&steps) = STEP_CHOICES.get(i) {
+                    self.diagram_change(|v| v.set_steps(steps));
+                }
+            }
         }
+    }
+
+    /// `a`, or a click on a box's `◎`: the diagram around the outlined
+    /// table.
+    pub(crate) fn diagram_jump(&mut self) {
+        let Some(view) = self.tabs[self.tab].view.diagram() else {
+            return;
+        };
+        let Some(table) = view.found else {
+            self.status = Some(Outcome::Info(
+                "Outline a table first: a click on its box, or / to find it (◎ on a box jumps at once)"
+                    .into(),
+            ));
+            return;
+        };
+        self.diagram_change(|v| v.jump_around(table));
+    }
+
+    /// `b` or `‹ Back` (`f` or `Forward ›` with `forward`).
+    pub(crate) fn diagram_back(&mut self, forward: bool) {
+        let Some(view) = self.tabs[self.tab].view.diagram_mut() else {
+            return;
+        };
+        match view.back(forward) {
+            Ok(()) => self.diagram_drawn(),
+            Err(e) => self.status = Some(Outcome::Info(e)),
+        }
+    }
+
+    /// Changes what the shown diagram draws with `change`: drawn at once
+    /// from the keys it holds, or, when it doesn't hold them, read once
+    /// into the same tab.
+    fn diagram_change(&mut self, change: impl FnOnce(&mut DiagramView) -> Result<Went, String>) {
+        let Some(view) = self.tabs[self.tab].view.diagram_mut() else {
+            return;
+        };
+        match change(view) {
+            Ok(Went::Drawn) => self.diagram_drawn(),
+            Ok(Went::Read(picks)) => {
+                let (session, parent, detail) = (view.session, view.parent.clone(), view.detail);
+                let id = self.tabs[self.tab].id;
+                match (session, parent) {
+                    (Some(session), Some(parent)) => {
+                        self.request_diagram(session, parent, picks, Some(id), Some(detail));
+                    }
+                    _ => self.status = Some(Outcome::Error("Nothing to read this from".into())),
+                }
+            }
+            Err(e) => self.status = Some(Outcome::Info(e)),
+        }
+    }
+
+    /// After a jump, a change of steps, back or forward: the editor holds
+    /// the Mermaid of what is drawn (for a diagram read from a database;
+    /// text written by hand stays as written), and the status bar says
+    /// where the diagram is.
+    fn diagram_drawn(&mut self) {
+        let tab = &mut self.tabs[self.tab];
+        let Some(view) = tab.view.diagram() else {
+            return;
+        };
+        if view.parent.is_some() && tab.editor.text() != view.mermaid {
+            let mermaid = view.mermaid.clone();
+            tab.editor.set_text(&mermaid);
+            // From its start: the cursor left at the end of a shorter text
+            // would show its last line alone.
+            tab.editor.jump_to(0, 0);
+        }
+        let Some(view) = self.tabs[self.tab].view.diagram() else {
+            return;
+        };
+        let (prefix, value) = view.around_text();
+        let back = if view.back.is_empty() {
+            ""
+        } else {
+            " · b goes back"
+        };
+        let text = match &view.note {
+            Some(note) => format!("{note}{back}"),
+            None => format!(
+                "{}{value} ({} table{}){back}",
+                prefix,
+                view.tables,
+                if view.tables == 1 { "" } else { "s" }
+            ),
+        };
+        let text: String = text.chars().map(crate::ui::printable).collect();
+        self.status = Some(Outcome::Info(text));
     }
 
     /// `/` on a diagram: pick a table by name to scroll to.
