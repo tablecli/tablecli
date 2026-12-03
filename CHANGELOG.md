@@ -317,6 +317,18 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Charts in the docs
+
+The docs part of milestone 29.7: a section on charts in
+[usage](docs/usage.md) (the switch, the guess as a table, lines, bars,
+choosing, reading a value), the chart's keys in the keys table and its
+action names in the `[keys]` table, a line in the README's features and
+the feature checklist, and a paragraph in the architecture on where a
+chart's state lives and when its numbers are read again. The recording
+(a query by day, one click, a line) is still to make, so 29.7 stays
+planned; 29.6, the dashboard's figures over time, waits for the
+dashboard of milestone 28.
+
 ### 2026-12-03 — Choosing what a chart draws, and reading a value
 
 Milestone 29.5: the chart's first row is three labels, `Across: day ▾`,

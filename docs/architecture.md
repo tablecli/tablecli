@@ -262,6 +262,13 @@ those places.
 - **ER diagrams.** `tablecli_core::erd` reads a database's tables into a
   `Diagram`, writes it as Mermaid, and reads Mermaid `erDiagram` text back
   (`erd::parse`); `erd/draw.rs` in the binary lays it out as boxes and lines.
+- **Charts** (`chart.rs`, `ui/chart.rs`). A result set's chart is a field
+  of its `Results` (each page its own), not a `View`: `chart::guess` picks
+  what to draw from the columns without drawing anything, and the numbers
+  are read again only when the result's version (bumped as rows arrive,
+  on a sort, a filter, an edit) or the choices change. While shown, the
+  chart is the pane's `PaneView` (`Tab::pane` returns it), drawn under the
+  grid's title; the next run of the tab keeps it when the columns match.
 - **Transport.** A connection reports how its traffic is protected
   (`Connection::transport`), and the application warns once about a remote
   connection that isn't encrypted or verified

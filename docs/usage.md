@@ -319,6 +319,7 @@ badge in the bottom-left shows the mode, and `?` lists every key.
 | About (click "tablecli" in the top bar) | `s` source · `i` issues (opens the browser; copies the link over SSH) · `c` copies the version, platform and adapters for a bug report · `Esc` close |
 | Transactions | `M` toggles auto-commit / manual commit for the active connection · `:commit` · `:rollback` (or click them in the status bar while a transaction is open) |
 | Diagram (`:erd`) | `:erd` draws every table of the selected database or schema; `:erd orders customers` only those (by name or `schema.table`, any case), `:erd orders+` also the tables `orders` references and those referencing it · a new tab: the results pane draws each table as a box (columns with type, `PK`, `FK`; at most 24 per box, keys first) and each foreign key as a line from the referenced table down to the one holding the key; the editor holds the same diagram as Mermaid text, to save (`:w diagram.mmd`) or paste into Markdown · `h j k l` or arrows scroll (`H`/`L` half a screen across) · `PgUp PgDn` (`Space`, `Ctrl+D`/`Ctrl+U`) page · `g G` top/bottom · `0 $` left/right edge · wheel scrolls, Shift+wheel across · `/` find a table by name (fuzzy), `Enter` scrolls to it and outlines it · click a box to outline it · `Enter` on the outlined table, or a double-click on its box, opens its rows in a new tab · `z` zooms the pane to the whole window · `y` copy the Mermaid text · running a query in the tab shows its results instead; up to 300 tables are drawn · a tab restored at the next start is redrawn from the database when shown (once connected; the text is refreshed to match) · Mermaid `erDiagram` text, written by hand or opened with `:e diagram.mmd`, is drawn without a database: when the tab opens and when you run it (`r`/`R`); text that can't be read shows the error and its line; `Enter` on a table opens the table of that name in a connected catalog |
+| Chart (see [Charts](#charts)) | `p`, `:chart` (or a click on `Chart` in the pane's title) draws the result as a chart; `p`, `:grid` (or a click on `Grid`) back to the grid · `a` across, `u` up, `m` lines or bars (or a click on the `Across`, `Up`, `As` labels): a list, `Enter` or a click picks; in `Up`'s list `Space` or a click ticks · `h l` or `← →` move the marker point to point; on bars also `j k`, `↑↓`, page keys and `Ctrl+D`/`Ctrl+U`, bar to bar · `g G` first/last point · a click puts the marker on the nearest point or on a bar · `Enter` or a double-click: that row in the grid · `Esc` drops the marker · wheel scrolls bars · `E` export, `C` copy as, `/` filter, `J`/`K` pages work as on the grid; the grid's other keys do nothing |
 | Cell viewer | `↑↓` `PgUp PgDn` scroll · `c` (or `y`) copy · `Esc` close · JSON opens as a tree: `↑↓` (`j k`) move, `→`/`←` (`l h`) unfold/fold (or step in, or go to the parent), `Enter`/`Space`/double-click fold or unfold, `+`/`-` unfold/fold all, `y` copy the value (strings without quotes), `p` copy its path (`.items[2].name`), `c` copy the whole document, `t` switch to the indented text and back |
 | Connection form | click or `↑ ↓` field · `Enter`/click opens a dropdown · `← →` cycle · `Ctrl+T` (or `⌘T`) test · `Ctrl+S` save · `Esc` cancel · a click outside closes it unless something was typed |
 
@@ -584,6 +585,63 @@ header row), TSV, JSON (an array of objects) and JSONL work.
   `Esc` stops, and a failure keeps nothing.
 - CSV and TSV are streamed, so file size doesn't matter; JSON files are read
   whole.
+
+## Charts
+
+A result with a number column can be looked at as a chart: click
+`Chart` at the right end of the results pane's title (`Grid │ Chart`, the
+one shown highlighted), or press `p`, or type `:chart`. `Grid`, `p` or
+`:grid` go back. Each result set of a script has its own; running the tab
+again keeps the chart, and what was chosen, when the new result has the
+same columns.
+
+The first chart is guessed from the columns:
+
+| The result has | Across | Up | Drawn as |
+|---|---|---|---|
+| a time column and numbers | the first time column | every number column, at most six | lines |
+| a text column and numbers, no time column | the first text column | the first number column | bars |
+| number columns only, two or more | the first | the others, at most six | lines |
+| one number column | the row's position | it | lines |
+
+What a column holds comes from its values: integers, floats and decimals
+are numbers, dates and timestamps are time. A text column whose values
+read as numbers stays text. Keys (`PK`, `→ table` in the header) and
+columns named `id` or ending in `_id` are left out of the guess; they can
+still be chosen.
+
+The first row of the chart says what it draws, `Across: day ▾  Up:
+revenue, orders ▾  As: lines ▾`; a click on a label (or `a`, `u`, `m`)
+opens a list to change it. In `Up`'s list, `Space` or a click ticks
+number columns: up to six lines, or one for bars.
+
+- **Lines** draw one line per column up, in the theme's chart colours,
+  with the least, middle and greatest value on each axis and a legend
+  for more than one line. Rows are drawn in the order of the value
+  across, whatever the grid's sort. Times with a zone are placed by
+  their instant; the axis labels are in UTC and as short as tells them
+  apart (a date, a time, or both).
+- **Bars** are horizontal, one per row in the grid's order (nothing is
+  added up: group in the query), the name at the left, the number at the
+  right in a readable unit (`1.2M`). They are scaled to every row loaded,
+  so scrolling never changes their length; negative numbers go left of a
+  zero line.
+
+The chart draws the rows the grid shows: a filter or a sort in the grid
+is the chart's too, and while rows arrive it is drawn from those loaded.
+A null breaks a line; NaN and infinite values are left out and counted
+in the title, which also says how many rows the chart draws when the
+result was cut at the row limit (`chart of the first 10,000 rows`). A
+browsed table is drawn from the rows loaded; the chart never loads more.
+
+To read a value, move the marker with `h`/`l` or the arrows (on bars,
+`j`/`k` too), or click the chart: the second row gives the value across
+and each value up at the marker, exactly as the grid shows them. `Enter`
+(or a double-click) goes to that row in the grid.
+
+The chart is a view of the results pane like the diagram: `z` zooms it.
+Under 20 columns or 6 rows it says it is too small. Its colours are
+`chart_1` … `chart_6` in `[colors]` (see [Themes](#themes)).
 
 ## Exporting results
 

@@ -138,6 +138,9 @@ shown.
 README's feature list, the feature checklist, and a recording: a query
 by day, one click, a line.
 
+The docs are written (usage, README, feature checklist, architecture);
+the recording is still to make, so the task stays Planned.
+
 ## Checked by doing
 
 Not by the implementer's report. A result of each row of 29.1's table

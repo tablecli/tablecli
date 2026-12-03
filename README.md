@@ -71,6 +71,9 @@ install, delete `tablecli-duckdb`: everything else works.
   keys, history and saved queries.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
   tree, compare two results; a page per result set of a script.
+- 📈 **Charts:** any result with a number is one click from a chart, lines
+  over time or bars by name, guessed from its columns; choose what goes
+  across and up, read exact values with a marker.
 - 📁 **Files and S3:** a folder or an S3 bucket in the catalog; CSV, Parquet
   and JSON files open like tables, partitions as one table, SQL across them.
 - 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.
