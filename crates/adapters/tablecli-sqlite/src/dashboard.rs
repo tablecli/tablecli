@@ -17,10 +17,11 @@ use tablecli_core::dashboard::{Dashboard, Figure, Maintenance, Page, Unit};
 /// The database the dashboard is about.
 const SCHEMA: &str = "main";
 
-/// The pages; `dbstat`: whether this SQLite has the `dbstat` table.
-pub(crate) fn pages(dbstat: bool) -> Dashboard {
+/// The pages; `dbstat`: whether this SQLite has the `dbstat` table;
+/// `file`: the main database's file (empty in memory).
+pub(crate) fn pages(dbstat: bool, file: &str) -> Dashboard {
     Dashboard {
-        pages: vec![overview(), tables(dbstat), maintenance()],
+        pages: vec![overview(), tables(dbstat), maintenance(file)],
     }
 }
 
@@ -103,25 +104,28 @@ fn tables(dbstat: bool) -> Page {
 }
 
 fn action(name: &str, about: &str, locks: &str, statement: String) -> Maintenance {
-    Maintenance {
-        name: name.to_owned(),
-        about: about.to_owned(),
-        locks: locks.to_owned(),
-        statement,
-        ..Maintenance::default()
-    }
+    Maintenance::new(name, about, locks, &statement)
 }
 
 /// Maintenance of the main database, said as SQLite's documentation says
 /// it (the pages are named in the changelog).
-fn maintenance() -> Page {
+fn maintenance(file: &str) -> Page {
     let q = Dialect::Sqlite.quote_ident(SCHEMA);
-    let reads = "Only reads: in WAL mode other connections go on writing; with a rollback \
-                 journal a write may have to wait for it to end before it commits.";
+    let reads = "It only reads: in WAL mode other connections go on writing; with a \
+                 rollback journal a write may have to wait for it to end before it commits.";
+    let on = if file.is_empty() {
+        "On the main database, in memory".to_owned()
+    } else {
+        format!("On the main database ({file})")
+    };
     Page::actions(
         "Maintenance",
         "Maintenance of the file",
-        "What each statement does to the main database and what it locks while it runs.",
+        &format!(
+            "{on}: each action shows its statement and asks first, then runs in a tab on \
+             this connection. A table's own Analyze is in its menu in the catalog \
+             (Maintenance…)."
+        ),
         vec![
             action(
                 "Integrity check",
@@ -160,7 +164,10 @@ fn maintenance() -> Page {
                  log to zero bytes. Does nothing outside WAL mode.",
                 "Other connections' writes wait while it runs; reads go on.",
                 format!("PRAGMA {q}.wal_checkpoint(TRUNCATE)"),
-            ),
+            )
+            // SQLite refuses it ("database table is locked") in a
+            // transaction that has written.
+            .outside_transaction(),
             action(
                 "Vacuum",
                 "Rebuilds the file into the least space, giving the free pages back to the \
@@ -170,7 +177,18 @@ fn maintenance() -> Page {
                  holds a lock that prevents writing, or if a transaction is open on this \
                  connection.",
                 format!("VACUUM {q}"),
-            ),
+            )
+            // "cannot VACUUM from within a transaction".
+            .outside_transaction(),
+            action(
+                "Analyze",
+                "Gathers statistics on the table and its indexes for the query planner (in \
+                 sqlite_stat1), reading each index in full.",
+                "Writes the statistics, so other connections' writes wait until it ends; \
+                 in WAL mode they go on reading.",
+                "ANALYZE {object}".to_owned(),
+            )
+            .for_table(),
         ],
     )
 }
@@ -183,7 +201,7 @@ mod tests {
     #[test]
     fn every_query_passes_the_read_only_guard_as_it_is() {
         for dbstat in [true, false] {
-            for p in pages(dbstat).pages {
+            for p in pages(dbstat, "").pages {
                 if let Some(sql) = p.sql() {
                     assert_eq!(
                         tablecli_core::read_only_violation(sql, Dialect::Sqlite),
@@ -198,10 +216,10 @@ mod tests {
 
     #[test]
     fn without_dbstat_tables_is_a_note() {
-        let d = pages(false);
+        let d = pages(false, "");
         assert!(
             matches!(&d.pages[1].content, Content::Note(n) if n.contains("SQLITE_ENABLE_DBSTAT_VTAB"))
         );
-        assert!(pages(true).pages[1].sql().is_some());
+        assert!(pages(true, "").pages[1].sql().is_some());
     }
 }

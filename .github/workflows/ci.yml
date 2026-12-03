@@ -68,7 +68,7 @@ jobs:
           TABLECLI_TEST_ODBC_PASSWORD: tablecli
       - name: MariaDB
         if: ${{ !cancelled() }}
-        run: cargo test -p tablecli-mysql --lib --test mysql --test dashboard
+        run: cargo test -p tablecli-mysql --lib --test mysql --test dashboard --test maintenance
         env:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
       # The dashboard's queries on the oldest Postgres supported upstream

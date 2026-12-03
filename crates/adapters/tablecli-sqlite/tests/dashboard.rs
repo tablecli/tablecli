@@ -244,3 +244,65 @@ async fn every_maintenance_statement_does_what_it_says() {
         assert_eq!(free(overview(&conn, &d).await), Value::Int(0));
     }
 }
+
+/// A table's own Analyze runs on a table whose name needs quoting; the
+/// actions that say they run outside a transaction are refused by SQLite
+/// inside one that has written, and the others aren't.
+#[tokio::test]
+async fn table_actions_are_quoted_and_transactions_are_respected() {
+    use tablecli_core::dashboard::ActionScope;
+    use tablecli_core::{Dialect, ObjectKind, ObjectPath};
+
+    let file = TempFile::new("actions");
+    let conn = open(file.path()).await;
+    read(&conn, "PRAGMA journal_mode = WAL").await;
+    read(
+        &conn,
+        r#"CREATE TABLE "Odd Name" (id INTEGER PRIMARY KEY, note TEXT)"#,
+    )
+    .await;
+    read(&conn, r#"CREATE INDEX "odd note" ON "Odd Name"(note)"#).await;
+    read(
+        &conn,
+        r#"INSERT INTO "Odd Name" (note) VALUES ('a'), ('b')"#,
+    )
+    .await;
+    let d = dashboard(&conn).await;
+    let Content::Actions(actions) = &page(&d, "Maintenance").content else {
+        panic!("actions");
+    };
+    assert!(page(&d, "Maintenance").about.contains(file.path()));
+    let table = ObjectPath::root()
+        .child(ObjectKind::Database, "main")
+        .child(ObjectKind::Table, "Odd Name");
+    let analyze = actions
+        .iter()
+        .find(|a| a.scope == ActionScope::Table)
+        .expect("a table action");
+    let sql = analyze
+        .for_object(&analyze.statement, Dialect::Sqlite, &table)
+        .expect("named");
+    assert_eq!(sql, r#"ANALYZE "main"."Odd Name""#);
+    read(&conn, &sql).await;
+    let (_, rows) = read(
+        &conn,
+        "SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'Odd Name'",
+    )
+    .await;
+    assert_ne!(rows[0][0], Value::Int(0));
+    let outside: Vec<&str> = actions
+        .iter()
+        .filter(|a| a.outside_transaction)
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(outside, ["WAL checkpoint", "Vacuum"]);
+    for a in actions.iter().filter(|a| a.scope == ActionScope::Database) {
+        read(&conn, "BEGIN").await;
+        read(&conn, r#"INSERT INTO "Odd Name" (note) VALUES ('c')"#).await;
+        let (sink, rx) = RowSink::channel(None);
+        drop(rx);
+        let done = conn.execute(&a.statement, sink).await;
+        assert_eq!(done.is_err(), a.outside_transaction, "{}: {done:?}", a.name);
+        read(&conn, "ROLLBACK").await;
+    }
+}

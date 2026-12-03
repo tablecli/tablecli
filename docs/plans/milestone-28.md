@@ -294,8 +294,9 @@ queries are a total since start. Replication is two pages, each left
 out when it doesn't apply: Replication (this server as a replica) and
 Replicas (the replicas reading its binary log). Locks is a note on MySQL
 with the performance schema off, where `data_lock_waits` stays empty.
-Maintenance entries are data, not run yet (28.5); their statements name
-the table as `{table}`. On a MariaDB without
+The maintenance statements work on a table, so they are in a table's
+Maintenance… menu, and they are refused while a transaction is open
+(each would commit it). On a MariaDB without
 `information_schema.SLAVE_STATUS` the Replication page is
 `SHOW ALL SLAVES STATUS`, the one `SHOW` among the pages.
 

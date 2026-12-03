@@ -657,15 +657,15 @@ fn replicas(server: &Server) -> Option<Page> {
     ))
 }
 
-/// One maintenance action. `{table}` is the table it works on.
+/// One maintenance action on a table (`{object}`). Each of these commits
+/// the session's open transaction before it runs (MySQL and MariaDB list
+/// the table maintenance statements among those that cause an implicit
+/// commit, which running them confirms), so the app refuses them while
+/// one is open rather than end it behind the user's back.
 fn action(name: &str, about: &str, locks: &str, statement: &str) -> Maintenance {
-    Maintenance {
-        name: name.to_owned(),
-        about: about.to_owned(),
-        locks: locks.to_owned(),
-        statement: statement.to_owned(),
-        ..Maintenance::default()
-    }
+    Maintenance::new(name, about, locks, statement)
+        .for_table()
+        .outside_transaction()
 }
 
 /// Table maintenance, said as each flavour's documentation says it of
@@ -678,7 +678,7 @@ fn maintenance(server: &Server) -> Page {
                 "Refreshes the index statistics the optimizer uses, by sampling each index.",
                 "Takes a read lock on the table while it runs: reads go on, writes wait \
                  (it samples, so it is usually quick).",
-                "ANALYZE TABLE {table}",
+                "ANALYZE TABLE {object}",
             ),
             action(
                 "Optimize",
@@ -687,14 +687,14 @@ fn maintenance(server: &Server) -> Page {
                 "Online: reads and writes go on, and an exclusive lock is taken only briefly \
                  at its start and end; a table with a FULLTEXT index is copied instead, and \
                  writes wait.",
-                "OPTIMIZE TABLE {table}",
+                "OPTIMIZE TABLE {object}",
             ),
             action(
                 "Check",
                 "Checks the table's index pages and each of their entries for errors.",
                 "Reads the whole table; on a large table other sessions may be blocked while \
                  it runs.",
-                "CHECK TABLE {table}",
+                "CHECK TABLE {object}",
             ),
         ],
         Flavour::MariaDb => vec![
@@ -702,7 +702,7 @@ fn maintenance(server: &Server) -> Page {
                 "Analyze",
                 "Refreshes the index statistics (the key distribution) the optimizer uses.",
                 "Doesn't block on InnoDB: reads and writes go on (since MariaDB 10.6.16).",
-                "ANALYZE TABLE {table}",
+                "ANALYZE TABLE {object}",
             ),
             action(
                 "Optimize",
@@ -710,22 +710,24 @@ fn maintenance(server: &Server) -> Page {
                  recreate + analyze instead”), which frees unused space.",
                 "Online on InnoDB: reads and writes go on while it rebuilds; on a table with \
                  a FULLTEXT index, writes wait until it ends.",
-                "OPTIMIZE TABLE {table}",
+                "OPTIMIZE TABLE {object}",
             ),
             action(
                 "Check",
                 "Checks the table for errors; if it finds one in an InnoDB table, the server \
                  may shut down to keep the error from spreading.",
                 "Reads the whole table; other sessions may be blocked while it runs.",
-                "CHECK TABLE {table}",
+                "CHECK TABLE {object}",
             ),
         ],
     };
     Page::actions(
         "Maintenance",
         "Table maintenance",
-        "What each statement does to a table and what it locks while it runs. They work \
-         on one table at a time.",
+        "MySQL's and MariaDB's maintenance statements work on one table: Analyze, \
+         Optimize and Check are in a table's menu in the catalog (Maintenance…), each \
+         saying what it does and locks on InnoDB, and asking first. They aren't run while a \
+         transaction is open: each would commit it.",
         actions,
     )
 }
@@ -964,12 +966,14 @@ mod tests {
             assert_eq!(
                 statements,
                 [
-                    "ANALYZE TABLE {table}",
-                    "OPTIMIZE TABLE {table}",
-                    "CHECK TABLE {table}"
+                    "ANALYZE TABLE {object}",
+                    "OPTIMIZE TABLE {object}",
+                    "CHECK TABLE {object}"
                 ]
             );
-            assert!(actions.iter().all(|a| !a.locks.is_empty()));
+            assert!(actions.iter().all(|a| !a.locks.is_empty()
+                && a.scope == tablecli_core::dashboard::ActionScope::Table
+                && a.outside_transaction));
         }
     }
 }

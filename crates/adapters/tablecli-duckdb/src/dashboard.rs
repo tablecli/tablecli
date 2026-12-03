@@ -26,6 +26,10 @@ const FOLLOWS_THE_FILE: &[&str] = &["temp_directory"];
 /// What the pages depend on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Engine {
+    /// The current database's name.
+    pub(crate) database: String,
+    /// Its file (empty in memory).
+    pub(crate) file: String,
     /// The current database has no file.
     pub(crate) in_memory: bool,
     /// Each setting's default (`None`: NULL), by name.
@@ -34,15 +38,20 @@ pub(crate) struct Engine {
 
 /// Learns what [`pages`] depends on.
 pub(crate) fn engine(conn: &DuckConnection) -> Result<Engine> {
-    let path = conn.strings(
-        "SELECT coalesce(path, '') FROM duckdb_databases() \
+    let current = conn.strings(
+        "SELECT database_name, coalesce(path, '') FROM duckdb_databases() \
          WHERE database_name = current_database()",
         &[],
     )?;
-    let in_memory = path
-        .first()
-        .and_then(|r| r.first())
-        .is_none_or(String::is_empty);
+    let (database, file) = current
+        .into_iter()
+        .next()
+        .and_then(|r| {
+            let mut r = r.into_iter();
+            Some((r.next()?, r.next()?))
+        })
+        .unwrap_or_default();
+    let in_memory = file.is_empty();
     let loaded = conn.strings(
         "SELECT extension_name FROM duckdb_extensions() WHERE loaded",
         &[],
@@ -70,6 +79,8 @@ pub(crate) fn engine(conn: &DuckConnection) -> Result<Engine> {
         }
     }
     Ok(Engine {
+        database,
+        file,
         in_memory,
         defaults,
     })
@@ -79,7 +90,7 @@ pub(crate) fn engine(conn: &DuckConnection) -> Result<Engine> {
 pub(crate) fn pages(engine: &Engine) -> Result<Dashboard> {
     let mut pages = vec![overview(engine), extensions(), settings(engine)?];
     if !engine.in_memory {
-        pages.push(maintenance());
+        pages.push(maintenance(engine));
     }
     Ok(Dashboard { pages })
 }
@@ -206,23 +217,31 @@ fn settings(engine: &Engine) -> Result<Page> {
 
 /// Maintenance of the database file, said as DuckDB's documentation says
 /// it (the pages are named in the changelog).
-fn maintenance() -> Page {
+fn maintenance(engine: &Engine) -> Page {
+    let db = Dialect::DuckDb.quote_ident(&engine.database);
     Page::actions(
         "Maintenance",
         "Maintenance of the file",
-        "What each statement does to the current database's file and what it waits for.",
-        vec![Maintenance {
-            name: "Checkpoint".to_owned(),
-            about: "Writes the write-ahead log into the database file, and gives back part of \
-                    the space of deleted rows (where about a quarter of the rows of adjacent \
-                    row groups are deleted)."
-                .to_owned(),
-            locks: "Fails if another transaction is running on the database (FORCE \
-                    CHECKPOINT would wait for them instead)."
-                .to_owned(),
-            statement: "CHECKPOINT".to_owned(),
-            ..Maintenance::default()
-        }],
+        &format!(
+            "On the database {db} ({}): each action shows its statement and asks first, \
+             then runs in a tab on this connection.",
+            engine.file
+        ),
+        vec![
+            Maintenance::new(
+                "Checkpoint",
+                "Writes the write-ahead log into the database file, and gives back part of the \
+             space of deleted rows (where about a quarter of the rows of adjacent row groups \
+             are deleted).",
+                "Fails if another transaction is running on the database (FORCE CHECKPOINT \
+             would wait for them instead).",
+                &format!("CHECKPOINT {db}"),
+            )
+            // DuckDB refuses it in a transaction that has changed something
+            // ("the current transaction has transaction local changes"), and
+            // the error aborts that transaction.
+            .outside_transaction(),
+        ],
     )
 }
 
@@ -233,6 +252,8 @@ mod tests {
 
     fn engine(in_memory: bool) -> Engine {
         Engine {
+            database: "odd db".into(),
+            file: "/data/odd.duckdb".into(),
             in_memory,
             defaults: vec![
                 ("threads".into(), Some("8".into())),

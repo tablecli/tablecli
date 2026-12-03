@@ -196,67 +196,46 @@ first tab whenever all fit), and the dashboard's repeat switch reads
 pane width of an 80-column terminal pages still hide, counted right.
 
 ### 2026-12-03 — Maintenance, with what each action does
+### 2026-12-03 — The new dashboards in the docs
 
-The dashboard's Maintenance page runs its actions, and a table's catalog
-menu (`m`, a right-click) has **Maintenance…** for its own, a
-materialized view for its own (milestone 28.5). An action shows its
-name, what it does, what it locks and the exact statement, and asks
-first (with the production warning where the connection asks before
-writes). It then runs as the user's statement in a tab on the
-connection's own session, not on the dashboard's connection: it waits
-its turn, is cancelled with `Esc`, shows its duration and what the
-server said, and is in the history. That tab, named Maintenance, is
-reused while idle and another is opened while it is busy: actions are
-often run one after another, and a tab each would pile up. In read-only
-mode none is offered and the list says so.
-The two-line menu (the row's actions, the maintenance list) now wraps a
-description to the width there is, and the confirmation wraps its
-lines, so on an 80-column terminal nothing is cut.
+`docs/usage.md` lists the pages of the MySQL and MariaDB, SQLite,
+DuckDB and Files dashboards, what each says when a privilege or the
+performance schema is missing, and their maintenance actions;
+`docs/adapters.md` what these adapters taught: ask on a session that
+isn't the user's, probe a privilege by reading what needs it, answer
+from a blocking driver's worker thread, and mark as outside a
+transaction also what would commit one.
 
-The core's `Maintenance` gets three fields, defaulted so a plugin or an
-adapter that leaves them out works as before: `scope` (the database,
-listed on the page; a table or a materialized view, listed from its
-menu with `{object}` in the statement replaced by its qualified, quoted
-name, never pasted in), `outside_transaction` (`VACUUM` and
-`REINDEX … CONCURRENTLY`: no transaction is opened for it in manual
-commit, and it is refused, running nothing, while one is open, both when
-picked and when its turn comes; a new `Work::Outside` carries this), and
-`only_if` (a query saying whether it is offered for an object). They are
-optional fields in the plugin protocol, which stays at version 1.
+### 2026-12-03 — MySQL, MariaDB, SQLite and DuckDB: maintenance that runs
 
-Postgres' actions, each worded from the PostgreSQL documentation of its
-statement and run in its verbose form: Analyze, Vacuum, Vacuum and
-analyze, Vacuum full and Reindex concurrently for the database (named on
-the page) or a table; Refresh, Refresh concurrently (offered only with a
-unique index on columns and no `WHERE`, as the server requires) and
-Analyze for a materialized view. Tests against Postgres 15, 17 and 19 run
-each one on a table with dead rows under names that need quoting, check
-`VACUUM (VERBOSE)`'s lines arrive as messages, that a vacuum full waits
-for a reader (and shows on Locks) and can be cancelled, and that a role
-that doesn't own the table gets the server's warning or refusal back.
+With actions now run from the app (28.5), the maintenance entries of
+the three adapters take its scopes and its mark for actions that can't
+run in a transaction, each checked by running it:
 
-### 2026-12-03 — A restored dashboard waits to be asked
+- **MySQL and MariaDB**: `ANALYZE TABLE`, `OPTIMIZE TABLE` and
+  `CHECK TABLE` are table actions (`{object}`, in a table's
+  Maintenance… menu); MySQL has no database-wide one, so the dashboard's
+  Maintenance page says where they are. Each is marked as running
+  outside a transaction: both servers accept them in one but commit it
+  first (the manuals list the table maintenance statements among those
+  that cause an implicit commit, and a test shows a rollback after one
+  undoing nothing), so the app refuses them while a transaction is
+  open rather than end it behind the user's back. Their answer is a
+  result set (`Msg_type`, `Msg_text`), shown as rows.
+- **SQLite**: the database actions name the file; `VACUUM` ("cannot
+  VACUUM from within a transaction") and the WAL checkpoint ("database
+  table is locked" in a transaction that has written) are marked; a
+  table gets its own Analyze (`ANALYZE "main"."t"`).
+- **DuckDB**: `CHECKPOINT` names its database, and is marked: DuckDB
+  refuses it in a transaction with changes, and the error aborts that
+  transaction. The mark comes through the plugin.
 
-A dashboard tab that was in front when tablecli closed opened its
-connection and read its page at the next start, without being asked:
-"shown" counted as asked, and a restored tab in front is shown at once.
-The rule is that nothing runs on its own, and a restored browsed table
-already follows it. A restored dashboard now does the same: it says what
-it is (the dashboard of which connection, on which page) and how to load
-it, its page's label stands in the strip, and it opens no second
-connection and sends nothing until `Enter` in the pane, `r`, a click on
-`↻` or on its label, or the Dashboard button. A dashboard opened during
-the session loads at once, as before.
+The tests run each action on a table whose name needs quoting, and
+check that each marked action is refused, or commits, in a transaction
+and the others aren't. CI's MariaDB step also runs the new MySQL
+maintenance test. These entries are moved back above those merged
+while they were written.
 
-### 2026-12-03 — The row's actions menu shows every description
-
-The menu of a dashboard row's actions was sized one row short (two
-rows an entry, but one border counted), so the last entry's description
-was cut off: "End the session" on Sessions, the third action on Locks.
-It is now sized for both borders, and when it is taller than the
-screen it scrolls, keeping the selected entry whole, with a scrollbar.
-The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
-for the maintenance list to use too.
 ### 2026-12-03 — The new dashboards, as seen at 80 columns
 
 Looked at for real at 80 × 24 and at 200 × 40, on MySQL 8.4 and
@@ -451,6 +430,68 @@ replication pages were checked by hand on a source and a replica of each
 flavour. `tablecli-testdb` gets `mysql_with` to start the server with
 options (`--performance-schema=OFF`).
 
+### 2026-12-03 — Maintenance, with what each action does
+
+The dashboard's Maintenance page runs its actions, and a table's catalog
+menu (`m`, a right-click) has **Maintenance…** for its own, a
+materialized view for its own (milestone 28.5). An action shows its
+name, what it does, what it locks and the exact statement, and asks
+first (with the production warning where the connection asks before
+writes). It then runs as the user's statement in a tab on the
+connection's own session, not on the dashboard's connection: it waits
+its turn, is cancelled with `Esc`, shows its duration and what the
+server said, and is in the history. That tab, named Maintenance, is
+reused while idle and another is opened while it is busy: actions are
+often run one after another, and a tab each would pile up. In read-only
+mode none is offered and the list says so.
+The two-line menu (the row's actions, the maintenance list) now wraps a
+description to the width there is, and the confirmation wraps its
+lines, so on an 80-column terminal nothing is cut.
+
+The core's `Maintenance` gets three fields, defaulted so a plugin or an
+adapter that leaves them out works as before: `scope` (the database,
+listed on the page; a table or a materialized view, listed from its
+menu with `{object}` in the statement replaced by its qualified, quoted
+name, never pasted in), `outside_transaction` (`VACUUM` and
+`REINDEX … CONCURRENTLY`: no transaction is opened for it in manual
+commit, and it is refused, running nothing, while one is open, both when
+picked and when its turn comes; a new `Work::Outside` carries this), and
+`only_if` (a query saying whether it is offered for an object). They are
+optional fields in the plugin protocol, which stays at version 1.
+
+Postgres' actions, each worded from the PostgreSQL documentation of its
+statement and run in its verbose form: Analyze, Vacuum, Vacuum and
+analyze, Vacuum full and Reindex concurrently for the database (named on
+the page) or a table; Refresh, Refresh concurrently (offered only with a
+unique index on columns and no `WHERE`, as the server requires) and
+Analyze for a materialized view. Tests against Postgres 15, 17 and 19 run
+each one on a table with dead rows under names that need quoting, check
+`VACUUM (VERBOSE)`'s lines arrive as messages, that a vacuum full waits
+for a reader (and shows on Locks) and can be cancelled, and that a role
+that doesn't own the table gets the server's warning or refusal back.
+
+### 2026-12-03 — A restored dashboard waits to be asked
+
+A dashboard tab that was in front when tablecli closed opened its
+connection and read its page at the next start, without being asked:
+"shown" counted as asked, and a restored tab in front is shown at once.
+The rule is that nothing runs on its own, and a restored browsed table
+already follows it. A restored dashboard now does the same: it says what
+it is (the dashboard of which connection, on which page) and how to load
+it, its page's label stands in the strip, and it opens no second
+connection and sends nothing until `Enter` in the pane, `r`, a click on
+`↻` or on its label, or the Dashboard button. A dashboard opened during
+the session loads at once, as before.
+
+### 2026-12-03 — The row's actions menu shows every description
+
+The menu of a dashboard row's actions was sized one row short (two
+rows an entry, but one border counted), so the last entry's description
+was cut off: "End the session" on Sessions, the third action on Locks.
+It is now sized for both borders, and when it is taller than the
+screen it scrolls, keeping the selected entry whole, with a scrollbar.
+The drawing is a two-line menu of its own (`ui::dashboard::draw_menu`),
+for the maintenance list to use too.
 ### 2026-12-03 — A dashboard's rows page can be a chart
 
 With charts merged, a dashboard's rows page is a result set as far as

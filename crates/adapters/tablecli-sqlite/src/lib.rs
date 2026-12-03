@@ -381,7 +381,15 @@ impl BlockingConnection for SqliteConnection {
     /// a statement that names it reads nothing.
     fn dashboard(&mut self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
         let dbstat = self.conn.prepare("SELECT 1 FROM dbstat LIMIT 1").is_ok();
-        Ok(Some(dashboard::pages(dbstat)))
+        let file: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT file FROM pragma_database_list WHERE name = 'main'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(query_error)?;
+        Ok(Some(dashboard::pages(dbstat, &file.unwrap_or_default())))
     }
 }
 

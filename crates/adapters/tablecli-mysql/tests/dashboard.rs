@@ -190,13 +190,6 @@ async fn every_page_reads_on_this_server() {
         .find(|f| f.label == "Queries")
         .expect("Queries");
     assert!(questions.counter && questions.column == "questions");
-    // Each maintenance statement runs on a table of this server.
-    let Content::Actions(actions) = &page(&d, "Maintenance").content else {
-        panic!("actions");
-    };
-    for a in actions {
-        exec(&conn, &a.statement.replace("{table}", "app.things")).await;
-    }
 }
 
 /// A session holding a row lock and one waiting for it are a row of

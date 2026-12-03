@@ -176,7 +176,16 @@ async fn with_changes_in_the_log_checkpoint_writes_them_into_the_file() {
     let Content::Actions(actions) = &page(&d, "Maintenance").content else {
         panic!("actions");
     };
-    assert_eq!(actions[0].statement, "CHECKPOINT");
+    let name = format!("tablecli-dashboard-wal-{}", std::process::id());
+    assert_eq!(actions[0].statement, format!("CHECKPOINT \"{name}\""));
+    assert!(page(&d, "Maintenance").about.contains(file.path()));
+    // Refused in a transaction that has changed something, as it says.
+    assert!(actions[0].outside_transaction);
+    read(&conn, "BEGIN").await;
+    read(&conn, "INSERT INTO numbers VALUES (-1)").await;
+    let refused = try_read(&conn, &actions[0].statement).await;
+    assert!(refused.is_err(), "{refused:?}");
+    let _ = try_read(&conn, "ROLLBACK").await;
     read(&conn, &actions[0].statement).await;
     let (wal_after, size_after) = overview(conn.clone(), sql).await;
     assert_eq!(wal_after, "0 bytes");

@@ -578,6 +578,8 @@ async fn the_dashboard_comes_through_the_plugin() {
             }
             if let Content::Actions(actions) = &p.content {
                 for action in actions {
+                    // What it says about transactions comes through.
+                    assert!(action.outside_transaction, "{}", action.name);
                     let (r, _, _) = run(conn.as_ref(), &action.statement, None, None).await;
                     r.unwrap_or_else(|e| panic!("{}: {e}", action.name));
                 }
