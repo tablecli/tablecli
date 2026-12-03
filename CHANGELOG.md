@@ -203,6 +203,19 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — ADR 0020: the dashboard
+
+How the dashboard is built is written down in
+[ADR 0020](docs/decisions/0020-dashboard.md): its pages are data an
+adapter returns, so the application knows no database's views; on a
+server it has a connection of its own, opened from the session's
+settings as they were used (the same tunnel, the same secrets, no second
+before-connect command, no second password prompt) and closed with its
+tab; and nothing is polled in the background, the repeat being a deadline
+of the event loop rather than a task, so a tab in the background asks
+nothing and tests can tell when work is done. The alternatives weighed
+are in the record.
+
 ### 2026-12-03 — Plugins can have a dashboard
 
 The plugin protocol gets an optional `dashboard` method, asked only of a
