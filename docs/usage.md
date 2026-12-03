@@ -500,6 +500,55 @@ warnings). `--limit 0` avoids it.
 SQL Server's `PRINT` lines and informational messages are not shown yet
 (the driver doesn't pass them on).
 
+## The dashboard
+
+Who is connected, what runs, who blocks whom, how busy and how big the
+server is: one click on **Dashboard** in the top bar shows the dashboard
+of the connection in use, in a tab of its own named after it (asking
+again shows that tab). It is also the first row under a connection in
+the catalog (`Enter`, a double-click), in the connection's actions menu
+(`m`, a right-click), `:dashboard` and `F10`. Postgres has one for now.
+
+- **Pages** are labels in the results pane's strip: a click, `J`/`K` or
+  the wheel switches. The editor holds the page's SQL: copy it, change
+  it and run it for an ordinary result in the tab (not in the history
+  as a page); the Dashboard button brings the pages back.
+- A page asks the server when you first show it, and when you refresh it
+  (`r`, or a click on `↻` at the end of the strip). The switch next to it,
+  `every 5 s`, repeats the page shown (`R`); it stops when another tab is
+  in front, when the connection closes, and after an error. Nothing else
+  asks: a dashboard in a tab behind sends no query, and one restored at
+  the next start asks nothing until shown. The query timeout applies.
+- **Figures** (Overview) show a value in a readable unit and a bar where
+  there is a maximum. A counter is a rate between two readings, a second
+  apart, and shows `…` until the second.
+- **Rows** pages (Sessions, Locks, Tables…) are the grid, with its sort,
+  filter, copy and export; a refresh keeps them. At most 1,000 rows are
+  loaded; the title says so when there are more. A row's actions (cancel
+  its query, end its session) are in the hint bar and in a menu on the
+  row (`m`, a right-click); each shows its statement and what it does,
+  and asks first. In read-only mode, none that writes is offered; on a
+  production connection the confirmation says so.
+- On a server the dashboard has a connection of its own, so it answers
+  while a long query runs in another tab, and can cancel it. It is opened
+  with the same settings when the dashboard is first shown, through the
+  same SSH tunnel, without running the command before connecting again
+  or asking for the password again, and closed with the tab. If the
+  server refuses it (its connection limit), the pages say so and use the
+  tab's connection, waiting for its turn.
+
+**Postgres:** Overview (version, uptime, connections of
+`max_connections` by state, transactions per second, cache hit ratio,
+database size, deadlocks and temporary files, the oldest open
+transaction, the distance to transaction ID wraparound), Sessions (the
+dashboard's own marked; cancel the query, end the session), Locks (who
+waits for whom, the longest wait first; end or cancel the blocking
+session, cancel the waiting query), Tables, Indexes (invalid and never
+used first), Queries (`pg_stat_statements`; without it, how to add it),
+Replication (on a server that has some) and Roles. A role without
+`pg_monitor` (or `pg_read_all_stats`) sees other users' queries as
+`<insufficient privilege>`; the pages it affects say so.
+
 ## Browsing tables
 
 A table opened from the catalog (`Enter`, `o`, `p`) is browsed on the

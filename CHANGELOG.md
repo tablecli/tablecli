@@ -203,6 +203,16 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — The dashboard in the docs
+
+`docs/usage.md` says where the dashboard is, how it behaves (when it
+asks the server, the repeat, rates, the grid of a rows page, row
+actions, the connection of its own) and what the Postgres pages show;
+`docs/adapters.md` how an adapter gives its pages and which capability
+to set; `docs/architecture.md` how the parts fit. The plugin protocol's
+`dashboard` method was documented with it. The README's feature list
+and a recording are 28.8's.
+
 ### 2026-12-03 — The overview's figures come first
 
 Seen on a real server at 80 × 24: the overview's line saying what it

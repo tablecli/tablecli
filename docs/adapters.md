@@ -151,6 +151,22 @@ parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
   showplan XML); the app then needs a reader for that format in
   `crates/tablecli/src/explain`.
 - `Adapter::preview_sql` / `describe`: override if the dialect defaults don't fit.
+- `dashboard()`: the pages of the connection's dashboard
+  (`tablecli_core::dashboard`, [ADR 0020](decisions/0020-dashboard.md)),
+  written for the server it reaches: look at its version and at what is
+  installed, and return a `Page::note` saying how to get what a page
+  needs rather than a query that fails. A page is figures read from one
+  row (`Page::figures`, each `Figure` with a unit, an optional column
+  holding its maximum, `.counter()` for a value shown as a rate), rows
+  for the grid (`Page::rows`, with `.action(label, about, statement,
+  writes)`: `{column}` in the statement takes the row's value as a
+  literal), maintenance actions, or a note. Every query must pass
+  `read_only_violation` as it is (test it). Set `capabilities.dashboard`
+  to `DashboardSupport::OwnConnection` for a server (the app opens a
+  second connection, so the dashboard answers during a long query) or
+  `SameConnection` for a file database. The app adds a Dashboard row
+  first under the connection in the catalog; don't return a first-level
+  `ObjectKind::Other` entry named `Dashboard`.
 
 ## 5. Register it
 

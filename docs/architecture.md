@@ -72,7 +72,7 @@ pub trait Connection: Send + Sync {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary>;
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>>;
     fn canceller(&self) -> Option<Canceller>;
-    // optional, with defaults: ddl(), plan(), transport(), close()
+    // optional, with defaults: ddl(), plan(), dashboard(), transport(), close()
 }
 ```
 
@@ -269,6 +269,17 @@ those places.
   on a sort, a filter, an edit) or the choices change. While shown, the
   chart is the pane's `PaneView` (`Tab::pane` returns it), drawn under the
   grid's title; the next run of the tab keeps it when the columns match.
+- **Dashboard** (`dashboard.rs`, `ui/dashboard.rs`,
+  [ADR 0020](decisions/0020-dashboard.md)). `Connection::dashboard()`
+  returns pages as data (`tablecli_core::dashboard`: figures, rows,
+  actions, notes); the app shows them in a tab per connection, the pages
+  in the results pane's strip. A rows page's rows are a `Results` the tab
+  hands out as its result set, so it is the grid. On a server the pages
+  run on a second connection, opened from the session's settings as they
+  were used (`tunnel::Again`: same tunnel, same secrets) and closed with
+  the tab. Pages ask the server when shown or refreshed; the repeat and
+  the second reading of a rate are deadlines the event loop waits for
+  (`App::dashboard_due`), not tasks, so a tab behind sends nothing.
 - **Transport.** A connection reports how its traffic is protected
   (`Connection::transport`), and the application warns once about a remote
   connection that isn't encrypted or verified
