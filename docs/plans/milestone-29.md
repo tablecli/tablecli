@@ -17,7 +17,7 @@ moves the cursor or colours the terminal).
 | 29.1 | What to draw: the guess | Done |
 | 29.2 | The switch between grid and chart | Done |
 | 29.3 | Bars | Done |
-| 29.4 | Lines | Planned |
+| 29.4 | Lines | Done |
 | 29.5 | Choosing columns, reading a value | Planned |
 | 29.6 | The dashboard's figures over time | Planned |
 | 29.7 | Docs, and a recording | Planned |
@@ -105,6 +105,11 @@ giving the names.
   presets that are readable on dark and on light terminals). With one
   line there is no legend.
 - A pane too small for a chart (under 20 columns or 6 rows) says so.
+
+Done: the lines are drawn on ratatui's canvas in Braille dots rather than
+with its `Chart` widget, which joins every point of a dataset: on the
+canvas a null breaks the line, and the axes and the legend are written
+from cleaned text. Axis labels of times with a zone are in UTC.
 
 ## 29.5 Choosing columns, reading a value
 

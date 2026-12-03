@@ -348,6 +348,153 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// The date of a day counted from 1970-01-01 (Howard Hinnant's
+/// `civil_from_days`).
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// How much of a time an axis label shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TimeForm {
+    /// `2026-11-09`
+    Date,
+    /// `2026-11-09 16:15`
+    DateMinute,
+    /// `2026-11-09 16:15:30`
+    DateSecond,
+    /// `16:15`
+    Minute,
+    /// `16:15:30`
+    Second,
+}
+
+/// The shortest form that tells the times `ts` (seconds since 1970 UTC)
+/// apart: a date when they fall on different days, a time when on the
+/// same one, else both.
+pub(crate) fn time_form(ts: &[f64]) -> TimeForm {
+    let day = |t: f64| (t / 86_400.0).floor() as i64;
+    let minute = |t: f64| (t / 60.0).floor() as i64;
+    let distinct = |key: &dyn Fn(f64) -> i64| {
+        let mut keys: Vec<i64> = ts.iter().map(|&t| key(t)).collect();
+        keys.sort_unstable();
+        keys.windows(2).all(|w| w[0] != w[1])
+    };
+    let same_day = ts.windows(2).all(|w| day(w[0]) == day(w[1]));
+    if distinct(&day) {
+        TimeForm::Date
+    } else if same_day {
+        if distinct(&minute) {
+            TimeForm::Minute
+        } else {
+            TimeForm::Second
+        }
+    } else if distinct(&minute) {
+        TimeForm::DateMinute
+    } else {
+        TimeForm::DateSecond
+    }
+}
+
+/// A time (seconds since 1970 UTC) as `form` shows it, in UTC.
+pub(crate) fn time_label(t: f64, form: TimeForm) -> String {
+    if !t.is_finite() {
+        return String::new();
+    }
+    let secs = t.floor() as i64;
+    let (days, of_day) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let (y, m, d) = civil_from_days(days);
+    let (h, min, s) = (of_day / 3600, of_day / 60 % 60, of_day % 60);
+    match form {
+        TimeForm::Date => format!("{y:04}-{m:02}-{d:02}"),
+        TimeForm::DateMinute => format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}"),
+        TimeForm::DateSecond => format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}:{s:02}"),
+        TimeForm::Minute => format!("{h:02}:{min:02}"),
+        TimeForm::Second => format!("{h:02}:{min:02}:{s:02}"),
+    }
+}
+
+/// A line's points thinned to what `buckets` columns of dots can show:
+/// in each column the first, lowest, highest and last value, in their
+/// order, so the drawn line keeps every peak of 100,000 points. Fewer
+/// points than four per column are kept as they are. `None` breaks the
+/// line (a null), as in the input.
+pub(crate) fn thin(
+    xs: &[f64],
+    ys: &[Option<f64>],
+    range: (f64, f64),
+    buckets: usize,
+) -> Vec<Option<(f64, f64)>> {
+    let n = xs.len().min(ys.len());
+    if n <= buckets.saturating_mul(4) || buckets == 0 {
+        return (0..n).map(|i| ys[i].map(|y| (xs[i], y))).collect();
+    }
+    let span = (range.1 - range.0).max(f64::MIN_POSITIVE);
+    let bucket = |x: f64| (((x - range.0) / span * buckets as f64) as usize).min(buckets - 1);
+    let mut out = Vec::with_capacity(buckets * 4);
+    // The run of points in the current column since the last break:
+    // indices of the first, lowest, highest and last.
+    let mut run: Option<[usize; 4]> = None;
+    let flush = |run: &mut Option<[usize; 4]>, out: &mut Vec<Option<(f64, f64)>>| {
+        if let Some([first, lo, hi, last]) = run.take() {
+            let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+            let mut last_pushed = usize::MAX;
+            for i in [first, a, b, last] {
+                if i != last_pushed {
+                    if let Some(y) = ys[i] {
+                        out.push(Some((xs[i], y)));
+                    }
+                    last_pushed = i;
+                }
+            }
+        }
+    };
+    let mut current = usize::MAX;
+    for i in 0..n {
+        let b = bucket(xs[i]);
+        if b != current {
+            flush(&mut run, &mut out);
+            current = b;
+        }
+        match ys[i] {
+            None => {
+                flush(&mut run, &mut out);
+                if out.last().is_some_and(Option::is_some) {
+                    out.push(None);
+                }
+            }
+            Some(y) => {
+                run = Some(match run {
+                    None => [i, i, i, i],
+                    Some([first, lo, hi, _]) => {
+                        let lo = if y < ys[lo].unwrap_or(f64::INFINITY) {
+                            i
+                        } else {
+                            lo
+                        };
+                        let hi = if y > ys[hi].unwrap_or(f64::NEG_INFINITY) {
+                            i
+                        } else {
+                            hi
+                        };
+                        [first, lo, hi, i]
+                    }
+                });
+            }
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
 /// A point of the chart: where it is across, and the shown row (in the
 /// grid's order) it comes from.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -823,6 +970,77 @@ mod tests {
         assert_eq!(number(&Value::UInt(u64::MAX)), Some(u64::MAX as f64));
         assert_eq!(number(&Value::text("12")), None);
         assert_eq!(number(&Value::Null), None);
+    }
+
+    #[test]
+    fn time_labels_tell_their_values_apart_in_the_fewest_characters() {
+        let t = |s: &str| parse_time(s).expect(s);
+        let form = |texts: &[&str]| time_form(&texts.iter().map(|s| t(s)).collect::<Vec<_>>());
+        use TimeForm::*;
+        assert_eq!(form(&["2026-01-01", "2026-01-15", "2026-02-01"]), Date);
+        assert_eq!(form(&["2026-01-01 10:00", "2026-01-02 09:00"]), Date);
+        assert_eq!(form(&["2026-01-01 10:00", "2026-01-01 16:30"]), Minute);
+        assert_eq!(
+            form(&["2026-01-01 10:00:01", "2026-01-01 10:00:59"]),
+            Second
+        );
+        assert_eq!(
+            form(&["2026-01-01 12:00", "2026-01-02 00:00", "2026-01-02 12:00"]),
+            DateMinute
+        );
+        assert_eq!(
+            form(&[
+                "2026-01-01 23:59:10",
+                "2026-01-02 00:00:00",
+                "2026-01-02 00:00:20"
+            ]),
+            DateSecond
+        );
+        let at = t("2026-11-09 16:15:30");
+        assert_eq!(time_label(at, Date), "2026-11-09");
+        assert_eq!(time_label(at, DateMinute), "2026-11-09 16:15");
+        assert_eq!(time_label(at, DateSecond), "2026-11-09 16:15:30");
+        assert_eq!(time_label(at, Minute), "16:15");
+        assert_eq!(time_label(at, Second), "16:15:30");
+        assert_eq!(
+            time_label(t("1969-12-31 23:00"), DateMinute),
+            "1969-12-31 23:00"
+        );
+        assert_eq!(time_label(f64::NAN, Date), "");
+        // Dates go there and back over four centuries.
+        for days in (-150_000..150_000).step_by(37) {
+            let (y, m, d) = civil_from_days(days);
+            assert_eq!(days_from_civil(y, m, d), days);
+        }
+    }
+
+    #[test]
+    fn thinning_keeps_every_peak_and_every_break() {
+        let xs: Vec<f64> = (0..10_000).map(f64::from).collect();
+        let mut ys: Vec<Option<f64>> = xs.iter().map(|x| Some((x / 100.0).sin())).collect();
+        ys[5_000] = Some(50.0);
+        ys[7_000] = Some(-50.0);
+        ys[2_000] = None;
+        let thinned = thin(&xs, &ys, (0.0, 9_999.0), 100);
+        assert!(thinned.len() <= 100 * 4 + 2, "{}", thinned.len());
+        let values: Vec<f64> = thinned.iter().flatten().map(|p| p.1).collect();
+        assert!(
+            values.contains(&50.0) && values.contains(&-50.0),
+            "peaks kept"
+        );
+        assert_eq!(
+            thinned.iter().filter(|p| p.is_none()).count(),
+            1,
+            "the break"
+        );
+        // In order across.
+        let across: Vec<f64> = thinned.iter().flatten().map(|p| p.0).collect();
+        assert!(across.windows(2).all(|w| w[0] <= w[1]));
+        // Few points: as they are.
+        let few = thin(&xs[..10], &ys[..10], (0.0, 9.0), 100);
+        assert_eq!(few.len(), 10);
+        assert_eq!(thin(&[], &[], (0.0, 0.0), 10), Vec::new());
+        assert_eq!(thin(&xs, &ys, (0.0, 9_999.0), 0).len(), xs.len());
     }
 
     #[test]

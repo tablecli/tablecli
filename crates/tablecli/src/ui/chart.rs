@@ -11,7 +11,7 @@ use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::actions::{Action, Scope};
-use crate::chart::{Across, Chart, Shape, human};
+use crate::chart::{Across, Chart, Shape, TimeForm, human, time_form, time_label};
 use crate::ui::theme::Theme;
 use crate::view::{Axis, Bar, Handled, PaneView, Scroll};
 
@@ -37,6 +37,26 @@ pub(crate) struct Drawn {
     /// Bars: what depends only on the data (see [`BarsFit`]), and the
     /// data's generation it was computed for.
     bars: Option<(u64, BarsFit)>,
+    /// Lines: each line's points thinned to the plot's width, for the
+    /// data's generation and the width they were thinned for.
+    lines: Option<((u64, u16), Vec<Thinned>)>,
+    /// Lines: the plot (inside the axes) and its bounds, for clicks.
+    pub(crate) plot: Rect,
+    pub(crate) bounds: ((f64, f64), (f64, f64)),
+}
+
+/// A line's points as drawn, `None` where it breaks.
+type Thinned = Vec<Option<(f64, f64)>>;
+
+/// Bounds that are never empty: a single value gets room around it.
+fn widen((lo, hi): (f64, f64), by: f64) -> (f64, f64) {
+    if hi > lo {
+        (lo, hi)
+    } else if lo == 0.0 {
+        (-by, by)
+    } else {
+        (lo - by.max(lo.abs() / 10.0), hi + by.max(hi.abs() / 10.0))
+    }
 }
 
 /// What every frame of bars needs from all the rows loaded, computed once
@@ -282,6 +302,159 @@ impl Chart {
         }
     }
 
+    /// A label for a value across: a time in the shortest form that tells
+    /// the labels apart, a row's position counted from 1, a number.
+    fn across_label(&self, x: f64, form: Option<TimeForm>) -> String {
+        match (form, self.settings.as_ref().map(|s| s.across)) {
+            (Some(form), _) => time_label(x, form),
+            (None, Some(Across::Position)) => human(x + 1.0),
+            (None, _) => human(x),
+        }
+    }
+
+    /// A line per column up over the values across, in Braille dots, each
+    /// in a colour of the theme; the least, middle and greatest value at
+    /// the ends and middle of each axis; a legend under it when there is
+    /// more than one line. Each line is thinned to the plot's width once
+    /// per reading of the data and width (`thin`), so a frame of 100,000
+    /// points draws a few hundred.
+    fn render_lines(&mut self, body: Rect, buf: &mut Buffer, theme: &Theme) {
+        use ratatui::widgets::Widget;
+        use ratatui::widgets::canvas::{Canvas, Line as Segment, Points};
+        let series = self.data.series.len();
+        let legend = series > 1;
+        let below = 1 + u16::from(legend);
+        let plot_h = body.height.saturating_sub(below);
+        if plot_h < 2 {
+            return;
+        }
+        let y = widen(self.data.y, 1.0);
+        let x = widen(self.data.x, if self.data.time { 43_200.0 } else { 0.5 });
+        // The value axis: greatest at the top, least at the bottom.
+        let y_labels = [human(y.1), human((y.0 + y.1) / 2.0), human(y.0)];
+        let label_w = y_labels.iter().map(|l| l.width()).max().unwrap_or(1);
+        let gutter = (label_w + 1).min(usize::from(body.width / 3)) as u16;
+        let plot = Rect::new(
+            body.x + gutter,
+            body.y,
+            body.width.saturating_sub(gutter),
+            plot_h,
+        );
+        if plot.width < 2 {
+            return;
+        }
+        self.drawn.plot = plot;
+        self.drawn.bounds = (x, y);
+        let axis_x = plot.x - 1;
+        let mid_row = plot_h / 2;
+        for row in 0..plot_h {
+            let at = match row {
+                0 => Some(&y_labels[0]),
+                r if r == mid_row && plot_h > 2 => Some(&y_labels[1]),
+                r if r == plot_h - 1 => Some(&y_labels[2]),
+                _ => None,
+            };
+            let yy = plot.y + row;
+            if gutter > 0 {
+                buf.set_string(
+                    axis_x,
+                    yy,
+                    if at.is_some() { "┤" } else { "│" },
+                    theme.border,
+                );
+            }
+            if let Some(label) = at {
+                let room = usize::from(gutter.saturating_sub(1));
+                let text = cut(label, room);
+                let lx = axis_x.saturating_sub(text.width() as u16);
+                buf.set_stringn(lx, yy, &text, room, theme.dim);
+            }
+        }
+        // The axis across: least, middle, greatest, as many as fit.
+        let ly = plot.bottom();
+        let form = self
+            .data
+            .time
+            .then(|| time_form(&[x.0, (x.0 + x.1) / 2.0, x.1]));
+        let [left, middle, right] =
+            [x.0, (x.0 + x.1) / 2.0, x.1].map(|v| self.across_label(v, form));
+        let pw = usize::from(plot.width);
+        if left.width() <= pw {
+            buf.set_stringn(plot.x, ly, &left, pw, theme.dim);
+        }
+        if left.width() + 1 + right.width() <= pw {
+            let rx = plot.right() - right.width() as u16;
+            buf.set_stringn(rx, ly, &right, pw, theme.dim);
+            let mx = plot.x + (plot.width / 2).saturating_sub((middle.width() / 2) as u16);
+            if usize::from(mx - plot.x) > left.width()
+                && usize::from(mx) + middle.width() < usize::from(rx)
+            {
+                buf.set_string(mx, ly, &middle, theme.dim);
+            }
+        }
+        // The lines, thinned once per data and width.
+        let key = (self.generation, plot.width);
+        if self.drawn.lines.as_ref().map(|(k, _)| *k) != Some(key) {
+            let xs: Vec<f64> = self.data.points.iter().map(|p| p.x).collect();
+            let buckets = usize::from(plot.width) * 2;
+            let thinned = self
+                .data
+                .series
+                .iter()
+                .map(|ys| crate::chart::thin(&xs, ys, x, buckets))
+                .collect();
+            self.drawn.lines = Some((key, thinned));
+        }
+        let lines = self.drawn.lines.as_ref().map_or(&[][..], |(_, l)| l);
+        let colour = |k: usize| theme.chart[k % theme.chart.len()].fg.unwrap_or_default();
+        Canvas::default()
+            .marker(ratatui::symbols::Marker::Braille)
+            .x_bounds([x.0, x.1])
+            .y_bounds([y.0, y.1])
+            .paint(|ctx| {
+                for (k, points) in lines.iter().enumerate() {
+                    let color = colour(k);
+                    for (i, p) in points.iter().enumerate() {
+                        let Some((px, py)) = *p else { continue };
+                        let prev = i.checked_sub(1).and_then(|j| points[j]);
+                        let next = points.get(i + 1).copied().flatten();
+                        if let Some((ax, ay)) = prev {
+                            ctx.draw(&Segment {
+                                x1: ax,
+                                y1: ay,
+                                x2: px,
+                                y2: py,
+                                color,
+                            });
+                        } else if next.is_none() {
+                            // Alone between two nulls: a dot.
+                            ctx.draw(&Points {
+                                coords: &[(px, py)],
+                                color,
+                            });
+                        }
+                    }
+                    ctx.layer();
+                }
+            })
+            .render(plot, buf);
+        if legend {
+            let mut lx = body.x + gutter;
+            let names = self.settings.as_ref().map_or(&[][..], |s| &s.up[..]);
+            for (k, &c) in names.iter().enumerate() {
+                let name = self.names.get(c).map_or("", String::as_str);
+                let room = usize::from(body.right().saturating_sub(lx));
+                if room < 4 {
+                    break;
+                }
+                buf.set_string(lx, ly + 1, "──", Style::new().fg(colour(k)));
+                let text = cut(name, room - 3);
+                buf.set_stringn(lx + 3, ly + 1, &text, room - 3, Style::default());
+                lx = lx.saturating_add(3 + text.width() as u16 + 2);
+            }
+        }
+    }
+
     /// In words: what the chart draws.
     fn describe(&self) -> String {
         let Some(s) = &self.settings else {
@@ -358,7 +531,7 @@ impl PaneView for Chart {
         }
         match settings.shape {
             Shape::Bars => self.render_bars(body, buf, theme),
-            Shape::Lines => {}
+            Shape::Lines => self.render_lines(body, buf, theme),
         }
     }
 
@@ -648,6 +821,190 @@ pub(crate) mod tests {
         // Back to a usable size: drawn again.
         let l = lines(&render(&mut r, 40, 10));
         assert!(l[2].starts_with("a�]0;PWNED�b"), "{l:#?}");
+    }
+
+    fn day(i: usize) -> Value {
+        Value::Date(format!("2026-01-{:02}", i + 1).into())
+    }
+
+    /// Cells holding Braille dots, and the colours they are drawn in.
+    fn dots(buf: &Buffer) -> (usize, Vec<ratatui::style::Color>) {
+        let mut n = 0;
+        let mut colours = Vec::new();
+        for y in 0..buf.area.height {
+            for x in 0..buf.area.width {
+                let cell = &buf[(x, y)];
+                if cell
+                    .symbol()
+                    .chars()
+                    .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+                {
+                    n += 1;
+                    if !colours.contains(&cell.fg) {
+                        colours.push(cell.fg);
+                    }
+                }
+            }
+        }
+        (n, colours)
+    }
+
+    #[test]
+    fn a_line_per_column_with_axes_and_a_legend_only_for_several() {
+        let rows: Vec<Vec<Value>> = (0..10)
+            .map(|i| vec![day(i), Value::Int(i as i64 * 100), Value::Int(50)])
+            .collect();
+        let one = Settings {
+            across: crate::chart::Across::Column(0),
+            up: vec![1],
+            shape: Shape::Lines,
+        };
+        let mut r = charted(
+            &["day:date", "revenue:int", "orders:int"],
+            rows.clone(),
+            Some(one),
+        );
+        let theme = Theme::default();
+        let buf = render_with(&mut r, 60, 14, &theme);
+        let l = lines(&buf);
+        // The greatest value at the top, the least at the bottom, of the
+        // axis; dates under it at the ends and the middle.
+        assert!(l[2].starts_with("900┤"), "{l:#?}");
+        assert!(l[12].starts_with("  0┤"), "{l:#?}");
+        assert!(
+            l[13].contains("2026-01-01") && l[13].ends_with("2026-01-10"),
+            "{l:#?}"
+        );
+        assert!(l[13].contains("2026-01-05"), "the middle: {l:#?}");
+        let (n, colours) = dots(&buf);
+        assert!(n > 20, "a line of dots: {l:#?}");
+        assert_eq!(colours, [theme.chart[0].fg.expect("colour")]);
+        assert!(
+            !l.iter().any(|s| s.contains("── revenue")),
+            "one line: no legend"
+        );
+
+        // Two lines: two colours, a legend with their names.
+        let mut r = charted(&["day:date", "revenue:int", "orders:int"], rows, None);
+        let buf = render_with(&mut r, 60, 14, &theme);
+        let l = lines(&buf);
+        assert!(
+            l[13].contains("── revenue") && l[13].contains("── orders"),
+            "{l:#?}"
+        );
+        let (_, colours) = dots(&buf);
+        assert_eq!(colours.len(), 2, "{colours:?}");
+    }
+
+    #[test]
+    fn a_line_runs_in_the_order_across_whatever_the_grid_shows() {
+        let rows: Vec<Vec<Value>> = [3, 0, 2, 1]
+            .iter()
+            .map(|&i| vec![day(i), Value::Int(i as i64 * i as i64)])
+            .collect();
+        let mut r = charted(&["day:date", "n:int"], rows, None);
+        let before = lines(&render(&mut r, 50, 12));
+        r.sort_column(1);
+        r.sort_column(1);
+        let after = lines(&render(&mut r, 50, 12));
+        assert_eq!(
+            before, after,
+            "sorted descending in the grid, the same line"
+        );
+        let order: Vec<usize> = r.chart.data.points.iter().map(|p| p.row).collect();
+        assert_eq!(order, [3, 2, 1, 0], "shown rows, by day");
+    }
+
+    #[test]
+    fn axis_labels_take_the_shortest_form_of_time() {
+        let ts = |texts: &[&str]| -> Vec<Vec<Value>> {
+            texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| vec![Value::TimestampTz((*t).into()), Value::Int(i as i64)])
+                .collect()
+        };
+        // The same day: times.
+        let mut r = charted(
+            &["at:timestamptz", "n:int"],
+            ts(&["2026-01-01 09:00:00+00", "2026-01-01 17:00:00+00"]),
+            None,
+        );
+        let l = lines(&render(&mut r, 50, 10));
+        assert!(l[9].contains("09:00") && l[9].ends_with("17:00"), "{l:#?}");
+        // Within an hour: to the minute; the zone is placed by the instant.
+        let mut r = charted(
+            &["at:timestamptz", "n:int"],
+            ts(&["2026-01-01 10:00:00+01", "2026-01-01 09:30:00Z"]),
+            None,
+        );
+        let l = lines(&render(&mut r, 50, 10));
+        assert!(l[9].contains("09:00") && l[9].ends_with("09:30"), "{l:#?}");
+    }
+
+    #[test]
+    fn a_line_of_numbers_or_positions_and_lines_at_every_size() {
+        let mut r = charted(
+            &["x:real", "y:real", "z:real"],
+            vec![
+                vec![Value::Float(1.0), Value::Float(2.0), Value::Null],
+                vec![Value::Float(2.0), Value::Float(f64::NAN), Value::Float(1.0)],
+                vec![Value::Float(3.0), Value::Float(1.0), Value::Float(5.0)],
+            ],
+            None,
+        );
+        let s = r.chart.settings.clone().expect("guessed");
+        assert_eq!(
+            (s.across, s.up.clone()),
+            (crate::chart::Across::Column(0), vec![1, 2])
+        );
+        let l = lines(&render(&mut r, 40, 10));
+        assert!(
+            l[8].trim_start().starts_with('1') && l[8].ends_with('3'),
+            "{l:#?}"
+        );
+        assert_eq!(r.chart.data.skipped, 1);
+        for w in 0..=45 {
+            for h in 0..=12 {
+                assert_printable(&render(&mut r, w, h));
+            }
+        }
+        // One number: across is the row's position, counted from 1.
+        let mut r = charted(
+            &["n:int"],
+            (0..5).map(|i| vec![Value::Int(i)]).collect(),
+            None,
+        );
+        let l = lines(&render(&mut r, 40, 10));
+        assert!(l[9].contains('1') && l[9].ends_with('5'), "{l:#?}");
+        // One row, only nulls: drawn without a panic, nothing to read.
+        let mut r = charted(&["n:int"], vec![vec![Value::Int(7)]], None);
+        let l = lines(&render(&mut r, 40, 10));
+        assert!(l[2].contains('┤'), "{l:#?}");
+        let mut r = charted(&["n:int"], vec![vec![Value::Null], vec![Value::Null]], None);
+        assert!(r.chart.offered(), "typed int: a chart, with nothing in it");
+        render(&mut r, 40, 10);
+    }
+
+    #[test]
+    fn a_hundred_thousand_points_draw_quickly() {
+        let rows = (0..100_000)
+            .map(|i| vec![Value::Int(i), Value::Float(((i % 977) as f64).sin())])
+            .collect();
+        let mut r = charted(&["x:int", "y:real"], rows, None);
+        let started = std::time::Instant::now();
+        render(&mut r, 200, 50);
+        let first = started.elapsed();
+        let started = std::time::Instant::now();
+        for _ in 0..50 {
+            render(&mut r, 200, 50);
+        }
+        let frames = started.elapsed();
+        assert!(first < std::time::Duration::from_secs(2), "first {first:?}");
+        assert!(
+            frames < std::time::Duration::from_secs(1),
+            "50 frames {frames:?}"
+        );
     }
 
     #[test]

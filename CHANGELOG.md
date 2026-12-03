@@ -317,6 +317,34 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Lines
+
+Milestone 29.4: a chart over time or over a number draws a line per
+column up in Braille dots, each in a chart colour of the theme, with the
+least, middle and greatest value at the ends and middle of each axis and,
+for more than one line, a legend under it with their names.
+
+- **Drawn on ratatui's canvas, not its `Chart` widget.** The widget joins
+  every point of a dataset, so a null could not break a line without a
+  dataset per piece (and a legend entry each); its axis labels and legend
+  are its own text. On the canvas the line breaks where the plan says,
+  and the axes and legend are written by tablecli from cleaned text.
+  Still Braille dots, still no new dependency.
+- **Rows are drawn in the order of the value across,** whatever the
+  grid's sort, so a line never runs backwards. Time is read from the ISO
+  text core already gives (a few lines, no date crate in the binary); a
+  value with a zone is placed by its instant, and axis labels are in UTC.
+- **Time labels take the shortest form that tells them apart:** a date
+  when they fall on different days, a time when on the same one, else
+  both, to the second only when minutes don't tell them apart.
+- **A line of 100,000 points draws a few hundred.** Once per reading of
+  the data and width of the plot, each line is thinned to the first,
+  lowest, highest and last value of each column of dots, so every peak
+  stays on screen; a test draws 50 frames of 100,000 points well under
+  a second in a debug build.
+- **One value, or one row,** gets room around it rather than an empty
+  range; a column of only nulls draws axes and nothing else.
+
 ### 2026-12-03 — Bars
 
 Milestone 29.3: a chart of names and numbers draws horizontal bars, one
