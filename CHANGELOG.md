@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Wrapped lines keep their indent on the Maintenance page
+
+Under each action's name on the dashboard's Maintenance page, its
+description, what it locks and its statement are indented; a line that
+wrapped lost the indent, because the indent was part of the text being
+wrapped. Each is now wrapped to the width left after the indent and
+every line indented.
+
 ### 2026-12-03 — A table's action names the table in its question
 
 The confirmation of a table's or a materialized view's maintenance

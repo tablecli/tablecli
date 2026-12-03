@@ -398,9 +398,16 @@ fn layout(
                         Style::default().add_modifier(Modifier::BOLD),
                     ),
                 ]));
-                out.extend(styled(&format!("   {}", a.about), Style::default()));
-                out.extend(styled(&format!("   Locks: {}", a.locks), theme.dim));
-                out.extend(styled(&format!("   {}", a.statement), theme.accent));
+                // Under its name, wrapped lines too.
+                let under = |text: &str, style: Style| -> Vec<Line<'static>> {
+                    wrap(text, width.saturating_sub(3))
+                        .into_iter()
+                        .map(|l| Line::styled(format!("   {l}"), style))
+                        .collect()
+                };
+                out.extend(under(&a.about, Style::default()));
+                out.extend(under(&format!("Locks: {}", a.locks), theme.dim));
+                out.extend(under(&a.statement, theme.accent));
                 entries.push((first, out.len(), i));
                 out.push(Line::raw(""));
             }
@@ -761,6 +768,37 @@ mod tests {
         assert_eq!(menu_window(&[2, 3, 2], 2, 5), (1, 2));
         assert_eq!(menu_window(&[2, 3, 2], 1, 3), (1, 1), "only it");
         assert_eq!(menu_window(&[4], 0, 2), (0, 1), "too tall: still it");
+    }
+
+    /// On an actions page, every line under an action's name keeps the
+    /// indent, wrapped ones too.
+    #[test]
+    fn an_actions_wrapped_lines_keep_their_indent() {
+        use tablecli_core::dashboard::{Dashboard as Pages, Maintenance, Page};
+        let long = "word ".repeat(30);
+        let pages = Pages {
+            pages: vec![Page::actions(
+                "Maintenance",
+                "Maintenance",
+                "",
+                vec![Maintenance::new("Vacuum", &long, &long, &long)],
+            )],
+        };
+        let d = Dashboard::with_pages(0, pages);
+        let lines: Vec<String> = lines(&d, 40, &Theme::default())
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let name = lines
+            .iter()
+            .position(|l| l.contains("Vacuum"))
+            .expect("name");
+        let under: Vec<&String> = lines[name + 1..]
+            .iter()
+            .take_while(|l| !l.trim().is_empty())
+            .collect();
+        assert!(under.len() > 6, "wrapped: {lines:?}");
+        assert!(under.iter().all(|l| l.starts_with("   ")), "{lines:?}");
     }
 
     #[test]
