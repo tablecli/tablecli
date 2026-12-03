@@ -45,7 +45,8 @@ echo "select count(*) from orders" | tablecli app.db -e -
   Lines just continues; JSON prints one array per result set). Row counts of
   writes go to stderr.
 - What the server says while a statement runs (Postgres notices and the
-  lines of `VACUUM VERBOSE`, MySQL and MariaDB warnings) goes to stderr,
+  lines of `VACUUM VERBOSE`; for MySQL and MariaDB, how many warnings a
+  statement had) goes to stderr,
   one message per line with its severity first (`NOTICE: …`), so stdout
   stays the result.
 - CSV, TSV, JSON and JSON Lines stream with no row limit unless `--limit`
@@ -463,9 +464,20 @@ running query.
 
 What the server says while a statement runs is shown with its result:
 Postgres notices (`RAISE NOTICE`, warnings, the lines of
-`VACUUM VERBOSE`) and MySQL and MariaDB warnings (read with
-`SHOW WARNINGS` when the reply counts any). Each is one line, its
-severity first, a detail or hint on lines of its own.
+`VACUUM VERBOSE`) and, for MySQL and MariaDB, how many warnings a
+statement had: `Warning: 2 warnings; SHOW WARNINGS lists them`. Each is
+one line, its severity first, a detail or hint on lines of its own.
+
+MySQL and MariaDB warnings are counted, not listed: the count is in the
+server's reply, but the list takes a `SHOW WARNINGS`, and running one for
+you would change what your next statement answers (`ROW_COUNT()` and
+`FOUND_ROWS()` would be about it, not about yours). Run `SHOW WARNINGS`
+yourself as the next statement. One known gap: with a row limit (the
+default in the TUI), tablecli sets `sql_select_limit` on the session
+before a statement whose cap differs from the last one, and on MySQL that
+clears the warnings; so `SHOW WARNINGS` right after a capped `SELECT`
+lists nothing there, and `ROW_COUNT()` can read 0 (MariaDB keeps the
+warnings). `--limit 0` avoids it.
 
 - A statement without rows shows them under its outcome
   (`OK · 12 ms`, then the lines). In a script, each such statement's

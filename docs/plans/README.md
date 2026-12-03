@@ -235,6 +235,14 @@ After milestones 28 and 29; each gets its own plan when its turn comes.
   tiberius to read the attention acknowledgement), stopping a result at the
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
+- **MySQL: `sql_select_limit` changes the next statement's answer**
+  (ADR 0019): with a row limit, the `SET SESSION sql_select_limit` the
+  adapter sends before a statement whose cap differs from the last one
+  resets `ROW_COUNT()` (to 0) and, on MySQL, clears the warnings a
+  `SHOW WARNINGS` would list. Found while showing warnings (28.1). Leaving
+  a diagnostic statement (`SHOW WARNINGS`, `SHOW ERRORS`, `GET
+  DIAGNOSTICS`) and `ROW_COUNT()`/`FOUND_ROWS()` reads at the session's
+  current cap would cover the common cases.
 - **SQL Server `PRINT` lines and informational messages** (milestone
   28.1 shows other databases' messages): the server sends them as `INFO`
   tokens, but tiberius 0.13 only writes them to its debug log and keeps

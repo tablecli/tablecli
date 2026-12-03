@@ -74,8 +74,11 @@ shows it; `VACUUM VERBOSE` shows lines; a statement with rows and a
 notice has both pages; a loop of 100,000 notices ends with the count and
 bounded memory; a notice with an escape sequence is shown harmless.
 
-Done: as planned for Postgres, and for MySQL and MariaDB (warnings read
-with `SHOW WARNINGS` when the reply counts any). SQL Server's `PRINT`
+Done: as planned for Postgres. For MySQL and MariaDB, one message with
+the warning count from the reply (`2 warnings; SHOW WARNINGS lists them`):
+the plan's `SHOW WARNINGS` was tried and dropped, because a statement run
+for the user changes what their next one answers (`ROW_COUNT()`,
+`FOUND_ROWS()`). SQL Server's `PRINT`
 lines are not: tiberius doesn't pass them on (a backlog line in
 [README.md](README.md)). Where it differs or adds to the plan:
 

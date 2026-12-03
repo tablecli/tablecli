@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use tablecli_core::{
-    Adapter, ConnectConfig, Connection, ExecSummary, Message, ResultEvent, RowSink,
+    Adapter, ConnectConfig, Connection, ExecSummary, Message, ResultEvent, RowSink, Value,
 };
 use tablecli_mysql::MySqlAdapter;
 use tablecli_testdb::TestDb;
@@ -21,65 +21,61 @@ async fn connect() -> Option<(TestDb, Arc<dyn Connection>)> {
     Some((db, conn))
 }
 
-/// The summary, the messages, and the rows counted.
+/// The summary, the messages, and the rows.
 async fn run(
     conn: &Arc<dyn Connection>,
     sql: &str,
     limit: Option<u64>,
-) -> (ExecSummary, Vec<Message>, usize) {
+) -> (ExecSummary, Vec<Message>, Vec<Vec<Value>>) {
     let (sink, mut rx) = RowSink::channel(limit);
     let collector = tokio::spawn(async move {
-        let (mut messages, mut rows) = (Vec::new(), 0);
+        let (mut messages, mut rows) = (Vec::new(), Vec::new());
         while let Some(ev) = rx.recv().await {
             match ev {
                 ResultEvent::Message(m) => messages.push(m),
-                ResultEvent::Rows(r) => rows += r.len(),
+                ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
                 ResultEvent::Columns(_) => {}
             }
         }
         (messages, rows)
     });
-    let summary = conn.execute(sql, sink).await.expect("ran");
+    let summary = conn.execute(sql, sink).await.expect(sql);
     let (messages, rows) = collector.await.expect("collector");
     (summary, messages, rows)
 }
 
+/// A statement with warnings gets one message with their count, and
+/// nothing runs on the user's behalf after it: `ROW_COUNT()` is still
+/// about the user's statement, and the user's `SHOW WARNINGS` lists them.
+/// Without a row limit: with one, the adapter's own
+/// `SET SESSION sql_select_limit` (ADR 0019) runs before a statement when
+/// the cap changes, and does that itself (a backlog item, not this one).
 #[tokio::test]
-async fn warnings_of_a_statement_without_rows_and_of_a_query() {
+async fn warnings_are_counted_and_left_for_the_users_show_warnings() {
     let Some((_db, conn)) = connect().await else {
         return;
     };
-    // A note, on a statement without a result set.
-    let (summary, messages, _) = run(
-        &conn,
-        "DROP TABLE IF EXISTS tablecli_no_such_table_anywhere",
-        None,
-    )
-    .await;
-    assert!(!summary.has_result_set);
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert_eq!(messages[0].severity, "Note");
-    assert!(
-        messages[0].text.contains("tablecli_no_such_table_anywhere")
-            && messages[0].text.contains("(1051)"),
-        "{messages:?}"
+    let table = format!("tablecli_warned_{}", std::process::id());
+    run(&conn, &format!("DROP TABLE IF EXISTS {table}"), None).await;
+    run(&conn, &format!("CREATE TABLE {table} (a TINYINT)"), None).await;
+    run(&conn, "SET SESSION sql_mode = ''", None).await;
+    let insert = format!("INSERT INTO {table} VALUES (1000), (2000)");
+    let (_, messages, _) = run(&conn, &insert, None).await;
+    assert_eq!(
+        messages,
+        vec![Message::new(
+            "Warning",
+            "2 warnings; SHOW WARNINGS lists them"
+        )]
     );
-    // Two warnings on a query with a row limit (`sql_select_limit` is
-    // set for it): both come, after the rows.
-    let (summary, messages, rows) = run(
-        &conn,
-        "SELECT CAST('1x' AS SIGNED) AS a UNION ALL SELECT CAST('2y' AS SIGNED)",
-        Some(1),
-    )
-    .await;
-    assert!(summary.has_result_set);
-    assert_eq!(rows, 1);
-    assert_eq!(messages.len(), 2, "{messages:?}");
-    assert!(
-        messages.iter().all(|m| m.severity == "Warning"),
-        "{messages:?}"
-    );
-    // None on the next statement.
-    let (_, messages, _) = run(&conn, "SELECT 1", None).await;
+    let (_, _, rows) = run(&conn, "SELECT ROW_COUNT()", None).await;
+    assert_eq!(rows, vec![vec![Value::Int(2)]]);
+    run(&conn, &insert, None).await;
+    let (_, messages, rows) = run(&conn, "SHOW WARNINGS", None).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(messages.is_empty(), "{messages:?}");
+    // None on a statement without warnings.
+    let (_, messages, _) = run(&conn, "SELECT 1", Some(1000)).await;
+    assert!(messages.is_empty(), "{messages:?}");
+    run(&conn, &format!("DROP TABLE {table}"), None).await;
 }

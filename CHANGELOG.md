@@ -143,6 +143,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — MySQL: warnings are counted, not fetched
+
+The MySQL adapter read a statement's warnings with a `SHOW WARNINGS` of
+its own (the plan's way). That changed what the user's next statement
+answers: `ROW_COUNT()` after an `INSERT` with warnings read -1 instead of
+the rows inserted, because it was about the adapter's `SHOW WARNINGS`,
+and `FOUND_ROWS()` after a `SQL_CALC_FOUND_ROWS` select was lost the same
+way. A client must not change the answer of the user's next statement,
+so nothing is run any more: the statement gets one message built from the
+warning count in the server's reply, which costs nothing
+(`Warning: 2 warnings; SHOW WARNINGS lists them`), and the user's own
+`SHOW WARNINGS` as the next statement lists them. Checked while doing
+this: between two statements of the user the app runs nothing on that
+session (the catalog has its own connection, and the transaction state
+comes from the reply's flags), except one thing that predates this
+change: with a row limit, the `SET SESSION sql_select_limit` of ADR 0019,
+sent when the cap changes, resets `ROW_COUNT()` and, on MySQL, clears the
+warnings. That is now a backlog item and is said in `docs/usage.md`.
+
 ### 2026-12-03 — Postgres: what tablecli sends for itself says nothing to the user
 
 With a row limit, a query reads through a cursor the adapter wraps in
