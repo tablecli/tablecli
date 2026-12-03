@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — "1 more message not kept"
+
+The line that says how many messages a statement didn't keep read
+"1 more messages not kept" in headless mode, and left out the word in the
+TUI ("… and 1 more not kept"). Both now come from one function and say
+"1 more message not kept" or "3 more messages not kept", followed by what
+a statement keeps.
+
 ### 2026-12-03 — MySQL: warnings are counted, not fetched
 
 The MySQL adapter read a statement's warnings with a `SHOW WARNINGS` of

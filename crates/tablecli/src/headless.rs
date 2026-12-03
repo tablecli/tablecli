@@ -220,9 +220,8 @@ async fn run_one(
     let printed = printer.finish(out)?;
     if summary.messages_dropped > 0 {
         eprintln!(
-            "tablecli: {} more messages not kept (a statement keeps the first {})",
-            summary.messages_dropped,
-            tablecli_core::MAX_MESSAGES
+            "tablecli: {}",
+            crate::messages::not_kept(summary.messages_dropped)
         );
     }
     if summary.truncated {

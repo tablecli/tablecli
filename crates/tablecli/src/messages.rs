@@ -40,13 +40,20 @@ pub(crate) fn lines(messages: &[Message], dropped: u64) -> String {
         if !out.is_empty() {
             out.push('\n');
         }
-        out.push_str(&format!(
-            "… and {dropped} more not kept (a statement keeps the first {} messages, at most {} KiB)",
-            tablecli_core::MAX_MESSAGES,
-            tablecli_core::MAX_MESSAGE_BYTES / 1024
-        ));
+        out.push_str("… and ");
+        out.push_str(&not_kept(dropped));
     }
     out
+}
+
+/// "1 more message not kept (…)", for those a statement didn't keep.
+pub(crate) fn not_kept(n: u64) -> String {
+    format!(
+        "{n} more message{} not kept (a statement keeps the first {} messages, at most {} KiB)",
+        if n == 1 { "" } else { "s" },
+        tablecli_core::MAX_MESSAGES,
+        tablecli_core::MAX_MESSAGE_BYTES / 1024
+    )
 }
 
 /// "1 message", "3 messages".
@@ -69,8 +76,13 @@ mod tests {
             "NOTICE: hello\nDETAIL: more\nWARNING: careful"
         );
         let text = lines(&messages[..1], 99_000);
-        assert!(text.ends_with("… and 99000 more not kept (a statement keeps the first 1000 messages, at most 1024 KiB)"), "{text}");
+        assert!(text.ends_with("… and 99000 more messages not kept (a statement keeps the first 1000 messages, at most 1024 KiB)"), "{text}");
         assert_eq!(count(1), "1 message");
+        assert!(
+            lines(&[], 1).starts_with("… and 1 more message not kept ("),
+            "{}",
+            lines(&[], 1)
+        );
     }
 
     #[test]
@@ -261,7 +273,7 @@ mod app_tests {
         send(&mut a, done(0, false, 0, 99_000));
         let shown = a.tabs[0].view.message().map(|m| m.text.clone());
         assert!(
-            shown.is_some_and(|t| t.contains("… and 99000 more not kept")),
+            shown.is_some_and(|t| t.contains("… and 99000 more messages not kept")),
             "{:?}",
             a.tabs[0].view.message()
         );
@@ -437,6 +449,6 @@ mod postgres_tests {
             "{}",
             &text[text.len() - 200..]
         );
-        assert!(text.ends_with("… and 99000 more not kept (a statement keeps the first 1000 messages, at most 1024 KiB)"), "{}", &text[text.len() - 200..]);
+        assert!(text.ends_with("… and 99000 more messages not kept (a statement keeps the first 1000 messages, at most 1024 KiB)"), "{}", &text[text.len() - 200..]);
     }
 }

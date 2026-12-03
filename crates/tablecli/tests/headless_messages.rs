@@ -44,7 +44,7 @@ async fn messages_go_to_stderr_and_the_rows_to_stdout() {
     }
     let sql = "DO $$ BEGIN RAISE NOTICE 'first %', 1; RAISE WARNING 'then'; END $$; \
                SELECT 42 AS answer; \
-               DO $$ BEGIN FOR i IN 1..1500 LOOP RAISE NOTICE 'n %', i; END LOOP; END $$";
+               DO $$ BEGIN FOR i IN 1..1001 LOOP RAISE NOTICE 'n %', i; END LOOP; END $$";
     let out = tablecli(&home, &[&pg.url, "--format", "csv", "-e", sql]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -61,7 +61,7 @@ async fn messages_go_to_stderr_and_the_rows_to_stdout() {
         1000
     );
     assert!(
-        stderr.contains("tablecli: 500 more messages not kept"),
+        stderr.contains("tablecli: 1 more message not kept ("),
         "{stderr}"
     );
     let _ = std::fs::remove_dir_all(&home);
