@@ -29,7 +29,7 @@ Three rules for the whole milestone:
 | 28.1 | Messages from the server are shown | Done |
 | 28.2 | An adapter says what its dashboard has | Done |
 | 28.3 | The dashboard: where it is and how it behaves | Done |
-| 28.4 | Postgres | Planned |
+| 28.4 | Postgres | Done |
 | 28.5 | Maintenance, with what each action does | Planned |
 | 28.6 | MySQL and MariaDB | Planned |
 | 28.7 | SQLite and DuckDB | Planned |
@@ -221,6 +221,22 @@ upstream and the newest, and runs in the integration tests on both (the
 test server's image can already be chosen for MySQL; Postgres gets the
 same variable). A managed server that hides a view from its users gives a
 page that says so.
+
+Done: the pages above, but Maintenance (28.5). On 2026-12-03 the
+versions supported upstream are 15 to 19; the integration tests
+(`tests/dashboard.rs`) ran on both, and CI runs them on both
+(`TABLECLI_TEST_POSTGRES_IMAGE`, the default image staying 17). Where it
+differs or adds: deadlocks and temporary files are totals for this
+database since the statistics were reset, not rates; the wraparound
+figure is the oldest database's transaction ID age as a percentage of
+2³¹. Without `pg_read_all_stats` the Overview, Sessions, Locks, Queries
+and Replication pages say in their line what the role can't see (the
+server itself shows `<insufficient privilege>`); without
+`pg_stat_statements`, or with it installed and not loaded, Queries is a
+note saying what to run. A view the server hides fails with its message
+in place of the page, as any page does. Locks has actions too (end or
+cancel the blocking session, cancel the waiting query). Checkpoint
+statistics aren't shown, so `pg_stat_checkpointer` wasn't needed.
 
 ## 28.5 Maintenance, with what each action does
 

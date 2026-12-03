@@ -203,6 +203,33 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — Postgres: the dashboard
+
+Postgres has a dashboard, on a connection of its own: Overview (version,
+uptime, connections of `max_connections` by state, transactions per
+second, cache hit ratio, database size, deadlocks and temporary files,
+the oldest open transaction, the distance to transaction ID
+wraparound), Sessions (with cancelling a query and ending a session, and
+the dashboard's own connection marked), Locks (who waits for whom with
+`pg_blocking_pids`, the longest wait first, with actions on the holder),
+Tables, Indexes (invalid and never used first), Queries
+(`pg_stat_statements`), Replication (only on a server that has some) and
+Roles.
+
+The adapter looks at the server before writing the pages: the version
+(`pg_stat_statements` named its time columns differently before 13),
+whether the role may read every session (`pg_read_all_stats`, which
+`pg_monitor` grants; without it the pages it affects say what the role
+can't see, and other users' sessions, whose type the server hides too,
+are still counted), whether `pg_stat_statements` is installed and loaded
+(else Queries says what to run), and whether the server replicates.
+Every page query passes the read-only guard as it is (a test checks).
+They are written for Postgres 15 to 19, the versions supported upstream
+today, and tested on both ends: the test server's image can now be
+chosen with `TABLECLI_TEST_POSTGRES_IMAGE`, as MySQL's can, and
+`tablecli_testdb::postgres_with` starts one with settings
+(`shared_preload_libraries`); CI runs the dashboard's tests on 15 and 19.
+
 ### 2026-12-03 — The dashboard tab
 
 A connection whose adapter has a dashboard gets one, in a tab of its own

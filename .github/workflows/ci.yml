@@ -71,6 +71,18 @@ jobs:
         run: cargo test -p tablecli-mysql --test mysql
         env:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
+      # The dashboard's queries on the oldest Postgres supported upstream
+      # and the newest (the default image is 17).
+      - name: Postgres 15 dashboard
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli-postgres --test dashboard
+        env:
+          TABLECLI_TEST_POSTGRES_IMAGE: postgres:15-alpine
+      - name: Postgres 19 dashboard
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli-postgres --test dashboard
+        env:
+          TABLECLI_TEST_POSTGRES_IMAGE: postgres:19-alpine
       - name: slim build (no DuckDB)
         if: ${{ !cancelled() }}
         run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb

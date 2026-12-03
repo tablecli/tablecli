@@ -92,22 +92,40 @@ fn ipv4_host(host: String) -> String {
     }
 }
 
-/// Postgres 17 (`TABLECLI_TEST_POSTGRES_URL` to use your own).
+/// Postgres 17, or the image in `TABLECLI_TEST_POSTGRES_IMAGE` (for
+/// example `postgres:15-alpine`). `TABLECLI_TEST_POSTGRES_URL` to use your
+/// own server.
 pub async fn postgres() -> Option<TestDb> {
+    postgres_with(&[]).await
+}
+
+/// [`postgres`], its server started with `settings` (`-c name=value`
+/// each, for example `shared_preload_libraries=pg_stat_statements`). A
+/// server of your own (`TABLECLI_TEST_POSTGRES_URL`) is used as it is.
+pub async fn postgres_with(settings: &[&str]) -> Option<TestDb> {
     const VAR: &str = "TABLECLI_TEST_POSTGRES_URL";
     if let Some(db) = from_env(VAR) {
         return Some(db);
     }
+    let spec = std::env::var("TABLECLI_TEST_POSTGRES_IMAGE")
+        .unwrap_or_else(|_| "postgres:17-alpine".into());
+    let (name, tag) = spec.split_once(':').unwrap_or((spec.as_str(), "latest"));
+    let mut cmd = vec!["postgres".to_owned()];
+    for s in settings {
+        cmd.push("-c".into());
+        cmd.push((*s).to_owned());
+    }
     // The image starts a temporary server (logging to stdout) to run its
     // init scripts, then the real one (logging to stderr).
     let ready = "database system is ready to accept connections";
-    let image = GenericImage::new("postgres", "17-alpine")
+    let image = GenericImage::new(name, tag)
         .with_exposed_port(5432.tcp())
         .with_wait_for(WaitFor::message_on_stdout(ready))
         .with_wait_for(WaitFor::message_on_stderr(ready))
         .with_env_var("POSTGRES_USER", "tablecli")
         .with_env_var("POSTGRES_PASSWORD", "tablecli")
-        .with_env_var("POSTGRES_DB", "tablecli_test");
+        .with_env_var("POSTGRES_DB", "tablecli_test")
+        .with_cmd(cmd);
     let (c, host, port) = start("Postgres", VAR, image, 5432).await?;
     Some(TestDb {
         url: format!("postgres://tablecli:tablecli@{host}:{port}/tablecli_test?sslmode=disable"),

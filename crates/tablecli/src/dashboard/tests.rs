@@ -823,3 +823,109 @@ async fn every_part_is_reachable_with_the_mouse_at_80_by_24() {
         m.screen()
     );
 }
+
+// ----- on a real Postgres ---------------------------------------------------------
+
+/// The shown row of the grid whose column `column` reads `pred`.
+#[cfg(feature = "postgres")]
+fn find_row(app: &App, column: &str, pred: impl Fn(&str) -> bool) -> Option<usize> {
+    let r = app.tabs[app.tab].results();
+    let col = r.columns().iter().position(|c| c.name == column)?;
+    r.shown_rows()
+        .iter()
+        .position(|row| pred(&row[col].to_string()))
+}
+
+/// With a long query running in another tab, the dashboard still answers
+/// (its own connection), shows the query on Sessions and cancels it; once
+/// its tab is closed the server no longer lists its connection.
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn on_postgres_the_dashboard_answers_during_a_long_query_and_cancels_it() {
+    let Some(db) = tablecli_testdb::postgres().await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("postgres").expect("postgres");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    // The container may need a moment after it says it is ready.
+    tablecli_testdb::eventually(|| async {
+        let parsed = adapter.parse_target(&db.url).expect("url");
+        let config =
+            ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
+        adapter.connect(config).await
+    })
+    .await;
+    app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+        adapter,
+        adapter.parse_target(&db.url).expect("url"),
+    )));
+    settle(&mut app, &mut rx).await;
+    app.dismiss_overlays();
+    let query_tab = app.tab;
+    app.run(vec!["select pg_sleep(60)".into()]);
+    app.open_dashboard();
+    pump_until(&mut app, &mut rx, "the overview", |a| {
+        a.tabs[a.tab]
+            .dashboard_shown()
+            .and_then(|d| d.current())
+            .is_some_and(|p| p.read == crate::dashboard::Read::Done)
+    })
+    .await;
+    assert!(app.tabs[query_tab].running.is_some(), "still running");
+    app.perform(crate::actions::Action::ShowResult(1));
+    pump_until(&mut app, &mut rx, "the long query on Sessions", |a| {
+        a.tabs[a.tab]
+            .dashboard_shown()
+            .is_some_and(|d| d.grid().is_some())
+            && find_row(a, "query", |q| q == "select pg_sleep(60)").is_some()
+    })
+    .await;
+    let own = find_row(&app, "application", |a| a == "tablecli (this dashboard)")
+        .expect("its own connection is marked");
+    let pid_col = app.tabs[app.tab]
+        .results()
+        .columns()
+        .iter()
+        .position(|c| c.name == "pid")
+        .expect("pid");
+    let own_pid = app.tabs[app.tab].results().shown_rows()[own][pid_col].to_string();
+    let i = find_row(&app, "query", |q| q == "select pg_sleep(60)").expect("the row");
+    app.tabs[app.tab].results_mut().jump_row(i);
+    app.pick_row_action(0);
+    assert!(matches!(app.overlay, Some(Overlay::Confirm { .. })));
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    pump_until(&mut app, &mut rx, "the long query to be cancelled", |a| {
+        a.tabs[query_tab].running.is_none()
+    })
+    .await;
+    let said = app.tabs[query_tab].view.message_text().unwrap_or_default();
+    assert!(said.contains("cancel"), "{said}");
+
+    // Closed: the server lets its connection go.
+    let id = app.tabs[app.tab].id;
+    app.close_tab_id(id);
+    let check = app.sessions[0].conn.clone().expect("connected");
+    let sql = format!("SELECT count(*) FROM pg_stat_activity WHERE pid = {own_pid}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let rows = tablecli_core::collect_rows(check.as_ref(), &sql)
+            .await
+            .expect("count");
+        if rows[0][0] == Value::Int(0) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server still lists the dashboard's connection"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

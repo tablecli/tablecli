@@ -23,8 +23,11 @@
 //!
 //! The server's notices go to the statement running when they come
 //! ([`notices`]), as messages in its result.
+//!
+//! Its dashboard ([`dashboard`]) is written for the server it reaches.
 
 mod catalog;
+mod dashboard;
 mod decode;
 mod notices;
 mod tls;
@@ -59,7 +62,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: true,
-        dashboard: tablecli_core::DashboardSupport::None,
+        dashboard: tablecli_core::DashboardSupport::OwnConnection,
     },
     url_schemes: &["postgres", "postgresql"],
     file_extensions: &[],
@@ -506,6 +509,11 @@ impl Connection for PgConnection {
 
     async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
         catalog::ddl(&*self.client().await?, path).await
+    }
+
+    async fn dashboard(&self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        let server = dashboard::server(&*self.client().await?).await?;
+        Ok(Some(dashboard::pages(&server)))
     }
 
     fn canceller(&self) -> Option<Canceller> {
