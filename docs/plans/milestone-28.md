@@ -11,7 +11,7 @@ messages a server sends back (`NOTICE`, `RAISE`, the lines of
 r/PostgreSQL (2026-12-03) said they use such a tool where they have no
 pgAdmin; this is the part of pgAdmin they would miss first.
 
-Two rules for the whole milestone:
+Three rules for the whole milestone:
 
 - **Visible, not behind a key.** Every page and action can be reached with
   the mouse from something that is on screen all the time. Keys and
@@ -19,6 +19,10 @@ Two rules for the whole milestone:
 - **Nothing runs on its own.** A page asks the server when it is opened or
   refreshed, and repeats only while it is the page shown. No connection is
   polled in the background.
+- **What comes from the server is data.** A value of a row that goes into
+  a statement (a process ID to cancel) is written as a literal by
+  `sql_literal`, never pasted in. Text from the server is shown with
+  control characters made harmless, as cells are.
 
 | # | Task | Status |
 |---|---|---|
@@ -36,79 +40,128 @@ Two rules for the whole milestone:
 First, because maintenance is of little use without it: `VACUUM VERBOSE`
 answers in notices, and so does a function that calls `RAISE NOTICE`.
 
-The Postgres adapter hands the driver's connection to the runtime and
-never reads its messages. It reads them, and a statement's notices and
-warnings travel with its result: core gets a way for a run to carry
-messages (text and severity), the results pane shows them with the
-statement's outcome, and a statement that returned rows gets a
-**Messages** label beside its page. Headless runs print them to standard
-error.
+What is wrong today: the Postgres adapter hands the driver's connection
+to the runtime (`tokio::spawn(connection)`) and never reads the messages
+it yields.
 
-MySQL's warnings (the count in the reply, then `SHOW WARNINGS`) and SQL
-Server's `PRINT` lines follow where the driver gives them; where it does
-not, the task says so and the backlog gets a line.
+- **Core.** A run can carry messages: a severity as the server names it
+  (`NOTICE`, `WARNING`, `INFO`…) and a text. They travel in the stream of
+  result events, in the order they came, so a sink has one more method
+  and `ResultEvent` one more case. `collect_rows` ignores them.
+- **Postgres.** The adapter polls the connection's messages itself and
+  gives the notices to the statement that is running: the message, and
+  its detail and hint when the server sends them.
+- **A limit.** A function can raise a million notices. A statement keeps
+  the first 1,000 messages and at most 1 MiB of text, and then says how
+  many more came. This is a test.
+- **In the app.** A statement without a result set shows its messages
+  under its outcome (`VACUUM` and its lines). A statement with rows gets
+  a page of its own in the results pane's strip, right after its rows,
+  labelled with the count (`#2 · 3 messages`), so the strip is there even
+  for a single statement. Nothing is hidden behind a key.
+- **Headless.** Messages go to standard error, one per line, with the
+  severity first; standard output stays the result.
+- **Plugins.** A plugin may send a `message` event during `execute`. A
+  host that knows the event says so in `hello`, and a plugin sends it
+  only then, so a plugin built for this version still works with 0.1.0.
+- **Other databases.** MySQL's warnings (the count in the reply, then
+  `SHOW WARNINGS`) and SQL Server's `PRINT` lines follow where the driver
+  gives them. Where it does not, the task says so and the backlog gets a
+  line.
+
+Tests that fail without the change: a `DO` block that raises a notice
+shows it; `VACUUM VERBOSE` shows lines; a statement with rows and a
+notice has both pages; a loop of 100,000 notices ends with the count and
+bounded memory; a notice with an escape sequence is shown harmless.
 
 ## 28.2 An adapter says what its dashboard has
 
 Pages are data an adapter returns, not code in the app, so a new adapter
 gets a dashboard without touching the binary (rule 5), and a plugin can
-have one.
+have one. The decision and what was weighed against it go in ADR 0020.
 
-`Connection::dashboard()` returns the pages for this server, after
-looking at its version and at what is installed (the columns of
-`pg_stat_activity` and the name of the checkpoint statistics differ
-between versions; `pg_stat_statements` may be missing). A page has:
+`Connection::dashboard()` returns, after looking at the server's version
+and at what is installed, whether the dashboard wants a connection of its
+own (below) and its pages. A page has a short name, a title, one line
+saying what it shows, and one of:
 
-- a title and one line saying what it shows;
-- its SQL, a read that passes the read-only guard as it is;
-- its shape: **figures** (one row; each column a number with a label, a
-  unit, an optional maximum, and whether it is a counter, shown as a rate
-  between two readings: queries per second) or **rows** (a table, shown in
-  the grid with its sort, filter, copy and export);
-- actions on a row, each with a label, one line of description, a
-  statement built from the row's values, and whether it writes (cancel a
-  query, end a session);
-- or, in place of SQL, a note saying what is needed for the page
-  (`CREATE EXTENSION pg_stat_statements`, a role such as `pg_monitor`).
+- **Figures**: a query that returns one row. For each figure: the column
+  it reads, a label, a unit (a count, bytes, a percentage, seconds), an
+  optional column holding its maximum (connections of `max_connections`),
+  and whether it is a counter. A counter is shown as a rate between two
+  readings (queries per second), never as its raw value.
+- **Rows**: a query whose result is shown in the grid, with the grid's
+  sort, filter, copy and export. It is the same grid, not a second table
+  widget. Actions on a row: a label, a line of description, a statement
+  with `{column}` places filled from the row as literals, and whether it
+  writes (cancel a query, end a session).
+- **Actions**: a list of maintenance actions (28.5).
+- **A note**: what is needed for this page and how to get it
+  (`CREATE EXTENSION pg_stat_statements`, the role `pg_monitor`).
 
-A page whose query fails for lack of privilege shows the server's message,
-not an empty table.
+Every query is a read that passes the read-only guard as it is. A page
+whose query fails shows the server's message in place of the page, not an
+empty table, and the other pages still work.
 
 The plugin protocol gets an optional `dashboard` method behind a
 capability of the same name. It is an addition, so the protocol stays at
-version 1.
+version 1; `docs/plugins.md` describes the pages as JSON.
+
+**A connection of its own.** On a server, a session runs one statement at
+a time. A dashboard on the tab's connection would wait behind the very
+query one opens it to look at. So an adapter for a server asks for a
+second connection: it is opened with the same settings (through the same
+tunnel, without running the commands before a connection again) when the
+dashboard is first shown, and closed with its tab. The Sessions page
+marks it as tablecli's own. If it cannot be opened (the server is at its
+limit of connections), the dashboard says so and uses the tab's
+connection. A file database (SQLite, DuckDB) uses the tab's connection.
 
 ## 28.3 The dashboard: where it is and how it behaves
 
 Where it is:
 
-- a **Dashboard** button in the top bar, next to Connections and History,
-  for the connection in use (it must still fit at 80 columns);
+- a **Dashboard** button in the top bar, after History, for the connection
+  in use. The bar still shows every button at 80 columns (the test that
+  checks this is extended);
 - a **Dashboard** row as the first entry under each connected connection
-  in the catalog, opened like a table;
-- the connection's actions menu, `:dashboard`, and the `?` menu.
+  in the catalog, opened like a table (`Enter`, a double-click). It is
+  not there for an adapter without a dashboard;
+- the connection's actions menu, `:dashboard`, the `?` menu, and a key
+  that is free in both key presets.
 
-It opens a tab, one per connection (asking again shows the one that is
-open). The results pane shows the pages as labels in its strip, as it does
-for the result sets of a script: `Overview · Sessions · Locks · Tables ·
-Indexes · Queries · Maintenance`. A click on a label or `J`/`K` switches.
-The editor of the tab holds the SQL of the page shown, as `:erd` holds
-the Mermaid text: it can be read, copied and run changed.
+It opens a tab named after the connection, one per connection (asking
+again shows the one that is open). The results pane shows the pages as
+labels in its strip, as it does for the result sets of a script:
+`Overview · Sessions · Locks · Tables · Indexes · Queries · Maintenance`.
+A click on a label or `J`/`K` switches. The editor of the tab holds the
+SQL of the page shown, as `:erd` holds the Mermaid text: it can be read,
+copied and run changed (running it gives an ordinary result in the tab,
+and the dashboard comes back with its button).
 
 How it behaves:
 
-- A page runs when shown and on Refresh (`r`, and a `↻` label in the
-  strip). The overview reads twice, a second apart, for its rates.
-- A visible switch repeats the page every few seconds while it is shown.
-  It is off when the tab is not the one in front.
-- Pages are not runs: like catalog loads, they do not wait for the tab's
-  statement and do not hold the connection from it. The query timeout
-  applies.
-- A row action shows its statement and asks before it runs. Actions that
-  write are not offered in read-only mode, and follow Confirm writes on a
-  production connection.
-- A dashboard tab is saved with the others and, like a browsed table,
-  asks nothing of the server at the next start until it is shown.
+- A page runs when first shown and on Refresh (`r`, and a clickable `↻`
+  at the end of the strip). The overview reads twice, a second apart, for
+  its rates, and shows `…` for a rate until the second reading.
+- A clickable switch at the end of the strip (`every 5 s`, off at first)
+  repeats the page shown. It stops when another tab is in front, when the
+  window loses the connection, and after an error.
+- Pages are not runs: they do not wait for the tab's statement and do not
+  show in the history. The query timeout applies. A rows page loads at
+  most 1,000 rows and says so when there are more.
+- The overview draws each figure as a label, a value in a readable unit
+  (`412 MiB`, `87 %`, `23 /s`), and a bar where there is a maximum. At 80
+  columns and 24 rows it is readable; narrower, figures wrap.
+- On a rows page the row's actions are listed in the hint bar and in a
+  menu on the row (`m`, a right-click), as in the catalog. An action
+  shows its statement and its description and asks before it runs.
+  Actions that write are not offered in read-only mode, and follow
+  Confirm writes on a production connection.
+- A dashboard tab is saved with the others (`SavedView` gets a case). At
+  the next start it asks nothing of the server until it is shown.
+- Closing the tab closes the dashboard's connection. A signal that ends
+  tablecli closes it like the others.
 
 ## 28.4 Postgres
 
@@ -124,7 +177,10 @@ How it behaves:
 | Roles | who can log in, superusers, memberships |
 
 Each query is written against the oldest Postgres version still supported
-upstream and the newest, and runs in the integration tests on both.
+upstream and the newest, and runs in the integration tests on both (the
+test server's image can already be chosen for MySQL; Postgres gets the
+same variable). A managed server that hides a view from its users gives a
+page that says so.
 
 ## 28.5 Maintenance, with what each action does
 
@@ -142,10 +198,12 @@ runs, shown before it runs. For Postgres:
 | Reindex concurrently | rebuilds indexes without blocking writes; slower, needs free space |
 | Refresh materialized view | on a materialized view; concurrently when it has a unique index |
 
-An action runs as a statement in a tab, so its messages (28.1), its
-duration and a cancel are there. None is offered in read-only mode.
-`VACUUM` cannot run inside a transaction: with one open in manual commit,
-the action says so and runs nothing.
+An action runs as a statement in a tab on the connection's own session,
+verbose where the database has it, so its messages (28.1), its duration
+and a cancel are there, and it waits for its turn like any run. None is
+offered in read-only mode. `VACUUM` cannot run inside a transaction: with
+one open in manual commit, the action says so and runs nothing. An
+action on the whole database names the database it will work on.
 
 ## 28.6 MySQL and MariaDB
 
@@ -179,17 +237,18 @@ Postgres dashboard for the README.
 
 Not by the implementer's report. On a real server of each kind: a session
 that holds a lock and one that waits appear on Locks, and ending the
-first frees the second; the rates move under a load and are zero without
-one; as a role without `pg_monitor` every page says what it could not
-read; in read-only mode no action that writes is offered; `VACUUM
-VERBOSE` shows its lines; with the dashboard tab in the background the
-server sees no query from it.
+first frees the second; with a long query running in another tab the
+dashboard still answers, and cancels it; the rates move under a load and
+are zero without one; as a role without `pg_monitor` every page says what
+it could not read; in read-only mode no action that writes is offered;
+`VACUUM VERBOSE` shows its lines; with the dashboard tab in the
+background the server sees no query from it; after the tab is closed the
+server no longer lists its connection.
 
 ## Not in this milestone
 
 - **SQL Server and ClickHouse** dashboards: both adapters are
   experimental. They follow once 28.2 has proved itself on four databases.
-- **Figures over time.** The overview shows now, not the last hour. A
-  line per figure comes with charts (milestone 29).
 - **Granting and revoking**, and forms that create or alter objects.
 - **Backup and restore.** `pg_dump` is one command in the same terminal.
+- **Figures over time** are milestone 29's last task.

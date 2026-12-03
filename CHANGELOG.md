@@ -143,6 +143,35 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Charts are planned too, and the dashboard gets its own connection
+
+Milestone 29 is planned ([the plan](docs/plans/milestone-29.md)): a
+`Grid │ Chart` switch in the results pane for any result with a number
+column. Three decisions in it:
+
+- **The first chart is guessed** from the columns (lines over a time
+  column, bars for a text column), because a chart that first asks which
+  column goes where is one more thing to learn. The guess is a function
+  with no drawing in it, tested on its own.
+- **The chart does not compute.** It draws the rows the grid shows, in
+  the grid's filter and sort, one bar per row. Adding up is the query's
+  work; a chart that groups on its own would show numbers the result
+  does not contain.
+- **No new dependency:** ratatui's line chart and bars are already in
+  the build.
+
+Milestone 28's plan was written out in full before work starts. One
+decision is new: **on a server the dashboard has a connection of its
+own**, opened when it is first shown and closed with its tab. A session
+runs one statement at a time, so on the tab's connection the dashboard
+would wait behind the very query one opens it to look at. It also got a
+limit on the messages one statement may keep (a function can raise a
+million notices), and the rule that a value of a row that goes into a
+statement, such as a process ID to cancel, is written as a literal.
+
+Both milestones are worked on at the same time. The schema diff stays
+third.
+
 ### 2026-12-03 — A plan for what administrators ask a server first
 
 Milestone 28 is planned ([the plan](docs/plans/milestone-28.md)): a

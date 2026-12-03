@@ -192,6 +192,14 @@ behind a key, maintenance actions that say what they do, and the
 messages a server sends back, for Postgres, MySQL and MariaDB, SQLite and
 DuckDB: see [milestone-28.md](milestone-28.md).
 
+## Milestone 29
+
+Charts from results (planned): a `Grid │ Chart` switch in the results
+pane for any result with a number column, a first chart guessed from the
+columns (lines over time, bars for names), columns chosen from labels on
+the chart, and the dashboard's figures over time: see
+[milestone-29.md](milestone-29.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -204,15 +212,8 @@ is still missing is listed at the end of
 
 ### Planned
 
-After milestone 28, in this order; each gets its own plan when its turn
-comes.
+After milestones 28 and 29; each gets its own plan when its turn comes.
 
-- **Charts from results** (milestone 29): a `Grid | Chart` switch in the
-  results pane whenever a result has a number column. The axes are
-  guessed (a date or text column across, the number columns up; bars for
-  a few names, a line for time) and can be changed from labels on the
-  chart. Drawn with ratatui's own chart widgets, from the rows loaded.
-  The dashboard's figures get a line over time from the same code.
 - **Schema diff** (milestone 30): two schemas or databases, on one
   connection or two, compared table by table from what the structure
   page already reads (columns, keys, indexes, checks, triggers): what was
