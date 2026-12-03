@@ -317,6 +317,18 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Axis labels say what the axis can show
+
+A line from -100 to 100 labelled the middle of its axis `-0.000001`
+(the midpoint of two floats), which also widened the axis by five
+columns. Axis labels of numbers are now rounded to a hundredth of the
+order of magnitude of the axis' span (`chart::axis_value`), so the
+three labels say no more than the axis can show, and a value that is
+zero at that precision is written `0`. The exact value is still what the
+marker's line gives. Tiny numbers, which the readable unit printed as
+`0`, are written as `1.5e-7`, so an axis of very small values doesn't
+read `0 · 0 · 0`.
+
 ### 2026-12-03 — The results title drops whole parts, never cuts one
 
 On a pane not wide enough for it, the results pane's title was cut where

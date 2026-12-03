@@ -206,6 +206,11 @@ pub(crate) fn human(v: f64) -> String {
         };
     }
     let a = v.abs();
+    if a > 0.0 && a < 1e-3 {
+        // Tiny: `1.5e-7`, not a string of zeros.
+        let text = format!("{v:.1e}");
+        return text.replace(".0e", "e");
+    }
     // Thousands from 10,000 on: 1234 reads better as it is.
     let (scaled, unit) = [
         (1e15, 1e15, "P"),
@@ -240,6 +245,31 @@ pub(crate) fn human(v: f64) -> String {
         text = "0".into();
     }
     text + unit
+}
+
+/// `v` rounded for an axis label on an axis spanning `span`: to a
+/// hundredth of the span's order of magnitude, so labels say no more than
+/// the axis can show, and a value that is zero at that precision (the
+/// middle of -100…100 computed as `-0.000001`) is `0`.
+pub(crate) fn axis_value(v: f64, span: f64) -> f64 {
+    if !v.is_finite() || !span.is_finite() || span <= 0.0 {
+        return v;
+    }
+    let exponent = span.log10().floor() - 2.0;
+    let step = 10f64.powf(exponent);
+    // Dividing by a power of ten when below 1 keeps `1234.6` from coming
+    // out as `1234.6000000000001`.
+    let rounded = if exponent < 0.0 {
+        let per = 10f64.powf(-exponent);
+        (v * per).round() / per
+    } else {
+        (v / step).round() * step
+    };
+    if rounded.abs() < step / 2.0 {
+        0.0
+    } else {
+        rounded
+    }
 }
 
 /// A value as a number to draw: integers, floats and decimals (a decimal
@@ -1359,6 +1389,17 @@ mod tests {
     }
 
     #[test]
+    fn axis_values_are_rounded_relative_to_the_span() {
+        assert_eq!(axis_value(-0.000_001, 200.0), 0.0);
+        assert_eq!(axis_value(47.993, 296.0), 48.0);
+        assert_eq!(axis_value(1234.5678, 10.0), 1234.6);
+        assert_eq!(axis_value(0.002_04, 0.002), 0.002_04);
+        assert_eq!(axis_value(1e-9, 0.002), 0.0);
+        assert_eq!(human(axis_value(-1e-7, 2.0)), "0");
+        assert_eq!(axis_value(5.0, 0.0), 5.0, "no span: as it is");
+    }
+
+    #[test]
     fn numbers_read_in_a_unit() {
         for (v, want) in [
             (0.0, "0"),
@@ -1371,6 +1412,8 @@ mod tests {
             (4.56789, "4.57"),
             (0.5, "0.5"),
             (0.001234, "0.00123"),
+            (0.000_15, "1.5e-4"),
+            (-1e-7, "-1e-7"),
             (12_345.0, "12.3k"),
             (600_000.0, "600k"),
             (1_234_567.0, "1.2M"),

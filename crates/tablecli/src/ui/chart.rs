@@ -11,7 +11,7 @@ use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::actions::{Action, Scope};
-use crate::chart::{Across, Chart, Shape, TimeForm, human, time_form, time_label};
+use crate::chart::{Across, Chart, Shape, TimeForm, axis_value, human, time_form, time_label};
 use crate::ui::theme::Theme;
 use crate::view::{Axis, Bar, Handled, PaneView, Scroll};
 
@@ -316,11 +316,11 @@ impl Chart {
 
     /// A label for a value across: a time in the shortest form that tells
     /// the labels apart, a row's position counted from 1, a number.
-    fn across_label(&self, x: f64, form: Option<TimeForm>) -> String {
+    fn across_label(&self, x: f64, span: f64, form: Option<TimeForm>) -> String {
         match (form, self.settings.as_ref().map(|s| s.across)) {
             (Some(form), _) => time_label(x, form),
             (None, Some(Across::Position)) => human(x + 1.0),
-            (None, _) => human(x),
+            (None, _) => human(axis_value(x, span)),
         }
     }
 
@@ -343,7 +343,8 @@ impl Chart {
         let y = widen(self.data.y, 1.0);
         let x = widen(self.data.x, if self.data.time { 43_200.0 } else { 0.5 });
         // The value axis: greatest at the top, least at the bottom.
-        let y_labels = [human(y.1), human((y.0 + y.1) / 2.0), human(y.0)];
+        // Rounded to what the axis can show: the middle of -100…100 is 0.
+        let y_labels = [y.1, (y.0 + y.1) / 2.0, y.0].map(|v| human(axis_value(v, y.1 - y.0)));
         let label_w = y_labels.iter().map(|l| l.width()).max().unwrap_or(1);
         let gutter = (label_w + 1).min(usize::from(body.width / 3)) as u16;
         let plot = Rect::new(
@@ -389,7 +390,7 @@ impl Chart {
             .time
             .then(|| time_form(&[x.0, (x.0 + x.1) / 2.0, x.1]));
         let [left, middle, right] =
-            [x.0, (x.0 + x.1) / 2.0, x.1].map(|v| self.across_label(v, form));
+            [x.0, (x.0 + x.1) / 2.0, x.1].map(|v| self.across_label(v, x.1 - x.0, form));
         let pw = usize::from(plot.width);
         if left.width() <= pw {
             buf.set_stringn(plot.x, ly, &left, pw, theme.dim);
@@ -1172,6 +1173,25 @@ pub(crate) mod tests {
         );
         let (_, colours) = dots(&buf);
         assert_eq!(colours.len(), 2, "{colours:?}");
+    }
+
+    #[test]
+    fn axis_labels_are_rounded_to_what_the_axis_shows() {
+        // A sine from -100 to 100, as floats give it: the middle of the axis
+        // computes as -0.000001.
+        let rows: Vec<Vec<Value>> = [-100.000_001, 99.999_999, 0.5]
+            .iter()
+            .enumerate()
+            .map(|(i, &y)| vec![Value::Float(i as f64 * 1e-7), Value::Float(y)])
+            .collect();
+        let mut r = charted(&["x:real", "y:real"], rows, None);
+        let l = lines(&render(&mut r, 50, 12));
+        assert!(!l.iter().any(|s| s.contains("0.000")), "{l:#?}");
+        assert!(l[2].starts_with(" 100┤"), "{l:#?}");
+        assert!(l.iter().any(|s| s.starts_with("   0┤")), "{l:#?}");
+        assert!(l[10].starts_with("-100┤"), "{l:#?}");
+        // Across too, at the axis' own precision.
+        assert!(l[11].contains("1e-7") && l[11].ends_with("2e-7"), "{l:#?}");
     }
 
     #[test]
