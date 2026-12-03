@@ -1080,14 +1080,66 @@ fn display_width(v: &Value) -> usize {
     }
 }
 
-/// Whether a column type holds numbers (`int`, `numeric(10,2)`, `REAL`).
+/// Whether a column type holds a single number, as the built-in adapters
+/// name types: `int`, `bigint unsigned`, `numeric(10,2)`, `REAL`, `double
+/// precision`, `money`, `year`, DuckDB's `hugeint` and `ubigint`,
+/// ClickHouse's `UInt8` and `Nullable(Decimal(10, 2))`. The type's first
+/// word decides, not a substring of it: `interval`, `point`, `int4range`
+/// and arrays (`int4[]`, `_int4`, `Array(Int32)`) hold no single number.
 pub(crate) fn is_numeric_type(type_name: &str) -> bool {
-    let t = type_name.to_ascii_lowercase();
-    [
-        "int", "real", "float", "double", "numeric", "decimal", "serial", "number",
-    ]
-    .iter()
-    .any(|n| t.contains(n))
+    let mut t = type_name.trim().to_ascii_lowercase();
+    // ClickHouse wraps a type: `Nullable(Int64)`, `LowCardinality(…)`.
+    loop {
+        let inner = ["nullable(", "lowcardinality("]
+            .iter()
+            .find_map(|w| t.strip_prefix(w).and_then(|r| r.strip_suffix(')')));
+        match inner {
+            Some(inner) => t = inner.trim().to_owned(),
+            None => break,
+        }
+    }
+    // Arrays: `int4[]`, `integer[3]`, Postgres' internal `_int4`.
+    if t.ends_with(']') || t.starts_with('_') {
+        return false;
+    }
+    let base = t
+        .split(|c: char| c == '(' || c.is_whitespace())
+        .next()
+        .unwrap_or("");
+    // `int2`…`int256`, `uint8`…`uint256`, `float32`, `decimal128`.
+    let sized = |prefix: &str| {
+        base.strip_prefix(prefix)
+            .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
+    };
+    matches!(
+        base,
+        "integer"
+            | "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "bigint"
+            | "hugeint"
+            | "utinyint"
+            | "usmallint"
+            | "uinteger"
+            | "ubigint"
+            | "uhugeint"
+            | "varint"
+            | "serial"
+            | "smallserial"
+            | "bigserial"
+            | "real"
+            | "double"
+            | "numeric"
+            | "number"
+            | "dec"
+            | "fixed"
+            | "money"
+            | "smallmoney"
+            | "year"
+    ) || ["int", "uint", "float", "decimal", "serial"]
+        .iter()
+        .any(|p| sized(p))
 }
 
 /// Compact type label for column headers (`character varying(255)` →
@@ -1141,6 +1193,133 @@ fn put(buf: &mut Buffer, x: u16, y: u16, text: &str, width: u16, style: Style, r
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Type names as the built-in adapters report them (and as catalogs
+    /// list them), each decided from what its value is.
+    #[test]
+    fn numeric_types_by_what_their_values_are() {
+        let numbers = [
+            // Postgres
+            "int2",
+            "int4",
+            "int8",
+            "integer",
+            "bigint",
+            "smallint",
+            "numeric",
+            "numeric(10,2)",
+            "real",
+            "double precision",
+            "float4",
+            "float8",
+            "money",
+            "serial",
+            "bigserial",
+            // MySQL / MariaDB
+            "tinyint",
+            "mediumint",
+            "int",
+            "int(11)",
+            "bigint unsigned",
+            "decimal(10,2) unsigned",
+            "double",
+            "float",
+            "year",
+            // SQLite
+            "INTEGER",
+            "REAL",
+            "NUMERIC",
+            "DECIMAL(10,5)",
+            "BIGINT",
+            // DuckDB
+            "hugeint",
+            "uhugeint",
+            "utinyint",
+            "usmallint",
+            "uinteger",
+            "ubigint",
+            "decimal",
+            "varint",
+            // SQL Server
+            "smallmoney",
+            "decimal(18,4)",
+            // ClickHouse
+            "UInt8",
+            "Int64",
+            "Int256",
+            "Float32",
+            "Float64",
+            "Decimal(10, 2)",
+            "Decimal64(3)",
+            "Nullable(Int64)",
+            "LowCardinality(Nullable(Float64))",
+            // Oracle through ODBC
+            "NUMBER(10)",
+        ];
+        for t in numbers {
+            assert!(is_numeric_type(t), "{t} holds numbers");
+        }
+        let not_numbers = [
+            // Postgres
+            "interval",
+            "point",
+            "int4range",
+            "int8range",
+            "numrange",
+            "int4multirange",
+            "int4[]",
+            "_int4",
+            "numeric[]",
+            "int2vector",
+            "bit",
+            "varbit",
+            "oid[]",
+            // MySQL
+            "bit",
+            "geometry",
+            "point",
+            "multipoint",
+            "set",
+            "enum",
+            // SQLite
+            "",
+            "TEXT",
+            "BLOB",
+            "DATETIME",
+            // DuckDB
+            "INTEGER[]",
+            "integer[3]",
+            "list",
+            "struct",
+            "map",
+            "union",
+            "array",
+            "interval",
+            "geometry",
+            "boolean",
+            // SQL Server
+            "uniqueidentifier",
+            "datetimeoffset",
+            "sql_variant",
+            "udt",
+            // ClickHouse
+            "Array(Int32)",
+            "Map(String, Int64)",
+            "Tuple(Int8, String)",
+            "IntervalDay",
+            "Nullable(String)",
+            "LowCardinality(String)",
+            "Point",
+            "IPv4",
+            // Text that only contains a number's name
+            "varchar",
+            "print_job",
+            "reality",
+        ];
+        for t in not_numbers {
+            assert!(!is_numeric_type(t), "{t} holds no single number");
+        }
+    }
 
     fn results(n: i64) -> Results {
         let mut r = Results::default();

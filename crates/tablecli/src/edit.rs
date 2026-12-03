@@ -603,6 +603,37 @@ mod tests {
         }
     }
 
+    /// A number typed into a cell of an interval, a range, a point or an
+    /// array is text (written quoted, for the database to read), not a
+    /// number written bare: `SET d = 5` on a Postgres interval fails
+    /// ("column is of type interval but expression is of type integer"),
+    /// `SET d = '5'` is 5 seconds. Numbers stay numbers in number columns.
+    #[test]
+    fn a_number_typed_into_an_interval_is_quoted() {
+        use tablecli_core::{Column, Value};
+        let cell = |type_name: &str, current: Value| {
+            let mut r = crate::ui::results::Results::default();
+            r.set_columns(vec![Column::new("d", type_name)]);
+            r.append(vec![vec![current].into_boxed_slice()]);
+            super::entered(&r, "5", false)
+        };
+        for (ty, current) in [
+            ("interval", Value::Interval("1 day".into())),
+            ("int4range", Value::Other("[1,3)".into())),
+            ("point", Value::Other("(1,2)".into())),
+            (
+                "int4[]",
+                Value::List(vec![Value::Int(1)].into_boxed_slice()),
+            ),
+            ("interval", Value::Null),
+        ] {
+            assert_eq!(cell(ty, current), Some(Value::text("5")), "{ty}");
+        }
+        assert_eq!(cell("bigint unsigned", Value::Null), Some(Value::Int(5)));
+        assert_eq!(cell("year", Value::Null), Some(Value::Int(5)));
+        assert_eq!(cell("Nullable(Int64)", Value::Null), Some(Value::Int(5)));
+    }
+
     async fn exec(conn: &dyn Connection, sql: &str) {
         let (sink, _rx) = RowSink::channel(None);
         conn.execute(sql, sink).await.expect(sql);

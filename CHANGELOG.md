@@ -317,6 +317,52 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — A column type holds numbers by its first word, not a substring
+
+`ui::results::is_numeric_type` decided whether a column holds numbers by
+looking for `int`, `real`, `float`, `double`, `numeric`, `decimal`,
+`serial` or `number` anywhere in its type's name. It now goes by the
+type's first word (after ClickHouse's `Nullable(…)` and
+`LowCardinality(…)`), against the type names the built-in adapters and
+their catalogs report, each decided from what its value is:
+
+- **Wrongly taken for numbers before:** Postgres `interval` and DuckDB
+  `interval`, `point` (Postgres; MySQL `point` and `multipoint` in the
+  catalog), ranges (`int4range`, `int8range`, `numrange`,
+  `int4multirange`), arrays (`int4[]`, `numeric[]`, Postgres' internal
+  `_int4`, DuckDB's `INTEGER[3]`, ClickHouse's `Array(Int32)`,
+  `Map(String, Int64)`, `Tuple(…)`), `int2vector`, ClickHouse's
+  `IntervalDay` and its `Point`. None holds a single number.
+- **Wrongly not taken for numbers:** `money` (Postgres) and `smallmoney`
+  (SQL Server), whose values are amounts, and MySQL's `year`, a number
+  from 1901 to 2155. Bit strings (`bit`, `varbit`) stay out: Postgres
+  writes them `B'101'`, not as a number.
+- Already right, now checked by a test: `tinyint`, `mediumint`, `int(11)`,
+  `bigint unsigned`, `decimal(10,2) unsigned`, `numeric(10,2)`, `double
+  precision`, DuckDB's `hugeint` and unsigned types, ClickHouse's
+  `UInt8`, `Int256`, `Float32`, `Decimal64(3)`, `Nullable(Int64)`,
+  `LowCardinality(Nullable(Float64))`, Oracle's `NUMBER(10)` through ODBC.
+
+What each caller did with an interval before, read from the callers (no
+server was run for this; the Postgres behaviour is its documented
+casting rules):
+
+- **Editing a cell (`edit.rs`)** took a plain number typed into an
+  interval, range, point or array cell as a number and wrote it bare:
+  `UPDATE … SET d = 5`, which Postgres refuses ("column is of type
+  interval but expression is of type integer") and DuckDB can't cast, so
+  the apply failed and was rolled back. It is now text, written `'5'`,
+  which Postgres reads as 5 seconds. A test types `5` into each.
+- **Filtering a browsed table (`browse.rs`)** wrote `WHERE "d" = 5` for
+  `d = 5` on an interval: an error (no `interval = integer` operator).
+  Now `WHERE "d" = '5'`. A test builds the query.
+- **Headless table output (`headless.rs`)** right-aligned interval,
+  point, range and array columns as if they were numbers, and
+  left-aligned money and years: only the alignment changes.
+
+The chart's own guard against `interval` and `point` (milestone 29) is
+gone with the cause.
+
 ### 2026-12-03 — Why there is no chart, said short enough to read
 
 `:chart` or `p` on a page with nothing to chart said so in a sentence the

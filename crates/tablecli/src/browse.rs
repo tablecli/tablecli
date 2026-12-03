@@ -597,6 +597,30 @@ mod tests {
             .child(ObjectKind::Table, "users")
     }
 
+    /// A filter compares an interval (a range, an array) with a quoted
+    /// value, for the database to read as one: `"d" = 5` on a Postgres
+    /// interval is an error (no `interval = integer` operator), `"d" = '5'`
+    /// compares with 5 seconds. Number columns still compare with numbers.
+    #[test]
+    fn a_filter_quotes_a_number_compared_with_an_interval() {
+        let columns = vec![
+            Column::new("d", "interval"),
+            Column::new("r", "int4range"),
+            Column::new("n", "bigint"),
+            Column::new("y", "Nullable(Int64)"),
+        ];
+        let mut b = Browse::new(10);
+        let sql = |b: &Browse| browse_sql(Dialect::Postgres, &path(), b, &columns).expect("sql");
+        b.filter = "d = 5".into();
+        assert!(sql(&b).contains("WHERE \"d\" = '5'"), "{}", sql(&b));
+        b.filter = "r = 5".into();
+        assert!(sql(&b).contains("WHERE \"r\" = '5'"), "{}", sql(&b));
+        b.filter = "n > 5".into();
+        assert!(sql(&b).contains("WHERE \"n\" > 5 "), "{}", sql(&b));
+        b.filter = "y > 5".into();
+        assert!(sql(&b).contains("WHERE \"y\" > 5 "), "{}", sql(&b));
+    }
+
     #[test]
     fn builds_where_order_and_limit() {
         let mut b = Browse::new(1000);

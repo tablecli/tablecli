@@ -63,10 +63,7 @@ fn kind_of_type(type_name: &str) -> Kind {
         Kind::Other
     } else if t.starts_with("date") || t.starts_with("timestamp") {
         Kind::Time
-    } else if crate::ui::results::is_numeric_type(&t)
-        && !t.contains("interval")
-        && !t.contains("point")
-    {
+    } else if crate::ui::results::is_numeric_type(&t) {
         Kind::Number
     } else if ["char", "text", "string", "varchar", "name"]
         .iter()
