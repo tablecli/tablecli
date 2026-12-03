@@ -203,6 +203,16 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — The overview's figures come first
+
+Seen on a real server at 80 × 24: the overview's line saying what it
+shows took five rows and left four figures in view. The figures now come
+first and that line after them, and the editor shows a page's SQL from
+its first line rather than its last. A bar is in the accent colour
+whatever its value: full is good for the cache hit ratio and bad for
+connections, so a colour for "nearly full" said the wrong thing for one
+of them.
+
 ### 2026-12-03 — Postgres: the dashboard
 
 Postgres has a dashboard, on a connection of its own: Overview (version,

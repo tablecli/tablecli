@@ -629,6 +629,7 @@ impl App {
         };
         d.in_editor = Some(d.page);
         self.tabs[ti].editor.set_text(&text);
+        self.tabs[ti].editor.jump_to(0, 0);
     }
 
     /// Does what the dashboard of the tab in front needs: asks for its

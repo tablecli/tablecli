@@ -264,12 +264,7 @@ fn figure_lines(cells: &[Cell], width: usize, theme: &Theme) -> Vec<Line<'static
             spans.push(Span::styled(value, style));
             match c.bar {
                 Some(fill) => {
-                    let style = if fill >= 0.9 {
-                        theme.error
-                    } else {
-                        theme.accent
-                    };
-                    spans.push(Span::styled(format!(" {}", bar(fill)), style));
+                    spans.push(Span::styled(format!(" {}", bar(fill)), theme.accent));
                 }
                 None if with_bar && i + 1 < chunk.len() => {
                     spans.push(Span::raw(" ".repeat(1 + BAR_W)));
@@ -344,14 +339,16 @@ pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'sta
         return Vec::new();
     };
     let mut out = Vec::new();
-    if !p.spec.about.is_empty() {
-        out.extend(styled(&p.spec.about, theme.dim));
-    }
     if let Some(why) = &d.shared_why {
         out.extend(styled(
             &format!("On the tab's connection: {why}."),
             theme.accent,
         ));
+    }
+    // Figures first, so they fit a small terminal; what they are after.
+    let figures = matches!(p.spec.content, Content::Figures(_));
+    if !figures && !p.spec.about.is_empty() {
+        out.extend(styled(&p.spec.about, theme.dim));
     }
     if !out.is_empty() {
         out.push(Line::raw(""));
@@ -379,11 +376,14 @@ pub(crate) fn lines(d: &Dashboard, width: usize, theme: &Theme) -> Vec<Line<'sta
             out.extend(styled("Reading…", theme.dim));
         }
         (Read::Done, Content::Rows(_)) => out.extend(styled("No rows.", theme.dim)),
-        (_, Content::Figures(f)) if p.samples.is_empty() => {
+        (_, Content::Figures(_)) if p.samples.is_empty() => {
             out.extend(styled("Reading…", theme.dim));
-            let _ = f;
         }
         (_, Content::Figures(f)) => out.extend(figure_lines(&cells(p, f), width, theme)),
+    }
+    if figures && !p.spec.about.is_empty() {
+        out.push(Line::raw(""));
+        out.extend(styled(&p.spec.about, theme.dim));
     }
     out
 }
