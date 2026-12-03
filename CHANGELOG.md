@@ -317,6 +317,23 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — The results title drops whole parts, never cuts one
+
+On a pane not wide enough for it, the results pane's title was cut where
+the pane ended, mid-word (`· chart of the fir`), and with the `Grid │
+Chart` switch drawn over its end. Now the title is built from parts (the
+row count, the filter, the edits waiting, the time, which rows a chart
+draws, the NaN/∞ values it left out), each either whole or absent, in the
+room left of the switch, which is always whole.
+
+Parts go in this order, first dropped first: the time a run took (handy,
+not needed to read the result), the NaN/∞ count, which rows the chart
+draws (the row count beside it already says `10000+ rows (limit)`), the
+filter, the edits waiting to be applied, the row count, and on the
+narrowest pane the pane's name, rather than have the switch cut it. A
+test draws a cut result with a NaN at nine terminal widths from 60 to
+200 columns, 80 included.
+
 ### 2026-12-03 — Charts in the docs
 
 The docs part of milestone 29.7: a section on charts in

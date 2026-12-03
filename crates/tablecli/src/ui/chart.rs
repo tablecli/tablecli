@@ -171,38 +171,45 @@ pub(crate) fn thousands(n: usize) -> String {
 /// What the results pane's title adds while the chart is shown: how many
 /// rows it draws when the result was cut (at the row limit or the memory
 /// cap: `more`; a browsed table with more to load: `browse`), and how many
-/// values it left out for being NaN or infinite.
+/// values it left out for being NaN or infinite. Two parts of the title,
+/// each dropped whole when there is no room for it (`draw_results`).
 pub(crate) fn title_extra(
     chart: &Chart,
     rows: usize,
     more: bool,
     browse: bool,
     theme: &Theme,
-) -> Vec<Span<'static>> {
-    let mut out = Vec::new();
-    if browse {
-        out.push(Span::styled(
-            format!("· chart of the {} rows loaded ", thousands(rows)),
-            theme.accent,
-        ));
+) -> (Option<Span<'static>>, Option<Span<'static>>) {
+    let which = if browse {
+        Some(format!("· chart of the {} rows loaded ", thousands(rows)))
     } else if more {
-        out.push(Span::styled(
-            format!("· chart of the first {} rows ", thousands(rows)),
-            theme.accent,
-        ));
-    }
+        Some(format!("· chart of the first {} rows ", thousands(rows)))
+    } else {
+        None
+    };
     let skipped = chart.data.skipped;
-    if skipped > 0 {
-        out.push(Span::styled(
-            format!(
-                "· {} NaN/∞ value{} left out ",
-                thousands(skipped),
-                if skipped == 1 { "" } else { "s" }
-            ),
-            theme.accent,
-        ));
+    let left_out = (skipped > 0).then(|| {
+        format!(
+            "· {} NaN/∞ value{} left out ",
+            thousands(skipped),
+            if skipped == 1 { "" } else { "s" }
+        )
+    });
+    (
+        which.map(|t| Span::styled(t, theme.accent)),
+        left_out.map(|t| Span::styled(t, theme.accent)),
+    )
+}
+
+/// The width the switch takes at the right end of the title, with the
+/// border before it and a column of gap; 0 when it isn't drawn.
+pub(crate) fn switch_room(pane: Rect) -> u16 {
+    let width = (GRID.len() + 1 + CHART.len()) as u16;
+    if pane.height == 0 || pane.width < width + 16 {
+        0
+    } else {
+        width + 2 + 1
     }
-    out
 }
 
 impl Chart {
@@ -1765,6 +1772,67 @@ pub(crate) mod app_tests {
         assert!(s.find("Across ▾  Up ▾  As ▾").is_some(), "{}", s.screen());
         s.click("Up ▾");
         assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
+    }
+
+    /// A narrow pane drops parts of the title whole, the time first, and
+    /// never cuts one inside a word nor the switch.
+    #[test]
+    fn the_title_drops_whole_parts_when_narrow() {
+        let parts = [
+            "· 10+ rows (limit) ",
+            "· chart of the first 10 rows ",
+            "· 1 NaN/∞ value left out ",
+            "· 18 ms ",
+        ];
+        let mut seen = Vec::new();
+        for width in [60, 70, 80, 90, 100, 110, 120, 140, 200] {
+            let mut s = Screen::new(width, 30);
+            let mut rows = sales(10);
+            rows[2][2] = Value::Float(f64::NAN);
+            s.result(SALES, rows);
+            let r = s.app.tabs[0].results_mut();
+            r.summary = Some(tablecli_core::ExecSummary {
+                has_result_set: true,
+                rows: 10,
+                truncated: true,
+                rows_affected: None,
+                memory_capped: false,
+                messages_dropped: 0,
+            });
+            r.elapsed = Some(std::time::Duration::from_millis(18));
+            s.key(KeyCode::Char('p'));
+            let title = s.row(s.app.areas.results.y);
+            assert!(title.contains(" Grid │ Chart "), "{width}: {title}");
+            assert!(
+                title.contains(" [3] Results ") || !title.contains("[3]"),
+                "{width}: {title}"
+            );
+            let present: Vec<bool> = parts
+                .iter()
+                .map(|p| {
+                    let start = &p[..p.char_indices().nth(6).map_or(p.len(), |(i, _)| i)];
+                    let whole = title.contains(p.trim_end());
+                    assert!(
+                        whole || !title.contains(start),
+                        "{width}: {p:?} cut in {title}"
+                    );
+                    whole
+                })
+                .collect();
+            // Dropped in order: the time, the NaN note, which rows.
+            for i in 1..parts.len() {
+                assert!(
+                    !present[i] || present[i - 1],
+                    "{width}: {:?} kept over {:?}: {title}",
+                    parts[i],
+                    parts[i - 1]
+                );
+            }
+            seen.push(present.iter().filter(|p| **p).count());
+        }
+        assert_eq!(seen.first(), Some(&0), "at 60, only the switch");
+        assert_eq!(seen.last(), Some(&4), "at 200, everything");
+        assert!(seen.contains(&2) && seen.contains(&3), "{seen:?}");
     }
 
     #[test]

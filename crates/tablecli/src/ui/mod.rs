@@ -246,8 +246,11 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         return draw_view(frame, app, area);
     }
     let charted = app.tabs[app.tab].chart_shown();
+    let offered = app.tabs[app.tab].results().has_result_set() && app.tabs[app.tab].chart_offered();
     let theme = app.theme.clone();
-    let mut title = vec![Span::raw(" [3] Results ")];
+    // Parts of the title, each with the order it is dropped in when the
+    // pane is too narrow for all of them (highest first; see `fit_title`).
+    let mut parts: Vec<(u8, Vec<Span<'static>>)> = vec![(0, vec![Span::raw(" [3] Results ")])];
     if app.tabs[app.tab].results().has_result_set() {
         let n = app.tabs[app.tab].results().loaded_rows();
         let summary = app.tabs[app.tab].results().summary.as_ref();
@@ -273,12 +276,12 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         } else {
             format!("{n} row{} ", if n == 1 { "" } else { "s" })
         };
-        title.push(Span::styled("· ", theme.dim));
         let r = app.tabs[app.tab].results();
+        let mut count = vec![Span::styled("· ", theme.dim)];
         if !r.filter_text().is_empty() {
-            title.push(Span::styled(format!("{} of ", r.row_count()), theme.accent));
+            count.push(Span::styled(format!("{} of ", r.row_count()), theme.accent));
         }
-        title.push(Span::styled(
+        count.push(Span::styled(
             rows,
             if truncated {
                 theme.accent
@@ -286,44 +289,61 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 Style::default()
             },
         ));
+        parts.push((TITLE_ROWS, count));
         if !r.filter_text().is_empty() {
-            title.push(Span::styled(
-                format!("· / {} ", r.filter_text()),
-                theme.accent,
+            parts.push((
+                TITLE_FILTER,
+                vec![Span::styled(
+                    format!("· / {} ", r.filter_text()),
+                    theme.accent,
+                )],
             ));
         } else if !r.server_filter.is_empty() {
-            title.push(Span::styled(
-                format!("· WHERE / {} ", r.server_filter),
-                theme.accent,
+            parts.push((
+                TITLE_FILTER,
+                vec![Span::styled(
+                    format!("· WHERE / {} ", r.server_filter),
+                    theme.accent,
+                )],
             ));
         }
         let changes = r.pending().count();
         if changes > 0 {
-            title.push(Span::styled(
-                format!(
-                    "· {changes} change{} — w to review ",
-                    if changes == 1 { "" } else { "s" }
-                ),
-                theme.accent,
+            parts.push((
+                TITLE_CHANGES,
+                vec![Span::styled(
+                    format!(
+                        "· {changes} change{} — w to review ",
+                        if changes == 1 { "" } else { "s" }
+                    ),
+                    theme.accent,
+                )],
             ));
         }
-        if let Some(elapsed) = app.tabs[app.tab].results().elapsed {
-            title.push(Span::styled(
-                format!("· {} ", fmt_duration(elapsed)),
-                theme.dim,
+        if let Some(elapsed) = r.elapsed {
+            parts.push((
+                TITLE_TIME,
+                vec![Span::styled(
+                    format!("· {} ", fmt_duration(elapsed)),
+                    theme.dim,
+                )],
             ));
         }
         if charted {
-            let r = app.tabs[app.tab].results();
-            title.extend(chart::title_extra(
+            let (which, left_out) = chart::title_extra(
                 &r.chart,
                 n,
                 truncated || memory,
                 browse.is_some_and(|b| b.has_more(n)),
                 &theme,
-            ));
+            );
+            parts.extend(which.map(|s| (TITLE_CHART_ROWS, vec![s])));
+            parts.extend(left_out.map(|s| (TITLE_LEFT_OUT, vec![s])));
         }
     }
+    let switch = if offered { chart::switch_room(area) } else { 0 };
+    let room = usize::from(area.width.saturating_sub(2 + switch));
+    let title = fit_title(parts, room);
     let block = pane(app, Line::from(title), Focus::Results);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -332,7 +352,7 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         let grid = draw_result_sets(frame, app, inner);
         let marks = app.column_marks();
         app.tabs[app.tab].results_mut().set_marks(marks);
-        if app.tabs[app.tab].chart_offered() {
+        if offered {
             let hits = chart::draw_switch(frame.buffer_mut(), area, charted, &theme);
             app.areas.clickable.extend(hits);
         }
@@ -369,6 +389,43 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             .wrap(Wrap { trim: false }),
         inner,
     );
+}
+
+/// The order parts of the results pane's title are dropped in when it is
+/// too narrow for all of them, the highest first: the time a run took,
+/// the count of NaN/∞ values a chart left out, which rows a chart draws
+/// (the row count beside it already says the result was cut), the
+/// filter, the edits waiting to be applied; the row count and the pane's
+/// name last.
+const TITLE_TIME: u8 = 6;
+const TITLE_LEFT_OUT: u8 = 5;
+const TITLE_CHART_ROWS: u8 = 4;
+const TITLE_FILTER: u8 = 3;
+const TITLE_CHANGES: u8 = 2;
+const TITLE_ROWS: u8 = 1;
+
+/// The parts of a title (in order, each with its rank: see
+/// [`TITLE_TIME`]) that fit in `room` columns, dropping whole parts by
+/// rank, so no part is ever cut inside a word.
+fn fit_title(mut parts: Vec<(u8, Vec<Span<'static>>)>, room: usize) -> Vec<Span<'static>> {
+    use unicode_width::UnicodeWidthStr;
+    let width = |p: &[(u8, Vec<Span<'static>>)]| -> usize {
+        p.iter()
+            .flat_map(|(_, spans)| spans)
+            .map(|s| s.content.width())
+            .sum()
+    };
+    while width(&parts) > room {
+        // At last the pane's name, rather than have the switch cut it.
+        let Some(highest) = parts.iter().map(|(rank, _)| *rank).max() else {
+            break;
+        };
+        // The last part of that rank goes first.
+        if let Some(at) = parts.iter().rposition(|(rank, _)| *rank == highest) {
+            parts.remove(at);
+        }
+    }
+    parts.into_iter().flat_map(|(_, spans)| spans).collect()
 }
 
 /// A results view (`view.rs`): its title, its content, its scrollbars.
