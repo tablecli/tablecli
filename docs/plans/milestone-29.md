@@ -16,7 +16,7 @@ moves the cursor or colours the terminal).
 |---|---|---|
 | 29.1 | What to draw: the guess | Done |
 | 29.2 | The switch between grid and chart | Done |
-| 29.3 | Bars | Planned |
+| 29.3 | Bars | Done |
 | 29.4 | Lines | Planned |
 | 29.5 | Choosing columns, reading a value | Planned |
 | 29.6 | The dashboard's figures over time | Planned |

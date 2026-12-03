@@ -715,7 +715,8 @@ colour (`#88c0d0`), a 256-colour number (`110`), a colour name (`cyan`,
 `function` `string` `syntax_number` `comment` `parameter`
 `quoted_identifier` `operator` `border` `border_focused` `title` `header`
 `dim` `null` `number` `boolean` `error` `success` `accent` `key`
-`top_bar_title` `top_bar_connected`. Backgrounds (a single value sets the
+`top_bar_title` `top_bar_connected`, and a chart's colours, one per
+column drawn up: `chart_1` … `chart_6`. Backgrounds (a single value sets the
 background): `cursor_line` `list_selected` `cursor_cell` `selection`
 `top_bar` `button` `popup` `tab` `tab_active` `badge_normal`
 `badge_insert`. Unknown names and unreadable colours are reported in the

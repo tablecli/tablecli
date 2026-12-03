@@ -47,6 +47,9 @@ pub(crate) struct Theme {
     pub(crate) badge_normal: Style,
     pub(crate) badge_insert: Style,
     pub(crate) syntax: Syntax,
+    /// A chart's lines and bars, one colour per column drawn up
+    /// (`chart_1` … `chart_6`).
+    pub(crate) chart: [Style; 6],
 }
 
 /// Editor syntax colours (foreground only, so selection and cursor
@@ -157,6 +160,9 @@ impl Theme {
                 .bg(Color::Indexed(114))
                 .add_modifier(Modifier::BOLD),
             syntax: Syntax::dark(),
+            // Fixed entries, readable on a dark background, told apart
+            // from each other: blue, yellow, pink, green, sky, orange.
+            chart: [75, 221, 213, 114, 117, 209].map(|i| Style::new().fg(Color::Indexed(i))),
         }
     }
 
@@ -210,6 +216,9 @@ impl Theme {
                 .bg(green)
                 .add_modifier(Modifier::BOLD),
             syntax: Syntax::light(),
+            // Darker entries for a light background: blue, brown, purple,
+            // green, teal, red.
+            chart: [25, 130, 127, 28, 30, 160].map(|i| Style::new().fg(Color::Indexed(i))),
         }
     }
 
@@ -279,6 +288,12 @@ impl Theme {
             "tab_active" => (&mut self.tab_active, Bg),
             "badge_normal" => (&mut self.badge_normal, Bg),
             "badge_insert" => (&mut self.badge_insert, Bg),
+            "chart_1" => (&mut self.chart[0], Fg),
+            "chart_2" => (&mut self.chart[1], Fg),
+            "chart_3" => (&mut self.chart[2], Fg),
+            "chart_4" => (&mut self.chart[3], Fg),
+            "chart_5" => (&mut self.chart[4], Fg),
+            "chart_6" => (&mut self.chart[5], Fg),
             _ => return None,
         })
     }
@@ -393,6 +408,12 @@ pub(crate) const PRESETS: &[Preset] = &[
             ("parameter", "#d08770"),
             ("quoted_identifier", "#8fbcbb"),
             ("operator", "#81a1c1"),
+            ("chart_1", "#88c0d0"),
+            ("chart_2", "#ebcb8b"),
+            ("chart_3", "#b48ead"),
+            ("chart_4", "#a3be8c"),
+            ("chart_5", "#81a1c1"),
+            ("chart_6", "#d08770"),
         ],
     ),
     (
@@ -430,6 +451,12 @@ pub(crate) const PRESETS: &[Preset] = &[
             ("parameter", "#fe8019"),
             ("quoted_identifier", "#83a598"),
             ("operator", "#ebdbb2"),
+            ("chart_1", "#83a598"),
+            ("chart_2", "#fabd2f"),
+            ("chart_3", "#d3869b"),
+            ("chart_4", "#b8bb26"),
+            ("chart_5", "#8ec07c"),
+            ("chart_6", "#fe8019"),
         ],
     ),
     (
@@ -467,6 +494,12 @@ pub(crate) const PRESETS: &[Preset] = &[
             ("parameter", "#ffb86c"),
             ("quoted_identifier", "#8be9fd"),
             ("operator", "#ff79c6"),
+            ("chart_1", "#8be9fd"),
+            ("chart_2", "#ffb86c"),
+            ("chart_3", "#ff79c6"),
+            ("chart_4", "#50fa7b"),
+            ("chart_5", "#bd93f9"),
+            ("chart_6", "#f1fa8c"),
         ],
     ),
     (
@@ -504,6 +537,12 @@ pub(crate) const PRESETS: &[Preset] = &[
             ("parameter", "#cb4b16"),
             ("quoted_identifier", "#6c71c4"),
             ("operator", "#657b83"),
+            ("chart_1", "#268bd2"),
+            ("chart_2", "#cb4b16"),
+            ("chart_3", "#d33682"),
+            ("chart_4", "#5f7a00"),
+            ("chart_5", "#2a8a82"),
+            ("chart_6", "#6c71c4"),
         ],
     ),
 ];
@@ -654,6 +693,61 @@ mod tests {
                 assert!(c >= 4.5, "{name} theme: {what} contrast {c:.1} < 4.5");
             }
         }
+    }
+
+    /// WCAG contrast of two `#rrggbb` colours.
+    fn hex_contrast(a: &str, b: &str) -> f64 {
+        let lum = |hex: &str| {
+            let n = u32::from_str_radix(&hex[1..], 16).expect("hex");
+            let lin = |c: u32| {
+                let c = f64::from(c) / 255.0;
+                if c <= 0.03928 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255)
+        };
+        let (a, b) = (lum(a), lum(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// A chart's six colours stand out from the background they are
+    /// drawn on (3:1, the least for graphics), in every theme: the dark
+    /// one on a dark terminal, the light one on a white one, each preset
+    /// on its own background.
+    #[test]
+    fn chart_colours_are_readable_in_every_theme() {
+        for (name, t, background) in [("dark", Theme::dark(), 234), ("light", Theme::light(), 231)]
+        {
+            for (i, style) in t.chart.iter().enumerate() {
+                let c = contrast(style.bg(Color::Indexed(background)));
+                assert!(c >= 3.0, "{name} chart_{}: {c:.1}", i + 1);
+            }
+        }
+        let backgrounds = [
+            ("nord", "#2e3440"),
+            ("gruvbox", "#282828"),
+            ("dracula", "#282a36"),
+            ("solarized-light", "#fdf6e3"),
+        ];
+        assert_eq!(backgrounds.len(), PRESETS.len(), "every preset");
+        for (name, background) in backgrounds {
+            let (_, _, colors) = PRESETS.iter().find(|p| p.0 == name).expect(name);
+            for i in 1..=6 {
+                let key = format!("chart_{i}");
+                let (_, value) = colors
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .unwrap_or_else(|| panic!("{name} has no {key}"));
+                let c = hex_contrast(value, background);
+                assert!(c >= 3.0, "{name} {key}: {c:.1}");
+            }
+        }
+        let mut t = Theme::dark();
+        assert!(t.apply([("chart_3", "#123456")]).is_empty());
+        assert_ne!(t.chart[2], Theme::dark().chart[2]);
     }
 
     #[test]

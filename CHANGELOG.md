@@ -317,6 +317,40 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Bars
+
+Milestone 29.3: a chart of names and numbers draws horizontal bars, one
+row of the pane per row of the grid, in its order: the name at the left
+(cut with `…` at a third of the width), the bar, the number at the right
+end in a readable unit (`1.2M`, `600k`; up to 9,999 as it is). More bars
+than rows scroll like the grid, with its scrollbar and keys.
+
+- **Horizontal**, because names are read and a terminal is wider than it
+  is high; vertical bars would need names written sideways or cut to a
+  few letters.
+- **One bar per row, nothing added up:** a name on several rows gets
+  several bars. Grouping is the query's work; a chart that added up would
+  show numbers the result does not hold.
+- **Scaled to every row loaded,** not to those on screen, so scrolling
+  never changes a bar's length. The widest name and label and the
+  largest value each side of zero are computed once each time the data
+  is read again; a frame draws only the rows on screen (a test draws 50
+  frames of 100,000 bars well under a second in a debug build).
+- **Negative numbers go left of a zero line,** placed so a unit is as
+  long on both sides. Bars right of zero end to an eighth of a cell; a
+  value too small for a cell still gets a sliver, so it isn't read as
+  nothing. A null, NaN or infinite value gets no bar and `–`.
+- **Six chart colours in the theme** (`chart_1` … `chart_6` in
+  `[colors]`), with values in each of the six themes: fixed 256-colour
+  entries in the dark and light ones (not the terminal's own palette, in
+  which yellow is unreadable on white), each preset's own palette in the
+  others; a test checks each stands out 3:1 from its background. Bars
+  use the first.
+- **Under 20 columns or 6 rows** the chart only says it is too small; a
+  test draws every size from nothing up to 45 × 9 with names made of
+  escape sequences and wide characters, and checks no cell holds a
+  control character.
+
 ### 2026-12-03 — A switch between a result's grid and its chart
 
 Milestone 29.2: `Grid │ Chart` at the right end of the results pane's

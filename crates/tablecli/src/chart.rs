@@ -192,6 +192,56 @@ pub(crate) fn clean(text: &str) -> String {
         .collect()
 }
 
+/// A number in a readable unit, for labels: `950`, `12.5`, `0.0012`,
+/// `12k`, `1.2M`, `3.4G`, `-7T`. Exact values are what the grid and the
+/// line under the labels show.
+pub(crate) fn human(v: f64) -> String {
+    if !v.is_finite() {
+        return if v.is_nan() {
+            "NaN".into()
+        } else if v > 0.0 {
+            "∞".into()
+        } else {
+            "-∞".into()
+        };
+    }
+    let a = v.abs();
+    // Thousands from 10,000 on: 1234 reads better as it is.
+    let (scaled, unit) = [
+        (1e15, 1e15, "P"),
+        (1e12, 1e12, "T"),
+        (1e9, 1e9, "G"),
+        (1e6, 1e6, "M"),
+        (1e4, 1e3, "k"),
+    ]
+    .into_iter()
+    .find(|(from, ..)| a >= *from)
+    .map_or((v, ""), |(_, d, u)| (v / d, u));
+    let decimals = if unit.is_empty() {
+        // Up to three significant digits after the point for small values.
+        let a = scaled.abs();
+        if a == 0.0 || a >= 100.0 {
+            0
+        } else if a >= 1.0 {
+            2
+        } else {
+            (2 - a.log10().floor() as i32).clamp(0, 6) as usize
+        }
+    } else if scaled.abs() >= 100.0 {
+        0
+    } else {
+        1
+    };
+    let mut text = format!("{scaled:.decimals$}");
+    if text.contains('.') {
+        text = text.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    if text == "-0" {
+        text = "0".into();
+    }
+    text + unit
+}
+
 /// A value as a number to draw: integers, floats and decimals (a decimal
 /// becomes a float for drawing only). `None` for null and anything else;
 /// NaN and infinities come back as they are, for the caller to count.
@@ -773,6 +823,34 @@ mod tests {
         assert_eq!(number(&Value::UInt(u64::MAX)), Some(u64::MAX as f64));
         assert_eq!(number(&Value::text("12")), None);
         assert_eq!(number(&Value::Null), None);
+    }
+
+    #[test]
+    fn numbers_read_in_a_unit() {
+        for (v, want) in [
+            (0.0, "0"),
+            (-0.0, "0"),
+            (7.0, "7"),
+            (950.0, "950"),
+            (1234.0, "1234"),
+            (9999.0, "9999"),
+            (12.5, "12.5"),
+            (4.56789, "4.57"),
+            (0.5, "0.5"),
+            (0.001234, "0.00123"),
+            (12_345.0, "12.3k"),
+            (600_000.0, "600k"),
+            (1_234_567.0, "1.2M"),
+            (-1_234_567.0, "-1.2M"),
+            (3.4e9, "3.4G"),
+            (7e12, "7T"),
+            (2.5e18, "2500P"),
+            (f64::NAN, "NaN"),
+            (f64::INFINITY, "∞"),
+            (f64::NEG_INFINITY, "-∞"),
+        ] {
+            assert_eq!(human(v), want, "{v}");
+        }
     }
 
     #[test]
