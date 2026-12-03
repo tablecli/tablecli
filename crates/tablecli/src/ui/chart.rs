@@ -1845,6 +1845,28 @@ pub(crate) mod app_tests {
         assert!(matches!(s.app.overlay, Some(Overlay::ChartPick { .. })));
     }
 
+    /// Why there is no chart fits in the status bar at 80 columns, beside
+    /// the hints.
+    #[test]
+    fn why_there_is_no_chart_fits_at_80_columns() {
+        let whole = |s: &Screen, want: &str| {
+            let Some(Outcome::Error(message)) = &s.app.status else {
+                panic!("{:?}", s.app.status);
+            };
+            assert!(message.contains(want), "{message}");
+            let status = s.row(23);
+            assert!(status.contains(message.as_str()), "cut: {status}");
+            assert!(status.contains("Quit (q)"), "{status}");
+        };
+        let mut s = Screen::new(80, 24);
+        s.draw();
+        s.key(KeyCode::Char('p'));
+        whole(&s, "No rows");
+        s.result(&["name:text"], vec![vec![Value::text("a")]]);
+        s.key(KeyCode::Char('p'));
+        whole(&s, "No number column");
+    }
+
     /// A long column name is cut in the lists, so what it holds stays.
     #[test]
     fn long_names_in_the_lists_keep_the_column_of_kinds() {

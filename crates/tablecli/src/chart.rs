@@ -1029,16 +1029,12 @@ impl App {
             return;
         }
         if !tab.results().has_result_set() || !tab.on_result_page() {
-            self.status = Some(Outcome::Error(
-                "No result to chart here: run a query that returns rows".into(),
-            ));
+            self.status = Some(Outcome::Error("No rows here to chart".into()));
             return;
         }
         tab.results_mut().sync_chart();
         if !tab.results().chart.offered() {
-            self.status = Some(Outcome::Error(
-                "No number column in this result: nothing to chart".into(),
-            ));
+            self.status = Some(Outcome::Error("No number column to chart".into()));
             return;
         }
         tab.results_mut().chart.shown = true;

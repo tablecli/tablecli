@@ -317,6 +317,15 @@ drop messages before they reach the sink adds them to that count with
 `RowSink::messages_dropped`. Consumers that don't show messages (the
 export to a file, `collect_rows`) skip them; the app, headless mode and
 plugins follow in the next changes.
+### 2026-12-03 — Why there is no chart, said short enough to read
+
+`:chart` or `p` on a page with nothing to chart said so in a sentence the
+hint bar cut (`No number column in this result: nothing to cha`). The
+status bar keeps about 55% of its width for a message, about 35
+characters next to the mode at 80 columns, so the two messages are now
+`No rows here to chart` and `No number column to chart`. A test checks
+each is shown whole at 80 columns with the hints beside it.
+
 ### 2026-12-03 — Long names in a chart's lists are cut, not their kind
 
 In a chart's lists (Across, Up), a column name longer than the list
