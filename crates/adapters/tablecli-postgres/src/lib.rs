@@ -679,12 +679,21 @@ impl PgConnection {
                 format!("CLOSE {CURSOR}; COMMIT"),
             )
         };
+        // Every statement here but the user's (`DECLARE` plans it, `FETCH`
+        // runs it) is the adapter's own: what the server says about it is
+        // not the user's (`quietly`).
+        let notices = sink.notices();
         // One round trip: open, then declare (a failed DECLARE leaves the
-        // transaction aborted, which `undo` clears).
+        // transaction aborted, which `undo` clears). If it fails, what was
+        // said goes too: the statement runs again below, or the error is
+        // the user's anyway. If it works, what was said is about planning
+        // the user's statement (the `BEGIN`'s debug lines with it).
         let body = sql.trim_end().trim_end_matches(';');
         let declare = format!("{open}; DECLARE {CURSOR} NO SCROLL CURSOR FOR {body}");
+        let before = notices.mark();
         if let Err(e) = client.batch_execute(&declare).await {
-            let _ = client.batch_execute(&undo).await;
+            notices.forget_since(before);
+            let _ = notices.quietly(client.batch_execute(&undo)).await;
             if e.code() == Some(&SqlState::QUERY_CANCELED) || ends_session(&e) {
                 return Err(e);
             }
@@ -693,16 +702,17 @@ impl PgConnection {
             return execute_plain(client, sql, sink, zone, in_tx).await;
         }
         let fetch_sql = format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}");
-        let prepared = async {
-            let fetch = client.prepare(&fetch_sql).await?;
-            let shape = Shape::of(fetch.columns());
-            Ok::<_, tokio_postgres::Error>((fetch, shape))
-        }
-        .await;
+        let prepared = notices
+            .quietly(async {
+                let fetch = client.prepare(&fetch_sql).await?;
+                let shape = Shape::of(fetch.columns());
+                Ok::<_, tokio_postgres::Error>((fetch, shape))
+            })
+            .await;
         let (fetch, shape) = match prepared {
             Ok(prepared) => prepared,
             Err(e) => {
-                let _ = client.batch_execute(&undo).await;
+                let _ = notices.quietly(client.batch_execute(&undo)).await;
                 return Err(e);
             }
         };
@@ -713,15 +723,17 @@ impl PgConnection {
             Some(text_query) if shape.needs_text() => {
                 let redeclare =
                     format!("CLOSE {CURSOR}; DECLARE {CURSOR} NO SCROLL CURSOR FOR {text_query}");
-                let redeclared = async {
-                    client.batch_execute(&redeclare).await?;
-                    client.prepare(&fetch_sql).await
-                }
-                .await;
+                // The statement was planned once already: said again.
+                let redeclared = notices
+                    .quietly(async {
+                        client.batch_execute(&redeclare).await?;
+                        client.prepare(&fetch_sql).await
+                    })
+                    .await;
                 match redeclared {
                     Ok(fetch) => fetch,
                     Err(e) => {
-                        let _ = client.batch_execute(&undo).await;
+                        let _ = notices.quietly(client.batch_execute(&undo)).await;
                         if e.code() == Some(&SqlState::QUERY_CANCELED) || ends_session(&e) {
                             return Err(e);
                         }
@@ -733,14 +745,14 @@ impl PgConnection {
         };
         match fetch_all(client, &fetch, &shape, sink, zone).await {
             Ok(()) => {
-                client.batch_execute(&done).await?;
+                notices.quietly(client.batch_execute(&done)).await?;
                 Ok(None)
             }
             Err(e) => {
                 // Our own transaction is rolled back, as autocommit would
                 // have; in the user's, the error aborts it as usual.
                 if !in_tx {
-                    let _ = client.batch_execute("ROLLBACK").await;
+                    let _ = notices.quietly(client.batch_execute("ROLLBACK")).await;
                 }
                 Err(e)
             }
@@ -796,7 +808,13 @@ async fn execute_plain(
     let shape = Shape::of(stmt.columns());
     let stmt = if shape.needs_text() {
         let prepared = match shape.text_query(sql) {
-            Some(text_query) => prepare_guarded(client, &text_query, in_tx).await?,
+            // The adapter's own statements (the user's was prepared
+            // above): nothing they cause is the user's.
+            Some(text_query) => {
+                sink.notices()
+                    .quietly(prepare_guarded(client, &text_query, in_tx))
+                    .await?
+            }
             None => None,
         };
         match prepared {

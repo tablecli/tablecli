@@ -10,7 +10,12 @@
 //! and at its end. A notice read before a reply is in [`Notices`] before
 //! that reply reaches the statement (the driver reads the socket in
 //! order), so nothing that came before the end of a statement is missed.
-//! Notices while no statement runs (a catalog load) are dropped.
+//! Notices while no statement runs (a catalog load) are dropped, and so
+//! are those caused by a statement the adapter sends for its own purposes
+//! around the user's (the cursor's `BEGIN`, `SAVEPOINT`, `ROLLBACK`,
+//! `CLOSE`…): [`Notices::quietly`]. For the same reason (in order), every
+//! notice such a statement caused is in [`Notices`] when it returns, and
+//! none of the user's statement comes while it runs.
 
 use std::collections::VecDeque;
 use std::ops::ControlFlow;
@@ -99,10 +104,54 @@ impl Notices {
         (inbox.queue.drain(..).collect(), dropped)
     }
 
+    /// Runs `own`, a statement the adapter sends for its own purposes,
+    /// and forgets what the server said about it: a warning about
+    /// tablecli's `ROLLBACK` is not the user's.
+    pub(crate) async fn quietly<F: std::future::Future>(&self, own: F) -> F::Output {
+        let mark = self.mark();
+        let out = own.await;
+        self.forget_since(mark);
+        out
+    }
+
+    /// Where the notices are now, for [`Notices::forget_since`].
+    pub(crate) fn mark(&self) -> Mark {
+        let inbox = self.inbox();
+        Mark {
+            open: inbox.open,
+            len: inbox.queue.len(),
+            kept: inbox.kept,
+            bytes: inbox.bytes,
+            dropped: inbox.dropped,
+        }
+    }
+
+    /// Forgets the notices that came since `mark` (nothing was taken out
+    /// meanwhile), unless another statement has started since.
+    pub(crate) fn forget_since(&self, mark: Mark) {
+        let mut inbox = self.inbox();
+        if inbox.open == mark.open && inbox.queue.len() >= mark.len {
+            inbox.queue.truncate(mark.len);
+            inbox.kept = mark.kept;
+            inbox.bytes = mark.bytes;
+            inbox.dropped = mark.dropped;
+        }
+    }
+
     fn pending(&self) -> bool {
         let inbox = self.inbox();
         !inbox.queue.is_empty() || inbox.dropped > 0
     }
+}
+
+/// A point in the notices of a statement (see [`Notices::mark`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Mark {
+    open: Option<u64>,
+    len: usize,
+    kept: usize,
+    bytes: usize,
+    dropped: u64,
 }
 
 /// Drives `connection` on a task of its own, as `tokio::spawn(connection)`
@@ -150,6 +199,11 @@ impl<'a> PgSink<'a> {
         Self { sink, notices }
     }
 
+    /// The notices the sink is handed, for [`Notices::quietly`].
+    pub(crate) fn notices(&self) -> &'a Notices {
+        self.notices
+    }
+
     pub(crate) fn limit(&self) -> Option<u64> {
         self.sink.limit()
     }
@@ -191,6 +245,19 @@ impl<'a> PgSink<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn what_the_adapters_own_statements_cause_is_forgotten() {
+        let notices = Notices::default();
+        notices.open();
+        notices.push(Message::new("NOTICE", "the user's"));
+        notices
+            .quietly(async { notices.push(Message::new("WARNING", "tablecli's")) })
+            .await;
+        notices.push(Message::new("NOTICE", "the user's again"));
+        let texts: Vec<String> = notices.take().0.into_iter().map(|m| m.text).collect();
+        assert_eq!(texts, ["the user's", "the user's again"]);
+    }
 
     #[test]
     fn notices_are_kept_only_while_a_statement_runs_and_are_bounded() {

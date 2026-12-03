@@ -190,3 +190,27 @@ async fn a_hundred_thousand_notices_end_with_the_count() {
     assert_eq!(got.messages[MAX_MESSAGES - 1].text, "notice 1000");
     assert_eq!(summary.messages_dropped, 99_000);
 }
+
+/// What tablecli sends for its own purposes around the user's statement
+/// (the cursor's `BEGIN`, `SAVEPOINT`, `ROLLBACK`…) never shows as the
+/// user's: a syntax error through the cursor path gives the error alone,
+/// outside a transaction and inside one (the savepoint path). The user's
+/// own notices through the cursor still come: see
+/// `a_statement_with_rows_and_notices_has_both`.
+#[tokio::test]
+async fn the_adapters_own_statements_say_nothing() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let (result, got) = run(&conn, "select 1 fro x", Some(10)).await;
+    assert!(result.is_err());
+    assert!(got.messages.is_empty(), "{:?}", got.messages);
+    let (r, _) = run(&conn, "BEGIN", None).await;
+    r.expect("begin");
+    let (result, got) = run(&conn, "select 1 fro x", Some(10)).await;
+    assert!(result.is_err());
+    assert!(got.messages.is_empty(), "{:?}", got.messages);
+    let (r, got) = run(&conn, "ROLLBACK", None).await;
+    r.expect("rollback");
+    assert!(got.messages.is_empty(), "{:?}", got.messages);
+}

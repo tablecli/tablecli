@@ -143,6 +143,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Postgres: what tablecli sends for itself says nothing to the user
+
+With a row limit, a query reads through a cursor the adapter wraps in
+statements of its own (`BEGIN` or `SAVEPOINT`, `DECLARE`, `CLOSE`,
+`COMMIT`, a `ROLLBACK` when something fails). A syntax error fails the
+whole `BEGIN; DECLARE …` string, so no transaction opens, and the
+adapter's `ROLLBACK` then earned "WARNING: there is no transaction in
+progress", shown next to the user's error since notices are passed on.
+The rule now: a message caused by a statement the adapter sends for its
+own purposes is never the user's. Each such statement runs through
+`Notices::quietly`, which forgets the notices that came while it ran
+(they are all in by the time it returns, since the driver reads the
+socket in order): the cursor's opening when it fails (the statement then
+runs again without a cursor, or its error is the user's anyway), the
+`ROLLBACK`s and `RELEASE`s, the `FETCH`'s prepare, the second `DECLARE`
+for columns read as text, `CLOSE … COMMIT`, and the savepoint and prepare
+of the statement rewritten to read such columns. What `DECLARE` (which
+plans the user's statement) and `FETCH` (which runs it) cause stays the
+user's; debug lines about a successful `BEGIN` in the same round trip stay
+too, and notices raised by deferred triggers at the cursor's `COMMIT` are
+lost, which a read hardly has.
+
 ### 2026-12-03 — Messages from the server: docs, and 28.1 done
 
 `docs/usage.md` says where the server's messages are shown (under a
