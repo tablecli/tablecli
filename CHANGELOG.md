@@ -195,7 +195,6 @@ first tab whenever all fit), and the dashboard's repeat switch reads
 `○ 5 s` rather than `○ every 5 s` when the pages need its room. At the
 pane width of an 80-column terminal pages still hide, counted right.
 
-### 2026-12-03 — Maintenance, with what each action does
 ### 2026-12-03 — The new dashboards in the docs
 
 `docs/usage.md` lists the pages of the MySQL and MariaDB, SQLite,

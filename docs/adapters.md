@@ -175,6 +175,16 @@ parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
   first under the connection in the catalog; don't return a first-level
   `ObjectKind::Other` entry named `Dashboard`.
 
+  Learned from MySQL, SQLite and DuckDB: ask what `dashboard()` needs on
+  a session that doesn't run the user's statements (with the tab's
+  connection as the fallback, it may be theirs), and probe a privilege by
+  reading what needs it (a `SELECT … LIMIT 1` of the table; `LIMIT 0` can
+  skip the check) rather than parsing grants, which roles complicate. A
+  blocking driver answers in `BlockingConnection::dashboard`, on its
+  worker thread. Mark `.outside_transaction()` also an action the
+  database accepts in a transaction but commits it first (MySQL's table
+  maintenance), and check each mark by running the statement in one.
+
 ## 5. Register it
 
 In `crates/tablecli/Cargo.toml` add an optional dependency and a feature, and add

@@ -507,7 +507,8 @@ server is: one click on **Dashboard** in the top bar shows the dashboard
 of the connection in use, in a tab of its own named after it (asking
 again shows that tab). It is also the first row under a connection in
 the catalog (`Enter`, a double-click), in the connection's actions menu
-(`m`, a right-click), `:dashboard` and `F10`. Postgres has one for now.
+(`m`, a right-click), `:dashboard` and `F10`. Postgres, MySQL and
+MariaDB, SQLite, DuckDB and Files connections have one.
 
 - **Pages** are labels in the results pane's strip: a click, `J`/`K` or
   the wheel switches. The editor holds the page's SQL: copy it, change
@@ -560,6 +561,35 @@ Replication (on a server that has some), Roles and Maintenance. A role
 without `pg_monitor` (or `pg_read_all_stats`) sees other users' queries
 as `<insufficient privilege>`; the pages it affects say so.
 
+**MySQL and MariaDB:** Overview (version, uptime, threads connected and
+the most since start of `max_connections`, threads running, queries per
+second, slow queries, the buffer pool's hit ratio and the data in it,
+row lock waits, refused connections, bytes in and out per second),
+Sessions (the process list, running sessions first, the dashboard's own
+marked; kill the query, kill the session), Locks (each InnoDB
+transaction waiting for a row lock and the one holding it; kill the
+blocking session or query, kill the waiting query), Tables (data, index
+and free bytes, rows and engine, as the server last measured them),
+Queries (the performance schema's statement digests), Replication (when
+the server is a replica), Replicas (when replicas read from it) and
+Maintenance. A user without the `PROCESS` privilege sees only its own
+sessions, and Sessions says so; Locks needs it too. With the performance
+schema off (MariaDB's default), Queries says how to turn it on, and so
+does Locks on MySQL, which keeps its lock waits there.
+
+**SQLite:** about the `main` database's file: Overview (what Database
+info in the catalog shows: file, size, pages, free pages, page size,
+journal mode, encoding, `user_version`), Tables (each table with its
+indexes by the space they take, from `dbstat`) and Maintenance.
+
+**DuckDB:** Overview (the current database's file, size, blocks and
+write-ahead log; the memory in use and spilled to disk, the memory
+limit, threads, extensions), Extensions (loaded, then installed),
+Settings (those changed from a new DuckDB's defaults) and Maintenance.
+An in-memory database has no size and no maintenance, and neither has a
+**Files** connection, which is DuckDB in memory: its dashboard is the
+engine's.
+
 ### Maintenance
 
 The dashboard's last page, **Maintenance**, lists the actions on the
@@ -582,6 +612,17 @@ On Postgres: Analyze, Vacuum, Vacuum and analyze, Vacuum full and
 Reindex concurrently, for the database or a table; for a materialized
 view, Refresh, Refresh concurrently (only when the view has a unique
 index on columns, without a `WHERE`) and Analyze.
+
+On MySQL and MariaDB: Analyze, Optimize and Check, for a table (the
+dashboard's page says where they are). Each would commit an open
+transaction, so none runs while one is open.
+
+On SQLite: Integrity check, Foreign key check, Analyze, Optimize, WAL
+checkpoint and Vacuum on the main database (the last two not inside a
+transaction), and Analyze for a table.
+
+On DuckDB: Checkpoint, which writes the write-ahead log into the file
+(not inside a transaction that has changed something).
 
 ## Browsing tables
 
