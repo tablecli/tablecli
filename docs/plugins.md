@@ -98,7 +98,8 @@ describes the adapter:
     "id": "csv",                       // lowercase letters, digits, - and _ (≤ 32)
     "name": "CSV files",
     "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb | sqlserver | clickhouse: quoting and statement splitting
-    "capabilities": {"cancel": true, "ddl": true, "transactions": true},
+    "capabilities": {"cancel": true, "ddl": true, "transactions": true,
+                     "dashboard": false, "dashboard_own_connection": false},
     "url_schemes": ["csv"],            // targets like csv://… on the command line
     "file_extensions": ["csv"],        // targets like sales.csv
     "label": "{path:file}",            // optional: how to name a connection ({key}, {key:file})
@@ -243,6 +244,60 @@ Kinds: `database`, `schema`, `folder`, `table`, `view`, `materialized_view`,
 
 `params`: `{"path": […]}`. The result is the object's definition as a string,
 or `null`. Only requested if `capabilities.ddl` is true.
+
+#### `dashboard`
+
+`params`: `{}`. The connection's dashboard: pages tablecli shows in a tab
+of their own (who is connected, what runs, how busy and how big). Only
+requested if `capabilities.dashboard` is true; a plugin built for an
+earlier tablecli is never asked. With `capabilities.dashboard_own_connection`
+also true, tablecli opens a second connection with the same settings for
+the dashboard (another plugin process, through the same tunnel) and asks
+it there, so the dashboard answers while a long query runs on the tab's;
+without it, the dashboard uses the tab's connection. Asked once, when the
+dashboard is first shown: write the pages for the server you reach (its
+version, what is installed). The result is `null` for no dashboard, or:
+
+```json
+{"pages": [
+  {"name": "Overview", "title": "The server at a glance", "about": "How busy and how big",
+   "figures": {"sql": "SELECT …",
+               "figures": [{"column": "used", "label": "Connections", "unit": "count",
+                            "max": "max_connections", "counter": false}]}},
+  {"name": "Sessions", "title": "Who is connected", "about": "One row per session",
+   "rows": {"sql": "SELECT pid, …",
+            "actions": [{"label": "Cancel the query", "about": "Stops what the session runs",
+                         "statement": "SELECT pg_cancel_backend({pid})", "writes": true}]}},
+  {"name": "Maintenance", "title": "…", "about": "…",
+   "actions": [{"name": "Analyze", "about": "Refreshes the planner's statistics",
+                "locks": "Nothing that blocks", "statement": "ANALYZE"}]},
+  {"name": "Queries", "title": "…", "about": "…",
+   "note": "Needs the extension pg_stat_statements: CREATE EXTENSION pg_stat_statements"}
+]}
+```
+
+Each page has a `name` (its label), a `title`, an `about` line, and one
+of:
+
+- `figures`: a query returning one row, and how to show its columns. A
+  figure's `unit` is `count`, `bytes`, `percent`, `seconds` or `text`;
+  `max` names a column holding its maximum (drawn as a bar); a `counter`
+  only grows and is shown as a rate between two readings, never as its
+  value.
+- `rows`: a query whose rows are shown in the grid (at most 1,000), and
+  actions on a row. `{column}` in an action's `statement` is replaced by
+  that column's value of the row, written as a literal by tablecli;
+  `{{` and `}}` are braces. An action with `writes` (absent means true) is
+  not offered on a read-only connection; every action asks before it
+  runs.
+- `actions`: maintenance actions, each with what it does and what it
+  locks.
+- `note`: what the page needs and how to get it, shown instead of a page
+  the role or the server can't give.
+
+Every query must be a read that passes tablecli's read-only check as it
+is. A page whose query fails shows the error in its place; the others
+still work. A page of a kind tablecli doesn't know is left out.
 
 #### `close`
 

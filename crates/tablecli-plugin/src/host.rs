@@ -310,6 +310,7 @@ impl Adapter for PluginAdapter {
         Ok(Arc::new(PluginConnection {
             client: Arc::new(client),
             cancel: self.info.capabilities.cancel,
+            dashboard: self.info.capabilities.dashboard.exists(),
         }))
     }
 }
@@ -594,6 +595,8 @@ impl Client {
 struct PluginConnection {
     client: Arc<Client>,
     cancel: bool,
+    /// The plugin said it has a dashboard (`hello`).
+    dashboard: bool,
 }
 
 fn protocol_error(e: String) -> Error {
@@ -662,6 +665,21 @@ impl Connection for PluginConnection {
             .request("ddl", json!({ "path": wire::path_to_json(path) }))
             .await?;
         Ok(r.as_str().map(str::to_owned))
+    }
+
+    async fn dashboard(&self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        // Asked only of a plugin that says it has one: an older plugin
+        // doesn't know the method.
+        if !self.dashboard {
+            return Ok(None);
+        }
+        let r = self.client.request("dashboard", json!({})).await?;
+        if r.is_null() {
+            return Ok(None);
+        }
+        wire::dashboard_from_json(&r)
+            .map(Some)
+            .map_err(protocol_error)
     }
 
     fn canceller(&self) -> Option<Canceller> {

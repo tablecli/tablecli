@@ -312,6 +312,11 @@ async fn run(state: &Arc<State>, method: &str, params: &Json, id: u64) -> Result
                 .await?
                 .map_or(Json::Null, Json::String))
         }
+        "dashboard" => Ok(state
+            .connection()?
+            .dashboard()
+            .await?
+            .map_or(Json::Null, |d| wire::dashboard_to_json(&d))),
         _ => Err(Error::Unsupported("unknown method")),
     }
 }
@@ -439,6 +444,18 @@ mod tests {
             }
             Ok(sink.finish(None).await)
         }
+        async fn dashboard(
+            &self,
+        ) -> tablecli_core::Result<Option<tablecli_core::dashboard::Dashboard>> {
+            Ok(Some(tablecli_core::dashboard::Dashboard {
+                pages: vec![tablecli_core::dashboard::Page::note(
+                    "Queries",
+                    "Queries",
+                    "Statements",
+                    "CREATE EXTENSION x",
+                )],
+            }))
+        }
         async fn children(
             &self,
             _parent: &tablecli_core::ObjectPath,
@@ -494,6 +511,24 @@ mod tests {
         assert_eq!(events(&r).len(), tablecli_core::MAX_MESSAGES);
         let reply = r.iter().find(|r| r.get("result").is_some() && r["id"] == 3);
         assert_eq!(reply.expect("the reply")["result"]["messages_dropped"], 3);
+    }
+
+    /// `dashboard` answers the connection's pages as JSON.
+    #[tokio::test]
+    async fn the_dashboard_is_answered_as_json() {
+        static TALKER: [&dyn Adapter; 1] = [&Talker];
+        let r = session(
+            &TALKER,
+            &[
+                json!({ "id": 1, "method": "hello", "params": { "protocol": PROTOCOL } }),
+                json!({ "id": 2, "method": "connect", "params": {} }),
+                json!({ "id": 3, "method": "dashboard", "params": {} }),
+            ],
+        )
+        .await;
+        let reply = r.iter().find(|r| r["id"] == 3).expect("the reply");
+        let d = wire::dashboard_from_json(&reply["result"]).expect("a dashboard");
+        assert_eq!(d.pages[0].name, "Queries");
     }
 
     static A: AdapterInfo = info("first");

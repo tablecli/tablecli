@@ -203,6 +203,17 @@ that page is text, and the switch's key there says there are no rows to
 chart and leaves the rows' page as it was (a chart stays a chart). Why:
 the switch says "this result can be drawn", which is true of the rows
 only. A test goes through rows, chart, messages and back.
+### 2026-12-03 — Plugins can have a dashboard
+
+The plugin protocol gets an optional `dashboard` method, asked only of a
+plugin whose `hello` says `"dashboard": true` (with
+`"dashboard_own_connection": true` when its pages want a connection of
+their own). It answers the pages as JSON, described in `docs/plugins.md`;
+a page of a kind the host doesn't know is left out, and a row action that
+doesn't say whether it writes is taken to write, so it isn't offered on a
+read-only connection. It is an addition behind a capability: a plugin
+built for 0.1.0 is never asked, so the protocol stays at version 1.
+
 ### 2026-12-03 — An adapter says what its dashboard has
 
 The first step of the dashboard (milestone 28.2): its pages are data an

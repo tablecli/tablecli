@@ -7,9 +7,12 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value as Json, json};
+use tablecli_core::dashboard::{
+    Content, Dashboard, Figure, Figures, Maintenance, Page, RowAction, Rows, Unit,
+};
 use tablecli_core::{
-    AdapterInfo, CatalogEntry, Column, Dialect, Error, ExecSummary, ObjectKind, ObjectPath,
-    OptionKind, OptionSpec, Value,
+    AdapterInfo, CatalogEntry, Column, DashboardSupport, Dialect, Error, ExecSummary, ObjectKind,
+    ObjectPath, OptionKind, OptionSpec, Value,
 };
 
 /// Protocol version spoken by this crate.
@@ -294,6 +297,146 @@ pub fn entries_from_json(j: &Json) -> Result<Vec<CatalogEntry>, String> {
         .collect()
 }
 
+// ----- dashboard ------------------------------------------------------------------
+
+/// A dashboard as the protocol sends it: `{"pages": [{name, title, about,
+/// and one of figures, rows, actions or note}]}` (see `docs/plugins.md`).
+pub(crate) fn dashboard_to_json(d: &Dashboard) -> Json {
+    let pages: Vec<Json> = d
+        .pages
+        .iter()
+        .map(|p| {
+            let mut j = json!({ "name": p.name, "title": p.title, "about": p.about });
+            match &p.content {
+                Content::Figures(f) => {
+                    let figures: Vec<Json> = f
+                        .figures
+                        .iter()
+                        .map(|f| {
+                            json!({
+                                "column": f.column,
+                                "label": f.label,
+                                "unit": f.unit.name(),
+                                "max": f.max,
+                                "counter": f.counter,
+                            })
+                        })
+                        .collect();
+                    j["figures"] = json!({ "sql": f.sql, "figures": figures });
+                }
+                Content::Rows(r) => {
+                    let actions: Vec<Json> = r
+                        .actions
+                        .iter()
+                        .map(|a| {
+                            json!({
+                                "label": a.label,
+                                "about": a.about,
+                                "statement": a.statement,
+                                "writes": a.writes,
+                            })
+                        })
+                        .collect();
+                    j["rows"] = json!({ "sql": r.sql, "actions": actions });
+                }
+                Content::Actions(list) => {
+                    j["actions"] = list
+                        .iter()
+                        .map(|a| {
+                            json!({
+                                "name": a.name,
+                                "about": a.about,
+                                "locks": a.locks,
+                                "statement": a.statement,
+                            })
+                        })
+                        .collect();
+                }
+                Content::Note(text) => j["note"] = json!(text),
+            }
+            j
+        })
+        .collect();
+    json!({ "pages": pages })
+}
+
+/// A dashboard from its JSON form ([`dashboard_to_json`]). A page of a kind
+/// this version doesn't know (from a newer plugin) is left out.
+pub(crate) fn dashboard_from_json(j: &Json) -> Result<Dashboard, String> {
+    fn text(j: &Json, key: &str) -> Option<String> {
+        j.get(key).and_then(Json::as_str).map(str::to_owned)
+    }
+    fn need(j: &Json, key: &str, what: &str) -> Result<String, String> {
+        text(j, key).ok_or_else(|| format!("{what} without \"{key}\""))
+    }
+    fn list(j: Option<&Json>) -> &[Json] {
+        j.and_then(Json::as_array).map_or(&[], Vec::as_slice)
+    }
+    let mut pages = Vec::new();
+    for p in j
+        .get("pages")
+        .and_then(Json::as_array)
+        .ok_or("a dashboard needs \"pages\"")?
+    {
+        let content = if let Some(f) = p.get("figures") {
+            let mut figures = Vec::new();
+            for f in list(f.get("figures")) {
+                figures.push(Figure {
+                    column: need(f, "column", "a figure")?,
+                    label: text(f, "label").unwrap_or_default(),
+                    unit: text(f, "unit")
+                        .and_then(|u| Unit::from_name(&u))
+                        .unwrap_or(Unit::Count),
+                    max: text(f, "max"),
+                    counter: f.get("counter").and_then(Json::as_bool).unwrap_or(false),
+                });
+            }
+            Content::Figures(Figures {
+                sql: need(f, "sql", "a figures page")?,
+                figures,
+            })
+        } else if let Some(r) = p.get("rows") {
+            let mut actions = Vec::new();
+            for a in list(r.get("actions")) {
+                actions.push(RowAction {
+                    label: need(a, "label", "a row action")?,
+                    about: text(a, "about").unwrap_or_default(),
+                    statement: need(a, "statement", "a row action")?,
+                    // Unsaid: it may write, so it isn't offered read-only.
+                    writes: a.get("writes").and_then(Json::as_bool).unwrap_or(true),
+                });
+            }
+            Content::Rows(Rows {
+                sql: need(r, "sql", "a rows page")?,
+                actions,
+            })
+        } else if let Some(items) = p.get("actions").and_then(Json::as_array) {
+            let mut actions = Vec::new();
+            for a in items {
+                actions.push(Maintenance {
+                    name: need(a, "name", "an action")?,
+                    about: text(a, "about").unwrap_or_default(),
+                    locks: text(a, "locks").unwrap_or_default(),
+                    statement: need(a, "statement", "an action")?,
+                });
+            }
+            Content::Actions(actions)
+        } else if let Some(note) = text(p, "note") {
+            Content::Note(note)
+        } else {
+            continue;
+        };
+        let name = need(p, "name", "a page")?;
+        pages.push(Page {
+            title: text(p, "title").unwrap_or_else(|| name.clone()),
+            about: text(p, "about").unwrap_or_default(),
+            name,
+            content,
+        });
+    }
+    Ok(Dashboard { pages })
+}
+
 // ----- adapter description ----------------------------------------------------------
 
 const DIALECTS: &[(Dialect, &str)] = &[
@@ -345,6 +488,9 @@ pub(crate) fn describe_adapter(info: &AdapterInfo, options: &[OptionSpec]) -> Js
             "cancel": info.capabilities.cancel,
             "ddl": info.capabilities.ddl,
             "transactions": info.capabilities.transactions,
+            "dashboard": info.capabilities.dashboard.exists(),
+            "dashboard_own_connection":
+                info.capabilities.dashboard == DashboardSupport::OwnConnection,
         },
         "url_schemes": info.url_schemes,
         "file_extensions": info.file_extensions,
@@ -393,7 +539,11 @@ pub(crate) fn adapter_from_json(
             cancel: cap("cancel"),
             ddl: cap("ddl"),
             transactions: cap("transactions"),
-            dashboard: tablecli_core::DashboardSupport::None,
+            dashboard: match (cap("dashboard"), cap("dashboard_own_connection")) {
+                (false, _) => DashboardSupport::None,
+                (true, false) => DashboardSupport::SameConnection,
+                (true, true) => DashboardSupport::OwnConnection,
+            },
         },
         url_schemes: leak_list(j.get("url_schemes")),
         file_extensions: leak_list(j.get("file_extensions")),
@@ -629,7 +779,7 @@ mod tests {
                 cancel: true,
                 ddl: false,
                 transactions: false,
-                dashboard: tablecli_core::DashboardSupport::None,
+                dashboard: DashboardSupport::OwnConnection,
             },
             url_schemes: &["demo"],
             file_extensions: &["dm"],
@@ -637,6 +787,59 @@ mod tests {
         let (info, opts) = adapter_from_json(&describe_adapter(&INFO, OPTS)).expect("parse");
         assert_eq!(*info, INFO);
         assert_eq!(opts, OPTS);
+    }
+
+    #[test]
+    fn dashboards_round_trip_and_unknown_pages_are_left_out() {
+        let d = Dashboard {
+            pages: vec![
+                Page::figures(
+                    "Overview",
+                    "The server",
+                    "How busy",
+                    "SELECT 1 AS n, 2 AS m",
+                    vec![
+                        Figure::new("n", "Connections", Unit::Count).of("m"),
+                        Figure::new("x", "Commits", Unit::Count).counter(),
+                    ],
+                ),
+                Page::rows("Sessions", "Sessions", "Who", "SELECT 1").action(
+                    "Cancel",
+                    "Cancels the query",
+                    "SELECT pg_cancel_backend({pid})",
+                    true,
+                ),
+                Page::actions(
+                    "Maintenance",
+                    "Maintenance",
+                    "Upkeep",
+                    vec![Maintenance {
+                        name: "Analyze".into(),
+                        about: "Refreshes statistics".into(),
+                        locks: "Nothing that blocks".into(),
+                        statement: "ANALYZE".into(),
+                    }],
+                ),
+                Page::note("Queries", "Queries", "Statements", "CREATE EXTENSION x"),
+            ],
+        };
+        assert_eq!(dashboard_from_json(&dashboard_to_json(&d)), Ok(d));
+        let later = json!({"pages": [
+            {"name": "Map", "globe": {}},
+            {"name": "N", "note": "hi", "about": "a"}
+        ]});
+        let read = dashboard_from_json(&later).expect("reads");
+        assert_eq!(read.pages.len(), 1, "the unknown kind is left out");
+        assert_eq!(
+            read.pages[0].title, "N",
+            "the name stands for a missing title"
+        );
+        // A row action that doesn't say whether it writes is taken to write.
+        let unsaid = json!({"pages": [{"name": "S", "rows": {"sql": "SELECT 1",
+            "actions": [{"label": "Kill", "statement": "KILL {id}"}]}}]});
+        let read = dashboard_from_json(&unsaid).expect("reads");
+        assert!(matches!(&read.pages[0].content, Content::Rows(r) if r.actions[0].writes));
+        assert!(dashboard_from_json(&json!({})).is_err());
     }
 
     #[test]
