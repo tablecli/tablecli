@@ -28,6 +28,8 @@ pub(crate) struct Log {
     pub(crate) limit: AtomicUsize,
     /// Each reading of the figures adds this to the counter.
     reads: AtomicUsize,
+    /// The figures read `used` as NULL (not a number).
+    pub(crate) null_used: std::sync::atomic::AtomicBool,
 }
 
 impl Log {
@@ -212,7 +214,11 @@ impl Connection for FakeConn {
                 let _ = sink
                     .push(vec![
                         Value::Text(format!("17.6 {NASTY}").into()),
-                        Value::Int(12),
+                        if self.log.null_used.load(Ordering::SeqCst) {
+                            Value::Null
+                        } else {
+                            Value::Int(12)
+                        },
                         Value::Int(100),
                         Value::Int(1000 + 10 * k),
                         Value::Int(412 * 1024 * 1024),
@@ -1091,6 +1097,162 @@ fn the_strip_hides_pages_only_when_they_do_not_fit() {
         .unwrap_or_else(|| panic!("a marker: {strip}"));
     assert_eq!(shown + hidden, 8, "{strip}");
     assert!(strip.contains('↻'), "{strip}");
+}
+
+// ----- figures over time (29.6) -------------------------------------------------
+
+/// The overview's kept readings, as its lines draw them.
+fn history(app: &App) -> Vec<crate::dashboard::Point> {
+    dash(app)
+        .current()
+        .expect("a page")
+        .history
+        .iter()
+        .cloned()
+        .collect()
+}
+
+/// Whether a row of the screen has Braille dots (a drawn line).
+fn dotted(m: &Mouse, row_with: &str) -> bool {
+    m.screen()
+        .lines()
+        .filter(|l| l.contains(row_with))
+        .any(|l| l.chars().any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)))
+}
+
+/// Readings accumulate only while the overview is shown; a counter's
+/// value is its rate, never its count; coming back after another tab was
+/// in front is a gap; a value that isn't a number is a gap too.
+#[tokio::test]
+async fn the_overview_keeps_its_readings_while_shown() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(history(&app).len(), 1, "starts with the first reading");
+    app.dashboard_timer();
+    settle(&mut app, &mut rx).await;
+    let h = history(&app);
+    assert_eq!(h.len(), 2);
+    // The counter (figure 2) is its rate between the two readings.
+    let samples = &dash(&app).current().expect("page").samples;
+    let dt = samples[1].at.duration_since(samples[0].at).as_secs_f64();
+    let rate = h[1].values[2].expect("a rate");
+    assert!((rate - 10.0 / dt).abs() < 1e-6, "{rate} vs {}", 10.0 / dt);
+    assert!(h[0].values[2].is_none(), "no rate from one reading");
+    assert_eq!(h[1].values[1], Some(12.0), "connections as they are");
+    assert_eq!(h[1].values[0], None, "a plain fact gets no line");
+    assert!(!h[1].gap_before);
+    // Another tab in front: nothing recorded, and coming back is a gap.
+    let dash_tab = app.tab;
+    app.select_tab(0);
+    app.dashboard_timer();
+    settle(&mut app, &mut rx).await;
+    app.select_tab(dash_tab);
+    assert_eq!(history(&app).len(), 2, "nothing while behind");
+    adapter.log.null_used.store(true, Ordering::SeqCst);
+    app.dashboard_refresh();
+    settle(&mut app, &mut rx).await;
+    let h = history(&app);
+    assert_eq!(h.len(), 3, "a refresh adds a reading");
+    assert!(h[2].gap_before, "a gap after being behind");
+    assert_eq!(h[2].values[2], None, "no rate across a gap");
+    assert_eq!(h[2].values[1], None, "NULL is a gap");
+    // Opened again in a new tab: it starts empty.
+    let id = app.tabs[app.tab].id;
+    app.close_tab_id(id);
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(history(&app).len(), 1);
+}
+
+/// An hour of readings every 5 s keeps the last ten minutes only.
+#[test]
+fn the_history_keeps_ten_minutes() {
+    use std::time::Instant;
+    let mut page = crate::dashboard::PageState::new(pages().pages.remove(0));
+    let base = Instant::now();
+    let columns: Vec<Column> = ["version", "used", "max", "xact", "size"]
+        .iter()
+        .map(|c| Column::new(*c, "int8"))
+        .collect();
+    for k in 0..720u64 {
+        page.samples.push(crate::dashboard::Sample {
+            at: base + Duration::from_secs(5 * k),
+            columns: columns.clone(),
+            row: vec![
+                Value::Null,
+                Value::Int(5),
+                Value::Int(10),
+                Value::Int(i64::try_from(k).unwrap_or(0) * 50),
+                Value::Int(1),
+            ]
+            .into(),
+        });
+        if page.samples.len() > 2 {
+            page.samples.remove(0);
+        }
+        page.record();
+    }
+    let first = page.history.front().expect("kept").at;
+    let last = page.history.back().expect("kept").at;
+    assert!(last.duration_since(first) <= crate::dashboard::HISTORY);
+    assert_eq!(page.history.len(), 121, "ten minutes every 5 s, both ends");
+    assert!(
+        page.history
+            .iter()
+            .skip(1)
+            .all(|p| p.values[2] == Some(10.0)),
+        "50 every 5 s is 10 /s"
+    );
+}
+
+/// At 80 × 24 the figures win and no line is drawn; wide, the lines use
+/// the room beside the counter and the figure with a maximum.
+#[tokio::test]
+async fn lines_show_only_where_there_is_room() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    // One reading: nothing to draw, even wide.
+    let mut wide = Mouse::new(200, 40);
+    wide.draw(&mut app);
+    assert!(!dotted(&wide, "Connections"), "{}", wide.screen());
+    for _ in 0..3 {
+        app.dashboard_refresh();
+        settle(&mut app, &mut rx).await;
+    }
+    let mut small = Mouse::new(80, 24);
+    small.draw(&mut app);
+    assert!(small.screen().contains("12 of 100"), "{}", small.screen());
+    assert!(
+        !small
+            .screen()
+            .chars()
+            .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
+        "{}",
+        small.screen()
+    );
+    wide.draw(&mut app);
+    assert!(dotted(&wide, "Connections"), "{}", wide.screen());
+    assert!(dotted(&wide, "Transactions"), "{}", wide.screen());
+    // The version (a plain fact) gets none: nothing between it and the
+    // next figure on its row.
+    let row = wide
+        .screen()
+        .lines()
+        .find(|l| l.contains("Version"))
+        .unwrap_or_default()
+        .to_owned();
+    let after = &row[row.find("Version").unwrap_or(0)..];
+    let before_next = after.split("Connections").next().unwrap_or(after);
+    assert!(
+        !before_next
+            .chars()
+            .any(|c| ('\u{2801}'..='\u{28ff}').contains(&c)),
+        "{row}"
+    );
 }
 
 // ----- maintenance ----------------------------------------------------------------

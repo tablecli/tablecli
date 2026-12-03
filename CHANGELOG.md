@@ -143,6 +143,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — The dashboard's figures over time
+
+The overview keeps the readings it takes while it is shown, the last
+ten minutes at most, in memory only and per dashboard tab, and draws a
+small line beside each counter (its rate between readings, never its
+count) and each figure with a maximum (up to that maximum); plain facts
+get none (milestone 29.6). It starts empty when the dashboard is opened
+or restored, records nothing while the page isn't shown, and reads
+nothing to fill it. Readings more than three repeats apart, or across
+the page not being shown, are a gap, and so is a value that isn't a
+number. The line is drawn as the charts draw theirs (Braille dots on a
+canvas), not with ratatui's `Sparkline`, whose bars can't leave a gap.
+The figures win the room: lines take a column's spare width only when
+the figures still fit the rows there are, so at 80 × 24 there are none,
+and a wide pane gives them up to 48 columns. Fewer than two readings
+draw nothing.
+
 ### 2026-12-03 — A maintenance list with nothing to offer says so as a sentence
 
 In read-only mode (or with no action for the object), the maintenance

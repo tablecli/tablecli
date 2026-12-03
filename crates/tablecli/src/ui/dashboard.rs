@@ -151,6 +151,8 @@ pub(crate) struct Cell {
     pub(crate) label: String,
     pub(crate) value: String,
     pub(crate) bar: Option<f64>,
+    /// It gets a line of its readings (a counter, or with a maximum).
+    pub(crate) line: bool,
 }
 
 /// The figures of `page` from its last two readings: a counter as the
@@ -199,6 +201,7 @@ pub(crate) fn cells(page: &PageState, figures: &Figures) -> Vec<Cell> {
                 label: clean(&f.label),
                 value: text,
                 bar,
+                line: f.counter || f.max.is_some(),
             }
         })
         .collect()
@@ -221,9 +224,29 @@ fn bar(fill: f64) -> String {
     format!("▕{}{}▏", "█".repeat(full), "░".repeat(inner - full))
 }
 
+/// The narrowest line of readings worth drawing, and the widest.
+const SPARK_MIN: usize = 10;
+const SPARK_MAX: usize = 48;
+
+/// A page laid out: its lines, its actions' entries (first line, past the
+/// last, entry) and where the figures' lines of readings go.
+type Laid = (Vec<Line<'static>>, Vec<(usize, usize, usize)>, Vec<Spark>);
+
+/// Where a figure's line of readings goes: (row of the page, column,
+/// width, figure).
+pub(crate) type Spark = (usize, u16, u16, usize);
+
 /// Cells laid out in as many columns as fit `width`, wrapping to more
-/// rows when narrower.
-fn figure_lines(cells: &[Cell], width: usize, theme: &Theme) -> Vec<Line<'static>> {
+/// rows when narrower; with the room left in each column, a line of
+/// readings beside each cell that has one (the figures win: no line when
+/// there is no room for one). Returns the rows and where the lines go
+/// (rows counted from the first returned).
+fn figure_lines(
+    cells: &[Cell],
+    width: usize,
+    rows: usize,
+    theme: &Theme,
+) -> (Vec<Line<'static>>, Vec<Spark>) {
     let label_w = cells
         .iter()
         .map(|c| c.label.width())
@@ -239,14 +262,31 @@ fn figure_lines(cells: &[Cell], width: usize, theme: &Theme) -> Vec<Line<'static
     let with_bar = cells.iter().any(|c| c.bar.is_some());
     let cell_w = label_w + 2 + value_w + if with_bar { 1 + BAR_W } else { 0 };
     let gap = 4;
-    let cols = ((width + gap) / (cell_w + gap)).max(1);
+    let plain = ((width + gap) / (cell_w + gap)).max(1);
+    // With lines, a cell is wider: fewer columns, more rows. Only when
+    // those rows fit the `rows` there are (the figures win), and at least
+    // one column of them does.
+    let with = (width + gap) / (cell_w + 1 + SPARK_MIN + gap);
+    let lines_fit = cells.iter().any(|c| c.line) && with >= 1 && cells.len().div_ceil(with) <= rows;
+    let (cols, spark_w) = if lines_fit {
+        let w = ((width + gap) / with)
+            .saturating_sub(gap + cell_w + 1)
+            .min(SPARK_MAX);
+        (with, w)
+    } else {
+        (plain, 0)
+    };
     let mut lines = Vec::new();
-    for chunk in cells.chunks(cols) {
-        let mut spans = Vec::new();
+    let mut sparks = Vec::new();
+    let ids: Vec<usize> = (0..cells.len()).collect();
+    for (row, (chunk, ids)) in cells.chunks(cols).zip(ids.chunks(cols)).enumerate() {
+        let mut spans: Vec<Span<'static>> = Vec::new();
         for (i, c) in chunk.iter().enumerate() {
             if i > 0 {
                 spans.push(Span::raw(" ".repeat(gap)));
             }
+            // Columns line up: every cell takes the same width.
+            let start = (cell_w + (if spark_w > 0 { 1 + spark_w } else { 0 }) + gap) * i;
             let label = elide(&c.label, label_w);
             let pad = label_w.saturating_sub(label.width());
             spans.push(Span::styled(
@@ -266,15 +306,103 @@ fn figure_lines(cells: &[Cell], width: usize, theme: &Theme) -> Vec<Line<'static
                 Some(fill) => {
                     spans.push(Span::styled(format!(" {}", bar(fill)), theme.accent));
                 }
-                None if with_bar && i + 1 < chunk.len() => {
+                None if with_bar && (i + 1 < chunk.len() || spark_w > 0) => {
                     spans.push(Span::raw(" ".repeat(1 + BAR_W)));
                 }
                 None => {}
             }
+            if spark_w > 0 {
+                let x = start + cell_w + 1;
+                if c.line {
+                    sparks.push((
+                        row,
+                        u16::try_from(x).unwrap_or(u16::MAX),
+                        u16::try_from(spark_w).unwrap_or(u16::MAX),
+                        ids[i],
+                    ));
+                }
+                if i + 1 < chunk.len() {
+                    spans.push(Span::raw(" ".repeat(1 + spark_w)));
+                }
+            }
         }
         lines.push(Line::from(spans));
     }
-    lines
+    (lines, sparks)
+}
+
+/// Draws figure `fig`'s line of readings of `page` into the one-row
+/// `area`, as the charts draw theirs (Braille dots on a canvas): from
+/// the first kept reading to the last, the value up from zero (to the
+/// figure's maximum when it has one), broken at a gap and at a reading
+/// that isn't a number. Fewer than two readings: nothing.
+pub(crate) fn draw_spark(
+    page: &PageState,
+    fig: usize,
+    area: Rect,
+    buf: &mut Buffer,
+    theme: &Theme,
+) {
+    use ratatui::widgets::canvas::{Canvas, Line as Segment, Points};
+    let points: Vec<(f64, Option<f64>, bool)> = {
+        let first = page.history.front().map(|p| p.at);
+        page.history
+            .iter()
+            .map(|p| {
+                let x = first.map_or(0.0, |f| p.at.saturating_duration_since(f).as_secs_f64());
+                (x, p.values.get(fig).copied().flatten(), p.gap_before)
+            })
+            .collect()
+    };
+    if points.iter().filter(|(_, v, _)| v.is_some()).count() < 2 || area.width < 2 {
+        return;
+    }
+    let x1 = points.last().map_or(1.0, |p| p.0).max(1.0);
+    // Up to the figure's maximum, as of the last reading, or the most read.
+    let max = match &page.spec.content {
+        Content::Figures(f) => f
+            .figures
+            .get(fig)
+            .and_then(|f| f.max.as_deref())
+            .and_then(|m| page.samples.last().and_then(|s| s.get(m)))
+            .and_then(number),
+        _ => None,
+    };
+    let top = max
+        .unwrap_or_else(|| points.iter().filter_map(|p| p.1).fold(0.0, f64::max))
+        .max(1e-9);
+    let color = theme.chart[0].fg.unwrap_or_default();
+    Canvas::default()
+        .marker(ratatui::symbols::Marker::Braille)
+        .x_bounds([0.0, x1])
+        .y_bounds([0.0, top])
+        .paint(|ctx| {
+            for (i, &(x, v, gap)) in points.iter().enumerate() {
+                let Some(y) = v else { continue };
+                let prev = i
+                    .checked_sub(1)
+                    .and_then(|j| points.get(j))
+                    .filter(|_| !gap)
+                    .and_then(|&(px, pv, _)| pv.map(|py| (px, py)));
+                let next = points.get(i + 1).filter(|n| !n.2).and_then(|n| n.1);
+                match prev {
+                    Some((px, py)) => ctx.draw(&Segment {
+                        x1: px,
+                        y1: py.min(top),
+                        x2: x,
+                        y2: y.min(top),
+                        color,
+                    }),
+                    // Alone between gaps: a dot.
+                    None if next.is_none() => ctx.draw(&Points {
+                        coords: &[(x, y.min(top))],
+                        color,
+                    }),
+                    None => {}
+                }
+            }
+        })
+        .render(area, buf);
 }
 
 /// `text` cut to `width` columns, with `…` when cut.
@@ -348,7 +476,15 @@ fn layout(
     width: usize,
     theme: &Theme,
 ) -> (Vec<Line<'static>>, Vec<(usize, usize, usize)>) {
+    let (lines, entries, _) = layout_all(d, width, usize::MAX, theme);
+    (lines, entries)
+}
+
+/// [`layout`], and where the figures' lines of readings go (rows of the
+/// page).
+fn layout_all(d: &Dashboard, width: usize, height: usize, theme: &Theme) -> Laid {
     let mut entries = Vec::new();
+    let mut sparks = Vec::new();
     let styled = |text: &str, style: Style| -> Vec<Line<'static>> {
         wrap(text, width)
             .into_iter()
@@ -359,10 +495,11 @@ fn layout(
         return (
             styled(&text, if error { theme.error } else { theme.dim }),
             entries,
+            sparks,
         );
     }
     let Some(p) = d.current() else {
-        return (Vec::new(), entries);
+        return (Vec::new(), entries, sparks);
     };
     let mut out = Vec::new();
     if let Some(why) = &d.shared_why {
@@ -427,18 +564,25 @@ fn layout(
         (_, Content::Figures(_)) if p.samples.is_empty() => {
             out.extend(styled("Reading…", theme.dim));
         }
-        (_, Content::Figures(f)) => out.extend(figure_lines(&cells(p, f), width, theme)),
+        (_, Content::Figures(f)) => {
+            let room = height.saturating_sub(out.len());
+            let (rows, at) = figure_lines(&cells(p, f), width, room, theme);
+            let first = out.len();
+            sparks.extend(at.into_iter().map(|(r, x, w, fig)| (first + r, x, w, fig)));
+            out.extend(rows);
+        }
     }
     if figures && !p.spec.about.is_empty() {
         out.push(Line::raw(""));
         out.extend(styled(&p.spec.about, theme.dim));
     }
-    (out, entries)
+    (out, entries, sparks)
 }
 
 /// Draws the page into `area`, scrolled.
 pub(crate) fn render(d: &mut Dashboard, area: Rect, buf: &mut Buffer, theme: &Theme) {
-    let (lines, entries) = layout(d, usize::from(area.width), theme);
+    let (lines, entries, sparks) =
+        layout_all(d, usize::from(area.width), usize::from(area.height), theme);
     d.drawn_rows = lines.len();
     d.drawn_area = area;
     d.drawn_entries = entries;
@@ -451,6 +595,25 @@ pub(crate) fn render(d: &mut Dashboard, area: Rect, buf: &mut Buffer, theme: &Th
         .take(usize::from(area.height))
         .collect();
     Paragraph::new(shown).render(area, buf);
+    // The figures' lines, on the rows shown.
+    if let Some(p) = d.current() {
+        for (row, x, w, fig) in sparks {
+            let Some(y) = row
+                .checked_sub(top)
+                .filter(|y| *y < usize::from(area.height))
+            else {
+                continue;
+            };
+            let rect = Rect::new(
+                area.x.saturating_add(x),
+                area.y + u16::try_from(y).unwrap_or(0),
+                w,
+                1,
+            )
+            .intersection(area);
+            draw_spark(p, fig, rect, buf, theme);
+        }
+    }
 }
 
 /// The page as text, for copying.

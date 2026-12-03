@@ -19,7 +19,7 @@ moves the cursor or colours the terminal).
 | 29.3 | Bars | Done |
 | 29.4 | Lines | Done |
 | 29.5 | Choosing columns, reading a value | Done |
-| 29.6 | The dashboard's figures over time | Planned |
+| 29.6 | The dashboard's figures over time | Done |
 | 29.7 | Docs, and a recording | Done |
 
 No new dependency: ratatui 0.30 already has a line chart with Braille
@@ -144,6 +144,17 @@ shown (the last ten minutes at most, in memory only) and draws a small
 line beside each counter and each figure with a maximum. It starts empty
 each time the dashboard is opened: nothing is recorded while it is not
 shown.
+
+Done: as planned. The lines are drawn as the charts draw theirs, Braille
+dots on a canvas in the first chart colour, one row high, rather than
+with ratatui's `Sparkline`: a canvas line can break at a gap and at a
+value that isn't a number, where a sparkline's bars would draw every
+slot. A counter's line is its rate between readings (none across a gap);
+a figure with a maximum is drawn up to that maximum. Readings more than
+15 seconds apart (three repeats), or on either side of the page not
+being shown, are a gap. The lines take a column's spare width only when
+the figures, so laid out, still fit the rows there are; at 80 × 24 they
+are left out. With the repeat off, each refresh adds a reading.
 
 ## 29.7 Docs, and a recording
 

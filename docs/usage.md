@@ -523,7 +523,15 @@ the catalog (`Enter`, a double-click), in the connection's actions menu
   table, it opens no connection on its own. The query timeout applies.
 - **Figures** (Overview) show a value in a readable unit and a bar where
   there is a maximum. A counter is a rate between two readings, a second
-  apart, and shows `…` until the second.
+  apart, and shows `…` until the second. Where there is room (a wide
+  terminal), a small line beside each counter and each figure with a
+  maximum draws the readings taken while the page was shown, the last ten
+  minutes at most: kept in memory only, empty each time the dashboard is
+  opened, nothing read to fill it. The repeat adds a reading every 5
+  seconds; with it off, each refresh adds one. A while without readings
+  (another tab in front, the repeat off) is a gap in the line, as is a
+  value that isn't a number. At 80 × 24 the figures take the room and the
+  lines are left out.
 - **Rows** pages (Sessions, Locks, Tables…) are the grid, with its sort,
   filter, copy and export, and its chart (`p`, or `Chart` in the title, when a
   column holds numbers); a refresh keeps them. At most 1,000 rows are

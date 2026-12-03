@@ -50,6 +50,24 @@ pub(crate) const SECOND_READING: Duration = Duration::from_secs(1);
 /// Rows a rows page loads at most.
 pub(crate) const MAX_ROWS: u64 = 1000;
 
+/// How far back a figures page keeps its readings, for its lines.
+pub(crate) const HISTORY: Duration = Duration::from_secs(600);
+
+/// Readings further apart than this are a gap in a line: the repeat was
+/// off for a while, or the page wasn't shown.
+pub(crate) const GAP: Duration = Duration::from_secs(3 * REPEAT_EVERY.as_secs());
+
+/// One reading of a figures page, as its lines draw it: per figure, the
+/// value drawn (a counter's rate since the reading before, a value with
+/// a maximum as it is; `None`: nothing to draw, or not a number).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Point {
+    pub(crate) at: Instant,
+    pub(crate) values: Vec<Option<f64>>,
+    /// A gap before it: the line doesn't join it to the one before.
+    pub(crate) gap_before: bool,
+}
+
 /// What a dashboard's tasks report.
 #[derive(Debug)]
 pub(crate) enum DashMsg {
@@ -155,16 +173,73 @@ pub(crate) struct PageState {
     pub(crate) samples: Vec<Sample>,
     /// How long the last reading took.
     pub(crate) elapsed: Option<Duration>,
+    /// A figures page's readings while it was shown, the last
+    /// [`HISTORY`] at most (in memory only, for its lines).
+    pub(crate) history: std::collections::VecDeque<Point>,
+    /// The page stopped being shown since its last reading: the next is
+    /// after a gap.
+    pub(crate) break_next: bool,
 }
 
 impl PageState {
-    fn new(spec: Spec) -> Self {
+    pub(crate) fn new(spec: Spec) -> Self {
         Self {
             spec,
             read: Read::NotRun,
             results: Results::default(),
             samples: Vec::new(),
             elapsed: None,
+            history: std::collections::VecDeque::new(),
+            break_next: false,
+        }
+    }
+
+    /// Records the reading just taken (the last sample) for the lines:
+    /// a counter's rate since the sample before (none across a gap), a
+    /// figure with a maximum as it is; older than [`HISTORY`] is dropped.
+    pub(crate) fn record(&mut self) {
+        let Content::Figures(f) = &self.spec.content else {
+            return;
+        };
+        let Some(cur) = self.samples.last() else {
+            return;
+        };
+        let prev = (self.samples.len() >= 2).then(|| &self.samples[self.samples.len() - 2]);
+        let gap = self.break_next
+            || self
+                .history
+                .back()
+                .is_none_or(|p| cur.at.saturating_duration_since(p.at) > GAP);
+        let number = |s: &Sample, c: &str| s.get(c).and_then(crate::ui::dashboard::number);
+        let values = f
+            .figures
+            .iter()
+            .map(|fig| {
+                if fig.counter {
+                    let prev = prev.filter(|_| !gap)?;
+                    let (a, b) = (number(prev, &fig.column)?, number(cur, &fig.column)?);
+                    let dt = cur.at.saturating_duration_since(prev.at).as_secs_f64();
+                    (b >= a && dt > 0.0).then(|| (b - a) / dt)
+                } else if fig.max.is_some() {
+                    number(cur, &fig.column)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let at = cur.at;
+        self.history.push_back(Point {
+            at,
+            values,
+            gap_before: gap,
+        });
+        self.break_next = false;
+        while self
+            .history
+            .front()
+            .is_some_and(|p| at.saturating_duration_since(p.at) > HISTORY)
+        {
+            self.history.pop_front();
         }
     }
 
@@ -359,6 +434,9 @@ impl Dashboard {
             return;
         }
         if i < self.page_count() && i != self.page {
+            if let Some(left) = self.pages.get_mut(self.page) {
+                left.break_next = true;
+            }
             self.page = i;
             self.scroll = Scroll::default();
             // The repeat follows the page shown, from now.
@@ -1085,6 +1163,7 @@ impl App {
                         if p.samples.len() > 2 {
                             p.samples.remove(0);
                         }
+                        p.record();
                         second = p.wants_second_reading();
                     }
                     Content::Actions(_) | Content::Note(_) => {}
@@ -1206,6 +1285,10 @@ impl App {
                 && let Some(d) = t.dashboard.as_deref_mut()
             {
                 d.stop_repeat();
+                // Not shown: the next reading is after a gap.
+                for p in &mut d.pages {
+                    p.break_next = true;
+                }
             }
         }
     }

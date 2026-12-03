@@ -194,8 +194,7 @@ MariaDB, SQLite and DuckDB: see [milestone-28.md](milestone-28.md).
 
 ## Milestone 29
 
-Charts from results (done but for the dashboard's figures over time,
-which wait for milestone 28): a `Grid │ Chart` switch in the results
+Charts from results (done): a `Grid │ Chart` switch in the results
 pane for any result with a number column, a first chart guessed from the
 columns (lines over time, bars for names), columns chosen from labels on
 the chart, and the dashboard's figures over time: see
