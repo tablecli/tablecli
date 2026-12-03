@@ -1804,6 +1804,14 @@ impl App {
             return self.reload_browse();
         }
 
+        // A dashboard's chart: its refresh and repeat before the chart's keys.
+        if self.focus == Focus::Results
+            && !self.is_inserting()
+            && self.tabs[self.tab].chart_shown()
+            && self.dashboard_grid_key(&key)
+        {
+            return;
+        }
         // A results view (a message, a diagram…) takes its keys first.
         if self.focus == Focus::Results
             && !self.is_inserting()

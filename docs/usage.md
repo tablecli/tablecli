@@ -523,7 +523,8 @@ the catalog (`Enter`, a double-click), in the connection's actions menu
   there is a maximum. A counter is a rate between two readings, a second
   apart, and shows `…` until the second.
 - **Rows** pages (Sessions, Locks, Tables…) are the grid, with its sort,
-  filter, copy and export; a refresh keeps them. At most 1,000 rows are
+  filter, copy and export, and its chart (`p`, or `Chart` in the title, when a
+  column holds numbers); a refresh keeps them. At most 1,000 rows are
   loaded; the title says so when there are more. A row's actions (cancel
   its query, end its session) are in the hint bar and in a menu on the
   row (`m`, a right-click); each shows its statement and what it does,

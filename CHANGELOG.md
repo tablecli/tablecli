@@ -143,66 +143,18 @@ First pre-release, for testing.
 
 ## Decision log
 
-### 2026-12-03 — A recording of charts in the README
+### 2026-12-03 — A dashboard's rows page can be a chart
 
-`docs/demo/chart.gif` (1 MB), recorded from `docs/demo/chart.tape` on the
-demo shop database, is shown under the README's feature list: revenue by
-week drawn as a line, a marker reading values off it, the pane zoomed,
-then revenue by category drawn as bars. Why a second recording and not a
-longer first one: the first is already 3 MB and shows the product as a
-whole; a chart is the one feature a sentence describes badly. Preparing
-it is what showed that a date computed in SQLite was drawn as bars (the
-entry below). Milestone 29's tasks 29.1 to 29.5 and 29.7 are done; 29.6,
-the dashboard's figures over time, waits for milestone 28.
+With charts merged, a dashboard's rows page is a result set as far as
+the chart is concerned: its title has the `Grid │ Chart` switch when it
+has a number column, and its chart is the pane's view while shown,
+under the dashboard's strip. On that chart `r` and `R` stay the
+dashboard's (refresh, repeat), taken before the chart's keys, which
+otherwise swallow the grid's letters; `m` stays the chart's (lines or
+bars), so the row actions are reached from the grid or the hint bar.
+The dashboard's entries in this log are moved back above those merged
+while they were written.
 
-### 2026-12-03 — A text column of ISO dates counts as time
-
-A query by week on SQLite (`select date(ordered_at, 'weekday 0', '-6
-days') as week, round(sum(total)) …`) drew 52 bars: SQLite has no date
-type, and a computed column has no declared type at all, so `week` was
-text, and text gives bars. The same happens on any database when the
-query formats the date itself (`strftime`, MySQL's `DATE_FORMAT`,
-Postgres' `to_char`), and "something by day" is the most common chart
-there is.
-
-A text column now counts as time when every non-null value in the rows
-already sampled (the first 1,000 loaded), and at least one, is an ISO
-8601 date in one of a few strict forms: `YYYY-MM-DD`; `YYYY-MM-DD
-HH:MM[:SS[.fff]]` or with `T`; either with a zone (`Z`, `+02`,
-`+02:00`); or `YYYY-MM`, a month, placed at its first day. The date must
-exist (`2024-13-40` and `2023-02-29` are text). Nothing looser: not a
-year alone, not `01/02/2024`, not a time of day alone.
-
-- **Why dates and not numbers held as text:** a database that has number
-  types said what a column is when it returns text, and the plan's rule
-  stands for numbers. For dates the database often cannot say: SQLite
-  has no such type, and a formatted date is text everywhere. The strict
-  forms keep text that merely looks like a date out (a code, a version).
-- **A later row that doesn't read** (past the sample) is left out of the
-  line and counted in the title with the NaN values, never placed
-  somewhere. Rows whose value across is null are left out as before,
-  uncounted; a date column whose value can't be placed (`infinity`) is
-  now counted too.
-- **Months read as months:** lines whose every point is a month's first
-  day (or a `YYYY-MM`) are labelled `2024-01` when the axis' labels fall
-  in different months; it fitted the "shortest form" code as one more
-  form.
-- The Across list says `time` for such a column; a column typed as a
-  date is unchanged.
-
-Checked on the demo database (`docs/demo/make-demo-db.sh`) at 80×24:
-the query above draws a line over the weeks, and a query by
-`strftime('%Y-%m', …)` a line labelled by month.
-
-### 2026-12-03 — A page of messages offers no chart
-
-Charts and the server's messages were built side by side; together, a
-statement with rows and notices has two pages, and the switch between
-grid and chart was drawn on both. On the page of messages it now is not:
-that page is text, and the switch's key there says there are no rows to
-chart and leaves the rows' page as it was (a chart stays a chart). Why:
-the switch says "this result can be drawn", which is true of the rows
-only. A test goes through rows, chart, messages and back.
 ### 2026-12-03 — The dashboard in the docs
 
 `docs/usage.md` says where the dashboard is, how it behaves (when it
@@ -346,6 +298,66 @@ question itself goes over the dashboard's own connection, not behind a
 long query on the tab's. `DASHBOARD` names the catalog row the
 application will add for it. The decision is ADR 0020.
 
+### 2026-12-03 — A recording of charts in the README
+
+`docs/demo/chart.gif` (1 MB), recorded from `docs/demo/chart.tape` on the
+demo shop database, is shown under the README's feature list: revenue by
+week drawn as a line, a marker reading values off it, the pane zoomed,
+then revenue by category drawn as bars. Why a second recording and not a
+longer first one: the first is already 3 MB and shows the product as a
+whole; a chart is the one feature a sentence describes badly. Preparing
+it is what showed that a date computed in SQLite was drawn as bars (the
+entry below). Milestone 29's tasks 29.1 to 29.5 and 29.7 are done; 29.6,
+the dashboard's figures over time, waits for milestone 28.
+
+### 2026-12-03 — A text column of ISO dates counts as time
+
+A query by week on SQLite (`select date(ordered_at, 'weekday 0', '-6
+days') as week, round(sum(total)) …`) drew 52 bars: SQLite has no date
+type, and a computed column has no declared type at all, so `week` was
+text, and text gives bars. The same happens on any database when the
+query formats the date itself (`strftime`, MySQL's `DATE_FORMAT`,
+Postgres' `to_char`), and "something by day" is the most common chart
+there is.
+
+A text column now counts as time when every non-null value in the rows
+already sampled (the first 1,000 loaded), and at least one, is an ISO
+8601 date in one of a few strict forms: `YYYY-MM-DD`; `YYYY-MM-DD
+HH:MM[:SS[.fff]]` or with `T`; either with a zone (`Z`, `+02`,
+`+02:00`); or `YYYY-MM`, a month, placed at its first day. The date must
+exist (`2024-13-40` and `2023-02-29` are text). Nothing looser: not a
+year alone, not `01/02/2024`, not a time of day alone.
+
+- **Why dates and not numbers held as text:** a database that has number
+  types said what a column is when it returns text, and the plan's rule
+  stands for numbers. For dates the database often cannot say: SQLite
+  has no such type, and a formatted date is text everywhere. The strict
+  forms keep text that merely looks like a date out (a code, a version).
+- **A later row that doesn't read** (past the sample) is left out of the
+  line and counted in the title with the NaN values, never placed
+  somewhere. Rows whose value across is null are left out as before,
+  uncounted; a date column whose value can't be placed (`infinity`) is
+  now counted too.
+- **Months read as months:** lines whose every point is a month's first
+  day (or a `YYYY-MM`) are labelled `2024-01` when the axis' labels fall
+  in different months; it fitted the "shortest form" code as one more
+  form.
+- The Across list says `time` for such a column; a column typed as a
+  date is unchanged.
+
+Checked on the demo database (`docs/demo/make-demo-db.sh`) at 80×24:
+the query above draws a line over the weeks, and a query by
+`strftime('%Y-%m', …)` a line labelled by month.
+
+### 2026-12-03 — A page of messages offers no chart
+
+Charts and the server's messages were built side by side; together, a
+statement with rows and notices has two pages, and the switch between
+grid and chart was drawn on both. On the page of messages it now is not:
+that page is text, and the switch's key there says there are no rows to
+chart and leaves the rows' page as it was (a chart stays a chart). Why:
+the switch says "this result can be drawn", which is true of the rows
+only. A test goes through rows, chart, messages and back.
 ### 2026-12-03 — A message too long for what is left is cut, not dropped
 
 A statement keeps at most 1 MiB of message text. One message larger than

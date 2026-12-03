@@ -1277,6 +1277,8 @@ impl App {
             return false;
         }
         match key_action(key) {
+            // On a chart `m` is the chart's (lines or bars).
+            Some(Action::DashboardRowMenu) if self.tabs[self.tab].chart_shown() => false,
             Some(action) => {
                 self.perform(action);
                 true

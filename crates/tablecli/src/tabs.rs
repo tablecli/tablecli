@@ -411,7 +411,16 @@ impl Tab {
                 .map(|d| d as &mut dyn crate::view::PaneView);
         }
         if self.dashboard_shown().is_some() {
-            return None; // its rows page: the grid
+            // Its rows page: the grid, or the grid's chart.
+            let r = self
+                .dashboard
+                .as_deref_mut()
+                .and_then(crate::dashboard::Dashboard::grid_mut)?;
+            r.sync_chart();
+            return r
+                .chart
+                .is_drawn()
+                .then_some(&mut r.chart as &mut dyn crate::view::PaneView);
         }
         if let Page::Note(k) = self.current() {
             return Some(&mut self.notes[k].view);
@@ -432,7 +441,11 @@ impl Tab {
     /// The scope of [`Tab::pane`], if any.
     pub(crate) fn pane_scope(&self) -> Option<crate::actions::Scope> {
         if self.dashboard_shown().is_some() {
-            return Some(crate::actions::Scope::Dashboard);
+            return Some(if self.chart_shown() {
+                crate::actions::Scope::Chart
+            } else {
+                crate::actions::Scope::Dashboard
+            });
         }
         if let Page::Note(_) = self.current() {
             return Some(crate::actions::Scope::Message);
@@ -449,6 +462,10 @@ impl Tab {
     /// The page shown is a result set's (the grid, or its chart), not a
     /// message, the error page or a diagram.
     pub(crate) fn on_result_page(&self) -> bool {
+        // A dashboard's rows page is a result set too.
+        if let Some(d) = self.dashboard_shown() {
+            return d.grid().is_some();
+        }
         // A page of messages belongs to a result set but isn't one.
         if !matches!(self.current(), Page::Set(_)) {
             return false;

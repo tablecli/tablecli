@@ -824,6 +824,37 @@ async fn every_part_is_reachable_with_the_mouse_at_80_by_24() {
     );
 }
 
+/// A rows page with a number column offers the grid's chart switch, and
+/// its chart stays through a refresh (`r` stays the dashboard's).
+#[tokio::test]
+async fn a_rows_page_can_be_drawn_as_a_chart() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(3));
+    settle(&mut app, &mut rx).await;
+    let mut m = Mouse::new(100, 30);
+    m.draw(&mut app);
+    m.click(&mut app, "Chart", crossterm::event::MouseButton::Left);
+    assert!(app.tabs[app.tab].chart_shown(), "{}", m.screen());
+    assert!(app.tabs[app.tab].pane().is_some(), "the chart is the pane");
+    assert_eq!(app.scope(), crate::actions::Scope::Chart);
+    let before = adapter.log.on(2).len();
+    app.on_event(crossterm::event::Event::Key(
+        crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char('r')),
+    ));
+    settle(&mut app, &mut rx).await;
+    assert_eq!(adapter.log.on(2).len(), before + 1, "read again");
+    assert!(app.tabs[app.tab].chart_shown(), "still a chart");
+    m.draw(&mut app);
+    assert!(
+        m.find("every 5 s").is_some(),
+        "the strip stays:\n{}",
+        m.screen()
+    );
+}
+
 // ----- on a real Postgres ---------------------------------------------------------
 
 /// The shown row of the grid whose column `column` reads `pred`.
