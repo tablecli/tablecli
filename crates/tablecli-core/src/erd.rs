@@ -44,40 +44,57 @@ pub async fn tables_under(conn: &dyn Connection, parent: &ObjectPath) -> Result<
     Ok(out)
 }
 
-/// A table named in `:erd name …`; `name+` also takes the tables it
-/// references and those referencing it.
+/// A table named in `:erd name …`, and how far around it to go: `name+`
+/// also takes the tables it references and those referencing it (one
+/// step), `name++` the tables linked to those too (two steps), and so on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
     /// `table` or `schema.table`, matched ignoring case.
     pub name: String,
-    pub neighbours: bool,
+    /// Steps of foreign keys, either way, taken around the table: one per
+    /// `+`.
+    pub steps: usize,
 }
 
 impl Pick {
-    /// Names separated by spaces or commas, each with an optional `+`.
+    /// The table `name` and what is `steps` steps around it.
+    pub fn new(name: impl Into<String>, steps: usize) -> Self {
+        Self {
+            name: name.into(),
+            steps,
+        }
+    }
+
+    /// Names separated by spaces or commas, each with optional `+`s.
     pub fn parse(text: &str) -> Vec<Pick> {
         text.split(|c: char| c.is_whitespace() || c == ',')
-            .filter(|w| !w.is_empty() && *w != "+")
-            .map(|w| Pick {
-                name: w.trim_end_matches('+').to_owned(),
-                neighbours: w.ends_with('+'),
+            .filter(|w| !w.is_empty() && !w.chars().all(|c| c == '+'))
+            .map(|w| {
+                let name = w.trim_end_matches('+');
+                Pick::new(name, w.len() - name.len())
             })
             .collect()
+    }
+
+    /// As typed: the name and a `+` per step.
+    pub fn text(&self) -> String {
+        format!("{}{}", self.name, "+".repeat(self.steps))
     }
 
     fn matches(&self, path: &ObjectPath) -> bool {
         let Some(table) = path.last().map(|s| s.name.as_str()) else {
             return false;
         };
-        match self.name.rsplit_once('.') {
-            Some((schema, name)) => {
-                name.eq_ignore_ascii_case(table)
-                    && path
-                        .find(ObjectKind::Schema)
-                        .is_some_and(|s| s.eq_ignore_ascii_case(schema))
-            }
-            None => self.name.eq_ignore_ascii_case(table),
+        // A table whose own name has a dot in it, first.
+        if self.name.eq_ignore_ascii_case(table) {
+            return true;
         }
+        self.name.rsplit_once('.').is_some_and(|(schema, name)| {
+            name.eq_ignore_ascii_case(table)
+                && path
+                    .find(ObjectKind::Schema)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(schema))
+        })
     }
 }
 
@@ -103,8 +120,21 @@ async fn read_tables(
     Ok(tables)
 }
 
+/// What [`read`] read: the tables to draw, and every table's keys when
+/// they had to be read to find them.
+#[derive(Debug, Clone)]
+pub struct Read {
+    /// The tables `picks` keep, up to [`MAX_TABLES`].
+    pub shown: Diagram,
+    /// Every table under the parent with its structure, read to find the
+    /// tables around a picked one (or to draw them all): a diagram drawn
+    /// around another table of it ([`Diagram::pick`]) needs no query.
+    /// `None` when only the named tables were read.
+    pub all: Option<Diagram>,
+}
+
 /// The tables under `parent` with their structure, up to [`MAX_TABLES`]:
-/// all of them, or only those `picks` name (and their neighbours for a
+/// all of them, or only those `picks` name (and the tables around a
 /// `name+`). A name that matches no table is an error.
 pub async fn diagram(
     conn: &dyn Connection,
@@ -112,56 +142,107 @@ pub async fn diagram(
     parent: &ObjectPath,
     picks: &[Pick],
 ) -> Result<Diagram> {
+    read(conn, dialect, parent, picks).await.map(|r| r.shown)
+}
+
+/// [`diagram`], and every table's keys when they were read: for all the
+/// tables (up to [`MAX_TABLES`]), or to find the tables around a `name+`
+/// (then every table, once).
+pub async fn read(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    parent: &ObjectPath,
+    picks: &[Pick],
+) -> Result<Read> {
     let mut paths = tables_under(conn, parent).await?;
-    for p in picks {
-        if !paths.iter().any(|path| p.matches(path)) {
-            return Err(crate::error::Error::Query(format!(
-                "No table named {}",
-                p.name
-            )));
-        }
+    if let Some(p) = picks
+        .iter()
+        .find(|p| !paths.iter().any(|path| p.matches(path)))
+    {
+        return Err(unknown(p));
     }
-    let tables = if picks.is_empty() {
+    if picks.is_empty() {
         let skipped = paths.len().saturating_sub(MAX_TABLES);
         paths.truncate(MAX_TABLES);
         let tables = read_tables(conn, dialect, paths).await?;
-        return Ok(Diagram { tables, skipped });
-    } else if picks.iter().any(|p| p.neighbours) {
-        // Every table's keys, to find the ones pointing at a picked table.
+        let shown = Diagram { tables, skipped };
+        return Ok(Read {
+            all: Some(shown.clone()),
+            shown,
+        });
+    }
+    if picks.iter().any(|p| p.steps > 0) {
+        // Every table's keys, to find the ones linked to a picked table.
         let all = Diagram {
             tables: read_tables(conn, dialect, paths).await?,
             skipped: 0,
         };
-        let keep = select(&all, picks);
-        all.tables
-            .into_iter()
-            .zip(keep)
-            .filter_map(|(t, k)| k.then_some(t))
-            .collect()
-    } else {
-        paths.retain(|path| picks.iter().any(|p| p.matches(path)));
-        read_tables(conn, dialect, paths).await?
-    };
+        return Ok(Read {
+            shown: all.pick(picks)?,
+            all: Some(all),
+        });
+    }
+    paths.retain(|path| picks.iter().any(|p| p.matches(path)));
+    let tables = read_tables(conn, dialect, paths).await?;
     let skipped = tables.len().saturating_sub(MAX_TABLES);
     let tables = tables.into_iter().take(MAX_TABLES).collect();
-    Ok(Diagram { tables, skipped })
+    Ok(Read {
+        shown: Diagram { tables, skipped },
+        all: None,
+    })
+}
+
+fn unknown(p: &Pick) -> crate::error::Error {
+    crate::error::Error::Query(format!("No table named {}", p.name))
 }
 
 /// Which of `all`'s tables `picks` keep: the named ones, and the tables
-/// linked to a `name+` one either way.
+/// within each one's steps, following foreign keys either way. A name
+/// matching tables that differ only in case keeps the one spelt the same,
+/// when there is one.
 fn select(all: &Diagram, picks: &[Pick]) -> Vec<bool> {
-    let named = |i: usize, plus: bool| {
-        picks
-            .iter()
-            .any(|p| (!plus || p.neighbours) && p.matches(&all.tables[i].path))
-    };
-    let mut keep: Vec<bool> = (0..all.tables.len()).map(|i| named(i, false)).collect();
+    let n = all.tables.len();
+    let mut around: Vec<Vec<usize>> = vec![Vec::new(); n];
     for link in all.links() {
-        if named(link.from, true) {
-            keep[link.to] = true;
+        around[link.from].push(link.to);
+        around[link.to].push(link.from);
+    }
+    let mut keep = vec![false; n];
+    for p in picks {
+        let matching: Vec<usize> = (0..n).filter(|&i| p.matches(&all.tables[i].path)).collect();
+        let exact: Vec<usize> = matching
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let t = &all.tables[i];
+                t.name == p.name
+                    || t.schema
+                        .as_ref()
+                        .is_some_and(|s| format!("{s}.{}", t.name) == p.name)
+            })
+            .collect();
+        let mut frontier = if exact.is_empty() { matching } else { exact };
+        let mut seen = vec![false; n];
+        for &i in &frontier {
+            seen[i] = true;
         }
-        if named(link.to, true) {
-            keep[link.from] = true;
+        for _ in 0..p.steps {
+            let mut next = Vec::new();
+            for &i in &frontier {
+                for &j in &around[i] {
+                    if !seen[j] {
+                        seen[j] = true;
+                        next.push(j);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            frontier = next;
+        }
+        for (k, s) in keep.iter_mut().zip(seen) {
+            *k |= s;
         }
     }
     keep
@@ -280,6 +361,39 @@ impl Diagram {
     /// The Mermaid `erDiagram` text.
     pub fn mermaid(&self) -> String {
         mermaid(&self.tables)
+    }
+
+    /// The tables `picks` keep (the named ones and those within their
+    /// steps; all of them for no picks), up to [`MAX_TABLES`], in this
+    /// diagram's order. Asks nothing of the database: `self` holds every
+    /// table's keys already. A name that matches no table is an error.
+    pub fn pick(&self, picks: &[Pick]) -> Result<Diagram> {
+        if let Some(p) = picks
+            .iter()
+            .find(|p| !self.tables.iter().any(|t| p.matches(&t.path)))
+        {
+            return Err(unknown(p));
+        }
+        let tables: Vec<DiagramTable> = if picks.is_empty() {
+            self.tables.clone()
+        } else {
+            let keep = select(self, picks);
+            self.tables
+                .iter()
+                .zip(keep)
+                .filter(|(_, k)| *k)
+                .map(|(t, _)| t.clone())
+                .collect()
+        };
+        let skipped = tables.len().saturating_sub(MAX_TABLES) + self.skipped;
+        let tables = tables.into_iter().take(MAX_TABLES).collect();
+        Ok(Diagram { tables, skipped })
+    }
+
+    /// Whether table `i` has a foreign key to or from another table of
+    /// the diagram (or to itself).
+    pub fn linked(&self, i: usize) -> bool {
+        self.links().iter().any(|l| l.from == i || l.to == i)
     }
 }
 
@@ -462,22 +576,15 @@ mod tests {
     #[test]
     fn picks_parse_and_select_neighbours() {
         assert_eq!(
-            Pick::parse("orders, public.Customers+  items"),
+            Pick::parse("orders, public.Customers+  items ++ x++"),
             vec![
-                Pick {
-                    name: "orders".into(),
-                    neighbours: false
-                },
-                Pick {
-                    name: "public.Customers".into(),
-                    neighbours: true
-                },
-                Pick {
-                    name: "items".into(),
-                    neighbours: false
-                },
+                Pick::new("orders", 0),
+                Pick::new("public.Customers", 1),
+                Pick::new("items", 0),
+                Pick::new("x", 2),
             ]
         );
+        assert_eq!(Pick::new("x", 2).text(), "x++");
         let id = || vec![col("id", "int", false, true)];
         let all = Diagram {
             tables: vec![
@@ -505,6 +612,74 @@ mod tests {
         assert_eq!(
             select(&all, &Pick::parse("customers+")),
             vec![true, true, false, false]
+        );
+    }
+
+    /// A chain a → b → c → d → e (each referencing the next), and f alone.
+    fn chain() -> Diagram {
+        let id = || vec![col("id", "int", false, true)];
+        let t = |name: &str, to: Option<&str>| {
+            let fks = to.map(|to| vec![fk(&["r"], None, to)]).unwrap_or_default();
+            table(None, name, id(), fks)
+        };
+        Diagram {
+            tables: vec![
+                t("a", Some("b")),
+                t("b", Some("c")),
+                t("c", Some("d")),
+                t("d", Some("e")),
+                t("e", None),
+                t("f", None),
+            ],
+            skipped: 0,
+        }
+    }
+
+    fn names(d: &Diagram) -> Vec<&str> {
+        d.tables.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    #[test]
+    fn steps_go_further_either_way() {
+        let all = chain();
+        let around = |text: &str| all.pick(&Pick::parse(text)).expect("known");
+        assert_eq!(names(&around("c")), ["c"]);
+        assert_eq!(names(&around("c+")), ["b", "c", "d"]);
+        assert_eq!(names(&around("c++")), ["a", "b", "c", "d", "e"]);
+        assert_eq!(names(&around("a++")), ["a", "b", "c"]);
+        // A step past everything reached stops there.
+        assert_eq!(names(&around("e+++++")), ["a", "b", "c", "d", "e"]);
+        // Alone: just itself.
+        assert_eq!(names(&around("f++")), ["f"]);
+        assert!(!all.linked(5) && all.linked(0));
+        // Several picks, each with its own steps; none is all of them.
+        assert_eq!(names(&around("a f+")), ["a", "f"]);
+        assert_eq!(names(&around("")).len(), 6);
+        assert!(all.pick(&Pick::parse("nope+")).is_err());
+    }
+
+    #[test]
+    fn names_match_exactly_first_and_may_hold_a_dot() {
+        let id = || vec![col("id", "int", false, true)];
+        let all = Diagram {
+            tables: vec![
+                table(None, "Orders", id(), vec![]),
+                table(None, "orders", id(), vec![]),
+                table(None, "v1.2", id(), vec![]),
+            ],
+            skipped: 0,
+        };
+        assert_eq!(
+            names(&all.pick(&Pick::parse("orders")).expect("ok")),
+            ["orders"]
+        );
+        assert_eq!(
+            names(&all.pick(&Pick::parse("ORDERS")).expect("ok")),
+            ["Orders", "orders"]
+        );
+        assert_eq!(
+            names(&all.pick(&Pick::parse("v1.2")).expect("ok")),
+            ["v1.2"]
         );
     }
 

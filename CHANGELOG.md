@@ -229,6 +229,27 @@ cut, each up to its widest value (milestone 30.1):
   would have measured the whole sample again for each streamed batch.
 
 ### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
+### 2026-12-03 — `:erd orders++`: steps around a table, as a number
+
+`:erd orders+` drew `orders` with the tables it references and those
+referencing it; `orders++` now takes the tables linked to those too,
+and each further `+` one more step (following foreign keys either way,
+stopping where nothing new is reached). A pick holds a number of steps
+rather than a yes or no, so that a third step, or a list offering it, is
+no rewrite.
+
+The selection is a pure function of every table's keys
+(`Diagram::pick`), and `erd::read` returns those keys with the tables to
+draw whenever it had to read them (all the tables, or every table to
+find what is around one): a diagram redrawn around another table of
+them asks the database nothing. A name matching tables that differ only
+in case keeps the one spelt the same, and a table whose own name holds a
+dot is found by it.
+
+A tab saves the steps beside `neighbours`, written only past one: a tab
+saved with one step reads as 0.1.0 wrote it, and 0.1.0 reads a tab saved
+with two steps as one step around the same table.
+
 ### 2026-12-03 — The diagram is on screen: a catalog row and a table's menu
 
 The diagram took a moment to find: it was in the actions menu of a

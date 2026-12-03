@@ -1012,6 +1012,24 @@ mod view_state_tests {
         assert_eq!(SavedView::from_json(odd).and_then(|v| v.as_diagram()), None);
     }
 
+    /// Two steps are written as a number beside `neighbours`, which 0.1.0
+    /// reads (as one step); one step is written as 0.1.0 wrote it.
+    #[test]
+    fn steps_are_saved_beside_what_0_1_0_reads() {
+        let parent = ObjectPath::root();
+        let two = SavedView::diagram(&parent, &Pick::parse("orders++ items"));
+        assert_eq!(
+            two.to_json(),
+            r#"{"kind":"diagram","parent":[],"tables":[{"name":"orders","neighbours":true,"steps":2},{"name":"items","neighbours":false}]}"#
+        );
+        let back = SavedView::from_json(&two.to_json()).and_then(|v| v.as_diagram());
+        assert_eq!(back, Some((parent.clone(), Pick::parse("orders++ items"))));
+        // As 0.1.0 wrote it.
+        let old = r#"{"kind":"diagram","parent":[],"tables":[{"name":"orders","neighbours":true},{"name":"x"}]}"#;
+        let back = SavedView::from_json(old).and_then(|v| v.as_diagram());
+        assert_eq!(back, Some((parent, Pick::parse("orders+ x"))));
+    }
+
     #[test]
     fn restoring_reads_the_view_upgrades_old_tabs_and_keeps_unknown_ones() {
         // Saved with a view.

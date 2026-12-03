@@ -343,3 +343,30 @@ async fn sources_without_keys_offer_no_diagram() {
         app.status
     );
 }
+
+/// `name++` takes the tables one step further than `name+`.
+#[tokio::test]
+async fn two_steps_go_one_step_further() {
+    let mut s = Screen::new(100, 30, SHOP).await;
+    let drawn = async |s: &mut Screen, command: &str| {
+        s.app.select_tab(0);
+        s.app.catalog.first();
+        s.app.run_command(command);
+        s.settle().await;
+        s.drawn()
+    };
+    assert_eq!(drawn(&mut s, ":erd customers").await, ["customers"]);
+    assert_eq!(
+        drawn(&mut s, ":erd customers+").await,
+        ["customers", "orders"]
+    );
+    assert_eq!(
+        drawn(&mut s, ":erd customers++").await,
+        ["customers", "items", "orders"]
+    );
+    assert_eq!(
+        drawn(&mut s, ":erd customers+++").await,
+        ["customers", "items", "orders", "products"]
+    );
+    assert_eq!(s.app.tabs[s.app.tab].name, "customers+++ diagram");
+}

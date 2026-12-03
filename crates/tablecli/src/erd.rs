@@ -168,7 +168,7 @@ pub(crate) fn upgrade_saved_text(text: &str) -> Option<(String, crate::view::Sav
 
 impl App {
     /// Draws the database or schema around the catalog's selection.
-    /// `picks`: only these tables (and their neighbours for `name+`);
+    /// `picks`: only these tables (and those around a `name+`);
     /// empty for all of them.
     pub(crate) fn open_diagram(&mut self, picks: Vec<Pick>) {
         let Some(sel) = self.catalog.selection() else {
@@ -243,10 +243,7 @@ impl App {
         };
         match sel.path.relation() {
             Some(r) if r.kind == ObjectKind::Table => {
-                let pick = Pick {
-                    name: r.name.clone(),
-                    neighbours: true,
-                };
+                let pick = Pick::new(&r.name, 1);
                 self.open_diagram(vec![pick]);
             }
             _ => self.open_diagram(Vec::new()),
@@ -294,11 +291,7 @@ impl App {
                 .last()
                 .map_or_else(|| session.label.clone(), |s| s.name.clone())
         } else {
-            picks
-                .iter()
-                .map(|p| format!("{}{}", p.name, if p.neighbours { "+" } else { "" }))
-                .collect::<Vec<_>>()
-                .join(" ")
+            picks.iter().map(Pick::text).collect::<Vec<_>>().join(" ")
         };
         self.status = Some(Outcome::Info(format!("Reading the tables of {title}…")));
         let tx = self.tx.clone();

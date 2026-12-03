@@ -310,12 +310,17 @@ pub(crate) struct SavedSegment {
     pub(crate) name: String,
 }
 
-/// A table named in `:erd name …` (`neighbours`: `name+`).
+/// A table named in `:erd name …` (`neighbours`: `name+`; `steps`: how
+/// many `+`, written only past one, so that a tab saved with one step
+/// reads as it did in 0.1.0, and 0.1.0 reads a tab saved with two as one
+/// step around the same table).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SavedPick {
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) neighbours: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) steps: Option<usize>,
 }
 
 impl SavedView {
@@ -346,7 +351,8 @@ impl SavedView {
                 .iter()
                 .map(|p| SavedPick {
                     name: p.name.clone(),
-                    neighbours: p.neighbours,
+                    neighbours: p.steps > 0,
+                    steps: (p.steps > 1).then_some(p.steps),
                 })
                 .collect(),
         }
@@ -372,9 +378,9 @@ impl SavedView {
         }
         let picks = tables
             .iter()
-            .map(|p| tablecli_core::erd::Pick {
-                name: p.name.clone(),
-                neighbours: p.neighbours,
+            .map(|p| {
+                let steps = p.steps.unwrap_or(usize::from(p.neighbours));
+                tablecli_core::erd::Pick::new(&p.name, steps)
             })
             .collect();
         Some((path, picks))

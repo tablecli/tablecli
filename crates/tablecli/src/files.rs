@@ -45,7 +45,7 @@ pub(crate) enum Command {
         key: Vec<String>,
     },
     /// `:erd [name[+] …]`: the selected database's tables and foreign
-    /// keys, all of them or only the named ones (`+`: and their neighbours).
+    /// keys, all of them or only the named ones (`+`: and the tables one step around, `++` two).
     Diagram(Vec<tablecli_core::erd::Pick>),
     /// `:suspend`: back to the shell until `fg`.
     Suspend,
