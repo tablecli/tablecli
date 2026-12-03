@@ -143,6 +143,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Postgres passes the server's notices on
+
+The Postgres adapter handed the driver's connection to the runtime
+(`tokio::spawn(connection)`), and the driver's own future drops every
+notice it reads, so `RAISE NOTICE`, warnings and the lines of
+`VACUUM VERBOSE` never reached anyone. The adapter now drives the
+connection itself (`poll_message`) and keeps the notices for the
+statement running on the session: the message, then its detail and hint
+on lines of their own, with the severity as the server names it. The
+protocol does not tie a notice to a statement, but the driver reads the
+socket in order, so a notice is kept before the reply that followed it
+reaches the statement: the statement hands the notices to its sink before
+each row and at its end, and none that came before its end is missed.
+Notices while no statement runs (a catalog load) are dropped. A statement
+that fails still delivers the notices it raised before (`RAISE NOTICE`
+then `RAISE EXCEPTION`). While a statement waits for a reply, its notices
+wait in a buffer bounded like the sink (1,000 messages, 1 MiB), so a loop
+of a million notices does not fill the memory; the rest are counted.
+
 ### 2026-12-03 — A statement's result can carry the server's messages
 
 The first step of showing what a server says while a statement runs

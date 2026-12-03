@@ -20,9 +20,13 @@
 //! transaction was open on the closed session, it is gone: the statement
 //! that finds out fails with [`Error::TransactionLost`] (and is not run),
 //! and only the one after runs on a new session.
+//!
+//! The server's notices go to the statement running when they come
+//! ([`notices`]), as messages in its result.
 
 mod catalog;
 mod decode;
+mod notices;
 mod tls;
 
 use std::sync::Arc;
@@ -40,6 +44,7 @@ use tokio_postgres::types::ToSql;
 use tokio_postgres::{CancelToken, Client, NoTls};
 
 use crate::decode::Cell;
+use crate::notices::{Notices, PgSink};
 use crate::tls::{SslMode, TlsConnector, connector};
 
 /// The PostgreSQL adapter.
@@ -179,7 +184,8 @@ impl Adapter for PostgresAdapter {
         } else {
             Some(connector(mode)?)
         };
-        let client = open(&pg, tls.as_ref()).await?;
+        let notices = Arc::new(Notices::default());
+        let client = open(&pg, tls.as_ref(), &notices).await?;
         let zone = session_zone(&client).await;
         let transport = transport(mode, &client).await;
         let cancel = Arc::new(PgCancel {
@@ -195,6 +201,7 @@ impl Adapter for PostgresAdapter {
             lost: AtomicBool::new(false),
             zone: std::sync::Mutex::new(zone),
             transport,
+            notices,
         }))
     }
 }
@@ -240,26 +247,32 @@ async fn transport(mode: SslMode, client: &Client) -> Option<Transport> {
 /// long answer.
 const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Opens a session and spawns its connection task.
-async fn open(pg: &tokio_postgres::Config, tls: Option<&TlsConnector>) -> Result<Client> {
-    open_within(pg, tls, CONNECT_WAIT).await
+/// Opens a session and spawns its connection task, which puts the
+/// server's notices in `notices`.
+async fn open(
+    pg: &tokio_postgres::Config,
+    tls: Option<&TlsConnector>,
+    notices: &Arc<Notices>,
+) -> Result<Client> {
+    open_within(pg, tls, notices, CONNECT_WAIT).await
 }
 
 async fn open_within(
     pg: &tokio_postgres::Config,
     tls: Option<&TlsConnector>,
+    notices: &Arc<Notices>,
     wait: std::time::Duration,
 ) -> Result<Client> {
     let opening = async {
         Ok(match tls {
             None => {
                 let (client, connection) = pg.connect(NoTls).await.map_err(connect_error)?;
-                tokio::spawn(connection);
+                notices::drive(connection, notices.clone());
                 client
             }
             Some(tls) => {
                 let (client, connection) = pg.connect(tls.clone()).await.map_err(connect_error)?;
-                tokio::spawn(connection);
+                notices::drive(connection, notices.clone());
                 client
             }
         })
@@ -299,6 +312,9 @@ struct PgConnection {
     zone: std::sync::Mutex<Option<jiff::tz::TimeZone>>,
     /// Learned when connecting; a reconnect uses the same settings.
     transport: Option<Transport>,
+    /// The server's notices, for the statement running (follows
+    /// reconnects).
+    notices: Arc<Notices>,
 }
 
 /// The session's time zone (`SHOW TimeZone`); `None` for UTC or one the
@@ -338,7 +354,7 @@ impl PgConnection {
             if self.in_transaction.swap(false, Ordering::SeqCst) {
                 self.lost.store(true, Ordering::SeqCst);
             }
-            let client = open(&self.config, self.tls.as_ref()).await?;
+            let client = open(&self.config, self.tls.as_ref(), &self.notices).await?;
             if let Ok(mut token) = self.cancel.token.lock() {
                 *token = client.cancel_token();
             }
@@ -445,12 +461,22 @@ impl Connection for PgConnection {
         let client = self.client().await?;
         let zone = self.zone();
         let in_tx = self.in_transaction.load(Ordering::SeqCst);
+        let statement = self.notices.open();
+        let mut sink = PgSink::new(sink, &self.notices);
         let result = if sink.limit().is_some() && cursor_candidate(sql) {
-            self.execute_with_cursor(&client, sql, sink, zone.as_ref())
+            self.execute_with_cursor(&client, sql, &mut sink, zone.as_ref())
                 .await
         } else {
-            execute_plain(&client, sql, sink, zone.as_ref(), in_tx).await
+            execute_plain(&client, sql, &mut sink, zone.as_ref(), in_tx).await
         };
+        let result = match result {
+            Ok(rows_affected) => Ok(sink.finish(rows_affected).await),
+            Err(e) => {
+                sink.fail().await;
+                Err(e)
+            }
+        };
+        self.notices.close(statement);
         let result = match result {
             Err(e) if in_tx && (ends_session(&e) || client.is_closed()) => {
                 self.in_transaction.store(false, Ordering::SeqCst);
@@ -630,13 +656,15 @@ impl Shape {
 }
 
 impl PgConnection {
+    /// Runs `sql` through a cursor into `sink`; the rows affected, which
+    /// a query has none of, are for [`PgSink::finish`].
     async fn execute_with_cursor(
         &self,
         client: &Client,
         sql: &str,
-        sink: RowSink,
+        sink: &mut PgSink<'_>,
         zone: Option<&jiff::tz::TimeZone>,
-    ) -> Result<ExecSummary, tokio_postgres::Error> {
+    ) -> Result<Option<u64>, tokio_postgres::Error> {
         let in_tx = self.in_transaction.load(Ordering::SeqCst);
         let (open, undo, done) = if in_tx {
             (
@@ -704,9 +732,9 @@ impl PgConnection {
             _ => fetch,
         };
         match fetch_all(client, &fetch, &shape, sink, zone).await {
-            Ok(summary) => {
+            Ok(()) => {
                 client.batch_execute(&done).await?;
-                Ok(summary)
+                Ok(None)
             }
             Err(e) => {
                 // Our own transaction is rolled back, as autocommit would
@@ -726,9 +754,9 @@ async fn fetch_all(
     client: &Client,
     fetch: &tokio_postgres::Statement,
     shape: &Shape,
-    mut sink: RowSink,
+    sink: &mut PgSink<'_>,
     zone: Option<&jiff::tz::TimeZone>,
-) -> Result<ExecSummary, tokio_postgres::Error> {
+) -> Result<(), tokio_postgres::Error> {
     sink.set_columns(shape.columns.clone());
     loop {
         let rows = client.query_raw(fetch, NO_PARAMS).await?;
@@ -740,11 +768,11 @@ async fn fetch_all(
             if sink.push(shape.values(&row, zone)?).await.is_break() {
                 // The rest of this batch (at most FETCH_ROWS) is drained by
                 // the driver; the server produces nothing more.
-                return Ok(sink.finish(None).await);
+                return Ok(());
             }
         }
         if got < FETCH_ROWS {
-            return Ok(sink.finish(None).await);
+            return Ok(());
         }
     }
 }
@@ -752,18 +780,18 @@ async fn fetch_all(
 /// Prepares `sql` (to learn its columns) and streams every row. Columns
 /// without a decoder are cast to text by a changed statement; one that
 /// can't be changed runs with the simple query protocol, where every value
-/// is text.
+/// is text. Returns the rows affected (for [`PgSink::finish`]).
 async fn execute_plain(
     client: &Client,
     sql: &str,
-    mut sink: RowSink,
+    sink: &mut PgSink<'_>,
     zone: Option<&jiff::tz::TimeZone>,
     in_tx: bool,
-) -> Result<ExecSummary, tokio_postgres::Error> {
+) -> Result<Option<u64>, tokio_postgres::Error> {
     let stmt = client.prepare(sql).await?;
     if stmt.columns().is_empty() {
         let n = client.execute_raw(&stmt, NO_PARAMS).await?;
-        return Ok(sink.finish((n > 0).then_some(n)).await);
+        return Ok((n > 0).then_some(n));
     }
     let shape = Shape::of(stmt.columns());
     let stmt = if shape.needs_text() {
@@ -789,7 +817,7 @@ async fn execute_plain(
             break;
         }
     }
-    Ok(sink.finish(None).await)
+    Ok(None)
 }
 
 /// Prepares the changed statement `sql`; `None` if the server refuses it
@@ -826,8 +854,8 @@ async fn execute_simple(
     client: &Client,
     sql: &str,
     shape: &Shape,
-    mut sink: RowSink,
-) -> Result<ExecSummary, tokio_postgres::Error> {
+    sink: &mut PgSink<'_>,
+) -> Result<Option<u64>, tokio_postgres::Error> {
     sink.set_columns(shape.columns.clone());
     let messages = client.simple_query_raw(sql).await?;
     pin_mut!(messages);
@@ -846,7 +874,7 @@ async fn execute_simple(
             break;
         }
     }
-    Ok(sink.finish(None).await)
+    Ok(None)
 }
 
 /// Display name for a column type: `text[]` rather than the internal `_text`.
@@ -872,16 +900,7 @@ pub(crate) fn query_error(e: tokio_postgres::Error) -> Error {
 /// generic "db error" wrapper.
 fn pg_message(e: &tokio_postgres::Error) -> String {
     match e.as_db_error() {
-        Some(db) => {
-            let mut msg = format!("{}: {}", db.severity(), db.message());
-            if let Some(detail) = db.detail() {
-                msg.push_str(&format!("\nDETAIL: {detail}"));
-            }
-            if let Some(hint) = db.hint() {
-                msg.push_str(&format!("\nHINT: {hint}"));
-            }
-            msg
-        }
+        Some(db) => format!("{}: {}", db.severity(), notices::text(db)),
         None => {
             // Include the source chain: "error connecting to server: Connection refused".
             let mut msg = e.to_string();
@@ -930,7 +949,8 @@ mod tests {
             .ssl_mode(tokio_postgres::config::SslMode::Disable);
         let started = std::time::Instant::now();
         let wait = std::time::Duration::from_millis(300);
-        let opening = open_within(&pg, None, wait);
+        let notices = Arc::default();
+        let opening = open_within(&pg, None, &notices, wait);
         let limit = std::time::Duration::from_secs(20);
         let err = match tokio::time::timeout(limit, opening).await {
             Err(_) => panic!("waited for an echo"),
