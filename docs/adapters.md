@@ -93,6 +93,15 @@ Decide "returns rows" from the driver's column metadata, never by parsing the
 SQL. Map driver errors with `Error::query(e)` and cancellation to
 `Error::Cancelled`.
 
+Messages the server sends while the statement runs (notices, warnings, the
+lines of a verbose command) go to `sink.message(Message::new(severity,
+text)).await`, in the order they came between the rows; the severity is
+the database's own word for it. The sink keeps the first 1,000 of a
+statement (`MAX_MESSAGES`, at most `MAX_MESSAGE_BYTES` of text) and counts
+the rest in `ExecSummary::messages_dropped`; an adapter that has to buffer
+them itself bounds its buffer the same way and adds what it dropped with
+`sink.messages_dropped(n)`. Messages are shown to the user, never parsed.
+
 ### Values
 
 Convert driver values to `tablecli_core::Value`. Use the most specific variant:

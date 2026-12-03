@@ -189,8 +189,8 @@ on the first day CI ran on every push: see
 The server at a glance (planned): a dashboard per connection (sessions,
 locks, queries per second, sizes, slow queries) that is on screen and not
 behind a key, maintenance actions that say what they do, and the
-messages a server sends back, for Postgres, MySQL and MariaDB, SQLite and
-DuckDB: see [milestone-28.md](milestone-28.md).
+messages a server sends back (done: 28.1), for Postgres, MySQL and
+MariaDB, SQLite and DuckDB: see [milestone-28.md](milestone-28.md).
 
 ## Milestone 29
 
@@ -235,6 +235,12 @@ After milestones 28 and 29; each gets its own plan when its turn comes.
   tiberius to read the attention acknowledgement), stopping a result at the
   row limit on the server, Windows and Entra ID authentication, dropping
   aws-lc-rs once tiberius lets it go.
+- **SQL Server `PRINT` lines and informational messages** (milestone
+  28.1 shows other databases' messages): the server sends them as `INFO`
+  tokens, but tiberius 0.13 only writes them to its debug log and keeps
+  them out of its result stream (`ReceivedToken::Info` is not public).
+  Reading that log through a tracing layer would be a hack; this waits for
+  tiberius to pass them on (or a fork that does).
 - **Smaller main binary:** DynamoDB as a plugin (the AWS SDK is 3.6 MB of
   the 15 MB), done together with dropping aws-lc-rs (1.7 MB, a second TLS
   stack pulled in by tiberius); then measure the main binary at

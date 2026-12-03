@@ -26,7 +26,7 @@ Three rules for the whole milestone:
 
 | # | Task | Status |
 |---|---|---|
-| 28.1 | Messages from the server are shown | Planned |
+| 28.1 | Messages from the server are shown | Done |
 | 28.2 | An adapter says what its dashboard has | Planned |
 | 28.3 | The dashboard: where it is and how it behaves | Planned |
 | 28.4 | Postgres | Planned |
@@ -73,6 +73,23 @@ Tests that fail without the change: a `DO` block that raises a notice
 shows it; `VACUUM VERBOSE` shows lines; a statement with rows and a
 notice has both pages; a loop of 100,000 notices ends with the count and
 bounded memory; a notice with an escape sequence is shown harmless.
+
+Done: as planned for Postgres, and for MySQL and MariaDB (warnings read
+with `SHOW WARNINGS` when the reply counts any). SQL Server's `PRINT`
+lines are not: tiberius doesn't pass them on (a backlog line in
+[README.md](README.md)). Where it differs or adds to the plan:
+
+- How many more messages came is `ExecSummary::messages_dropped`, not a
+  second kind of event; a plugin says it with `messages_dropped` in its
+  reply. A statement that fails after more than 1,000 messages shows the
+  first 1,000 without the count (there is no summary for a failure).
+- Messages are shown when the statement ends, not as they come.
+- A failed statement shows the messages it raised before the error under
+  it; in a script, each statement without rows keeps its messages under
+  its own outcome, and once the script has rows, they are a page where
+  that statement ran.
+- The `hello` parameter that says a host takes the event is
+  `"messages": true`.
 
 ## 28.2 An adapter says what its dashboard has
 

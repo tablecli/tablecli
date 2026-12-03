@@ -143,6 +143,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — Messages from the server: docs, and 28.1 done
+
+`docs/usage.md` says where the server's messages are shown (under a
+statement's outcome, as a page after its rows, on stderr in headless
+mode), `docs/adapters.md` how an adapter hands them in, and
+`docs/architecture.md` how they travel. Task 28.1 of milestone 28 is done
+for Postgres, MySQL and MariaDB. SQL Server's `PRINT` lines are not shown:
+the server sends them, but the driver (tiberius 0.13) only writes them to
+its debug log and doesn't pass them on, and reading that log would be a
+hack, so they wait in the backlog for the driver. What differs from the
+plan is noted under the task in
+[the plan](docs/plans/milestone-28.md).
+
 ### 2026-12-03 — Plugins can send the server's messages
 
 A plugin may now send `message` events (a severity and a text) during

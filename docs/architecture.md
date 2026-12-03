@@ -105,8 +105,13 @@ result. The sink:
 `BlockingRowSink` with a synchronous `push` for drivers on their own
 threads. The summary of a statement (rows, truncation) exists only as the
 return value of `finish`, so an adapter can't forget to flush. The UI
-receives `ResultEvent::{Columns, Rows}` messages and renders progressively;
-the end of a statement, or its error, is what `execute` returns.
+receives `ResultEvent::{Columns, Rows, Message}` and renders progressively;
+the end of a statement, or its error, is what `execute` returns. A
+`Message` is what the server said while the statement ran (a notice, a
+warning), sent with `RowSink::message` after the rows pushed before it, so
+it arrives in order; a statement keeps the first 1,000, and the summary
+counts the rest. The app shows them under a statement's outcome, or as a
+page after its rows; headless mode writes them to stderr.
 
 ### Sync drivers: `BlockingConnection`
 
