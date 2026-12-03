@@ -301,6 +301,7 @@ impl Printer {
                 }
                 None => self.rows.extend(rows),
             },
+            ResultEvent::Message(_) => {}
         }
         Ok(())
     }

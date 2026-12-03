@@ -338,6 +338,8 @@ async fn execute(state: &Arc<State>, params: &Json, id: u64) -> Result<Json, Err
                 "event": "rows",
                 "rows": rows.iter().map(|r| wire::row_to_json(r)).collect::<Vec<_>>(),
             }),
+            // Not part of the protocol yet.
+            ResultEvent::Message(_) => continue,
         });
     }
     drop(rx);

@@ -5,6 +5,12 @@
 //! [`ExecSummary`] that `execute` must return. Rows are buffered into batches and
 //! sent over a bounded channel; the consumer receives [`ResultEvent`]s.
 //!
+//! Messages the server sends while a statement runs (`NOTICE`, `WARNING`,
+//! the lines of `VACUUM VERBOSE`) travel in the same stream, in the order
+//! they came: [`RowSink::message`]. A statement keeps the first
+//! [`MAX_MESSAGES`] of them, and at most [`MAX_MESSAGE_BYTES`] of text;
+//! [`ExecSummary::messages_dropped`] says how many more came.
+//!
 //! Blocking adapters receive a [`BlockingRowSink`] instead, which has the same
 //! API with synchronous methods. Keeping the two as distinct types means a
 //! blocking send can never be issued from async code by accident.
@@ -20,6 +26,38 @@ pub const DEFAULT_BATCH_SIZE: usize = 512;
 /// Default channel capacity, in batches.
 pub const DEFAULT_CHANNEL_CAPACITY: usize = 8;
 
+/// Messages a statement keeps (see [`RowSink::message`]).
+pub const MAX_MESSAGES: usize = 1000;
+/// Text of messages a statement keeps, in bytes (severity and text).
+pub const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
+/// A message the server sent while a statement ran: a notice, a warning,
+/// a line of `VACUUM VERBOSE`. The text is the server's, as it sent it:
+/// it may hold line breaks and control characters, so a consumer that
+/// shows it makes them harmless first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    /// The severity as the server names it (`NOTICE`, `WARNING`, `Note`…).
+    pub severity: String,
+    /// The message, then any detail and hint on lines of their own.
+    pub text: String,
+}
+
+impl Message {
+    /// A message of `severity` saying `text`.
+    pub fn new(severity: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            severity: severity.into(),
+            text: text.into(),
+        }
+    }
+
+    /// Bytes counted against [`MAX_MESSAGE_BYTES`].
+    pub fn size(&self) -> usize {
+        self.severity.len() + self.text.len()
+    }
+}
+
 /// Messages sent from a running statement to the consumer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResultEvent {
@@ -27,6 +65,8 @@ pub enum ResultEvent {
     Columns(Vec<Column>),
     /// A batch of rows.
     Rows(Vec<Row>),
+    /// A message from the server, after the rows that came before it.
+    Message(Message),
 }
 
 /// Outcome of one statement. Obtainable only through `finish`.
@@ -43,6 +83,9 @@ pub struct ExecSummary {
     /// `true` when the result stopped because it hit the memory cap
     /// (`truncated` is then also set).
     pub memory_capped: bool,
+    /// Messages the server sent past what a statement keeps
+    /// ([`MAX_MESSAGES`], [`MAX_MESSAGE_BYTES`]): counted, not delivered.
+    pub messages_dropped: u64,
 }
 
 /// Shared state behind both sink flavours.
@@ -61,6 +104,10 @@ struct SinkState {
     max_bytes: Option<usize>,
     bytes: usize,
     memory_capped: bool,
+    /// Messages kept so far, their size, and how many more were dropped.
+    messages: usize,
+    message_bytes: usize,
+    messages_dropped: u64,
 }
 
 /// What to do after accepting a row.
@@ -88,7 +135,22 @@ impl SinkState {
             max_bytes: None,
             bytes: 0,
             memory_capped: false,
+            messages: 0,
+            message_bytes: 0,
+            messages_dropped: 0,
         }
+    }
+
+    /// Whether `message` is kept (else it is counted as dropped).
+    fn keep(&mut self, message: &Message) -> bool {
+        let size = message.size();
+        if self.messages >= MAX_MESSAGES || self.message_bytes + size > MAX_MESSAGE_BYTES {
+            self.messages_dropped += 1;
+            return false;
+        }
+        self.messages += 1;
+        self.message_bytes += size;
+        true
     }
 
     fn accept(&mut self, row: Vec<Value>) -> Accept {
@@ -147,6 +209,7 @@ impl SinkState {
             truncated: self.truncated,
             rows_affected,
             memory_capped: self.memory_capped,
+            messages_dropped: self.messages_dropped,
         }
     }
 
@@ -226,6 +289,32 @@ impl RowSink {
         }
     }
 
+    /// Sends a message from the server, after the rows pushed before it.
+    /// Past [`MAX_MESSAGES`] or [`MAX_MESSAGE_BYTES`] it is only counted
+    /// ([`ExecSummary::messages_dropped`]). Never stops the statement.
+    pub async fn message(&mut self, message: Message) {
+        if !self.state.keep(&message) || self.state.disconnected {
+            return;
+        }
+        self.flush().await;
+        if !self.state.disconnected
+            && self
+                .state
+                .tx
+                .send(ResultEvent::Message(message))
+                .await
+                .is_err()
+        {
+            self.state.disconnected = true;
+        }
+    }
+
+    /// Counts `n` messages the adapter had to drop before handing them in
+    /// (its own buffer was full), with those past the limits.
+    pub fn messages_dropped(&mut self, n: u64) {
+        self.state.messages_dropped += n;
+    }
+
     /// Flushes remaining rows and returns the statement summary.
     pub async fn finish(mut self, rows_affected: Option<u64>) -> ExecSummary {
         self.flush().await;
@@ -269,6 +358,28 @@ impl BlockingRowSink {
         }
     }
 
+    /// See [`RowSink::message`].
+    pub fn message(&mut self, message: Message) {
+        if !self.state.keep(&message) || self.state.disconnected {
+            return;
+        }
+        self.flush();
+        if !self.state.disconnected
+            && self
+                .state
+                .tx
+                .blocking_send(ResultEvent::Message(message))
+                .is_err()
+        {
+            self.state.disconnected = true;
+        }
+    }
+
+    /// See [`RowSink::messages_dropped`].
+    pub fn messages_dropped(&mut self, n: u64) {
+        self.state.messages_dropped += n;
+    }
+
     /// See [`RowSink::finish`].
     pub fn finish(mut self, rows_affected: Option<u64>) -> ExecSummary {
         self.flush();
@@ -297,6 +408,7 @@ mod tests {
                     Value::Int(i) => i,
                     _ => unreachable!(),
                 })),
+                ResultEvent::Message(_) => {}
             }
         }
         (cols, values)
@@ -398,6 +510,71 @@ mod tests {
             }
         }
         n
+    }
+
+    /// A message comes after the rows pushed before it, though they were
+    /// still buffered, and before the rows pushed after it.
+    #[tokio::test]
+    async fn messages_come_in_order_with_the_rows() {
+        let (tx, mut rx) = mpsc::channel(64);
+        let mut sink = RowSink::with_batch_size(tx, None, 100);
+        sink.set_columns(vec![Column::new("n", "int")]);
+        assert!(sink.push(row(1)).await.is_continue());
+        sink.message(Message::new("NOTICE", "between")).await;
+        assert!(sink.push(row(2)).await.is_continue());
+        let summary = sink.finish(None).await;
+        assert_eq!(summary.messages_dropped, 0);
+        let mut events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+        assert!(matches!(&events[..], [
+            ResultEvent::Columns(_),
+            ResultEvent::Rows(a),
+            ResultEvent::Message(m),
+            ResultEvent::Rows(b),
+        ] if a.len() == 1 && m.text == "between" && b.len() == 1));
+    }
+
+    /// A statement keeps the first `MAX_MESSAGES` messages and counts the
+    /// rest; the rows are not stopped by them.
+    #[tokio::test]
+    async fn messages_past_the_limit_are_counted() {
+        let (sink, rx) = RowSink::channel(None);
+        let counting = tokio::spawn(async move {
+            let mut rx = rx;
+            let mut n = 0;
+            while let Some(ev) = rx.recv().await {
+                n += usize::from(matches!(ev, ResultEvent::Message(_)));
+            }
+            n
+        });
+        let mut sink = sink;
+        for i in 0..MAX_MESSAGES + 250 {
+            sink.message(Message::new("NOTICE", format!("{i}"))).await;
+        }
+        sink.messages_dropped(5);
+        let summary = sink.finish(Some(1)).await;
+        assert_eq!(counting.await.expect("consumer"), MAX_MESSAGES);
+        assert_eq!(summary.messages_dropped, 255);
+    }
+
+    /// So does a statement whose messages are long, past `MAX_MESSAGE_BYTES`.
+    #[test]
+    fn long_messages_are_bounded_in_bytes() {
+        let (tx, mut rx) = mpsc::channel(64);
+        let mut sink = RowSink::new(tx, None).into_blocking();
+        let text = "x".repeat(300 * 1024);
+        let mut kept = 0;
+        for _ in 0..10 {
+            sink.message(Message::new("INFO", text.clone()));
+            while let Ok(ev) = rx.try_recv() {
+                kept += usize::from(matches!(ev, ResultEvent::Message(_)));
+            }
+        }
+        let summary = sink.finish(None);
+        assert_eq!(kept, 3, "three of 300 KiB fit in 1 MiB");
+        assert_eq!(summary.messages_dropped, 7);
     }
 
     #[test]

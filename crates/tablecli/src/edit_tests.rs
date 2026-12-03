@@ -613,6 +613,7 @@ fn each_generated_statement_must_change_one_row() {
         truncated: false,
         rows_affected,
         memory_capped: false,
+        messages_dropped: 0,
     };
     let check = OneRowEach {
         statements: 1..3,

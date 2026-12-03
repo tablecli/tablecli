@@ -143,6 +143,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A statement's result can carry the server's messages
+
+The first step of showing what a server says while a statement runs
+(`NOTICE`, `WARNING`, the lines of `VACUUM VERBOSE`; milestone 28.1). In
+`tablecli-core`, a `Message` (the severity as the server names it, and
+the text) is one more case of `ResultEvent`, and an adapter hands one in
+with `RowSink::message`. It travels in the same stream as the rows, after
+the rows pushed before it (the sink flushes them first), so a consumer
+sees them in the order they came; a second channel would have lost that
+order. A statement keeps the first 1,000 messages and at most 1 MiB of
+their text: a function can raise a notice per row, and a million of them
+must not fill the memory. The rest are counted, and
+`ExecSummary::messages_dropped` says how many. An adapter that has to
+drop messages before they reach the sink adds them to that count with
+`RowSink::messages_dropped`. Consumers that don't show messages (the
+export to a file, `collect_rows`) skip them; the app, headless mode and
+plugins follow in the next changes.
+
 ### 2026-12-03 — Charts are planned too, and the dashboard gets its own connection
 
 Milestone 29 is planned ([the plan](docs/plans/milestone-29.md)): a

@@ -37,6 +37,7 @@ async fn rows(conn: &dyn Connection, sql: &str) -> (Vec<String>, Vec<Row>) {
                         .collect()
                 }
                 ResultEvent::Rows(r) => rows.extend(r),
+                ResultEvent::Message(_) => {}
             }
         }
         (cols, rows)

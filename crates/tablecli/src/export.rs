@@ -756,6 +756,8 @@ async fn stream_inner(
                     w.write_rows(&rows).map_err(|e| e.to_string())?;
                 }
             }
+            // The file holds the rows only.
+            ResultEvent::Message(_) => {}
         }
         Ok(())
     };
@@ -1175,6 +1177,7 @@ mod tests {
             truncated: true,
             rows_affected: None,
             memory_capped: false,
+            messages_dropped: 0,
         });
         (app, rx, dir)
     }

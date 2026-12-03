@@ -44,8 +44,8 @@ pub use format::format_sql;
 pub use guard::{READ_ONLY_OPTION, destructive, read_only_violation, transaction_effect};
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
 pub use sink::{
-    BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, ResultEvent,
-    RowSink,
+    BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, MAX_MESSAGE_BYTES,
+    MAX_MESSAGES, Message, ResultEvent, RowSink,
 };
 pub use structure::{
     ColumnInfo, ForeignKey, IncomingKey, IndexInfo, TableInfo, UnsafeLiteral, collect_rows,

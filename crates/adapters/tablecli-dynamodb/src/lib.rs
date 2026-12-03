@@ -697,6 +697,7 @@ mod tests {
                         r.into_iter()
                             .map(|row| row.iter().map(ToString::to_string).collect()),
                     ),
+                    tablecli_core::ResultEvent::Message(_) => {}
                 }
             }
             (cols, rows)

@@ -1064,6 +1064,7 @@ impl App {
                 self.apply_hidden(ti);
             }
             QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
+            QueryMsg::Event(ResultEvent::Message(_)) => {}
             QueryMsg::StatementDone {
                 index,
                 result,
@@ -4132,6 +4133,7 @@ mod tests {
                 truncated: false,
                 rows_affected: None,
                 memory_capped: false,
+                messages_dropped: 0,
             }),
             elapsed: Duration::from_millis(1),
             transaction: None,
