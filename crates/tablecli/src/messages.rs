@@ -215,6 +215,32 @@ mod app_tests {
         assert!(first < second, "{text}");
     }
 
+    /// A page of messages is not a result to chart: the switch belongs to
+    /// the rows' page, and the rows keep their chart meanwhile.
+    #[test]
+    fn a_page_of_messages_offers_no_chart() {
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let mut a = app();
+        rows_and(&mut a, 0, &["first"]);
+        a.set_focus(Focus::Results);
+        let (text, _) = screen(&mut a);
+        assert!(text.contains("Grid │ Chart"), "{text}");
+        a.on_key(key('p'));
+        assert!(a.tabs[0].chart_shown(), "the rows as a chart");
+        // The messages: text, without the switch, and not a chart.
+        a.on_key(key('K'));
+        assert_eq!(a.scope(), crate::actions::Scope::Message);
+        assert!(!a.tabs[0].chart_shown());
+        let (text, _) = screen(&mut a);
+        assert!(text.contains("NOTICE: first"), "{text}");
+        assert!(!text.contains("Grid │ Chart"), "{text}");
+        // The switch's key there leaves the rows' page as it was.
+        a.on_key(key('p'));
+        assert_eq!(a.scope(), crate::actions::Scope::Message);
+        a.on_key(key('J'));
+        assert!(a.tabs[0].chart_shown(), "the rows are still a chart");
+    }
+
     #[test]
     fn a_statement_without_rows_shows_its_messages_under_its_outcome() {
         let mut a = app();

@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-03 — A page of messages offers no chart
+
+Charts and the server's messages were built side by side; together, a
+statement with rows and notices has two pages, and the switch between
+grid and chart was drawn on both. On the page of messages it now is not:
+that page is text, and the switch's key there says there are no rows to
+chart and leaves the rows' page as it was (a chart stays a chart). Why:
+the switch says "this result can be drawn", which is true of the rows
+only. A test goes through rows, chart, messages and back.
+
 ### 2026-12-03 — A message too long for what is left is cut, not dropped
 
 A statement keeps at most 1 MiB of message text. One message larger than
