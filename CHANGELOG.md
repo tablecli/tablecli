@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — The MySQL TLS test waits for the server to count the refused attempt
+
+`prefer_reports_tls_and_never_retries_after_an_auth_error` failed in two
+CI runs of the day with "one attempt, no plain-text retry: left 0, right
+1". It reads the server's `Aborted_connects` right after a refused
+connection, and the server counts the attempt a moment after it has
+answered it. The test now waits for the count to move, then half a
+second more, so that a second attempt would be counted too, and asserts
+exactly one as before. The other failure in those runs, "Text file
+busy" in a plugin test, is the race milestone 31.2 closed.
+
 ### 2026-12-04 — Milestone 31 is done, with a recording of the plan view
 
 `Ctrl+C` asks to quit; the tests that failed once in a while pass every

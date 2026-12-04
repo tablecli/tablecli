@@ -730,10 +730,22 @@ async fn prefer_reports_tls_and_never_retries_after_an_auth_error() {
         .expect("a count");
     let err = try_connect(&wrong).await.expect_err("refused");
     assert!(err.to_string().contains("Access denied"), "{err}");
-    let after: u64 = status(&conn, "SHOW GLOBAL STATUS LIKE 'Aborted_connects'")
-        .await
-        .parse()
-        .expect("a count");
+    // The server counts a refused attempt a moment after it has answered
+    // it: wait for the count to move, then long enough for a second
+    // attempt, had there been one, to be counted too (the client returns
+    // only after its last attempt).
+    let count = || async {
+        status(&conn, "SHOW GLOBAL STATUS LIKE 'Aborted_connects'")
+            .await
+            .parse::<u64>()
+            .expect("a count")
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count().await == before && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let after = count().await;
     if expected == Encryption::Unverified {
         // Over TLS, refused, and not tried again in plain text.
         assert_eq!(after - before, 1, "one attempt, no plain-text retry");
