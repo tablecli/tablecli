@@ -71,6 +71,18 @@ jobs:
         run: cargo test -p tablecli-mysql --lib --test mysql --test dashboard --test maintenance
         env:
           TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
+      # MariaDB's plans as a tree: 11 (with costs) and 10.6, the oldest
+      # supported, whose JSON lists a join's tables differently.
+      - name: MariaDB plans
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli --bin tablecli explains_on_mysql
+        env:
+          TABLECLI_TEST_MYSQL_IMAGE: mariadb:11
+      - name: MariaDB 10.6 plans
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli --bin tablecli explains_on_mysql
+        env:
+          TABLECLI_TEST_MYSQL_IMAGE: mariadb:10.6
       # The dashboard's queries on the oldest Postgres supported upstream
       # and the newest (the default image is 17).
       - name: Postgres 15 dashboard and maintenance

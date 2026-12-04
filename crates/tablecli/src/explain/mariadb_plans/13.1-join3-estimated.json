@@ -1,0 +1,54 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.61283832,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY", "city_idx"],
+          "key": "city_idx",
+          "key_length": "83",
+          "used_key_parts": ["city"],
+          "ref": ["const"],
+          "loops": 1,
+          "rows": 40,
+          "cost": 0.04220272,
+          "filtered": 100,
+          "index_condition": "c.city = 'north'"
+        }
+      },
+      {
+        "table": {
+          "table_name": "o",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY", "customer_idx"],
+          "key": "customer_idx",
+          "key_length": "4",
+          "used_key_parts": ["customer_id"],
+          "ref": ["shop.c.id"],
+          "loops": 40,
+          "rows": 5,
+          "cost": 0.2358528,
+          "filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "l",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["order_id"],
+          "ref": ["shop.o.id"],
+          "loops": 200,
+          "rows": 5,
+          "cost": 0.3347828,
+          "filtered": 100
+        }
+      }
+    ]
+  }
+}

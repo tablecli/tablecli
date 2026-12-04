@@ -5,11 +5,14 @@
 //! Postgres plans come as JSON and SQLite's as rows with parent ids: both
 //! become a tree with cost and rows, the step doing the most work marked.
 //! MySQL (`FORMAT=TREE`) and DuckDB already print trees, shown as they are.
-//! MariaDB has neither `FORMAT=TREE` nor `EXPLAIN ANALYZE`: its JSON plan is
-//! shown, indented. SQL Server's plan isn't a statement's result: the
-//! adapter returns showplan XML ([`tablecli_core::Connection::plan`]), which
-//! becomes the same tree.
+//! MariaDB has neither `FORMAT=TREE` nor `EXPLAIN ANALYZE`: its JSON plan
+//! (`EXPLAIN FORMAT=JSON`, `ANALYZE FORMAT=JSON`) becomes the same tree
+//! ([`mariadb`]), or is shown indented when it isn't the shape expected.
+//! SQL Server's plan isn't a statement's result: the adapter returns
+//! showplan XML ([`tablecli_core::Connection::plan`]), which becomes the
+//! same tree.
 
+mod mariadb;
 mod showplan;
 
 use std::fmt::Write as _;
@@ -239,6 +242,24 @@ fn plan_text(dialect: Dialect, rows: &[Vec<Value>], analyze: bool) -> Result<Str
     }
 }
 
+/// MariaDB's JSON plan as a tree; JSON of another shape indented, as it
+/// is.
+fn mariadb_text(json: &str, analyze: bool) -> String {
+    match mariadb::plan(json, analyze) {
+        Some((nodes, notes)) => {
+            let mut text = tree_text(&nodes);
+            if !notes.is_empty() {
+                let _ = write!(text, "\n\n{}", notes.join("\n"));
+            }
+            text
+        }
+        None => serde_json::from_str::<serde_json::Value>(json)
+            .ok()
+            .and_then(|v| serde_json::to_string_pretty(&v).ok())
+            .unwrap_or_else(|| json.to_owned()),
+    }
+}
+
 /// Runs the `EXPLAIN` for `sql` and returns the plan as text.
 async fn fetch_plan(
     conn: &dyn tablecli_core::Connection,
@@ -270,10 +291,7 @@ async fn fetch_plan(
                 .and_then(|r| r.first())
                 .map(ToString::to_string)
                 .ok_or("no plan")?;
-            Ok(serde_json::from_str::<serde_json::Value>(&json)
-                .ok()
-                .and_then(|v| serde_json::to_string_pretty(&v).ok())
-                .unwrap_or(json))
+            Ok(mariadb_text(&json, analyze))
         }
         Err(e) => Err(e.to_string()),
     }
@@ -540,26 +558,65 @@ mod tests {
     }
 
     /// A test MySQL (`crate::testdb`): `FORMAT=TREE`, shown as is; ANALYZE
-    /// adds timings. MariaDB: indented JSON.
+    /// adds timings. MariaDB (`TABLECLI_TEST_MYSQL_IMAGE=mariadb:11`): its
+    /// JSON plan as a tree, on a join that uses an index and one that
+    /// cannot.
     #[cfg(feature = "mysql")]
     #[tokio::test]
     async fn explains_on_mysql() {
         let Some((_db, conn)) = crate::testdb::mysql().await else {
             return;
         };
-        let sql = "select * from mysql.user u join mysql.db d on d.user = u.user";
+        let run = |sql: &'static str| {
+            let conn = conn.clone();
+            async move {
+                tablecli_core::collect_rows(conn.as_ref(), sql)
+                    .await
+                    .expect(sql)
+            }
+        };
+        let version = run("select version()").await;
+        let mariadb = version
+            .first()
+            .and_then(|r| r.first())
+            .is_some_and(|v| v.to_string().contains("MariaDB"));
+        for sql in [
+            "drop table if exists plan_child, plan_parent",
+            "create table plan_parent (id int primary key, name varchar(20))",
+            "create table plan_child (id int primary key, parent_id int not null, note varchar(20), \
+             key parent_idx (parent_id), foreign key (parent_id) references plan_parent (id))",
+            "insert into plan_parent with recursive n (i) as \
+             (select 1 union all select i + 1 from n where i < 50) \
+             select i, concat('p', i) from n",
+            "insert into plan_child with recursive n (i) as \
+             (select 1 union all select i + 1 from n where i < 500) \
+             select i, 1 + i % 50, concat('p', i) from n",
+            "analyze table plan_parent, plan_child",
+        ] {
+            run(sql).await;
+        }
+        let indexed = "select * from plan_parent p join plan_child c on c.parent_id = p.id \
+                       where p.name <> 'z'";
+        let unindexed = "select * from plan_parent p join plan_child c on c.note = p.name";
         for analyze in [false, true] {
-            let text = fetch_plan(conn.as_ref(), Dialect::MySql, sql, analyze)
-                .await
-                .expect("plan");
-            if text.starts_with('{') {
-                assert!(text.contains("\n  \"query_block\""), "{text}");
-                assert_eq!(analyze, text.contains("r_total_time_ms"), "{text}");
-            } else {
-                assert!(text.contains("->"), "{text}");
-                assert_eq!(analyze, text.contains("actual time"), "{text}");
+            for sql in [indexed, unindexed] {
+                let text = fetch_plan(conn.as_ref(), Dialect::MySql, sql, analyze)
+                    .await
+                    .expect("plan");
+                if mariadb {
+                    assert!(text.starts_with("select #1"), "{text}");
+                    assert!(text.contains("◀ most work"), "{text}");
+                    assert!(text.contains("(ALL) on "), "{text}");
+                    assert_eq!(analyze, text.contains("Execution time:"), "{text}");
+                    assert_eq!(analyze, text.contains(" ms · "), "{text}");
+                    assert_eq!(sql == indexed, text.contains("index lookup"), "{text}");
+                } else {
+                    assert!(text.contains("->"), "{text}");
+                    assert_eq!(analyze, text.contains("actual time"), "{text}");
+                }
             }
         }
+        run("drop table plan_child, plan_parent").await;
     }
 
     /// Real SQLite: a plan with an index.

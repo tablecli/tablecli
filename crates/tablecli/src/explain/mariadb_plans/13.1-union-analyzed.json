@@ -1,0 +1,82 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.094435708
+  },
+  "query_block": {
+    "union_result": {
+      "table_name": "<union1,2>",
+      "access_type": "ALL",
+      "r_loops": 1,
+      "r_rows": 88,
+      "query_specifications": [
+        {
+          "query_block": {
+            "select_id": 1,
+            "cost": 0.00751332,
+            "r_loops": 1,
+            "r_total_time_ms": 0.024466293,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "customers",
+                  "access_type": "ref",
+                  "possible_keys": ["city_idx"],
+                  "key": "city_idx",
+                  "key_length": "83",
+                  "used_key_parts": ["city"],
+                  "ref": ["const"],
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 40,
+                  "r_rows": 40,
+                  "cost": 0.00751332,
+                  "r_table_time_ms": 0.010413858,
+                  "r_other_time_ms": 0.010873908,
+                  "r_engine_stats": {
+                    "pages_accessed": 2
+                  },
+                  "filtered": 100,
+                  "r_total_filtered": 100,
+                  "attached_condition": "customers.city = 'north'",
+                  "r_filtered": 100,
+                  "using_index": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "query_block": {
+            "select_id": 2,
+            "operation": "UNION",
+            "cost": 0.1764192,
+            "r_loops": 1,
+            "r_total_time_ms": 0.103093012,
+            "nested_loop": [
+              {
+                "table": {
+                  "table_name": "orders",
+                  "access_type": "ALL",
+                  "loops": 1,
+                  "r_loops": 1,
+                  "rows": 1000,
+                  "r_rows": 1000,
+                  "cost": 0.1764192,
+                  "r_table_time_ms": 0.057924471,
+                  "r_other_time_ms": 0.043579277,
+                  "r_engine_stats": {
+                    "pages_accessed": 4
+                  },
+                  "filtered": 100,
+                  "r_total_filtered": 6,
+                  "attached_condition": "orders.total > 90",
+                  "r_filtered": 6
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

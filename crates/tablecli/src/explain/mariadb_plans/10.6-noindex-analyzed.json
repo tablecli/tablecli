@@ -1,0 +1,46 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "r_loops": 1,
+    "r_total_time_ms": 53.536,
+    "table": {
+      "table_name": "c",
+      "access_type": "ALL",
+      "r_loops": 1,
+      "rows": 200,
+      "r_rows": 200,
+      "r_table_time_ms": 0.032,
+      "r_other_time_ms": 0.008,
+      "r_engine_stats": {
+        "pages_accessed": 1
+      },
+      "filtered": 100,
+      "r_filtered": 100
+    },
+    "block-nl-join": {
+      "table": {
+        "table_name": "l",
+        "access_type": "ALL",
+        "r_loops": 1,
+        "rows": 5883,
+        "r_rows": 5883,
+        "r_table_time_ms": 0.515,
+        "r_other_time_ms": 0.155,
+        "r_engine_stats": {
+          "pages_accessed": 14
+        },
+        "filtered": 100,
+        "r_filtered": 100
+      },
+      "buffer_type": "flat",
+      "buffer_size": "31Kb",
+      "join_type": "BNL",
+      "attached_condition": "l.note = c.`name`",
+      "r_loops": 200,
+      "r_filtered": 0,
+      "r_unpack_time_ms": 27.286,
+      "r_other_time_ms": 25.537,
+      "r_effective_rows": 5883
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.090708333
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.61283832,
+    "r_loops": 1,
+    "r_total_time_ms": 0.469625,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "c",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY", "city_idx"],
+          "key": "city_idx",
+          "key_length": "83",
+          "used_key_parts": ["city"],
+          "ref": ["const"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 40,
+          "r_rows": 40,
+          "cost": 0.04220272,
+          "r_table_time_ms": 0.060583333,
+          "r_other_time_ms": 0.009333333,
+          "r_engine_stats": {
+            "pages_accessed": 42
+          },
+          "filtered": 100,
+          "r_filtered": 100,
+          "index_condition": "c.city = 'north'"
+        }
+      },
+      {
+        "table": {
+          "table_name": "o",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY", "customer_idx"],
+          "key": "customer_idx",
+          "key_length": "4",
+          "used_key_parts": ["customer_id"],
+          "ref": ["shop.c.id"],
+          "loops": 40,
+          "r_loops": 40,
+          "rows": 5,
+          "r_rows": 5,
+          "cost": 0.2358528,
+          "r_table_time_ms": 0.115833333,
+          "r_other_time_ms": 0.017583333,
+          "r_engine_stats": {
+            "pages_accessed": 440
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "l",
+          "access_type": "ref",
+          "possible_keys": ["PRIMARY"],
+          "key": "PRIMARY",
+          "key_length": "4",
+          "used_key_parts": ["order_id"],
+          "ref": ["shop.o.id"],
+          "loops": 200,
+          "r_loops": 200,
+          "rows": 5,
+          "r_rows": 5.885,
+          "cost": 0.3347828,
+          "r_table_time_ms": 0.215708333,
+          "r_other_time_ms": 0.030458333,
+          "r_engine_stats": {
+            "pages_accessed": 403
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      }
+    ]
+  }
+}

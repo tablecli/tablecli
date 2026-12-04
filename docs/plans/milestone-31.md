@@ -9,7 +9,7 @@ plan on Postgres does.
 |---|---|---|
 | 31.1 | `Ctrl+C` ends tablecli | Done |
 | 31.2 | Tests that fail once in a while | Planned |
-| 31.3 | MariaDB plans as a tree | Planned |
+| 31.3 | MariaDB plans as a tree | Done |
 
 ## 31.1 `Ctrl+C` ends tablecli
 
@@ -185,6 +185,36 @@ an index); the heaviest step is the one marked; an unknown member is
 kept; JSON of another shape falls back; a table and a condition holding
 an escape sequence are drawn as text; the database test asks MariaDB
 for a tree and MySQL for what it shows today.
+
+Done: checked against 10.6.28, 10.11.20, 11.4.14 and 13.1.2 (the newest
+image); 23 of their plans are the test data, in
+`crates/tablecli/src/explain/mariadb_plans/`. 10.6 writes a join's tables
+as repeated `"table"` members of one object, which `serde_json::Value`
+collapses to the last, so the JSON is read into a small value of its own
+that keeps members in order, repeats included; 10.11 and later use a
+`nested_loop` list; both become one "nested loop join" step. A step reads
+`full table scan (ALL) on c`, `index lookup (ref) on o using
+customer_idx`, then its figures: estimated `cost` (11.0 and later), `~rows`,
+loops, the filtered share below 100%; analysed the time, the rows with the
+estimate beside them (`5.9 rows (~5)`), loops, the filtered share with its
+estimate; then the key compared (`key customer_id = shop.c.id`, from
+`used_key_parts` and `ref`), `index only`, and the conditions as `index
+condition …`, `where …` (attached), `having …`, a sort's `by …`. The
+optimization and execution times go under the tree, as Postgres' do.
+Left out on purpose: `possible_keys`, `key_length`, page counts, buffer
+sizes and sort modes, `r_table_loops`, and the finer filtered shares
+(`r_icp_filtered`, `r_total_filtered`). A step's own work is its figure
+less its children's; MariaDB doesn't say what a figure covers (a block's
+cost leaves out a derived table's materialisation, a sort's time may or
+may not include reading its table, a subquery's time is inside its
+table's), so a figure smaller than what is below it counts as none of
+its own rather than guessing. Without costs (10.x) the heaviest is the
+rows expected times the rows of the tables joined before. A plan's
+outer block can be the one marked when the server puts cost there that
+no step below carries (a semi-join's lookups, a subquery run per row).
+The top step of every tree now draws its children with branches (a
+chain of single steps was drawn at one depth, Postgres' included). CI's
+MariaDB steps run the plan test on `mariadb:11` and `mariadb:10.6`.
 
 ## Checked by doing
 

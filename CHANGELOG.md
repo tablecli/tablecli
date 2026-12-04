@@ -167,6 +167,27 @@ the question was there to prevent. For one second after `Ctrl+C`
 cancelled a statement, the same key asks nothing, and each press in
 that second starts it again, so the key has to rest before it means
 "quit".
+### 2026-12-04 — MariaDB plans are a tree
+
+A reader of the announcement asked whether the plan view reads
+MariaDB's `FORMAT=JSON`. It does now: `X` / `:explain` on MariaDB draws
+the same tree as on Postgres, with each table's access in words and
+MariaDB's own term beside it (`full table scan (ALL)`, `index lookup
+(ref)`), since that term is what the manual and every answer on the web
+use. Estimated plans show rows, the filtered share and, from 11.0, the
+cost; `:explain analyze` (`ANALYZE FORMAT=JSON`) shows the rows, loops
+and time that happened next to the estimate. The step doing the most
+work is marked by its time, else its cost, else the rows it is expected
+to read. Built from what 10.6, 10.11, 11.4 and 13.1 write, which differ:
+10.6 repeats a `"table"` member for each table of a join, so the JSON is
+read keeping repeated members instead of through `serde_json::Value`,
+which keeps only the last. A member not known becomes a step or a figure
+under its own name, so a newer server's plan still reads; JSON of
+another shape is shown indented, as before. Names and conditions from
+the plan have their control characters replaced, so none reaches the
+terminal. MySQL is unchanged. Details in
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+
 ### 2026-12-04 — A plan whose top step has one step under it is indented
 
 The plan tree drew every step without a branch as long as each had a

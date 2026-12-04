@@ -185,7 +185,7 @@ fn parse(xml: &str) -> Result<Element, String> {
 
 /// `0.00673492` → `0.0067`; `1234.5` → `1235`: about three significant
 /// digits, as costs span many orders of magnitude.
-fn cost(c: f64) -> String {
+pub(super) fn cost(c: f64) -> String {
     if c >= 100.0 {
         format!("{c:.0}")
     } else if c >= 1.0 {
@@ -198,7 +198,7 @@ fn cost(c: f64) -> String {
     }
 }
 
-fn rows(r: f64) -> String {
+pub(super) fn rows(r: f64) -> String {
     if r.fract() == 0.0 || r >= 100.0 {
         format!("{r:.0}")
     } else {

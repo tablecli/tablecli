@@ -1,0 +1,79 @@
+{
+  "query_optimization": {
+    "r_total_time_ms": 0.073416667
+  },
+  "query_block": {
+    "select_id": 1,
+    "cost": 2.013298832,
+    "r_loops": 1,
+    "r_total_time_ms": 0.583625,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "products",
+          "access_type": "ALL",
+          "possible_keys": ["PRIMARY"],
+          "loops": 1,
+          "r_loops": 1,
+          "rows": 100,
+          "r_rows": 100,
+          "cost": 0.0271548,
+          "r_table_time_ms": 0.031083333,
+          "r_other_time_ms": 0.008333333,
+          "r_engine_stats": {
+            "pages_accessed": 1
+          },
+          "filtered": 100,
+          "r_filtered": 100
+        }
+      },
+      {
+        "table": {
+          "table_name": "<subquery2>",
+          "access_type": "eq_ref",
+          "possible_keys": ["distinct_key"],
+          "key": "distinct_key",
+          "key_length": "4",
+          "used_key_parts": ["product_id"],
+          "ref": ["func"],
+          "r_loops": 100,
+          "r_table_loops": 1578,
+          "rows": 1,
+          "r_rows": 1,
+          "r_table_time_ms": 0.064666667,
+          "r_other_time_ms": 0.013791667,
+          "filtered": 100,
+          "r_filtered": 100,
+          "materialized": {
+            "unique": 1,
+            "query_block": {
+              "select_id": 2,
+              "nested_loop": [
+                {
+                  "table": {
+                    "table_name": "order_lines",
+                    "access_type": "ALL",
+                    "possible_keys": ["lines_product"],
+                    "loops": 1,
+                    "r_loops": 1,
+                    "rows": 5883,
+                    "r_rows": 5883,
+                    "cost": 0.9808962,
+                    "r_table_time_ms": 0.299,
+                    "r_other_time_ms": 0.151791667,
+                    "r_engine_stats": {
+                      "pages_accessed": 14
+                    },
+                    "filtered": 100,
+                    "r_filtered": 25.12323644,
+                    "attached_condition": "order_lines.qty = 4"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

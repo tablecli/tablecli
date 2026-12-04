@@ -23,6 +23,7 @@ described in [modeless-keymap.md](modeless-keymap.md). Status: **has**,
 | Toggle comment, indent/dedent | has | |
 | Shift+arrow selection, clipboard cut/copy/paste | has | modeless keys; vim motions in the default keys |
 | Autosave, restore after a crash | has | |
+| Query plan as a tree | has | `EXPLAIN`, and `EXPLAIN ANALYZE` for reads: Postgres, MariaDB, SQLite and SQL Server as a tree with the heaviest step marked; MySQL, DuckDB and ClickHouse print their own |
 
 ## Results
 

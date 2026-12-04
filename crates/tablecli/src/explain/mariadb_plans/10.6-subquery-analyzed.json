@@ -1,0 +1,68 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "r_loops": 1,
+    "r_total_time_ms": 0.506,
+    "read_sorted_file": {
+      "r_rows": 0,
+      "filesort": {
+        "sort_key": "c.`name`",
+        "r_loops": 1,
+        "r_total_time_ms": 0.485,
+        "r_used_priority_queue": false,
+        "r_output_rows": 0,
+        "r_buffer_size": "422Kb",
+        "r_sort_mode": "packed_sort_key,packed_addon_fields",
+        "table": {
+          "table_name": "c",
+          "access_type": "ALL",
+          "r_loops": 1,
+          "rows": 200,
+          "r_rows": 200,
+          "r_table_time_ms": 0.025,
+          "r_other_time_ms": 0.185,
+          "r_engine_stats": {
+            "pages_accessed": 1
+          },
+          "filtered": 100,
+          "r_filtered": 0,
+          "attached_condition": "(subquery#2) > 5"
+        }
+      }
+    },
+    "subqueries": [
+      {
+        "expression_cache": {
+          "state": "disabled",
+          "r_loops": 200,
+          "r_hit_ratio": 0,
+          "query_block": {
+            "select_id": 2,
+            "r_loops": 200,
+            "r_total_time_ms": 0.23,
+            "table": {
+              "table_name": "o",
+              "access_type": "ref",
+              "possible_keys": ["customer_idx"],
+              "key": "customer_idx",
+              "key_length": "4",
+              "used_key_parts": ["customer_id"],
+              "ref": ["shop.c.id"],
+              "r_loops": 200,
+              "rows": 2,
+              "r_rows": 5,
+              "r_table_time_ms": 0.148,
+              "r_other_time_ms": 0.052,
+              "r_engine_stats": {
+                "pages_accessed": 200
+              },
+              "filtered": 100,
+              "r_filtered": 100,
+              "using_index": true
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "query_block": {
+    "select_id": 1,
+    "cost": 0.01893692,
+    "nested_loop": [
+      {
+        "table": {
+          "table_name": "<derived2>",
+          "access_type": "ALL",
+          "loops": 1,
+          "rows": 200,
+          "cost": 0.01893692,
+          "filtered": 100,
+          "attached_condition": "d.n > 6",
+          "materialized": {
+            "query_block": {
+              "select_id": 2,
+              "cost": 0.80777028,
+              "having_condition": "n > 6",
+              "nested_loop": [
+                {
+                  "table": {
+                    "table_name": "orders",
+                    "access_type": "index",
+                    "key": "customer_idx",
+                    "key_length": "4",
+                    "used_key_parts": ["customer_id"],
+                    "loops": 1,
+                    "rows": 1000,
+                    "cost": 0.15333092,
+                    "filtered": 100,
+                    "using_index": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+}

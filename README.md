@@ -71,7 +71,8 @@ install, delete `tablecli-duckdb`: everything else works.
   copy the Mermaid. Mermaid `erDiagram` files draw too, no database
   needed.
 - ✍️ **Editor:** highlighting, schema-aware autocomplete, formatting, vim
-  keys, history and saved queries.
+  keys, history and saved queries; `EXPLAIN` as a tree with the step doing
+  the most work marked on Postgres, MariaDB, SQLite and SQL Server.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a
   tree, compare two results; a page per result set of a script.
 - 📈 **Charts:** any result with a number is one click from a chart, lines
