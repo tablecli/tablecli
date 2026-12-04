@@ -1305,6 +1305,12 @@ impl App {
         match event {
             // Windows reports both press and release; act on press only.
             Event::Key(key) if key.kind != KeyEventKind::Release => {
+                // Windows reports AltGr as Ctrl+Alt (`keys::altgr`).
+                let key = if cfg!(windows) {
+                    crate::keys::altgr(key)
+                } else {
+                    key
+                };
                 // Which keys the terminal really sends (`--log debug`), to
                 // debug shortcuts. Plain characters aren't logged: they may
                 // be passwords or data.

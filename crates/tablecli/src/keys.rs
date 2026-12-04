@@ -22,6 +22,25 @@ pub(crate) fn super_key(key: &KeyEvent) -> bool {
     key.modifiers.contains(KeyModifiers::SUPER)
 }
 
+/// A character typed with AltGr, as the character alone.
+///
+/// The Windows console reports AltGr as Ctrl and Alt both held, so `@`,
+/// `{`, `[`, `\` or `€` on most European keyboards arrive as chords: the
+/// editor would not type them, and `[` would not be the command it is.
+/// With both held, a character that is not an ASCII letter or digit can
+/// only have come from AltGr (Ctrl+Alt with a letter or digit stays the
+/// chord it is).
+pub(crate) fn altgr(mut key: KeyEvent) -> KeyEvent {
+    let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    if let KeyCode::Char(c) = key.code
+        && key.modifiers.contains(both)
+        && !c.is_ascii_alphanumeric()
+    {
+        key.modifiers -= both;
+    }
+    key
+}
+
 /// Readline-style editing for single-line inputs (filters, form fields,
 /// rename): typing, `Backspace`/`Ctrl+H`, `Ctrl+W` delete word, `Ctrl+U`
 /// clear. Returns whether the key was consumed.
@@ -116,6 +135,38 @@ pub(crate) fn mac_edit(textarea: &mut TextArea<'_>, key: &KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_character_typed_with_altgr_is_the_character_alone() {
+        let altgr_held = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        for c in ['@', '{', '}', '[', ']', '\\', '|', '~', '€', 'ą'] {
+            let key = altgr(KeyEvent::new(KeyCode::Char(c), altgr_held));
+            assert_eq!(key.modifiers, KeyModifiers::NONE, "{c}");
+            assert_eq!(key.code, KeyCode::Char(c));
+        }
+        // Shift stays (AltGr+Shift reaches a third character on some keys).
+        let key = altgr(KeyEvent::new(
+            KeyCode::Char('?'),
+            altgr_held | KeyModifiers::SHIFT,
+        ));
+        assert_eq!(key.modifiers, KeyModifiers::SHIFT);
+        // A real chord is left as it is.
+        for (c, m) in [
+            ('c', altgr_held),
+            ('7', altgr_held),
+            ('[', KeyModifiers::CONTROL),
+            ('[', KeyModifiers::ALT),
+            ('c', KeyModifiers::CONTROL),
+        ] {
+            assert_eq!(
+                altgr(KeyEvent::new(KeyCode::Char(c), m)).modifiers,
+                m,
+                "{c}"
+            );
+        }
+        let enter = KeyEvent::new(KeyCode::Enter, altgr_held);
+        assert_eq!(altgr(enter).modifiers, altgr_held);
+    }
 
     #[test]
     fn super_counts_as_cmd() {

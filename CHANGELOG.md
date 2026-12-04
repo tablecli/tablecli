@@ -143,6 +143,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — A character typed with AltGr on Windows is the character alone
+
+The Windows console reports AltGr as Ctrl and Alt both held, and the
+terminal library passes that on: `@`, `{`, `[`, `\` or `€` on most
+European keyboards arrive as Ctrl+Alt chords. The editor does not type
+a chord, so those characters could not be written there or in a form's
+field; and with a single-letter command now being the letter alone
+(below), `[` `]` for tabs and `{` `}` for column widths would have
+stopped working on such keyboards. On Windows, a character that is not
+an ASCII letter or digit and comes with both Ctrl and Alt is now read
+as the character alone: with both held it can only have come from
+AltGr. Ctrl+Alt with a letter or a digit stays a chord. Reasoned from
+how the console and the library report the key and tested as a
+function; not yet tried on a Windows machine with such a keyboard.
+
 ### 2026-12-04 — `Ctrl+C` pressed again after cancelling asks nothing
 
 Found by using the change below: `Ctrl+C` pressed three times to cancel
