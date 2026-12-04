@@ -583,7 +583,12 @@ impl App {
                     tree: None,
                 });
             }
-            Err(e) => self.status = Some(Outcome::Error(format!("Explain: {e}"))),
+            // On one line: the status bar is one (a server's error can
+            // carry a detail or a hint on lines of their own).
+            Err(e) => {
+                let e = e.split('\n').map(str::trim).collect::<Vec<_>>().join(" ");
+                self.status = Some(Outcome::Error(format!("Explain: {e}")));
+            }
         }
     }
 }

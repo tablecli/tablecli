@@ -213,21 +213,29 @@ async fn without_a_connection_or_a_statement_it_says_so() {
     assert!(sent(&log).is_empty() && sent(&log2).is_empty());
 }
 
-/// An error from the server is the status, whole; no overlay opens.
+/// An error from the server is the status, whole and on one line, and
+/// on an 80-column screen enough of it shows to read; no overlay opens.
 #[tokio::test]
 async fn an_error_from_the_server_is_the_status() {
-    let error = "ERROR: relation \"ordres\" does not exist at character 15 \
-                 (and the rest of a long message that goes on past the width of the screen)";
+    let error = "ERROR: relation \"ordres\" does not exist at character 15\n\
+                 LINE 1: select * from ordres\n                      ^";
     let (mut s, log) = screen("postgres", Err(error.into()), "select * from ordres").await;
-    key(&mut s, KeyCode::Esc);
     key(&mut s, KeyCode::Char('X'));
     s.settle().await;
     assert_eq!(sent(&log).len(), 1);
     assert_eq!(
-        s.app.status,
-        Some(Outcome::Error(format!("Explain: {error}")))
+        status(&s),
+        "Explain: ERROR: relation \"ordres\" does not exist at character 15 \
+         LINE 1: select * from ordres ^"
     );
+    assert!(matches!(s.app.status, Some(Outcome::Error(_))));
     assert!(s.app.overlay.is_none());
+    s.draw();
+    let bottom = s.row(23);
+    assert!(
+        bottom.contains("Explain: ERROR: relation \"ordres\" does not exist at"),
+        "{bottom}"
+    );
     // A plan that isn't one: the reader's error, the same way.
     let (mut s, _) = screen("postgres", Ok("not json"), "select 1").await;
     key(&mut s, KeyCode::Esc);

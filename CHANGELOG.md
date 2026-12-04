@@ -282,6 +282,17 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — An error keeps most of the status bar
+
+A test that looks at an 80-column screen after `X` on a statement the
+server refuses found the error cut after a few words ("relation
+"ordres" doe"): the status keeps at most 55% of the bar, the key hints
+the rest. An error now keeps up to 80%, the hints that don't fit
+dropped down to the last one, since the error is what must be read; a
+message that is not an error keeps 55% as before. And a plan's error is
+put on one line: a server's error can carry its detail on lines of
+their own, which the one-line status bar can't show.
+
 ### 2026-12-04 — `1 row`, not `1 rows`, in every plan
 
 The plan trees with figures (Postgres, MariaDB, SQL Server) wrote

@@ -832,12 +832,20 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             }
             hints
         };
-    // The status message keeps up to ~55% of the bar; hints that don't fit
-    // in the rest are dropped from the pane's end, keeping the last two
-    // (Keys, Quit) so help stays one key away.
+    // The status message keeps up to ~55% of the bar, an error ~80% (it
+    // is what must be read: on 80 columns a server's error was cut after
+    // a few words); hints that don't fit in the rest are dropped from the
+    // pane's end, keeping the last two (Keys, Quit) so help stays one key
+    // away, or the last one.
+    let share =
+        if app.tabs[app.tab].running.is_none() && matches!(app.status, Some(Outcome::Error(_))) {
+            80
+        } else {
+            55
+        };
     let status_w = u16::try_from(Line::from(left.clone()).width())
         .unwrap_or(u16::MAX)
-        .min(u16::try_from(u32::from(area.width) * 55 / 100).unwrap_or(u16::MAX));
+        .min(u16::try_from(u32::from(area.width) * share / 100).unwrap_or(u16::MAX));
     let budget = area.width.saturating_sub(status_w + 1);
     let total = |h: &[(&str, &str, Option<crate::actions::Action>)]| {
         h.iter().map(|(k, l, _)| hint_width(l, k) + 2).sum::<u16>() + 1
