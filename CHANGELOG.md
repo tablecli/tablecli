@@ -143,6 +143,146 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Milestone 31.2 is done: tests that failed once in a while
+
+The three failures seen once each are explained and fixed, with three
+more that the same loads turned up; the entries below say what and why.
+The workspace's tests passed five times in a row on a loaded machine
+(busy loops beside them, database containers running). The plan asked
+for twenty; it is five because a pass of the full suite takes six to
+thirteen minutes under that load, and the loop had to start again twice
+after the fixes it showed. See
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+
+### 2026-12-04 — The terminal is asked about its keyboard once, not again after the editor
+
+At start tablecli asks the terminal whether it reports keys with the
+kitty protocol, and it asked again each time it came back from the
+external editor or from `Ctrl+Z`. The answer cannot have changed. On a
+terminal that never answers, the second question waited its two seconds:
+nothing was drawn meanwhile, and since the terminal was being read
+outside the event loop, one closed in those two seconds left tablecli
+reading end-of-file at full CPU, deaf to the signal. (Before the input
+was read on a task of its own, as the entry below describes, the second
+question came back at once on such a terminal; why was not looked into
+further.) The answer from the start is now kept and used. Found by going
+to the editor and back in a terminal that answers nothing; a test counts
+the questions.
+
+### 2026-12-04 — SQL Server's test container is ready once its recovery is complete
+
+In a run of the whole suite under load, a SQL Server test failed after
+`eventually` had tried to connect for three minutes, 706 times. The
+container logs "SQL Server is now ready for client connections" before
+it has upgraded its system databases, and until they are, `sa` can't log
+in ("An error occurred while evaluating the password" in the server's
+log): a few seconds usually, far longer when the amd64 image is emulated
+on a busy machine. The container now also waits for "Recovery is
+complete", which the server logs once that work is done, within the ten
+minutes it already allowed for starting; `eventually` keeps covering the
+moment between the log line and the first login.
+
+### 2026-12-04 — Tests wait up to three minutes for a database container to answer
+
+Two MySQL tests failed on a loaded machine (the whole suite and its
+containers running at once) with "the test server did not accept
+connections": the container had logged that it was ready, but did not
+accept connections within the 30 s that `eventually` in `tablecli-testdb`
+allowed. Passing alone afterwards, they had waited for the clock, not for
+the server. The wait is still about the server answering (a connection,
+retried every 250 ms, that ends the wait as soon as it succeeds), with a
+deadline of three minutes (`tablecli_testdb::SERVER_WAIT`), and the panic
+now says how long it waited and how many tries it made, with the last
+error. The binary's tests that wait for a server the same way (through
+`tablecli -e "select 1"`) use the same deadline.
+
+### 2026-12-04 — A closed terminal ends tablecli with `SIGHUP`, never an error or a hang
+
+Closing the terminal's window sends `SIGHUP`, and tablecli ends the way
+quitting does, with status 129 as a shell expects. Running the signal
+tests under load found two ways that went wrong, both in tablecli itself:
+
+- **Status 1 instead of 129.** A failed read of the terminal waited for
+  the signal, 200 ms, but a failed write did not wait at all. When the
+  window closed while tablecli was still busy with keys typed just
+  before, the next frame failed first and tablecli ended with an error.
+  A failed frame now waits for the signal as a failed read does, and
+  both wait up to 5 s: the signal ends the wait as soon as it is handled,
+  and the limit is reached only when none comes (`SIGHUP` ignored, as
+  under `nohup`), with the terminal gone and nobody waiting. A new test
+  closes the terminal at once after typing a long text; it failed ten
+  runs out of ten before.
+- **A hang at full CPU.** Once the terminal is closed, reading it gives
+  end-of-file, and crossterm's reader (0.29) reads again and again inside
+  one poll, without returning. Most of the time crossterm's own helper
+  thread was the one caught in that loop, and tablecli still saw the
+  signal; now and then the event loop was, and tablecli never saw it (3 to 5
+  runs in 80 of the closed-terminal test under load, stopped by the
+  test's 30 s limit). The terminal's input is now read on a task of its
+  own and handed to the loop through a channel, so the loop always sees
+  the signal. Dropping the input (for the external editor, or `Ctrl+Z`)
+  still stops crossterm's reading at once, so the editor gets every key.
+
+The tabs were saved in every case where the loop ended.
+
+### 2026-12-04 — The signal tests wait for what they test, not for the clock
+
+Three tests of `tests/signals.rs` had failed once on a loaded machine and
+passed alone. With the test binary run sixteen times at once beside
+two dozen busy loops, nearly every run failed. The tests drive tablecli
+in a pseudo-terminal from a Python script, and that script slept fixed
+times that assumed a quick machine:
+
+- The external editor's tests opened the editor and sent `SIGTERM` three
+  seconds later, whether the editor had started or not (it had not, under
+  load: "the editor ran" failed). The signal now waits for the file the
+  editor writes when it starts. The test where the editor sends `Ctrl+C`
+  writes its file after the signal, and also waits until tablecli has
+  drawn its screen again, so that tablecli has lived through the `SIGINT`
+  before `SIGTERM` comes. The test that tablecli doesn't wait for an
+  editor that stays open measures from the editor's start instead of the
+  test's (still well under the two minutes the editor would wait).
+- The tests that tablecli saves the tab it was typing into sent the
+  signal 0.3 s after the keys, and found only part of the text saved.
+  The script now types `Esc` after the text and waits until the status
+  bar says `NORMAL`: keys are handled in order, so the text has been
+  handled too. Keys are typed in pieces, with tablecli's output read in
+  between, so that a long text can't fill the terminal's small input
+  buffer while tablecli waits for its output to be read.
+- The job-control tests (`Ctrl+Z`, `bg`, `fg`, `kill %1`) slept after
+  each step; they now wait for the shell's prompt or tablecli's screen,
+  and ask `jobs` again until the shell has noticed the job's end.
+
+Deadlines stay, generous ones (a minute), so that a broken tablecli fails
+the test instead of hanging it. No assertion was removed.
+
+### 2026-12-04 — Tests write the programs they run without the "Text file busy" race
+
+A test of the plugin host failed once in CI with `cannot start: Text file
+busy (os error 26)`. The test writes a shell script and runs it. While
+the file is open for writing in the test process, another test's thread
+may start a process: the child gets a copy of every descriptor, that one
+included, and holds it until its `exec` closes it. Linux refuses to run a
+file that any process has open for writing, so the start fails, once in
+a while (about one run in 160 of the plugin crate's tests in a Linux
+container, one in 17 with a thread starting processes beside the test).
+macOS does not refuse, which is why it was seen only in CI.
+
+Every test that writes an executable and then runs it had the race: the
+plugin host's, the external editor's, the binary's plugin and signal
+tests. They now write through one helper, `write_executable` in
+`tablecli-testdb`, which writes the file from a short-lived `sh` instead
+of the test process. The descriptor never exists in the test process, so
+no other thread can hand it on, whoever starts the file afterwards: the
+test itself or tablecli started by the test, where retrying on "text file
+busy" in the test would not help. `tablecli-plugin` takes `tablecli-testdb`
+as a dev-dependency for it.
+
+The product is left alone: tablecli never runs a file it has just
+written. It starts plugins and editors that are already on disk, and the
+files it writes (the external editor's temporary file, its state) are
+not run.
+
 ### 2026-12-04 — Milestone 31 gains the plan view's tests, wrapping and a recording
 
 The plan tree is what readers ask about, and only MariaDB's reader is
@@ -272,130 +412,6 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
-### 2026-12-04 — Milestone 31.2 is done: tests that failed once in a while
-
-The three failures seen once each are explained and fixed, with three
-more that the same loads turned up; the entries below say what and why.
-The workspace's tests passed five times in a row on a loaded machine
-(busy loops beside them, database containers running). The plan asked
-for twenty; it is five because a pass of the full suite takes six to
-thirteen minutes under that load, and the loop had to start again twice
-after the fixes it showed. See
-[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
-
-### 2026-12-04 — SQL Server's test container is ready once its recovery is complete
-
-In a run of the whole suite under load, a SQL Server test failed after
-`eventually` had tried to connect for three minutes, 706 times. The
-container logs "SQL Server is now ready for client connections" before
-it has upgraded its system databases, and until they are, `sa` can't log
-in ("An error occurred while evaluating the password" in the server's
-log): a few seconds usually, far longer when the amd64 image is emulated
-on a busy machine. The container now also waits for "Recovery is
-complete", which the server logs once that work is done, within the ten
-minutes it already allowed for starting; `eventually` keeps covering the
-moment between the log line and the first login.
-
-### 2026-12-04 — Tests wait up to three minutes for a database container to answer
-
-Two MySQL tests failed on a loaded machine (the whole suite and its
-containers running at once) with "the test server did not accept
-connections": the container had logged that it was ready, but did not
-accept connections within the 30 s that `eventually` in `tablecli-testdb`
-allowed. Passing alone afterwards, they had waited for the clock, not for
-the server. The wait is still about the server answering (a connection,
-retried every 250 ms, that ends the wait as soon as it succeeds), with a
-deadline of three minutes (`tablecli_testdb::SERVER_WAIT`), and the panic
-now says how long it waited and how many tries it made, with the last
-error. The binary's tests that wait for a server the same way (through
-`tablecli -e "select 1"`) use the same deadline.
-
-### 2026-12-04 — A closed terminal ends tablecli with `SIGHUP`, never an error or a hang
-
-Closing the terminal's window sends `SIGHUP`, and tablecli ends the way
-quitting does, with status 129 as a shell expects. Running the signal
-tests under load found two ways that went wrong, both in tablecli itself:
-
-- **Status 1 instead of 129.** A failed read of the terminal waited for
-  the signal, 200 ms, but a failed write did not wait at all. When the
-  window closed while tablecli was still busy with keys typed just
-  before, the next frame failed first and tablecli ended with an error.
-  A failed frame now waits for the signal as a failed read does, and
-  both wait up to 5 s: the signal ends the wait as soon as it is handled,
-  and the limit is reached only when none comes (`SIGHUP` ignored, as
-  under `nohup`), with the terminal gone and nobody waiting. A new test
-  closes the terminal at once after typing a long text; it failed ten
-  runs out of ten before.
-- **A hang at full CPU.** Once the terminal is closed, reading it gives
-  end-of-file, and crossterm's reader (0.29) reads again and again inside
-  one poll, without returning. Most of the time crossterm's own helper
-  thread was the one caught in that loop, and tablecli still saw the
-  signal; now and then the event loop was, and tablecli never saw it (3 to 5
-  runs in 80 of the closed-terminal test under load, stopped by the
-  test's 30 s limit). The terminal's input is now read on a task of its
-  own and handed to the loop through a channel, so the loop always sees
-  the signal. Dropping the input (for the external editor, or `Ctrl+Z`)
-  still stops crossterm's reading at once, so the editor gets every key.
-
-The tabs were saved in every case where the loop ended.
-
-### 2026-12-04 — The signal tests wait for what they test, not for the clock
-
-Three tests of `tests/signals.rs` had failed once on a loaded machine and
-passed alone. With the test binary run sixteen times at once beside
-two dozen busy loops, nearly every run failed. The tests drive tablecli
-in a pseudo-terminal from a Python script, and that script slept fixed
-times that assumed a quick machine:
-
-- The external editor's tests opened the editor and sent `SIGTERM` three
-  seconds later, whether the editor had started or not (it had not, under
-  load: "the editor ran" failed). The signal now waits for the file the
-  editor writes when it starts. The test where the editor sends `Ctrl+C`
-  writes its file after the signal, and also waits until tablecli has
-  drawn its screen again, so that tablecli has lived through the `SIGINT`
-  before `SIGTERM` comes. The test that tablecli doesn't wait for an
-  editor that stays open measures from the editor's start instead of the
-  test's (still well under the two minutes the editor would wait).
-- The tests that tablecli saves the tab it was typing into sent the
-  signal 0.3 s after the keys, and found only part of the text saved.
-  The script now types `Esc` after the text and waits until the status
-  bar says `NORMAL`: keys are handled in order, so the text has been
-  handled too. Keys are typed in pieces, with tablecli's output read in
-  between, so that a long text can't fill the terminal's small input
-  buffer while tablecli waits for its output to be read.
-- The job-control tests (`Ctrl+Z`, `bg`, `fg`, `kill %1`) slept after
-  each step; they now wait for the shell's prompt or tablecli's screen,
-  and ask `jobs` again until the shell has noticed the job's end.
-
-Deadlines stay, generous ones (a minute), so that a broken tablecli fails
-the test instead of hanging it. No assertion was removed.
-
-### 2026-12-04 — Tests write the programs they run without the "Text file busy" race
-
-A test of the plugin host failed once in CI with `cannot start: Text file
-busy (os error 26)`. The test writes a shell script and runs it. While
-the file is open for writing in the test process, another test's thread
-may start a process: the child gets a copy of every descriptor, that one
-included, and holds it until its `exec` closes it. Linux refuses to run a
-file that any process has open for writing, so the start fails, once in
-a while (about one run in 160 of the plugin crate's tests in a Linux
-container, one in 17 with a thread starting processes beside the test).
-macOS does not refuse, which is why it was seen only in CI.
-
-Every test that writes an executable and then runs it had the race: the
-plugin host's, the external editor's, the binary's plugin and signal
-tests. They now write through one helper, `write_executable` in
-`tablecli-testdb`, which writes the file from a short-lived `sh` instead
-of the test process. The descriptor never exists in the test process, so
-no other thread can hand it on, whoever starts the file afterwards: the
-test itself or tablecli started by the test, where retrying on "text file
-busy" in the test would not help. `tablecli-plugin` takes `tablecli-testdb`
-as a dev-dependency for it.
-
-The product is left alone: tablecli never runs a file it has just
-written. It starts plugins and editors that are already on disk, and the
-files it writes (the external editor's temporary file, its state) are
-not run.
 
 ### 2026-12-04 — Milestone 31 is planned: Ctrl+C, and tests that fail once in a while
 

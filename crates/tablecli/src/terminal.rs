@@ -29,6 +29,13 @@ const FRAME_BUFFER: usize = 64 * 1024;
 /// Whether keyboard enhancement flags were pushed (and must be popped).
 static KEYBOARD_ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// What the terminal answered at start, when asked whether it reports keys
+/// with the kitty protocol. Asked once: the answer does not change while
+/// tablecli runs, and asking again on the way back from the editor or from
+/// `Ctrl+Z` waits two seconds on a terminal that never answers, reading
+/// the terminal outside the event loop meanwhile.
+static KEYBOARD_SUPPORTED: AtomicBool = AtomicBool::new(false);
+
 /// The terminal is in TUI mode (between [`init`] or [`resume`] and
 /// [`restore`]).
 static TUI_MODE: AtomicBool = AtomicBool::new(false);
@@ -55,6 +62,7 @@ pub(crate) fn init() -> io::Result<Tui> {
     // Query once and remember: querying again on exit makes the terminal's
     // reply arrive after raw mode is off, printing garbage in the shell.
     let enhanced = supports_keyboard_enhancement().unwrap_or(false);
+    KEYBOARD_SUPPORTED.store(enhanced, Ordering::SeqCst);
     KEYBOARD_ENHANCED.store(enhanced, Ordering::SeqCst);
     tracing::info!(
         keyboard_enhanced = enhanced,
@@ -121,7 +129,7 @@ pub(crate) fn resume() -> io::Result<()> {
         EnableMouseCapture,
         EnableBracketedPaste
     )?;
-    if supports_keyboard_enhancement().unwrap_or(false) {
+    if KEYBOARD_SUPPORTED.load(Ordering::SeqCst) {
         KEYBOARD_ENHANCED.store(true, Ordering::SeqCst);
         execute!(
             err,

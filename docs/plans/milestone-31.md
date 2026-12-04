@@ -161,6 +161,12 @@ containers running (`cargo test --workspace`); five and not twenty,
 because the full suite takes six to thirteen minutes a pass on a loaded
 machine.
 
+Found by using it: with the input read on its own task, a terminal that
+answers no question made tablecli wait two seconds each time it came
+back from the external editor, and hang if the terminal closed
+meanwhile. The question (does the terminal report keys with the kitty
+protocol) is now asked once, at start.
+
 ## 31.3 MariaDB plans as a tree
 
 Asked on the announcement (2026-12-04): "Does the EXPLAIN tree view

@@ -184,7 +184,12 @@ if "PTY_MODE" in os.environ:
         mode = b"line mode\n" if line else b"raw mode\n"
     except (OSError, termios.error):
         mode = b"unknown mode\n"
-sys.stdout.buffer.write(b"%d\n" % os.waitstatus_to_exitcode(status) + mode + out[start:])
+# With `PTY_ASKED` set, a line says how often the terminal was asked
+# whether it reports keys with the kitty protocol.
+asked = b""
+if "PTY_ASKED" in os.environ:
+    asked = b"asked %d\n" % out.count(b"\x1b[?u")
+sys.stdout.buffer.write(b"%d\n" % os.waitstatus_to_exitcode(status) + mode + asked + out[start:])
 "#;
 
 /// The TUI in a pseudo-terminal (see [`PTY_DRIVER`]), its configuration and
@@ -312,6 +317,35 @@ fn a_ctrl_c_meant_for_the_external_editor_does_not_end_tablecli() {
     assert!(ran.exists(), "the editor ran");
     // Still running after the editor: ended by the SIGTERM that followed.
     assert_eq!(status, "143", "{written:?}");
+}
+
+/// The terminal is asked once, at start, whether it reports keys with the
+/// kitty protocol, and not again on the way back from the editor: a
+/// terminal that never answers made tablecli wait two seconds there, with
+/// the terminal read outside the event loop meanwhile.
+#[test]
+fn back_from_the_editor_the_terminal_is_not_asked_again() {
+    let dir = temp_dir("signal-editor-asked-bin");
+    let editor = dir.join("editor");
+    let ran = dir.join("ran");
+    let script = format!("#!/bin/sh\ntouch '{}'\nexit 0\n", ran.display());
+    tablecli_testdb::write_executable(&editor, &script);
+    let one = Path::new("1");
+    let env = [
+        ("VISUAL", editor.as_path()),
+        ("EDITOR", editor.as_path()),
+        ("PTY_GO", ran.as_path()),
+        ("PTY_BACK", one),
+        ("PTY_ASKED", one),
+    ];
+    let Some((status, written, _)) =
+        tui_ended_by("editor", "signal-editor-asked", "select 1", &env)
+    else {
+        return;
+    };
+    assert!(ran.exists(), "the editor ran");
+    assert_eq!(status, "143", "{written:?}");
+    assert!(written.starts_with("asked 1\n"), "{written:?}");
 }
 
 #[test]
