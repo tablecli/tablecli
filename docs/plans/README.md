@@ -222,6 +222,7 @@ servers, wraps a long step under itself and has a recording: see
 Milestones 28 to 31 as one version: the checks before it, the version
 and its notes, the tag, what to verify once published, and what is left
 for 0.2.1 (older Linux): see [release-0.2.0.md](release-0.2.0.md).
+Published on 2026-12-04.
 
 ## Roadmap
 

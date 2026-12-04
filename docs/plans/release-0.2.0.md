@@ -9,9 +9,9 @@ database stay compatible, as 0.1.0 promised.
 |---|---|---|
 | 1 | Checks before the version is set | Done |
 | 2 | Set the version, with its release notes | Done |
-| 3 | Tag, and watch the release build | Planned |
-| 4 | Check what was published | Planned |
-| 5 | Say that it is out | Planned |
+| 3 | Tag, and watch the release build | Done |
+| 4 | Check what was published | Done |
+| 5 | Say that it is out | Done |
 
 ## 1. Checks before the version is set
 
@@ -78,6 +78,9 @@ Homebrew formula, and publishes the GitHub release. The build takes
 about as long as 0.1.0's did; a failed job is fixed on `main` and the
 tag made again only if nothing was published.
 
+Done on 2026-12-04: CI was green on the version commit, the tag was
+pushed, and every job of the release build passed the first time.
+
 ## 4. Check what was published
 
 - The release page has every archive, both installers and the notes.
@@ -90,6 +93,15 @@ tag made again only if nothing was published.
   the published archives. Upgrading the installed copy is its owner's
   to do.
 - `releases/latest` points at 0.2.0.
+
+Done on 2026-12-04, all five as written. The README's installer command
+in fresh Ubuntu 22.04 containers (x86_64 and arm64) installed `tablecli`
+and `tablecli-duckdb`, which said 0.2.0 and ran SQL piped in against a
+SQLite file. The macOS archive (Apple silicon), unpacked in a scratch
+directory with settings and state of its own, opened a SQLite file, ran
+a DuckDB file through the plugin beside it, showed an analyzed plan from
+a MariaDB 11.4 server as a tree, and left on a second `Ctrl+C`. The
+formula's four checksums are those of the release's archives.
 
 ## 5. Say that it is out
 

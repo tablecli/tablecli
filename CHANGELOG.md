@@ -181,6 +181,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Release 0.2.0 is out
+
+0.2.0 is published: binaries for five targets, the two installers and
+the Homebrew formula, and `releases/latest` points at it. Every job of
+the release build passed the first time.
+
+Checked from what was published, not from the build: the README's
+installer command in fresh Ubuntu 22.04 containers, x86_64 and arm64,
+installs `tablecli` and `tablecli-duckdb`, which say 0.2.0 and run SQL
+piped in against a SQLite file. The macOS archive (Apple silicon), run
+from a scratch directory with settings of its own, opens a SQLite file,
+runs a DuckDB file through the plugin beside it, shows an analyzed plan
+from a MariaDB 11.4 server as a tree and leaves on a second `Ctrl+C`.
+The formula's four checksums are those of the release's archives. The
+Windows archive and the macOS one for Intel were built and published
+but not run. The plan,
+[docs/plans/release-0.2.0.md](docs/plans/release-0.2.0.md), is done.
+
 ### 2026-12-04 — Version 0.2.0
 
 Milestones 28 to 31 are released as 0.2.0, as planned in
