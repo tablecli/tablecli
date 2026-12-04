@@ -217,6 +217,12 @@ and the plan view is tested on every database against plans from real
 servers, wraps a long step under itself and has a recording: see
 [milestone-31.md](milestone-31.md).
 
+## Release 0.2.0
+
+Milestones 28 to 31 as one version: the checks before it, the version
+and its notes, the tag, what to verify once published, and what is left
+for 0.2.1 (older Linux): see [release-0.2.0.md](release-0.2.0.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete

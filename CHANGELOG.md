@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Release 0.2.0 is planned
+
+Milestones 28 to 31 go out as 0.2.0: a minor version, since features
+were added and the settings files, the plugin protocol and the state
+database stayed compatible. That was tried, not assumed: tabs saved by
+0.1.0 open in this build, and tabs saved by this build (a diagram at
+two steps, a chart, a dashboard) open in 0.1.0 without an error.
+Support for older Linux is left for 0.2.1, because it changes how the
+release is built and deserves a trial run of its own. The steps are in
+[docs/plans/release-0.2.0.md](docs/plans/release-0.2.0.md).
+
 ### 2026-12-04 — Captured plans keep their line endings on Windows
 
 The Windows CI job failed on `clickhouse_plans_are_shown_as_they_came`:
