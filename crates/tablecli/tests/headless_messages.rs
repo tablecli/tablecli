@@ -34,12 +34,16 @@ async fn messages_go_to_stderr_and_the_rows_to_stdout() {
     };
     let home = temp_dir("headless-messages");
     // The server may still be starting.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + tablecli_testdb::SERVER_WAIT;
     while !tablecli(&home, &[&pg.url, "-e", "select 1"])
         .status
         .success()
     {
-        assert!(Instant::now() < deadline, "the server never answered");
+        assert!(
+            Instant::now() < deadline,
+            "the server did not answer in {} s",
+            tablecli_testdb::SERVER_WAIT.as_secs()
+        );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let sql = "DO $$ BEGIN RAISE NOTICE 'first %', 1; RAISE WARNING 'then'; END $$; \

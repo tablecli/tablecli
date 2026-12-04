@@ -272,6 +272,20 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — Tests wait up to three minutes for a database container to answer
+
+Two MySQL tests failed on a loaded machine (the whole suite and its
+containers running at once) with "the test server did not accept
+connections": the container had logged that it was ready, but did not
+accept connections within the 30 s that `eventually` in `tablecli-testdb`
+allowed. Passing alone afterwards, they had waited for the clock, not for
+the server. The wait is still about the server answering (a connection,
+retried every 250 ms, that ends the wait as soon as it succeeds), with a
+deadline of three minutes (`tablecli_testdb::SERVER_WAIT`), and the panic
+now says how long it waited and how many tries it made, with the last
+error. The binary's tests that wait for a server the same way (through
+`tablecli -e "select 1"`) use the same deadline.
+
 ### 2026-12-04 — A closed terminal ends tablecli with `SIGHUP`, never an error or a hang
 
 Closing the terminal's window sends `SIGHUP`, and tablecli ends the way

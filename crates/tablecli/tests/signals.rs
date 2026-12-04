@@ -465,16 +465,21 @@ fn fake_ssh(home: &Path) -> (String, PathBuf) {
     (path, home.join("ssh.log"))
 }
 
-/// Waits until the server at `url` answers: a container can take a moment
+/// Waits until the server at `url` answers: a container can take a while
 /// to accept connections.
 async fn accepts_connections(home: &Path, url: &str) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + tablecli_testdb::SERVER_WAIT;
     loop {
         let ok = output(tablecli(home).arg(url).args(["-e", "select 1"]));
         if ok.status.success() {
             return;
         }
-        assert!(Instant::now() < deadline, "{}", stderr(&ok));
+        assert!(
+            Instant::now() < deadline,
+            "no answer in {} s: {}",
+            tablecli_testdb::SERVER_WAIT.as_secs(),
+            stderr(&ok)
+        );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }

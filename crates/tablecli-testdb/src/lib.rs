@@ -262,20 +262,30 @@ pub async fn sqlserver() -> Option<TestDb> {
     })
 }
 
-/// Retries `attempt` for up to 30 seconds: a container can log that it is
-/// ready a moment before it accepts connections.
+/// How long a test waits for a server it started to answer. Generous: on
+/// a loaded machine (the whole suite and its containers at once) a MySQL
+/// container took more than 30 s between logging that it was ready and
+/// accepting connections. A server that answers ends the wait at once.
+pub const SERVER_WAIT: Duration = Duration::from_secs(180);
+
+/// Retries `attempt` until it succeeds, for up to [`SERVER_WAIT`]: a
+/// container can log that it is ready a while before it accepts
+/// connections. Panics with how long it waited and the last error.
 pub async fn eventually<T, E: std::fmt::Display, F, Fut>(mut attempt: F) -> T
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let started = tokio::time::Instant::now();
+    let mut tries = 0u32;
     loop {
+        tries += 1;
         match attempt().await {
             Ok(v) => return v,
-            Err(e) if tokio::time::Instant::now() >= deadline => {
-                panic!("the test server did not accept connections: {e}")
-            }
+            Err(e) if started.elapsed() >= SERVER_WAIT => panic!(
+                "the test server did not accept connections in {} s ({tries} tries); the last: {e}",
+                started.elapsed().as_secs()
+            ),
             Err(_) => tokio::time::sleep(Duration::from_millis(250)).await,
         }
     }
