@@ -91,7 +91,8 @@ install, delete `tablecli-duckdb`: everything else works.
   isn't encrypted or verified.
 - 🎨 **Themes:** dark, light, nord, gruvbox, dracula, solarized; preview
   with `:theme`, change any colour.
-- 🤖 **Scriptable:** `tablecli db -e "select …"` prints CSV, JSON or a table.
+- 🤖 **Scriptable:** `tablecli db -e "select …"`, or SQL piped in, prints CSV,
+  JSON or a table.
 
 ![tablecli dashboard on Postgres: the overview with figures over time, sessions, a blocked query freed from the Locks page, and the Maintenance page](docs/demo/dashboard.gif)
 

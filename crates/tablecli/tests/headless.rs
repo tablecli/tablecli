@@ -244,3 +244,116 @@ fn a_project_path_is_relative_to_the_project() {
     assert_eq!(stdout(&out), "a\n1\n");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `tablecli args…` with `input` on its standard input (a pipe), or
+/// nothing there at all (`None`: as a launcher without a terminal gives).
+fn tablecli_with_stdin(home: &Path, cwd: &Path, args: &[&str], input: Option<&str>) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tablecli"))
+        .args(args)
+        .current_dir(cwd)
+        .env("TABLECLI_CONFIG_DIR", home.join("config"))
+        .env("TABLECLI_STATE_DIR", home.join("state"))
+        .env_remove("TABLECLI_LOG")
+        .env_remove("RUST_LOG")
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("tablecli runs");
+    if let Some(text) = input {
+        // Dropped at the end of the statement: the pipe is closed.
+        child
+            .stdin
+            .take()
+            .expect("a pipe")
+            .write_all(text.as_bytes())
+            .expect("stdin is read");
+    }
+    child.wait_with_output().expect("tablecli ends")
+}
+
+/// SQL piped in runs, as it does in other database consoles: without
+/// `-e` or `-f`, with `-f -`, and with `--format`. Before, the interface
+/// started on a pipe it could read no key from and sat on an empty screen.
+#[test]
+fn sql_piped_in_runs() {
+    let root = temp_dir("piped");
+    let home = root.join("home");
+    let db = root.join("s.db");
+    sqlite_file(&db, 7);
+    let db_arg = db.to_str().expect("a UTF-8 path");
+    for args in [
+        vec![db_arg],
+        vec![db_arg, "-f", "-"],
+        vec![db_arg, "-e", "-"],
+    ] {
+        let out = tablecli_with_stdin(&home, &root, &args, Some("select a from t;\n"));
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "a\n7\n", "{args:?}");
+    }
+    // Several statements, and a format, as with a file.
+    let out = tablecli_with_stdin(
+        &home,
+        &root,
+        &[db_arg, "--format", "jsonl"],
+        Some("select a from t; select a + 1 as b from t"),
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "{\"a\":7}\n{\"b\":8}\n");
+    // A statement that fails is a failure, said on standard error.
+    let out = tablecli_with_stdin(&home, &root, &[db_arg], Some("select * from nope"));
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("nope"), "{}", stderr(&out));
+    // Read-only holds for what is piped in.
+    let out = tablecli_with_stdin(
+        &home,
+        &root,
+        &["--read-only", db_arg],
+        Some("delete from t"),
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("read-only"), "{}", stderr(&out));
+    let out = tablecli_with_stdin(&home, &root, &[db_arg], Some("select a from t"));
+    assert_eq!(stdout(&out), "a\n7\n", "the row is still there");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Without a terminal on standard input there is no interface to start:
+/// tablecli says what it needs and ends, where it used to hang.
+#[test]
+fn without_a_terminal_tablecli_says_so_and_ends() {
+    let root = temp_dir("no-terminal");
+    let home = root.join("home");
+    let db = root.join("s.db");
+    sqlite_file(&db, 1);
+    let db_arg = db.to_str().expect("a UTF-8 path");
+    // SQL, and nowhere to run it.
+    let out = tablecli_with_stdin(&home, &root, &[], Some("select 0"));
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("needs a target"), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    // Nothing on standard input, in a script: nothing to run, and nothing
+    // said (an empty pipe is not an error).
+    for input in [None, Some(""), Some("  \n")] {
+        let out = tablecli_with_stdin(&home, &root, &[db_arg], input);
+        assert!(out.status.success(), "{input:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{input:?}");
+        assert_eq!(stderr(&out), "", "{input:?}");
+    }
+    // The password and the SQL can't both come from standard input.
+    let out = tablecli_with_stdin(
+        &home,
+        &root,
+        &[db_arg, "--password-stdin", "-f", "-"],
+        Some("secret\nselect 1"),
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("both read stdin"), "{}", stderr(&out));
+    let _ = std::fs::remove_dir_all(&root);
+}

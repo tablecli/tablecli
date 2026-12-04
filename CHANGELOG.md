@@ -143,6 +143,33 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — SQL piped in runs, and tablecli never sits on a pipe
+
+`echo "select 0" | tablecli` was reported as "appeared to crash": the
+interface started with a pipe on standard input, from which no key can
+come, and sat on an empty full screen until killed. With the output
+redirected instead (`tablecli db > out.txt`) it ended on `Device not
+configured (os error 6)`.
+
+- **Standard input that isn't a terminal is SQL to run**, as in other
+  database consoles: `echo "select 1" | tablecli db` and `tablecli db <
+  file.sql` do what `-e -` does, `-f -` reads standard input too, and
+  `--format` applies. Why not start the interface on the terminal behind
+  the pipe: what is piped in would be thrown away, which is never what
+  was meant.
+- **Without a target** it says it took standard input for SQL and what it
+  needs. **With nothing there** (a launcher that gives no terminal, an
+  empty pipe) it runs nothing and ends with success; it explains only
+  when its output is a terminal, so an empty pipe in a script is as
+  silent as it is elsewhere.
+- **The interface with its output redirected** says it needs a terminal
+  and how to run SQL without one.
+
+Read-only mode, the timeout and the exit codes are those of `-e`. Tests
+run the binary on a pipe (they fail without the change); the cases that
+need a real terminal on one side were checked by hand. Recorded as task
+30.6 of [milestone 30](docs/plans/milestone-30.md).
+
 ### 2026-12-03 — `F` fits one column
 
 When the columns do not all fit, none gets spare room, and a long value

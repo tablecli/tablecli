@@ -22,6 +22,7 @@ the mouse from something on screen, and names from the database are data.
 | 30.3 | A diagram at three levels of detail | Planned |
 | 30.4 | A table and what is around it, and jumps | Planned |
 | 30.5 | Docs | Planned |
+| 30.6 | SQL piped in runs | Done |
 
 ## 30.1 Columns use the width there is
 
@@ -140,6 +141,28 @@ schema.
 table: detail, around a table, jumps), the README's feature list (the
 diagram entry), the feature checklist, and the recording of the main demo
 if the diagram part of it no longer shows what the feature does.
+
+## 30.6 SQL piped in runs
+
+Added on 2026-12-04, from the same reader: `echo "select 0" | tablecli`
+"did not work, and appeared to crash". It entered the full screen, could
+read no key from a pipe, and sat on an empty screen; with the output
+redirected it ended on `Device not configured (os error 6)`.
+
+- Whenever standard input isn't a terminal, tablecli runs what it holds
+  as SQL, as `-e -` does, and never starts the interface: `echo … |
+  tablecli db`, `tablecli db < file.sql`. `-f -` reads it too, and
+  `--format` applies.
+- Without a target it says that it took standard input for SQL and what
+  it needs. With nothing on standard input it runs nothing and ends; it
+  says why only when a person is there to read it (a terminal on the
+  output), so an empty pipe in a script stays silent.
+- The interface with its output redirected says it needs a terminal and
+  how to run SQL without one.
+- Read-only mode, the timeout and the exit codes are those of `-e`.
+
+Done, with tests that run the binary on a pipe, and by hand in a
+terminal for the cases a test's pipe cannot make.
 
 ## Checked by doing
 

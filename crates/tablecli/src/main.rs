@@ -81,11 +81,13 @@ struct Cli {
     limit: Option<u64>,
 
     /// Run SQL without the TUI and print the results (`-` reads stdin).
-    /// Needs a target.
+    /// Needs a target. SQL piped in (`echo "select 1" | tablecli db`,
+    /// `tablecli db < run.sql`) runs the same way, without -e or -f.
     #[arg(short = 'e', long, value_name = "SQL", conflicts_with = "file")]
     execute: Option<String>,
 
-    /// Run a SQL file without the TUI and print the results.
+    /// Run a SQL file without the TUI and print the results (`-` reads
+    /// stdin).
     #[arg(short = 'f', long, value_name = "PATH")]
     file: Option<std::path::PathBuf>,
 
@@ -94,9 +96,9 @@ struct Cli {
     #[arg(long, requires = "sql_input")]
     password_stdin: bool,
 
-    /// Output of -e/-f: table (default on a terminal), csv (default when
-    /// piped), tsv, json or jsonl.
-    #[arg(long, value_name = "FORMAT", requires = "sql_input")]
+    /// Output of -e/-f and of SQL piped in: table (default on a
+    /// terminal), csv (default when piped), tsv, json or jsonl.
+    #[arg(long, value_name = "FORMAT")]
     format: Option<headless::OutputFormat>,
 
     /// Maximum memory a result set may use, in MiB (0 = unlimited). Past it
@@ -442,6 +444,28 @@ fn main() -> ExitCode {
         (target, None) => target,
     };
 
+    // Checked before anything runs, whichever way tablecli then goes.
+    let crash = match cli.crash.as_deref().map(Crash::parse) {
+        None => None,
+        Some(Some(crash)) => Some(crash),
+        Some(None) => {
+            eprintln!("tablecli: --crash takes start, main:SECONDS or worker:SECONDS");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    // SQL piped in (`echo "select 1" | tablecli db`, `tablecli db < run.sql`)
+    // runs like `-e -`. With something other than a terminal on standard
+    // input there are no keys to read: the interface could only sit there
+    // on an empty screen.
+    let piped = {
+        use std::io::IsTerminal;
+        cli.execute.is_none() && cli.file.is_none() && !std::io::stdin().is_terminal()
+    };
+    if piped {
+        cli.execute = Some("-".to_owned());
+    }
+
     if cli.execute.is_some() || cli.file.is_some() {
         let all = project
             .as_ref()
@@ -451,7 +475,21 @@ fn main() -> ExitCode {
             .flatten()
             .chain(profiles.iter().flat_map(|p| p.list().to_vec()))
             .collect::<Vec<_>>();
-        return headless_main(cli, target, &all, startup.map(|(sql, _)| sql));
+        return headless_main(cli, target, &all, startup.map(|(sql, _)| sql), piped);
+    }
+    if cli.format.is_some() {
+        eprintln!("tablecli: --format is for SQL run with -e, -f or piped in");
+        return ExitCode::FAILURE;
+    }
+    {
+        use std::io::IsTerminal;
+        if !std::io::stdout().is_terminal() {
+            eprintln!(
+                "tablecli: the interface needs a terminal on standard output; \
+                 to run SQL without one, use -e, -f or pipe the SQL in"
+            );
+            return ExitCode::FAILURE;
+        }
     }
 
     // A small runtime: the UI loop plus I/O-bound database tasks.
@@ -498,14 +536,6 @@ fn main() -> ExitCode {
     .chain(theme_errors)
     .collect();
 
-    let crash = match cli.crash.as_deref().map(Crash::parse) {
-        None => None,
-        Some(Some(crash)) => Some(crash),
-        Some(None) => {
-            eprintln!("tablecli: --crash takes start, main:SECONDS or worker:SECONDS");
-            return ExitCode::FAILURE;
-        }
-    };
     let read_only = cli.read_only;
     let query_timeout = cli
         .timeout
@@ -565,17 +595,28 @@ fn main() -> ExitCode {
     }
 }
 
-/// `-e` / `-f`: runs SQL without the TUI (see `headless.rs`).
+/// `-e` / `-f`, or SQL on standard input (`piped`): runs SQL without the
+/// TUI (see `headless.rs`).
 fn headless_main(
     cli: Cli,
     target: Option<StartTarget>,
     profiles: &[tablecli_store::Profile],
     startup: Option<String>,
+    piped: bool,
 ) -> ExitCode {
     let Some(target) = target else {
-        eprintln!("tablecli: -e/-f need a target: a saved connection, a file or a URL");
+        if piped {
+            eprintln!(
+                "tablecli: standard input isn't a terminal, so tablecli runs it as SQL, \
+                 which needs a target: a saved connection, a file or a URL \
+                 (echo \"select 1\" | tablecli TARGET)"
+            );
+        } else {
+            eprintln!("tablecli: -e/-f need a target: a saved connection, a file or a URL");
+        }
         return ExitCode::FAILURE;
     };
+    let file_is_stdin = cli.file.as_deref().is_some_and(|p| p.as_os_str() == "-");
     let target = match target {
         StartTarget::Adhoc(adapter, parsed) => headless::Target {
             adapter,
@@ -607,8 +648,11 @@ fn headless_main(
     };
     let mut target = target;
     if cli.password_stdin {
-        if cli.execute.as_deref() == Some("-") {
-            eprintln!("tablecli: --password-stdin and -e - both read stdin; use -f for the SQL");
+        if cli.execute.as_deref() == Some("-") || file_is_stdin {
+            eprintln!(
+                "tablecli: --password-stdin and SQL on stdin both read stdin; \
+                 use -f FILE for the SQL"
+            );
             return ExitCode::FAILURE;
         }
         let Some(key) = connections::secret_keys(target.adapter).first().copied() else {
@@ -632,15 +676,25 @@ fn headless_main(
         target.profile_id = None;
         target.password_command = None;
     }
+    let from_stdin = || {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut s).map(|_| s)
+    };
     let sql = match (&cli.execute, &cli.file) {
-        (Some(e), _) if e == "-" => {
-            let mut s = String::new();
-            if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut s) {
+        (Some(e), _) if e == "-" => match from_stdin() {
+            Ok(s) => s,
+            Err(e) => {
                 eprintln!("tablecli: reading stdin: {e}");
                 return ExitCode::FAILURE;
             }
-            s
-        }
+        },
+        (None, Some(_)) if file_is_stdin => match from_stdin() {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("tablecli: reading stdin: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
         (Some(e), _) => e.clone(),
         (None, Some(path)) => match std::fs::read_to_string(path) {
             Ok(s) => s,
@@ -651,6 +705,19 @@ fn headless_main(
         },
         (None, None) => unreachable!("headless_main runs with -e or -f"),
     };
+    if piped && sql.trim().is_empty() {
+        // Nothing came in: a launcher that gives no terminal (`xargs`, a
+        // desktop shortcut), not a script. Said only to a person, so an
+        // empty pipe in a script stays silent, as it is in psql.
+        use std::io::IsTerminal;
+        if std::io::stdout().is_terminal() || std::io::stderr().is_terminal() {
+            eprintln!(
+                "tablecli: nothing to run: standard input isn't a terminal and holds no SQL \
+                 (the interface needs a terminal on standard input)"
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
     // A data file: its view is created first, by tablecli (only the user's
     // results print).
     let setup = startup.and_then(|s| s.lines().next().map(str::to_owned));

@@ -30,15 +30,19 @@ tablecli app.db -e "select * from users"   # no TUI: run SQL, print results (bel
 ### Scripts (no TUI)
 
 `-e "SQL"` runs statements and prints their results instead of opening the
-TUI; `-f file.sql` reads them from a file, `-e -` from stdin. The target
-works as usual, so `tablecli "prod" -e …` takes the saved connection's
-password from the keychain or its `password_command`.
+TUI; `-f file.sql` reads them from a file, `-e -` or `-f -` from stdin.
+SQL piped in runs the same way without either: whenever standard input
+isn't a terminal, tablecli runs what it holds and never opens the TUI
+(with nothing there, it runs nothing and ends). The target works as
+usual, so `tablecli "prod" -e …` takes the saved connection's password
+from the keychain or its `password_command`.
 
 ```sh
 tablecli app.db -e "select * from users"                 # a table on a terminal
 tablecli app.db -e "select * from users" > users.csv     # CSV when piped
 tablecli "local pg" -f report.sql --format jsonl | jq .  # any of table, csv, tsv, json, jsonl
-echo "select count(*) from orders" | tablecli app.db -e -
+echo "select count(*) from orders" | tablecli app.db      # piped in: no -e needed
+tablecli app.db < migrate.sql                             # or redirected
 ```
 
 - Every result set is printed, in order: separated by a blank line (JSON
