@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Captured plans keep their line endings on Windows
+
+The Windows CI job failed on `clickhouse_plans_are_shown_as_they_came`:
+the captured plan was checked out with CRLF line endings there, and the
+test compares the reader's text with the file byte for byte. A
+`.gitattributes` rule keeps the files under `explain/*_plans/` with the
+line endings they were committed with, on every platform.
+
 ### 2026-12-04 — The MySQL TLS test waits for the server to count the refused attempt
 
 `prefer_reports_tls_and_never_retries_after_an_auth_error` failed in two

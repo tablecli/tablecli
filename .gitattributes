@@ -1,0 +1,4 @@
+# Plans captured from real servers are test data, compared byte for byte
+# with what the readers produce: keep their line endings as committed on
+# every platform.
+crates/tablecli/src/explain/*_plans/* text eol=lf
