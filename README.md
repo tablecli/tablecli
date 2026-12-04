@@ -64,9 +64,12 @@ install, delete `tablecli-duckdb`: everything else works.
 
 - 🗂️ **Catalog:** browse and search tables and columns; structure, keys and
   definitions.
-- 🧭 **ER diagrams:** `:erd` draws tables and their foreign keys right in
-  the terminal, for a whole schema or a few tables; find a table, open it,
-  copy the Mermaid. Mermaid `erDiagram` files draw too, no database needed.
+- 🧭 **ER diagrams:** the **Diagram** row under a connection draws its
+  tables and their foreign keys right in the terminal; read a large schema
+  around one table (one or two steps away), jump from table to table and
+  back, and condense the boxes to keys or names. Find a table, open it,
+  copy the Mermaid. Mermaid `erDiagram` files draw too, no database
+  needed.
 - ✍️ **Editor:** highlighting, schema-aware autocomplete, formatting, vim
   keys, history and saved queries.
 - 📊 **Results:** sort, filter, follow foreign keys, edit cells, JSON as a

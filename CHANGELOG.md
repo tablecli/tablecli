@@ -228,7 +228,16 @@ cut, each up to its widest value (milestone 30.1):
   the rows' version counter, which also changes on edits and sorts and
   would have measured the whole sample again for each streamed batch.
 
-### 2026-12-03 — A plan from the first feedback: the diagram and the grid's widths
+### 2026-12-03 — The diagram's docs: where it is, its levels, around a table
+
+`docs/usage.md` describes the Diagram row under a connection, `a` and
+Diagram around this table in the catalog, `:erd name++`, the first row's
+labels (detail, around, back and forward), the jump mark and its key,
+what is saved with a tab, and that jumps ask the database nothing. The
+README's diagram entry says it is a row in the catalog and is read
+around a table; the feature checklist lists the diagram. The grid's
+widths (the rest of milestone 30's docs) follow with that change.
+
 ### 2026-12-03 — A table and what is around it, and jumps from table to table
 
 A diagram of a large schema is now read around a table. `:erd orders+`,

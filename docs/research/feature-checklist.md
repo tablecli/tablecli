@@ -52,6 +52,7 @@ described in [modeless-keymap.md](modeless-keymap.md). Status: **has**,
 | Refresh | has | |
 | Tooltips on truncated names | missing | |
 | On-disk catalog cache | has | |
+| Entity-relationship diagram | has | a Diagram row under each connection and in a table's menu; around a table at one or two steps, jumps and back, three levels of detail; Mermaid text |
 
 ## Adapters
 

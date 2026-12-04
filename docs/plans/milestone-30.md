@@ -179,6 +179,10 @@ table: detail, around a table, jumps), the README's feature list (the
 diagram entry), the feature checklist, and the recording of the main demo
 if the diagram part of it no longer shows what the feature does.
 
+The diagram's part is written: `docs/usage.md` (the Diagram row, the
+catalog row, the action names), the README's diagram entry and the
+feature checklist. The grid's widths and the recording remain.
+
 ## 30.6 SQL piped in runs
 
 Added on 2026-12-04, from the same reader: `echo "select 0" | tablecli`
