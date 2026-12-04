@@ -108,7 +108,17 @@ fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
-/// The root element of `xml`.
+/// How deep elements may nest. Each operator is a `RelOp` and the element
+/// of its kind (`NestedLoops`, `Hash`, …), below a handful of wrappers: so
+/// about 600 operators, one inside the other. That is far more than a real
+/// plan has, and little enough that reading one, which recurses through
+/// the operators, fits in a tokio worker's 2 MiB stack even in a debug
+/// build (the tests read 600 on such a stack). It bounds the recursion of
+/// everything here that walks the elements (and of their drop).
+const MAX_ELEMENTS_DEEP: usize = 1216;
+
+/// The root element of `xml`. Reading is a loop, not a recursion; a
+/// document nested deeper than [`MAX_ELEMENTS_DEEP`] is refused.
 fn parse(xml: &str) -> Result<Element, String> {
     let mut stack: Vec<Element> = vec![Element::default()];
     let mut rest = xml;
@@ -163,6 +173,8 @@ fn parse(xml: &str) -> Result<Element, String> {
                     if let Some(parent) = stack.last_mut() {
                         parent.children.push(element);
                     }
+                } else if stack.len() > MAX_ELEMENTS_DEEP {
+                    return Err("the plan is nested too deeply".into());
                 } else {
                     stack.push(element);
                 }

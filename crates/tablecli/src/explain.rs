@@ -14,6 +14,8 @@
 
 #[cfg(test)]
 mod captured;
+#[cfg(test)]
+mod hostile;
 mod mariadb;
 mod showplan;
 
@@ -236,7 +238,8 @@ impl Pg {
             .and_then(|p| num(p.get("Plan Rows")));
         let mut children = Vec::new();
         let mut below = 0.0;
-        for p in plans.into_iter().flatten() {
+        // A step is an object: anything else in the list is not one.
+        for p in plans.into_iter().flatten().filter(|p| p.is_object()) {
             let runs = match (relation(p), str_of("Node Type"), outer_rows) {
                 _ if analyze => 1.0,
                 (Some("Inner"), Some("Nested Loop"), Some(r)) => times * r.max(0.0),
@@ -276,34 +279,60 @@ impl Pg {
     }
 }
 
-/// SQLite's `EXPLAIN QUERY PLAN` rows: (id, parent, _, detail).
-fn sqlite_tree(rows: &[Vec<Value>]) -> Vec<Node> {
-    fn build(rows: &[(i64, i64, String)], parent: i64) -> Vec<Node> {
-        rows.iter()
-            .filter(|(_, p, _)| *p == parent)
-            .map(|(id, _, detail)| Node {
+/// The most levels a plan tree is drawn with. Postgres and MariaDB plans
+/// can't be deeper (`serde_json` reads no more than 128 levels of JSON)
+/// and SQL Server's are bounded when read ([`showplan`]); SQLite's rows
+/// name their parents, so a plan deeper than this is refused. It bounds
+/// the recursion of the readers and of [`draw`].
+const MAX_DEPTH: usize = 1000;
+
+/// SQLite's `EXPLAIN QUERY PLAN` rows: (id, parent, _, detail). Rows of
+/// another shape are an error; a row that names itself or an ancestor as
+/// its parent is drawn once.
+fn sqlite_tree(rows: &[Vec<Value>]) -> Result<Vec<Node>, String> {
+    use std::collections::{BTreeMap, HashSet};
+    /// Depth: [`MAX_DEPTH`] levels.
+    fn build(
+        by_parent: &BTreeMap<i64, Vec<(i64, String)>>,
+        parent: i64,
+        depth: usize,
+        seen: &mut HashSet<i64>,
+    ) -> Result<Vec<Node>, String> {
+        let mut out = Vec::new();
+        for (id, detail) in by_parent.get(&parent).into_iter().flatten() {
+            if !seen.insert(*id) {
+                continue;
+            }
+            if depth > MAX_DEPTH {
+                return Err(format!("the plan is more than {MAX_DEPTH} levels deep"));
+            }
+            out.push(Node {
                 label: detail.clone(),
-                children: build(rows, *id),
+                children: build(by_parent, *id, depth + 1, seen)?,
                 ..Node::default()
-            })
-            .collect()
+            });
+        }
+        Ok(out)
     }
     let int = |v: Option<&Value>| match v {
-        Some(Value::Int(i)) => *i,
-        Some(v) => v.to_string().parse().unwrap_or(0),
-        None => 0,
+        Some(Value::Int(i)) => Some(*i),
+        Some(v) => v.to_string().parse().ok(),
+        None => None,
     };
-    let rows: Vec<(i64, i64, String)> = rows
-        .iter()
-        .map(|r| {
-            (
-                int(r.first()),
-                int(r.get(1)),
-                r.get(3).map(ToString::to_string).unwrap_or_default(),
-            )
-        })
-        .collect();
-    build(&rows, 0)
+    let mut by_parent: BTreeMap<i64, Vec<(i64, String)>> = BTreeMap::new();
+    for r in rows {
+        let (Some(id), Some(parent), Some(detail)) = (int(r.first()), int(r.get(1)), r.get(3))
+        else {
+            return Err("not a SQLite query plan".into());
+        };
+        by_parent
+            .entry(parent)
+            .or_default()
+            .push((id, detail.to_string()));
+    }
+    // The top steps' parent is 0; a step can't be its own ancestor.
+    let mut seen = HashSet::from([0]);
+    build(&by_parent, 0, 1, &mut seen)
 }
 
 /// The heaviest step's own work, to mark it.
@@ -314,8 +343,15 @@ fn heaviest(nodes: &[Node]) -> f64 {
         .fold(0.0, f64::max)
 }
 
+/// Text from a plan as it may be drawn: no control characters, so none
+/// reaches the terminal and a line break can't split a step.
+fn clean(s: &str) -> String {
+    s.chars().map(crate::ui::printable).collect()
+}
+
 /// Draws `nodes` under `prefix`; a single step at the top (`root`) has no
-/// branch, the steps under it do.
+/// branch, the steps under it do. Depth: the readers build no tree deeper
+/// than [`MAX_DEPTH`].
 fn draw(out: &mut String, nodes: &[Node], prefix: &str, top: f64, root: bool) {
     for (i, n) in nodes.iter().enumerate() {
         let last = i + 1 == nodes.len();
@@ -334,9 +370,9 @@ fn draw(out: &mut String, nodes: &[Node], prefix: &str, top: f64, root: bool) {
         let detail = if n.detail.is_empty() {
             String::new()
         } else {
-            format!("  ({})", n.detail)
+            format!("  ({})", clean(&n.detail))
         };
-        let _ = writeln!(out, "{prefix}{branch}{}{detail}{mark}", n.label);
+        let _ = writeln!(out, "{prefix}{branch}{}{detail}{mark}", clean(&n.label));
         draw(out, &n.children, &format!("{prefix}{more}"), top, false);
     }
 }
@@ -382,6 +418,7 @@ fn plan_text(dialect: Dialect, rows: &[Vec<Value>], analyze: bool) -> Result<Str
             let root = v
                 .get(0)
                 .and_then(|p| p.get("Plan"))
+                .filter(|p| p.is_object())
                 .ok_or("unexpected plan format")?;
             let mut text = tree_text(&[Pg::new(root, analyze).node(root, 1.0, 1.0).0]);
             if let Some(t) = num(v.get(0).and_then(|p| p.get("Execution Time"))) {
@@ -389,7 +426,8 @@ fn plan_text(dialect: Dialect, rows: &[Vec<Value>], analyze: bool) -> Result<Str
             }
             Ok(text)
         }
-        Dialect::Sqlite => Ok(tree_text(&sqlite_tree(rows))),
+        Dialect::Sqlite if rows.is_empty() => Err("no plan".into()),
+        Dialect::Sqlite => Ok(tree_text(&sqlite_tree(rows)?)),
         // Trees already: the last column of each row, as printed.
         _ => Ok(rows
             .iter()

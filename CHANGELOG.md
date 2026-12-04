@@ -282,6 +282,25 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — Plans no server should send: errors, not crashes
+
+Tests that feed every plan reader what no server should send found
+three ways to crash or garble the plan view. SQLite's rows name each
+step's parent: rows of another shape read as steps whose parent was
+themselves, and the tree went on until the stack overflowed. Such rows
+are now an error ("not a SQLite query plan"), a step that is its own
+ancestor is drawn once, and a tree deeper than 1,000 levels is
+refused; the rows are grouped by parent first, so 5,000 steps take no
+longer than they should. SQL Server's plan is read without recursion,
+but the steps built from it are not: a document nested past about 600
+operators is now refused instead of overflowing the stack of the
+thread reading it. And names and conditions from Postgres, SQLite and
+SQL Server plans went into the tree as they came: a line break split
+a step over two lines, as MariaDB's reader already prevented. Control
+characters are now drawn as visible symbols in every tree. A Postgres
+`Plan` that is not an object is an error, and what in a list of steps
+is not a step is left out.
+
 ### 2026-12-04 — `:explain analyze` on ClickHouse says it has none
 
 ClickHouse's `EXPLAIN` has no `ANALYZE`: `:explain analyze` sent

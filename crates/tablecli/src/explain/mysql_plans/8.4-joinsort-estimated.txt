@@ -1,0 +1,7 @@
+-> Sort: spent DESC
+    -> Stream results  (cost=757 rows=5)
+        -> Group aggregate: count(0), sum(o.total)  (cost=757 rows=5)
+            -> Nested loop inner join  (cost=596 rows=1610)
+                -> Filter: (c.city <> 'west')  (cost=32.9 rows=161)
+                    -> Covering index range scan on c using city_idx over (NULL < city < 'west') OR ('west' < city)  (cost=32.9 rows=161)
+                -> Index lookup on o using customer_idx (customer_id=c.id)  (cost=2.51 rows=10)
