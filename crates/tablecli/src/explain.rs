@@ -557,7 +557,21 @@ impl App {
         });
     }
 
-    pub(crate) fn on_explained(&mut self, analyze: bool, result: Result<String, String>) {
+    /// A plan from `session` arrived: the overlay, or the error.
+    pub(crate) fn on_explained(
+        &mut self,
+        session: crate::ui::catalog::SessionId,
+        analyze: bool,
+        result: Result<String, String>,
+    ) {
+        // Trees (ours, MySQL's, ClickHouse's indented lines) wrap under
+        // each step's text; DuckDB draws boxes side by side, and a
+        // plugin's plan is of a form not known here: as text.
+        let dialect = self.sessions.get(session).map(|s| s.adapter.info().dialect);
+        let kind = match dialect {
+            Some(Dialect::DuckDb | Dialect::Ansi) | None => crate::app::CellKind::Text,
+            Some(_) => crate::app::CellKind::Plan,
+        };
         match result {
             Ok(text) => {
                 self.status = None;
@@ -565,7 +579,7 @@ impl App {
                     title: if analyze { "Plan (analyzed)" } else { "Plan" }.into(),
                     text,
                     scroll: 0,
-                    kind: crate::app::CellKind::Text,
+                    kind,
                     tree: None,
                 });
             }

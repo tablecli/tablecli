@@ -259,12 +259,17 @@ async fn a_plan_opens_the_overlay_and_copies_as_text() {
         let expected = super::plan_text(Dialect::Postgres, &[vec![Value::text(plan)]], analyze)
             .expect("a plan");
         let Some(Overlay::Cell {
-            title: shown, text, ..
+            title: shown,
+            text,
+            kind,
+            ..
         }) = &s.app.overlay
         else {
             panic!("no overlay: {}", status(&s));
         };
         assert_eq!(shown, title);
+        // Drawn as a tree: a long step wraps under its own text.
+        assert_eq!(*kind, crate::app::CellKind::Plan);
         assert_eq!(*text, expected);
         // The steps, then for an analysed plan the time: one line each.
         assert_eq!(text.lines().count(), if analyze { 10 } else { 8 }, "{text}");

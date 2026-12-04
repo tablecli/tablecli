@@ -547,6 +547,9 @@ pub(crate) enum CellKind {
     Json,
     /// SQL (a definition), coloured like the editor.
     Sql(tablecli_core::Dialect),
+    /// A query plan as a tree, one line a step: a step wider than the
+    /// viewer goes on under its own text ([`crate::ui::plan`]).
+    Plan,
 }
 
 /// Lines (or rows) one wheel notch moves, everywhere.
@@ -924,7 +927,7 @@ impl App {
                 result,
             } => {
                 self.release_turn(session, Holder::Explain);
-                self.on_explained(analyze, result);
+                self.on_explained(session, analyze, result);
             }
             Msg::Counted {
                 tab,

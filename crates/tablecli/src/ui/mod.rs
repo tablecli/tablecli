@@ -16,6 +16,7 @@ pub(crate) mod json_tree;
 pub(crate) mod labels;
 pub(crate) mod menu_list;
 pub(crate) mod modal;
+pub(crate) mod plan;
 pub(crate) mod results;
 pub(crate) mod rowview;
 #[cfg(test)]
@@ -1529,32 +1530,41 @@ fn draw_cell(
         );
         return;
     }
-    let paragraph = match kind {
-        crate::app::CellKind::Json => Paragraph::new(json::highlight(text, &theme)),
-        crate::app::CellKind::Sql(dialect) => {
-            Paragraph::new(editor::sql_text(text, dialect, &theme.syntax))
-        }
-        crate::app::CellKind::Text => Paragraph::new(text),
-    }
-    .wrap(Wrap { trim: false });
-    // Never scroll past the end.
     let body = Rect::new(
         inner.x,
         inner.y,
         inner.width.saturating_sub(1),
         inner.height,
     );
-    let total = paragraph.line_count(body.width) as u16;
-    *scroll = (*scroll).min(total.saturating_sub(body.height));
-    frame.render_widget(paragraph.scroll((*scroll, 0)), body);
+    let (paragraph, total) = if kind == crate::app::CellKind::Plan {
+        // Laid out here, each step going on under its own text, and only
+        // the rows in view built: a plan can have thousands of steps.
+        let width = usize::from(body.width);
+        let total = plan::rows(text, width);
+        let last = total.saturating_sub(usize::from(body.height));
+        *scroll = (*scroll).min(u16::try_from(last).unwrap_or(u16::MAX));
+        let rows = plan::window(text, width, usize::from(*scroll), usize::from(body.height));
+        (Paragraph::new(rows), total)
+    } else {
+        let paragraph = match kind {
+            crate::app::CellKind::Json => Paragraph::new(json::highlight(text, &theme)),
+            crate::app::CellKind::Sql(dialect) => {
+                Paragraph::new(editor::sql_text(text, dialect, &theme.syntax))
+            }
+            crate::app::CellKind::Text | crate::app::CellKind::Plan => Paragraph::new(text),
+        }
+        .wrap(Wrap { trim: false });
+        // Never scroll past the end.
+        let total = paragraph.line_count(body.width);
+        let last = total.saturating_sub(usize::from(body.height));
+        *scroll = (*scroll).min(u16::try_from(last).unwrap_or(u16::MAX));
+        (paragraph.scroll((*scroll, 0)), total)
+    };
+    frame.render_widget(paragraph, body);
     list_scrollbar(
         frame.buffer_mut(),
         right_track(area, inner.y, inner.height),
-        (
-            usize::from(total),
-            usize::from(*scroll),
-            usize::from(body.height),
-        ),
+        (total, usize::from(*scroll), usize::from(body.height)),
         &theme,
     );
 }

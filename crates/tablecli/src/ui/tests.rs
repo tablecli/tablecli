@@ -2038,3 +2038,168 @@ fn export_dialog_shows_formats() {
     h.click("JSON Lines");
     assert!(h.contains("query-1.jsonl"), "{}", h.screen());
 }
+
+/// A plan as `X` shows it (Postgres 15, the CTE plan of the captured
+/// ones), one line a step.
+const PLAN: &str = "Inner Hash Join  (3.54 ms · 0 rows · Hash Cond: (b.customer_id = c.id))
+├─ CTE big: HashAggregate  (3.31 ms · 2000 rows · Group Key: orders.customer_id)  ◀ most work
+│  └─ Seq Scan on orders  (0.73 ms · 20000 rows)
+├─ CTE Scan on big b  (3.54 ms · 0 rows · Filter: (spent > '600'::numeric))
+└─ Hash  (never executed)
+   └─ Seq Scan on customers c  (never executed)
+
+Execution time: 3.67 ms";
+
+fn plan_harness(width: u16, height: u16, text: &str) -> Harness {
+    let mut h = Harness::new(width, height);
+    h.app.dismiss_overlays();
+    h.app.overlay = Some(Overlay::Cell {
+        title: "Plan (analyzed)".into(),
+        text: text.into(),
+        scroll: 0,
+        kind: crate::app::CellKind::Plan,
+        tree: None,
+    });
+    h.draw();
+    h
+}
+
+/// The cell at (`x`, `y`).
+fn cell(h: &Harness, x: u16, y: u16) -> &str {
+    h.buf()[(x, y)].symbol()
+}
+
+/// At 80x24 a step wider than the overlay goes on under its own text,
+/// the tree's lines carried down beside it, broken between figures; the
+/// mark stays on its first line. Wide, each step is one line. Either way
+/// `c` copies one line a step.
+#[test]
+fn a_plan_wraps_under_each_step_at_80x24_and_is_whole_when_wide() {
+    let mut h = plan_harness(80, 24, PLAN);
+    let screen = h.screen();
+    let (x, y) = h.find("├─ CTE big: HashAggregate").expect("drawn");
+    assert!(h.row(y).contains("◀ most work"), "{screen}");
+    // Its figures: on the next lines, under its text, beside the line
+    // that goes on down to the next step at its level.
+    let mut below = y + 1;
+    while !h.row(below).contains("└─ Seq Scan on orders") {
+        assert_eq!(cell(&h, x, below), "│", "{screen}");
+        assert_eq!(cell(&h, x + 1, below), " ", "{screen}");
+        assert_eq!(cell(&h, x + 2, below), " ", "{screen}");
+        assert_ne!(cell(&h, x + 3, below), " ", "{screen}");
+        below += 1;
+        assert!(below < y + 4, "{screen}");
+    }
+    assert!(below > y + 1, "wrapped: {screen}");
+    assert!(
+        h.row(y)
+            .contains("HashAggregate  (3.31 ms · 2000 rows ·  ◀ most work"),
+        "{screen}"
+    );
+    assert!(
+        h.row(y + 1).contains("│  Group Key: orders.customer_id)"),
+        "{screen}"
+    );
+    // The steps' figures break between figures: each piece but the last
+    // ends with the separator.
+    let piece = |row: u16| {
+        let width = h.buf().area.width;
+        let cells: String = (x + 3..width).map(|cx| cell(&h, cx, row)).collect();
+        cells.split('│').next().unwrap_or("").trim_end().to_owned()
+    };
+    for row in y + 1..below - 1 {
+        assert!(piece(row).ends_with(" ·"), "{}\n{screen}", piece(row));
+    }
+    let (_, cte) = h
+        .find("├─ CTE Scan on big b  (3.54 ms · 0 rows ·")
+        .expect("drawn");
+    assert!(
+        h.row(cte + 1)
+            .contains("│  Filter: (spent > '600'::numeric))"),
+        "{screen}"
+    );
+    assert!(h.contains("Execution time: 3.67 ms"), "{screen}");
+    h.key(KeyCode::Char('c'));
+    let Some(Overlay::Cell { text, .. }) = &h.app.overlay else {
+        panic!("still open");
+    };
+    assert_eq!(text, PLAN, "copied as it is: one line a step");
+
+    let h = plan_harness(200, 40, PLAN);
+    for line in PLAN.lines().filter(|l| !l.is_empty()) {
+        assert!(h.contains(line), "{line}\n{}", h.screen());
+    }
+}
+
+/// A plan longer than the screen scrolls, wrapped lines counted, and
+/// `Esc` closes it.
+#[test]
+fn a_long_plan_scrolls_and_closes() {
+    let steps: Vec<String> = (1..=60)
+        .map(|i| {
+            format!(
+                "{}└─ Step {i}  (cost {i}.0 · ~{i} rows · Filter: (a long condition on column_{i}))",
+                "   ".repeat(usize::from(i > 1))
+            )
+        })
+        .collect();
+    let text = format!("Top\n{}", steps.join("\n"));
+    let mut h = plan_harness(80, 24, &text);
+    assert!(h.contains("Step 1 "), "{}", h.screen());
+    assert!(!h.contains("Step 60 "), "{}", h.screen());
+    for _ in 0..20 {
+        h.key(KeyCode::PageDown);
+    }
+    // At the end, and no further: the last step's last piece shows.
+    assert!(h.contains("Step 60 "), "{}", h.screen());
+    assert!(h.contains("column_60))"), "{}", h.screen());
+    let Some(Overlay::Cell { scroll, .. }) = &h.app.overlay else {
+        panic!("open");
+    };
+    let at_end = *scroll;
+    h.key(KeyCode::Down);
+    let Some(Overlay::Cell { scroll, .. }) = &h.app.overlay else {
+        panic!("open");
+    };
+    assert_eq!(*scroll, at_end);
+    h.key(KeyCode::Home);
+    assert!(h.contains("Step 1 "), "{}", h.screen());
+    h.key(KeyCode::Esc);
+    assert!(h.app.overlay.is_none());
+    assert!(!h.contains("Step 1 "));
+}
+
+/// A plan of 5,000 steps, and one 500 levels deep, draw within a frame's
+/// time: the overlay lays them out on every frame. (The bound is for a
+/// debug build on a busy machine; a release build is several times
+/// faster.)
+#[test]
+fn huge_plans_draw_within_a_frame() {
+    let wide: String = (0..5_000)
+        .map(|i| {
+            format!(
+                "├─ Seq Scan on table_{i}  (cost {i}.0 · ~{i} rows · Filter: (a.column_{i} > 5))\n"
+            )
+        })
+        .collect();
+    let deep: String = (0..500)
+        .map(|i| {
+            format!(
+                "{}└─ Filter  (cost {i}.0 · ~1 rows · Filter: (x > {i}))\n",
+                "   ".repeat(i)
+            )
+        })
+        .collect();
+    for text in [wide, deep] {
+        let mut h = plan_harness(80, 24, &text);
+        let start = std::time::Instant::now();
+        for _ in 0..5 {
+            h.key(KeyCode::PageDown);
+        }
+        let per_frame = start.elapsed() / 5;
+        assert!(
+            per_frame < std::time::Duration::from_millis(200),
+            "{per_frame:?}"
+        );
+    }
+}

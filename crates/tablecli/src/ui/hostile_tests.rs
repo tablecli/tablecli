@@ -556,6 +556,7 @@ impl Screen {
             CellKind::Text,
             CellKind::Json,
             CellKind::Sql(tablecli_core::Dialect::Sqlite),
+            CellKind::Plan,
         ] {
             list.push(Overlay::Cell {
                 title: NASTY.into(),

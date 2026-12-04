@@ -282,6 +282,24 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — A long step of a plan wraps under itself
+
+The plan overlay wrapped its text at the overlay's width like any text:
+a step wider than the overlay went on from the left margin, through the
+tree's lines, so the shape was lost exactly where plans are widest. A
+plan is now drawn as one: the part of a step that goes over continues
+under the step's own text, with the vertical lines of the levels above
+carried down beside it, and it breaks between figures (after a ` · `,
+or between a step's name and its figures) before it breaks at a space,
+and inside a word only when nothing else fits. The mark of the heaviest
+step stays on its first line. MySQL's tree wraps under its arrow and
+ClickHouse's under its indentation; DuckDB's boxes and a plugin's plan
+are drawn as before, as text. Only the rows in view are built, so a
+plan of thousands of steps scrolls as quickly as a short one, and a
+tree too deep to leave room for its text wraps from the margin. What
+`c` copies is unchanged: one line a step. The other text overlays (a
+cell, a row, a definition) are drawn as before.
+
 ### 2026-12-04 — The plan view tested on every database
 
 Only MariaDB's plans were tested against what real servers send. Now
