@@ -272,6 +272,19 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — SQL Server's test container is ready once its recovery is complete
+
+In a run of the whole suite under load, a SQL Server test failed after
+`eventually` had tried to connect for three minutes, 706 times. The
+container logs "SQL Server is now ready for client connections" before
+it has upgraded its system databases, and until they are, `sa` can't log
+in ("An error occurred while evaluating the password" in the server's
+log): a few seconds usually, far longer when the amd64 image is emulated
+on a busy machine. The container now also waits for "Recovery is
+complete", which the server logs once that work is done, within the ten
+minutes it already allowed for starting; `eventually` keeps covering the
+moment between the log line and the first login.
+
 ### 2026-12-04 — Tests wait up to three minutes for a database container to answer
 
 Two MySQL tests failed on a loaded machine (the whole suite and its

@@ -246,11 +246,16 @@ pub async fn sqlserver() -> Option<TestDb> {
         .map_or(0, |d| d.subsec_nanos());
     // Meets the server's policy: 8+ characters from 3 of 4 classes.
     let password = format!("Test-{:x}-{nanos:x}-pw", std::process::id());
+    // "Ready for client connections" comes before the system databases are
+    // upgraded, and `sa` can't log in until they are: a few seconds
+    // usually, minutes on a loaded machine under emulation. "Recovery is
+    // complete" comes once they are.
     let image = GenericImage::new("mcr.microsoft.com/mssql/server", "2022-latest")
         .with_exposed_port(1433.tcp())
         .with_wait_for(WaitFor::message_on_stdout(
             "SQL Server is now ready for client connections",
         ))
+        .with_wait_for(WaitFor::message_on_stdout("Recovery is complete"))
         .with_platform("linux/amd64")
         .with_startup_timeout(Duration::from_secs(600))
         .with_env_var("ACCEPT_EULA", "Y")
