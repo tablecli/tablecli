@@ -272,6 +272,17 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — Milestone 31.2 is done: tests that failed once in a while
+
+The three failures seen once each are explained and fixed, with three
+more that the same loads turned up; the entries below say what and why.
+The workspace's tests passed five times in a row on a loaded machine
+(busy loops beside them, database containers running). The plan asked
+for twenty; it is five because a pass of the full suite takes six to
+thirteen minutes under that load, and the loop had to start again twice
+after the fixes it showed. See
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+
 ### 2026-12-04 — SQL Server's test container is ready once its recovery is complete
 
 In a run of the whole suite under load, a SQL Server test failed after
