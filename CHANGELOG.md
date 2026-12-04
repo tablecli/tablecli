@@ -282,6 +282,16 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — SQL Server actual plans mark the step that took the most time
+
+An actual plan (`:explain analyze`) showed each operator's time but
+marked the step with the highest estimated cost, so on plans taken from
+SQL Server 2022 the mark could sit on a step that took a fraction of
+the time of another. It now marks by time, as Postgres and MariaDB
+plans do: an operator in row mode gives its time with the operators
+below it, which are taken away, and one in batch mode gives its own
+alone. When nothing took a millisecond, the cost decides as before.
+
 ### 2026-12-04 — Postgres plans: steps named as Postgres names them, loops and subplans counted
 
 Plans taken from Postgres 15 and 19, kept beside the code with the tree

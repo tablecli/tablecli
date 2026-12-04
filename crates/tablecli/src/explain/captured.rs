@@ -701,3 +701,130 @@ Execution time: 0.50 ms"#,
         }
     }
 }
+
+/// SQL Server showplans: `<version>-<statement>-<estimated|actual>.xml` in
+/// `sqlserver_plans/`, as the adapter returns them (`SET SHOWPLAN_XML ON`,
+/// `SET STATISTICS XML ON`) from SQL Server 2022 (16.0, CU28), on tables
+/// made for them:
+///
+/// ```sql
+/// CREATE TABLE customers (id INT PRIMARY KEY, name VARCHAR(40), city VARCHAR(20));
+/// CREATE INDEX customers_city ON customers (city);
+/// CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT NOT NULL REFERENCES customers(id),
+///   total DECIMAL(10,2));
+/// CREATE INDEX orders_customer ON orders (customer_id);
+/// -- 2000 customers in 5 cities, 200000 orders; UPDATE STATISTICS … WITH FULLSCAN.
+/// ```
+///
+/// - join: `SELECT c.name, o.total FROM customers c JOIN orders o ON o.customer_id = c.id
+///   WHERE c.city = 'north'`
+/// - sort: `SELECT TOP 5 id, total FROM orders ORDER BY total DESC` (parallel on its own)
+/// - seek: `SELECT id, total FROM orders WHERE id BETWEEN 100 AND 110`
+/// - scan: `SELECT id FROM orders WHERE total > 96`
+/// - parallel: `SELECT customer_id, COUNT(*) AS n FROM orders GROUP BY customer_id
+///   OPTION (USE HINT('ENABLE_PARALLEL_PLAN_PREFERENCE'))` (batch mode on rowstore)
+mod sqlserver {
+    use super::super::{showplan, tree_text};
+
+    macro_rules! plan {
+        ($name:literal) => {
+            ($name, include_str!(concat!("sqlserver_plans/", $name)))
+        };
+    }
+
+    const PLANS: &[(&str, &str)] = &[
+        plan!("2022-join-actual.xml"),
+        plan!("2022-join-estimated.xml"),
+        plan!("2022-parallel-actual.xml"),
+        plan!("2022-parallel-estimated.xml"),
+        plan!("2022-scan-actual.xml"),
+        plan!("2022-scan-estimated.xml"),
+        plan!("2022-seek-actual.xml"),
+        plan!("2022-seek-estimated.xml"),
+        plan!("2022-sort-actual.xml"),
+        plan!("2022-sort-estimated.xml"),
+    ];
+
+    /// Each captured plan, and the tree drawn from it.
+    const TREES: &[(&str, bool, &str)] = &[
+        (
+            "2022-join-actual.xml",
+            true,
+            r#"Hash Match (Inner Join)  (40000 rows · 84 ms · cost 1.94 · ~40000 rows)
+├─ Clustered Index Scan on [dbo].[customers] [c] using [PK__customer__3213E83F22FEEA39]  (400 rows · 3 ms · cost 0.0144 · ~400 rows · where [master].[dbo].[customers].[city] as [c].[city]='north')
+└─ Clustered Index Scan on [dbo].[orders] [o] using [PK__orders__3213E83FF845D02D]  (200000 rows · 43 ms · cost 0.957 · ~200000 rows)  ◀ most work"#,
+        ),
+        (
+            "2022-join-estimated.xml",
+            false,
+            r#"Hash Match (Inner Join)  (cost 1.94 · ~40000 rows)  ◀ most work
+├─ Clustered Index Scan on [dbo].[customers] [c] using [PK__customer__3213E83F22FEEA39]  (cost 0.0144 · ~400 rows · where [master].[dbo].[customers].[city] as [c].[city]='north')
+└─ Clustered Index Scan on [dbo].[orders] [o] using [PK__orders__3213E83FF845D02D]  (cost 0.957 · ~200000 rows)"#,
+        ),
+        (
+            "2022-parallel-actual.xml",
+            true,
+            r#"Parallelism (Gather Streams)  (2000 rows · 885 ms · cost 0.601 · ~2000 rows)
+└─ Compute Scalar  (2000 rows · 19 ms · cost 0.572 · ~2000 rows)
+   └─ Hash Match (Aggregate)  (2000 rows · 440 ms · cost 0.572 · ~2000 rows)  ◀ most work
+      └─ Index Scan on [dbo].[orders] using [orders_customer]  (200000 rows · 274 ms · cost 0.552 · ~200000 rows)"#,
+        ),
+        (
+            "2022-parallel-estimated.xml",
+            false,
+            r#"Parallelism (Gather Streams)  (cost 0.601 · ~2000 rows)
+└─ Compute Scalar  (cost 0.572 · ~2000 rows)
+   └─ Hash Match (Aggregate)  (cost 0.572 · ~2000 rows)
+      └─ Index Scan on [dbo].[orders] using [orders_customer]  (cost 0.552 · ~200000 rows)  ◀ most work"#,
+        ),
+        (
+            "2022-scan-actual.xml",
+            true,
+            r#"Clustered Index Scan on [dbo].[orders] using [PK__orders__3213E83FF845D02D]  (2061 rows · 31 ms · cost 0.957 · ~2061 rows · where [master].[dbo].[orders].[total]>(96.00))  ◀ most work"#,
+        ),
+        (
+            "2022-scan-estimated.xml",
+            false,
+            r#"Clustered Index Scan on [dbo].[orders] using [PK__orders__3213E83FF845D02D]  (cost 0.957 · ~2061 rows · where [master].[dbo].[orders].[total]>(96.00))  ◀ most work"#,
+        ),
+        (
+            "2022-seek-actual.xml",
+            true,
+            r#"Clustered Index Seek on [dbo].[orders] using [PK__orders__3213E83FF845D02D]  (11 rows · 0 ms · cost 0.00329 · ~11 rows)  ◀ most work"#,
+        ),
+        (
+            "2022-seek-estimated.xml",
+            false,
+            r#"Clustered Index Seek on [dbo].[orders] using [PK__orders__3213E83FF845D02D]  (cost 0.00329 · ~11 rows)  ◀ most work"#,
+        ),
+        (
+            "2022-sort-actual.xml",
+            true,
+            r#"Top  (5 rows · 342 ms · cost 3.50 · ~5 rows)
+└─ Parallelism (Gather Streams)  (5 rows · 342 ms · cost 3.50 · ~5 rows)  ◀ most work
+   └─ Sort (TopN Sort)  (60 rows · 83 ms · cost 3.47 · ~5 rows)
+      └─ Clustered Index Scan on [dbo].[orders] using [PK__orders__3213E83FF845D02D]  (200000 rows · 46 ms · cost 0.773 · ~200000 rows)"#,
+        ),
+        (
+            "2022-sort-estimated.xml",
+            false,
+            r#"Top  (cost 3.50 · ~5 rows)
+└─ Parallelism (Gather Streams)  (cost 3.50 · ~5 rows)
+   └─ Sort (TopN Sort)  (cost 3.47 · ~5 rows)  ◀ most work
+      └─ Clustered Index Scan on [dbo].[orders] using [PK__orders__3213E83FF845D02D]  (cost 0.773 · ~200000 rows)"#,
+        ),
+    ];
+
+    #[test]
+    fn captured_plans_become_trees() {
+        assert_eq!(TREES.len(), PLANS.len());
+        for (name, analyze, expected) in TREES {
+            let (_, xml) = PLANS
+                .iter()
+                .find(|(n, _)| n == name)
+                .expect("a captured plan of that name");
+            let nodes = showplan::nodes(&[(*xml).to_owned()], *analyze).expect("a plan");
+            assert_eq!(tree_text(&nodes), *expected, "{name}");
+        }
+    }
+}

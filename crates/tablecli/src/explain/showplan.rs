@@ -227,7 +227,21 @@ fn object_label(object: &Element) -> String {
     out
 }
 
-fn relop(op: &Element, analyze: bool) -> Node {
+/// How the heaviest step is weighed: by estimated cost, or (in an actual
+/// plan that has times) by time.
+#[derive(Clone, Copy)]
+struct Weigh {
+    analyze: bool,
+    by_time: bool,
+}
+
+/// An operator, and its whole figure (cost or time, with what is below
+/// it).
+///
+/// Times: an operator in row mode gives the time with the operators below
+/// it, one in batch mode its own alone (`ActualExecutionMode`); across
+/// threads, the longest.
+fn relop(op: &Element, w: Weigh) -> (Node, f64) {
     let physical = op.attr("PhysicalOp").unwrap_or("?");
     let mut label = physical.to_owned();
     if let Some(logical) = op.attr("LogicalOp").filter(|l| *l != physical) {
@@ -238,17 +252,21 @@ fn relop(op: &Element, analyze: bool) -> Node {
     }
     let total = op.num("EstimatedTotalSubtreeCost").unwrap_or(0.0);
     let mut detail = Vec::new();
-    if analyze && let Some(runtime) = op.own("RunTimeInformation") {
+    let (mut ms, mut batch) = (None::<f64>, false);
+    if w.analyze
+        && let Some(runtime) = op.own("RunTimeInformation")
+    {
         let threads = runtime
             .children
             .iter()
             .filter(|t| t.name == "RunTimeCountersPerThread");
-        let (mut actual, mut ms) = (0.0, None::<f64>);
+        let mut actual = 0.0;
         for t in threads {
             actual += t.num("ActualRows").unwrap_or(0.0);
             if let Some(e) = t.num("ActualElapsedms") {
                 ms = Some(ms.map_or(e, |m| m.max(e)));
             }
+            batch |= t.attr("ActualExecutionMode") == Some("Batch");
         }
         detail.push(format!("{} rows", rows(actual)));
         if let Some(ms) = ms {
@@ -266,14 +284,24 @@ fn relop(op: &Element, analyze: bool) -> Node {
     {
         detail.push(format!("where {filter}"));
     }
-    let children = steps(op, analyze);
-    let below: f64 = children_costs(op);
-    Node {
+    let (children, wholes): (Vec<Node>, Vec<f64>) = steps(op, w).into_iter().unzip();
+    let below: f64 = wholes.iter().sum();
+    let (own, whole) = if !w.by_time {
+        ((total - children_costs(op)).max(0.0), total)
+    } else {
+        match ms {
+            Some(ms) if batch => (ms, ms + below),
+            Some(ms) => ((ms - below).max(0.0), ms.max(below)),
+            None => (0.0, below),
+        }
+    };
+    let node = Node {
         label,
         detail: detail.join(" · "),
-        own: (total - below).max(0.0),
+        own,
         children,
-    }
+    };
+    (node, whole)
 }
 
 /// Subtree costs of the operators directly below `el`.
@@ -291,7 +319,7 @@ fn children_costs(el: &Element) -> f64 {
 }
 
 /// A statement: its type, estimated cost and rows, then its plan.
-fn statement(stmt: &Element, analyze: bool) -> Node {
+fn statement(stmt: &Element, w: Weigh) -> (Node, f64) {
     let mut detail = Vec::new();
     if let Some(c) = stmt.num("StatementSubTreeCost") {
         detail.push(format!("cost {}", cost(c)));
@@ -299,33 +327,43 @@ fn statement(stmt: &Element, analyze: bool) -> Node {
     if let Some(r) = stmt.num("StatementEstRows") {
         detail.push(format!("~{} rows", rows(r)));
     }
-    Node {
+    let (children, wholes): (Vec<Node>, Vec<f64>) = steps(stmt, w).into_iter().unzip();
+    let node = Node {
         label: stmt.attr("StatementType").unwrap_or("statement").to_owned(),
         detail: detail.join(" · "),
         own: 0.0,
-        children: steps(stmt, analyze),
-    }
+        children,
+    };
+    (node, wholes.iter().sum())
 }
 
 /// The statements and operators directly below `el` (looking through
 /// wrapper elements such as `QueryPlan` or `NestedLoops`).
-fn steps(el: &Element, analyze: bool) -> Vec<Node> {
+fn steps(el: &Element, w: Weigh) -> Vec<(Node, f64)> {
     let mut out = Vec::new();
     for c in &el.children {
         if c.name == "RelOp" {
-            out.push(relop(c, analyze));
+            out.push(relop(c, w));
         } else if c.name.starts_with("Stmt") && c.attr("StatementType").is_some() {
-            out.push(statement(c, analyze));
+            out.push(statement(c, w));
         } else {
-            out.extend(steps(c, analyze));
+            out.extend(steps(c, w));
         }
     }
     out
 }
 
+/// Whether any operator below `el` took a measurable time.
+fn has_times(el: &Element) -> bool {
+    (el.name == "RunTimeCountersPerThread" && el.num("ActualElapsedms").is_some_and(|t| t > 0.0))
+        || el.children.iter().any(has_times)
+}
+
 /// Plan steps from showplan documents: one root per statement, or the plan
 /// itself for a single statement (its top operator has the same cost and
-/// rows).
+/// rows). An actual plan marks the step that took the most time, an
+/// estimated one (or an actual one where nothing took a millisecond) the
+/// costliest.
 pub(super) fn nodes(docs: &[String], analyze: bool) -> Result<Vec<Node>, String> {
     fn is_statement(el: &Element) -> bool {
         el.name.starts_with("Stmt") && el.attr("StatementType").is_some()
@@ -333,12 +371,19 @@ pub(super) fn nodes(docs: &[String], analyze: bool) -> Result<Vec<Node>, String>
     fn statements(el: &Element) -> usize {
         usize::from(is_statement(el)) + el.children.iter().map(statements).sum::<usize>()
     }
+    let roots = docs
+        .iter()
+        .map(|doc| parse(doc))
+        .collect::<Result<Vec<_>, _>>()?;
+    let w = Weigh {
+        analyze,
+        by_time: analyze && roots.iter().any(has_times),
+    };
     let mut out = Vec::new();
     let mut count = 0;
-    for doc in docs {
-        let root = parse(doc)?;
-        count += statements(&root);
-        out.extend(steps(&root, analyze));
+    for root in &roots {
+        count += statements(root);
+        out.extend(steps(root, w).into_iter().map(|(n, _)| n));
     }
     if count == 1 && out.len() == 1 && !out[0].children.is_empty() {
         out = std::mem::take(&mut out[0].children);
