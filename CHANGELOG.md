@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Milestone 31 gains MariaDB plans as a tree
+
+A reader of the announcement asked whether the plan view reads
+MariaDB's `FORMAT=JSON`. It shows that JSON indented, where Postgres,
+SQLite and SQL Server get a tree with the heaviest step marked. Most
+tools that support several databases stop at browsing tables on MySQL
+and MariaDB, so a readable plan there is worth having before the
+release: task 31.3 in
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+
 ### 2026-12-04 — Milestone 31 is planned: Ctrl+C, and tests that fail once in a while
 
 Two things stand between `main` and a release. `Ctrl+C` with nothing

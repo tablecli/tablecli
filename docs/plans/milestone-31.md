@@ -1,13 +1,15 @@
 # Milestone 31 — before 0.2.0
 
 Goal: `Ctrl+C` does what someone coming from any other terminal program
-expects, and the test suite passes every time, so the next release is cut
-from a tree that is green for a reason.
+expects, the test suite passes every time, so the next release is cut
+from a tree that is green for a reason, and a plan on MariaDB reads as a
+plan on Postgres does.
 
 | # | Task | Status |
 |---|---|---|
 | 31.1 | `Ctrl+C` ends tablecli | Planned |
 | 31.2 | Tests that fail once in a while | Planned |
+| 31.3 | MariaDB plans as a tree | Planned |
 
 ## 31.1 `Ctrl+C` ends tablecli
 
@@ -102,11 +104,66 @@ the load applied) and passing after, the workspace's tests pass twenty
 times in a row with the machine loaded, and no test was made weaker to
 get there (no assertion removed, nothing marked `#[ignore]`).
 
+## 31.3 MariaDB plans as a tree
+
+Asked on the announcement (2026-12-04): "Does the EXPLAIN tree view
+parse MariaDB's FORMAT=JSON output yet? … decent EXPLAIN / ANALYZE
+rendering on MariaDB would get me to try it right away." It does not:
+`X` / `:explain` on MariaDB runs `EXPLAIN FORMAT=JSON` (`ANALYZE
+FORMAT=JSON` with `analyze`) and shows the JSON, indented. Postgres,
+SQLite and SQL Server get a tree with the step doing the most work
+marked.
+
+- **The same tree.** MariaDB's JSON becomes steps drawn as the other
+  databases' are: one line per step, what it does and on what first
+  (the table, the index used), then the figures. A query block, a join
+  (its tables in join order), a join buffer, a sort, a temporary table,
+  a subquery, a union and its parts, a materialised derived table and
+  the window step are steps with their children under them.
+- **In words, with MariaDB's own term kept.** An access type says what
+  it is (`ALL` is a full table scan, `ref` an index lookup, `range` an
+  index range scan, …) and the term stays beside it, since it is what
+  the manual and every answer on the web use. One not known is shown as
+  it is.
+- **Figures.** Estimated: rows, the share kept by the filter, the cost
+  where the server gives one (11.0 and later). With `analyze`: the rows
+  and loops that happened and the time, next to the estimate, as the
+  Postgres tree shows them: an estimate far from what happened is what
+  one looks for. Conditions (attached, index, having) follow the way
+  the Postgres tree shows its filters.
+- **The step doing the most work is marked**: by its own time with
+  `analyze`; else by its own cost where there is one; else by the rows
+  it is expected to read, times its loops.
+- **Nothing is lost on a server not seen before.** A member the reader
+  doesn't know becomes a step under its own name when it is an object
+  or a list, and a figure in the details when it is a value: a newer
+  server's plan still reads, with a plainer line. A plan that isn't the
+  shape expected at all is shown as today, indented JSON, never an
+  error.
+- **Checked against real servers**: the supported long-term versions
+  (10.6, 10.11, 11.4) and the newest. The plans used as test data are
+  taken from them, on tables made for the test.
+- MySQL is unchanged (its own `FORMAT=TREE`, shown as it is). `analyze`
+  stays for reads only, as on every database.
+- Docs: the editor's key table in `docs/usage.md`, the module's
+  comment, the feature checklist, and the README where it says which
+  databases get a tree.
+
+Tests: each captured plan becomes the tree expected, estimated and
+analysed (a join of three tables, a sort with a temporary table, a
+subquery, a union, a derived table, a window function, a range scan on
+an index); the heaviest step is the one marked; an unknown member is
+kept; JSON of another shape falls back; a table and a condition holding
+an escape sequence are drawn as text; the database test asks MariaDB
+for a tree and MySQL for what it shows today.
+
 ## Checked by doing
 
 `Ctrl+C` by hand in the real program: from the first screen, from each
 pane, in both presets, during a slow statement, with a menu open, at
-80x24. The tests in a loop under load, with the output kept.
+80x24. The tests in a loop under load, with the output kept. A plan
+and an analysed plan on MariaDB in the real program, on a join that
+uses an index and one that cannot.
 
 ## Not in this milestone
 

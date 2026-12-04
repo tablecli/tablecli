@@ -211,8 +211,8 @@ table, and SQL piped in: see [milestone-30.md](milestone-30.md).
 
 Before 0.2.0: `Ctrl+C` asks to quit when there is nothing to cancel or
 copy (it opened the connections list), and the tests that failed once in
-a while are made to pass every time: see
-[milestone-31.md](milestone-31.md).
+a while are made to pass every time, and a plan on MariaDB is drawn as
+a tree, as on Postgres: see [milestone-31.md](milestone-31.md).
 
 ## Roadmap
 
