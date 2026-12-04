@@ -282,10 +282,15 @@ async fn fetch_plan(
             if dialect == Dialect::MySql
                 && ["1791", "1064"].iter().any(|c| e.to_string().contains(c)) =>
         {
+            // On MariaDB the refusal above is about the form asked for,
+            // so what is wrong with the statement is in the second
+            // answer. On MySQL the first error is the statement's own.
+            let first = e.to_string();
+            let mariadb = first.contains("1791") || first.contains("MariaDB");
             let verb = if analyze { "ANALYZE" } else { "EXPLAIN" };
             let rows = tablecli_core::collect_rows(conn, &format!("{verb} FORMAT=JSON {sql}"))
                 .await
-                .map_err(|_| e.to_string())?;
+                .map_err(|second| if mariadb { second.to_string() } else { first })?;
             let json = rows
                 .first()
                 .and_then(|r| r.first())
@@ -615,6 +620,19 @@ mod tests {
                     assert_eq!(analyze, text.contains("actual time"), "{text}");
                 }
             }
+        }
+        // What is wrong with the statement is what is said, on both: not
+        // MariaDB's refusal of the form MySQL's plan is first asked in.
+        for analyze in [false, true] {
+            let err = fetch_plan(
+                conn.as_ref(),
+                Dialect::MySql,
+                "select * from plan_no_such_table",
+                analyze,
+            )
+            .await
+            .expect_err("no such table");
+            assert!(err.contains("plan_no_such_table"), "{err}");
         }
         run("drop table plan_child, plan_parent").await;
     }

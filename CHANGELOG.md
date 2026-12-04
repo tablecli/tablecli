@@ -143,30 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
-### 2026-12-04 — A character typed with AltGr on Windows is the character alone
+### 2026-12-04 — On MariaDB, a plan that fails says what is wrong with the statement
 
-The Windows console reports AltGr as Ctrl and Alt both held, and the
-terminal library passes that on: `@`, `{`, `[`, `\` or `€` on most
-European keyboards arrive as Ctrl+Alt chords. The editor does not type
-a chord, so those characters could not be written there or in a form's
-field; and with a single-letter command now being the letter alone
-(below), `[` `]` for tabs and `{` `}` for column widths would have
-stopped working on such keyboards. On Windows, a character that is not
-an ASCII letter or digit and comes with both Ctrl and Alt is now read
-as the character alone: with both held it can only have come from
-AltGr. Ctrl+Alt with a letter or a digit stays a chord. Reasoned from
-how the console and the library report the key and tested as a
-function; not yet tried on a Windows machine with such a keyboard.
+A plan is first asked for in the form MySQL has (`FORMAT=TREE`), which
+MariaDB refuses, and then in MariaDB's. When the second failed too, the
+first error was the one shown: a mistyped table name on MariaDB
+answered `Unknown EXPLAIN/ANALYZE format name: 'TREE'`, which says
+nothing about the statement. That was so before the tree. On MariaDB
+the error shown is now the second one (`Table 'shop.ordrs' doesn't
+exist`); on MySQL it stays the first, which there is the statement's
+own. The database test asks both for the plan of a missing table.
 
-### 2026-12-04 — `Ctrl+C` pressed again after cancelling asks nothing
-
-Found by using the change below: `Ctrl+C` pressed three times to cancel
-a slow statement, as one does, cancelled it with the first, asked to
-quit with the second and answered yes with the third. That is the loss
-the question was there to prevent. For one second after `Ctrl+C`
-cancelled a statement, the same key asks nothing, and each press in
-that second starts it again, so the key has to rest before it means
-"quit".
 ### 2026-12-04 — MariaDB plans are a tree
 
 A reader of the announcement asked whether the plan view reads
@@ -198,15 +185,30 @@ steps under it are drawn as its children, whatever their number. Found
 while making MariaDB's plans into trees, where a query block over a
 sort over a temporary table is the common case.
 
-### 2026-12-04 — Milestone 31 gains MariaDB plans as a tree
+### 2026-12-04 — A character typed with AltGr on Windows is the character alone
 
-A reader of the announcement asked whether the plan view reads
-MariaDB's `FORMAT=JSON`. It shows that JSON indented, where Postgres,
-SQLite and SQL Server get a tree with the heaviest step marked. Most
-tools that support several databases stop at browsing tables on MySQL
-and MariaDB, so a readable plan there is worth having before the
-release: task 31.3 in
-[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+The Windows console reports AltGr as Ctrl and Alt both held, and the
+terminal library passes that on: `@`, `{`, `[`, `\` or `€` on most
+European keyboards arrive as Ctrl+Alt chords. The editor does not type
+a chord, so those characters could not be written there or in a form's
+field; and with a single-letter command now being the letter alone
+(below), `[` `]` for tabs and `{` `}` for column widths would have
+stopped working on such keyboards. On Windows, a character that is not
+an ASCII letter or digit and comes with both Ctrl and Alt is now read
+as the character alone: with both held it can only have come from
+AltGr. Ctrl+Alt with a letter or a digit stays a chord. Reasoned from
+how the console and the library report the key and tested as a
+function; not yet tried on a Windows machine with such a keyboard.
+
+### 2026-12-04 — `Ctrl+C` pressed again after cancelling asks nothing
+
+Found by using the change below: `Ctrl+C` pressed three times to cancel
+a slow statement, as one does, cancelled it with the first, asked to
+quit with the second and answered yes with the third. That is the loss
+the question was there to prevent. For one second after `Ctrl+C`
+cancelled a statement, the same key asks nothing, and each press in
+that second starts it again, so the key has to rest before it means
+"quit".
 
 ### 2026-12-04 — `Ctrl+C` asks to quit, and twice leaves
 
@@ -242,6 +244,16 @@ results, as before. A chord nothing binds does nothing. Shift still
 counts as part of an upper-case letter (`H`, `W`). Keys read before
 NORMAL mode (`Ctrl+S`, `Ctrl+O`, `Ctrl+Q`, `Ctrl+Z`, `Alt+1`…`3`, ⌘
 shortcuts, the user's `[keys]` and the modeless preset) are unchanged.
+
+### 2026-12-04 — Milestone 31 gains MariaDB plans as a tree
+
+A reader of the announcement asked whether the plan view reads
+MariaDB's `FORMAT=JSON`. It shows that JSON indented, where Postgres,
+SQLite and SQL Server get a tree with the heaviest step marked. Most
+tools that support several databases stop at browsing tables on MySQL
+and MariaDB, so a readable plan there is worth having before the
+release: task 31.3 in
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
 
 ### 2026-12-04 — Milestone 31 is planned: Ctrl+C, and tests that fail once in a while
 
