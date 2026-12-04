@@ -143,6 +143,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Milestone 31 is planned: Ctrl+C, and tests that fail once in a while
+
+Two things stand between `main` and a release. `Ctrl+C` with nothing
+running opened the connections list: the commands shared by every pane
+read the letter without its modifiers, so `Ctrl+C` was `c`. It will ask
+to quit, as `q` does, and a second one will answer yes; asking first,
+because the same key cancels a statement and must not end the program
+when the statement finished a moment earlier. And one CI run failed on a
+test that runs a script it has just written (`Text file busy`), which is
+a race every such test has. The plan is
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md); schema diff
+moves to milestone 32.
+
 ### 2026-12-04 — Milestone 30 is done
 
 The first reader's points are in: the grid's columns use the width
