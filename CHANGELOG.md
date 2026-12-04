@@ -272,6 +272,32 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — Tests write the programs they run without the "Text file busy" race
+
+A test of the plugin host failed once in CI with `cannot start: Text file
+busy (os error 26)`. The test writes a shell script and runs it. While
+the file is open for writing in the test process, another test's thread
+may start a process: the child gets a copy of every descriptor, that one
+included, and holds it until its `exec` closes it. Linux refuses to run a
+file that any process has open for writing, so the start fails, once in
+a while (about one run in 160 of the plugin crate's tests in a Linux
+container, one in 17 with a thread starting processes beside the test).
+macOS does not refuse, which is why it was seen only in CI.
+
+Every test that writes an executable and then runs it had the race: the
+plugin host's, the external editor's, the binary's plugin and signal
+tests. They now write through one helper, `write_executable` in
+`tablecli-testdb`, which writes the file from a short-lived `sh` instead
+of the test process. The descriptor never exists in the test process, so
+no other thread can hand it on, whoever starts the file afterwards: the
+test itself or tablecli started by the test, where retrying on "text file
+busy" in the test would not help. `tablecli-plugin` takes `tablecli-testdb`
+as a dev-dependency for it.
+
+The product is left alone: tablecli never runs a file it has just
+written. It starts plugins and editors that are already on disk, and the
+files it writes (the external editor's temporary file, its state) are
+not run.
 
 ### 2026-12-04 — Milestone 31 is planned: Ctrl+C, and tests that fail once in a while
 

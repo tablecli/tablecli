@@ -55,8 +55,7 @@ fn a_plugin_is_started_once_until_its_file_changes() {
         starts.display(),
         reference.display()
     );
-    std::fs::write(&script, &body).expect("script");
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    tablecli_testdb::write_executable(&script, &body);
     let count = || {
         std::fs::read_to_string(&starts)
             .map(|s| s.lines().count())
@@ -84,7 +83,7 @@ fn a_plugin_is_started_once_until_its_file_changes() {
     assert_eq!(mode, 0o600);
 
     // A changed file is asked again, once.
-    std::fs::write(&script, format!("{body}# changed\n")).expect("change");
+    tablecli_testdb::write_executable(&script, &format!("{body}# changed\n"));
     lists_csv(&adapters(&plugins, &state));
     assert_eq!(count(), 2, "a changed plugin wasn't asked again");
     lists_csv(&adapters(&plugins, &state));

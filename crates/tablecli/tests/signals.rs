@@ -7,7 +7,6 @@
 #![cfg(unix)]
 
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -264,8 +263,7 @@ fn a_ctrl_c_meant_for_the_external_editor_does_not_end_tablecli() {
         "#!/bin/sh\ntouch '{}'\nkill -INT $PPID\nexit 0\n",
         ran.display()
     );
-    std::fs::write(&editor, script).expect("editor");
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    tablecli_testdb::write_executable(&editor, &script);
     let env = [("VISUAL", editor.as_path()), ("EDITOR", editor.as_path())];
     let Some((status, written, _)) = tui_ended_by("editor", "signal-editor", "select 1", &env)
     else {
@@ -385,8 +383,7 @@ fn an_editor_killed_by_force_does_not_leave_its_terminal_mode() {
          echo \"$$ $1\" > '{}'\nexec sleep 120\n",
         said.display()
     );
-    std::fs::write(&editor, script).expect("editor");
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    tablecli_testdb::write_executable(&editor, &script);
     let one = Path::new("1");
     let env = [
         ("VISUAL", editor.as_path()),
@@ -416,8 +413,7 @@ fn fake_ssh(home: &Path) -> (String, PathBuf) {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).expect("bin dir");
     let ssh = bin.join("ssh");
-    std::fs::write(&ssh, FAKE_SSH).expect("fake ssh");
-    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    tablecli_testdb::write_executable(&ssh, FAKE_SSH);
     let path = format!(
         "{}:{}",
         bin.display(),
@@ -465,8 +461,7 @@ fn sigterm_in_the_external_editor_ends_both() {
         "#!/bin/sh\necho \"$$ $1\" > '{}'\nexec sleep 120\n",
         said.display()
     );
-    std::fs::write(&editor, script).expect("editor");
-    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    tablecli_testdb::write_executable(&editor, &script);
     let env = [("VISUAL", editor.as_path()), ("EDITOR", editor.as_path())];
     let typed = "select 'typed before the editor'";
     let started = Instant::now();

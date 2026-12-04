@@ -723,9 +723,7 @@ mod tests {
         // process it is and the one tablecli started, which are the same.
         let script =
             std::env::temp_dir().join(format!("tablecli-ed-pid-{}.sh", std::process::id()));
-        std::fs::write(&script, "#!/bin/sh\necho $$ > \"$1\"\n").expect("script");
-        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("chmod");
+        tablecli_testdb::write_executable(&script, "#!/bin/sh\necho $$ > \"$1\"\n");
         let edit = ExternalEdit::start(&script.display().to_string(), "x").expect("start");
         let started = edit.child.id();
         assert_eq!(edit.wait().as_deref(), Ok(format!("{started}\n").as_str()));

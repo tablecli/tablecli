@@ -722,26 +722,23 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_slow_first_start_gets_a_second_chance() {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Duration;
         let dir = std::env::temp_dir().join(format!("tablecli-slow-plugin-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let marker = dir.join("started");
         let exe = dir.join("plugin.sh");
-        std::fs::write(
+        tablecli_testdb::write_executable(
             &exe,
-            format!(
+            &format!(
                 "#!/bin/sh\nif [ ! -e '{m}' ]; then touch '{m}'; sleep 2; fi\nread line\necho '{{\"id\":0,\"result\":{{}}}}'\n",
                 m = marker.display()
             ),
-        )
-        .expect("script");
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        );
         let fast = Duration::from_millis(500);
         let replies = super::probe_session_with(&exe, None, &[], fast, Duration::from_secs(10))
             .expect("second try answers");
         assert_eq!(replies.len(), 1);
-        std::fs::write(&exe, "#!/bin/sh\nsleep 5\n").expect("script");
+        tablecli_testdb::write_executable(&exe, "#!/bin/sh\nsleep 5\n");
         let err =
             super::probe_session_with(&exe, None, &[], fast, fast).expect_err("never answers");
         assert_eq!(err, super::NO_ANSWER);
@@ -753,7 +750,6 @@ mod tests {
     /// in `starts`. Returns the adapter.
     #[cfg(unix)]
     fn scripted(name: &str, then: &str) -> (&'static super::PluginAdapter, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         use tablecli_core::{AdapterInfo, Capabilities, Dialect, OptionKind, OptionSpec};
         static OPTS: &[OptionSpec] =
             &[OptionSpec::new("path", "File", OptionKind::Path).required()];
@@ -776,15 +772,13 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let starts = dir.join("starts");
         let exe = dir.join("plugin.sh");
-        std::fs::write(
+        tablecli_testdb::write_executable(
             &exe,
-            format!(
+            &format!(
                 "#!/bin/sh\n[ -n \"$WARM_UP\" ] && exit 0\necho started >> '{}'\nread line\necho '{{\"id\":0,\"result\":{{}}}}'\n{then}\n",
                 starts.display()
             ),
-        )
-        .expect("script");
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        );
         // The first start of a new executable can be slow on macOS (see
         // `SLOW_START_TIMEOUT`): not the one the test times.
         let _ = std::process::Command::new(&exe)

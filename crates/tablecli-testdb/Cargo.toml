@@ -1,6 +1,6 @@
 [package]
 name = "tablecli-testdb"
-description = "Test support: real database servers for integration tests (Docker via testcontainers, or a URL)"
+description = "Test support: real database servers for integration tests (Docker via testcontainers, or a URL), and executables written by tests"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

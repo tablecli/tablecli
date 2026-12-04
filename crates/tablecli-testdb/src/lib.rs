@@ -12,6 +12,13 @@
 //! `TABLECLI_TEST_CONTAINERS` controls step 2: unset means "if Docker is
 //! running" (skipped otherwise), `0` turns containers off, and `1` makes them
 //! required, so CI fails instead of silently skipping.
+//!
+//! Also [`write_executable`], for tests that write a program and run it.
+
+#[cfg(unix)]
+mod executable;
+#[cfg(unix)]
+pub use executable::write_executable;
 
 use std::future::Future;
 use std::time::Duration;
