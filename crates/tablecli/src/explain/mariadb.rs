@@ -190,6 +190,7 @@ const FIGURES: &[&str] = &[
     "buffer_size",
     "state",
     "r_hit_ratio",
+    "r_limit",
     "unique",
 ];
 
@@ -265,6 +266,9 @@ fn label(name: &str, v: &J, subquery: bool) -> String {
             let what = if subquery { "subquery" } else { "select" };
             id.map_or_else(|| what.to_owned(), |id| format!("{what} #{id}"))
         }
+        // No table at all, and the server says why ("No tables used",
+        // "Impossible WHERE"): its words are the step.
+        "table" if only_a_message(v) => v.str("message").unwrap_or_default(),
         "table" => {
             let mut l = v
                 .str("access_type")
@@ -316,6 +320,11 @@ fn pct(p: f64) -> String {
 }
 
 /// The figures and conditions of a step.
+/// A `table` member that names no table and only carries a message.
+fn only_a_message(v: &J) -> bool {
+    v.get("table_name").is_none() && v.get("access_type").is_none() && v.str("message").is_some()
+}
+
 fn detail(v: &J, analyze: bool, own_time: Option<f64>) -> Vec<String> {
     let mut d = Vec::new();
     let est_rows = v.num("rows");
@@ -394,9 +403,14 @@ fn detail(v: &J, analyze: bool, own_time: Option<f64>) -> Vec<String> {
             d.push(format!("{what} {c}"));
         }
     }
+    // What a sort was cut to (`ORDER BY … LIMIT`), under its SQL name.
+    if let Some(l) = v.get("r_limit").and_then(J::scalar) {
+        d.push(format!("limit {l}"));
+    }
     // Values not known here: a figure under their own name.
     for (k, val) in v.members() {
         let known = FIGURES.contains(&k.as_str())
+            || (k == "message" && only_a_message(v))
             || HIDDEN.contains(&k.as_str())
             || TRANSPARENT.contains(&k.as_str());
         if !known && let Some(s) = val.scalar() {
@@ -1005,6 +1019,39 @@ Execution time: 0.36 ms"#,
              └─ future_steps\n   \
                 └─ shuffle  (seed 4)",
         );
+    }
+
+    /// A statement that reads no table: the server's reason is the step.
+    /// And the limit a sort was cut to is `limit`, not the member's name.
+    /// (Plans from MariaDB 11.8, the sort's shortened.)
+    #[test]
+    fn a_message_is_the_step_and_a_sorts_limit_is_named() {
+        for message in ["No tables used", "Impossible WHERE"] {
+            let json = format!(
+                r#"{{"query_block": {{"select_id": 1, "table": {{"message": "{message}"}}}}}}"#
+            );
+            assert_eq!(
+                mariadb_text(&json, false),
+                format!("select #1\n└─ {message}")
+            );
+        }
+        // A message beside a table stays a figure of that table.
+        let json = r#"{"query_block": {"select_id": 1, "table": {"table_name": "t",
+            "access_type": "ALL", "message": "odd"}}}"#;
+        assert_eq!(
+            mariadb_text(json, false),
+            "select #1\n└─ full table scan (ALL) on t  (message odd)"
+        );
+        let json = r#"{"query_block": {"select_id": 1, "r_loops": 1, "r_total_time_ms": 0.44,
+            "nested_loop": [{"read_sorted_file": {"r_rows": 3, "filesort": {
+              "sort_key": "`authors`.`name`", "r_loops": 1, "r_total_time_ms": 0.38,
+              "r_limit": 3, "r_used_priority_queue": true, "r_output_rows": 4,
+              "table": {"table_name": "authors", "access_type": "ALL", "r_loops": 1,
+                "rows": 500, "r_rows": 500, "r_table_time_ms": 0.16, "r_other_time_ms": 0.2,
+                "filtered": 100, "r_filtered": 100}}}}]}}"#;
+        let text = mariadb_text(json, true);
+        assert!(text.contains("by `authors`.`name` · limit 3)"), "{text}");
+        assert!(!text.contains("r_limit"), "{text}");
     }
 
     /// Not a MariaDB plan: shown as before, indented JSON (or as it came),

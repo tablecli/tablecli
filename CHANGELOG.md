@@ -143,6 +143,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — A plan's small words on MariaDB: no table, and a sort's limit
+
+Two things read badly once plans were tried on real servers. A
+statement that reads no table (`select 1`, a `WHERE` that can never be
+true) was drawn as `table (message No tables used)`: the server's reason
+is now the step, `No tables used`. And the limit a sort was cut to was
+shown under the member's name, `r_limit 10`: it is `limit 10`.
+
 ### 2026-12-04 — On MariaDB, a plan that fails says what is wrong with the statement
 
 A plan is first asked for in the form MySQL has (`FORMAT=TREE`), which
