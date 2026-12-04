@@ -202,10 +202,10 @@ the chart, and the dashboard's figures over time: see
 
 ## Milestone 30
 
-What a first reader asked for (planned): results columns that use the
+What a first reader asked for (done): results columns that use the
 width there is, the diagram on screen in the catalog, a diagram at three
-levels of detail, and a table with what is around it, walked from table
-to table: see [milestone-30.md](milestone-30.md).
+levels of detail, a table with what is around it, walked from table to
+table, and SQL piped in: see [milestone-30.md](milestone-30.md).
 
 ## Roadmap
 

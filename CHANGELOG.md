@@ -143,6 +143,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Milestone 30 is done
+
+The first reader's points are in: the grid's columns use the width
+there is, the diagram has a row in the catalog and an entry in a table's
+menu, it draws at three levels of detail, and it can be read around one
+table and walked from table to table; SQL piped in runs. Each was
+checked by using it, with the mouse where the plan asked for it: a
+62-table schema opens at its keys and is walked from a table to its
+neighbours and back without a question to the database. The main
+recording still shows what the diagram is, so it stays as it is.
+
 ### 2026-12-04 — SQL piped in runs, and tablecli never sits on a pipe
 
 `echo "select 0" | tablecli` was reported as "appeared to crash": the

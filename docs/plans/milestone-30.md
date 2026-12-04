@@ -21,7 +21,7 @@ the mouse from something on screen, and names from the database are data.
 | 30.2 | The diagram is on screen | Done |
 | 30.3 | A diagram at three levels of detail | Done |
 | 30.4 | A table and what is around it, and jumps | Done |
-| 30.5 | Docs | Planned |
+| 30.5 | Docs | Done |
 | 30.6 | SQL piped in runs | Done |
 
 ## 30.1 Columns use the width there is
@@ -181,7 +181,9 @@ if the diagram part of it no longer shows what the feature does.
 
 The diagram's part is written: `docs/usage.md` (the Diagram row, the
 catalog row, the action names), the README's diagram entry and the
-feature checklist. The grid's widths and the recording remain.
+feature checklist. The grid's widths are in the usage guide and the
+checklist since 30.1. The main recording still shows what the diagram
+is (`:erd`, the find, the zoom), so it was not made again.
 
 ## 30.6 SQL piped in runs
 
