@@ -356,7 +356,10 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<Stri
         (Dialect::Sqlite, false) => format!("EXPLAIN QUERY PLAN {sql}"),
         (Dialect::Sqlite, true) => return Err("SQLite has no EXPLAIN ANALYZE".into()),
         (Dialect::MySql, false) => format!("EXPLAIN FORMAT=TREE {sql}"),
-        (Dialect::MySql | Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse, true) => {
+        // ClickHouse's EXPLAIN has no ANALYZE (a syntax error on 25.8):
+        // said here, before anything is sent.
+        (Dialect::ClickHouse, true) => return Err("ClickHouse has no EXPLAIN ANALYZE".into()),
+        (Dialect::MySql | Dialect::DuckDb | Dialect::Ansi, true) => {
             format!("EXPLAIN ANALYZE {sql}")
         }
         (Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse, false) => format!("EXPLAIN {sql}"),
@@ -607,6 +610,14 @@ mod tests {
         );
         assert!(explain_sql(Dialect::Sqlite, "select 1", true).is_err());
         assert_eq!(
+            explain_sql(Dialect::ClickHouse, "select 1", true),
+            Err("ClickHouse has no EXPLAIN ANALYZE".into())
+        );
+        assert_eq!(
+            explain_sql(Dialect::ClickHouse, "select 1", false),
+            Ok(Some("EXPLAIN select 1".into()))
+        );
+        assert_eq!(
             explain_sql(Dialect::MySql, "select 1", false),
             Ok(Some("EXPLAIN FORMAT=TREE select 1".into()))
         );
@@ -789,6 +800,58 @@ mod tests {
             assert!(err.contains("plan_no_such_table"), "{err}");
         }
         run("drop table plan_child, plan_parent").await;
+    }
+
+    /// A test ClickHouse (`crate::testdb`): `EXPLAIN` as it comes; the
+    /// server has no `EXPLAIN ANALYZE`, which is why it isn't sent.
+    #[cfg(feature = "clickhouse")]
+    #[tokio::test]
+    async fn explains_on_clickhouse() {
+        let Some((_db, conn)) = crate::testdb::clickhouse().await else {
+            return;
+        };
+        let run = |sql: &'static str| {
+            let conn = conn.clone();
+            async move { tablecli_core::collect_rows(conn.as_ref(), sql).await }
+        };
+        for sql in [
+            "DROP TABLE IF EXISTS plan_orders",
+            "DROP TABLE IF EXISTS plan_customers",
+            "CREATE TABLE plan_customers (id UInt32, city String) ENGINE = MergeTree ORDER BY id",
+            "CREATE TABLE plan_orders (id UInt32, customer_id UInt32, total Float64) \
+             ENGINE = MergeTree ORDER BY id",
+            "INSERT INTO plan_customers SELECT number, toString(number % 5) FROM numbers(200)",
+            "INSERT INTO plan_orders SELECT number, number % 200, number % 97 FROM numbers(2000)",
+        ] {
+            run(sql).await.expect(sql);
+        }
+        let sql = "SELECT c.city, sum(o.total) AS spent FROM plan_customers c \
+                   JOIN plan_orders o ON o.customer_id = c.id GROUP BY c.city ORDER BY spent DESC";
+        let text = fetch_plan(conn.as_ref(), Dialect::ClickHouse, sql, false)
+            .await
+            .expect("plan");
+        let lines: Vec<&str> = text.lines().collect();
+        // One step a line, each under its parent by two spaces.
+        assert!(lines.len() > 4, "{text}");
+        assert!(!lines[0].starts_with(' '), "{text}");
+        for pair in lines.windows(2) {
+            let indent = |l: &str| l.len() - l.trim_start().len();
+            assert!(indent(pair[1]) <= indent(pair[0]) + 2, "{text}");
+        }
+        assert!(text.contains("Sorting") && text.contains("Join"), "{text}");
+        assert!(
+            text.contains("ReadFromMergeTree (default.plan_orders)"),
+            "{text}"
+        );
+        assert_eq!(
+            fetch_plan(conn.as_ref(), Dialect::ClickHouse, sql, true).await,
+            Err("ClickHouse has no EXPLAIN ANALYZE".into())
+        );
+        // Should a server learn it, this says so.
+        let analyze = run("EXPLAIN ANALYZE SELECT 1").await;
+        assert!(analyze.is_err(), "{analyze:?}");
+        run("DROP TABLE plan_orders").await.expect("drop");
+        run("DROP TABLE plan_customers").await.expect("drop");
     }
 
     /// Real SQLite: a plan with an index.

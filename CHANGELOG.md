@@ -282,6 +282,15 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — `:explain analyze` on ClickHouse says it has none
+
+ClickHouse's `EXPLAIN` has no `ANALYZE`: `:explain analyze` sent
+`EXPLAIN ANALYZE …` and showed the server's syntax error. It is now
+refused before anything is sent, with "ClickHouse has no EXPLAIN
+ANALYZE", as SQLite's is. A test against ClickHouse 25.8 checks the
+plan drawn as it comes and that the server still refuses the form, so
+a version that learns it is noticed.
+
 ### 2026-12-04 — SQL Server actual plans mark the step that took the most time
 
 An actual plan (`:explain analyze`) showed each operator's time but

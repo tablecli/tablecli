@@ -1,6 +1,6 @@
 //! Tests against real servers: a container when Docker is running, or
 //! `TABLECLI_TEST_POSTGRES_URL` / `TABLECLI_TEST_MYSQL_URL` /
-//! `TABLECLI_TEST_SQLSERVER_URL` (see
+//! `TABLECLI_TEST_SQLSERVER_URL` / `TABLECLI_TEST_CLICKHOUSE_URL` (see
 //! `tablecli-testdb`).
 
 use std::sync::Arc;
@@ -21,6 +21,13 @@ pub(crate) async fn postgres() -> Option<(TestDb, Arc<dyn Connection>)> {
 pub(crate) async fn mysql() -> Option<(TestDb, Arc<dyn Connection>)> {
     let db = tablecli_testdb::mysql().await?;
     connect(db, "mysql").await
+}
+
+/// A connection to a test ClickHouse, or `None` to skip.
+#[cfg(feature = "clickhouse")]
+pub(crate) async fn clickhouse() -> Option<(TestDb, Arc<dyn Connection>)> {
+    let db = tablecli_testdb::clickhouse().await?;
+    connect(db, "clickhouse").await
 }
 
 /// A connection to a test SQL Server, or `None` to skip.
