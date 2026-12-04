@@ -215,7 +215,7 @@ fn starts_typing_and_esc_switches_to_normal() {
     assert_eq!(h.app.tabs[0].editor.text(), "q", "q is text in INSERT");
     h.key(KeyCode::Esc);
     assert_eq!(h.badge(), "NORMAL");
-    assert!(h.contains("Quit (q)"), "NORMAL hints offer quit");
+    assert!(h.contains("Quit (q ^C)"), "NORMAL hints offer quit");
     h.keys("q");
     assert!(h.contains("Quit tablecli?"), "q asks before quitting");
     h.key(KeyCode::Esc);
@@ -1472,6 +1472,84 @@ fn modeless_preset_types_everywhere_in_the_editor() {
     assert_eq!(h.app.tabs.len(), 2);
     h.key(KeyCode::F(1));
     assert!(h.contains("f4, F, :fmt"), "{}", h.screen());
+}
+
+fn modeless(h: &mut Harness) {
+    let (map, _) =
+        crate::keymap::Keymap::from_settings(&BTreeMap::new(), tablecli_store::KeyPreset::Modeless);
+    h.app.keymap = map;
+}
+
+fn asks_to_quit(h: &Harness) -> bool {
+    matches!(
+        h.app.overlay,
+        Some(Overlay::Confirm {
+            action: ConfirmAction::Quit,
+            ..
+        })
+    )
+}
+
+#[test]
+fn modeless_ctrl_c_copies_the_cell_and_the_name_and_else_asks_to_quit() {
+    // Results: the cell under the cursor.
+    let mut h = grid_harness();
+    modeless(&mut h);
+    h.key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(h.app.overlay.is_none(), "{:?}", h.app.overlay);
+    assert!(h.contains("Copied cell to clipboard"), "{}", h.screen());
+    // Catalog: the selected name.
+    let mut h = Harness::new(110, 30).with_connections(&["app"]);
+    modeless(&mut h);
+    h.app.dismiss_overlays();
+    h.app
+        .catalog
+        .add_session(0, "app".into(), String::new(), false);
+    h.app.set_focus(Focus::Catalog);
+    h.draw();
+    h.key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(h.app.overlay.is_none(), "{:?}", h.app.overlay);
+    assert!(h.contains("Copied name to clipboard"), "{}", h.screen());
+    // Nothing to copy (no rows, no catalog, nothing selected in the
+    // editor): the quit question, and a second Ctrl+C quits.
+    for focus in [Focus::Results, Focus::Catalog, Focus::Editor] {
+        let mut h = Harness::new(110, 30);
+        modeless(&mut h);
+        h.app.dismiss_overlays();
+        h.app.set_focus(focus);
+        h.app.tabs[0].editor.set_text("select 1");
+        h.draw();
+        h.key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(asks_to_quit(&h), "{focus:?}: {:?}", h.app.overlay);
+        assert!(h.contains("Quit tablecli?"), "{}", h.screen());
+        h.key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert!(h.app.should_quit, "{focus:?}");
+    }
+    // Text selected in the modeless editor is copied.
+    let mut h = Harness::new(110, 30);
+    modeless(&mut h);
+    h.app.dismiss_overlays();
+    h.app.set_focus(Focus::Editor);
+    h.keys("select 1");
+    h.key_mod(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    h.key_mod(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(h.app.overlay.is_none(), "{:?}", h.app.overlay);
+    assert!(
+        h.contains("Copied selection to clipboard"),
+        "{}",
+        h.screen()
+    );
+}
+
+#[test]
+fn the_hint_bar_and_the_keys_menu_say_ctrl_c_quits() {
+    let mut h = Harness::new(120, 30);
+    h.app.dismiss_overlays();
+    h.key(KeyCode::Esc);
+    assert!(h.contains("Quit (q ^C)"), "{}", h.screen());
+    h.keys("?");
+    h.keys("quit");
+    assert!(h.contains("<ctrl+c>"), "{}", h.screen());
 }
 
 // ----- sort and filter ------------------------------------------------------------------

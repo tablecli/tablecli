@@ -152,6 +152,24 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — `Ctrl+C` asks to quit, and twice leaves
+
+Someone who presses `Ctrl+C` to leave, as in most terminal programs, got
+the connections list, or nothing visible while typing. Now, with no
+statement running (which it still cancels, whatever it is bound to) and
+no dialog open, `Ctrl+C` copies where there is something to copy (text
+selected in the editor, in either key preset; the cell or the catalog
+name under the modeless preset's copy keys) and otherwise asks the
+question `q` asks, which says what would be lost. A second `Ctrl+C`
+answers yes, so pressing it twice always leaves, from any pane and mode,
+the first screen included. It asks rather than quits at once because a
+statement that ends a moment before the key arrives must not take the
+session and an open transaction with it. A user's own `ctrl+c` in
+`[keys]` wins over copying and quitting. In other questions `Ctrl+C` is
+a no, as before, and the connections list still closes on it. A
+`SIGINT` sent from outside still ends tablecli at once. The hint bar,
+the `?` menu and `docs/usage.md` say so.
+
 ### 2026-12-04 — A single-letter command is the letter alone
 
 In NORMAL mode the commands shared by every pane (`c` connections, `t`

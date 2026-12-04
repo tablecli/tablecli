@@ -1767,7 +1767,7 @@ pub(crate) mod app_tests {
             assert!(message.contains(want), "{message}");
             let status = s.row(23);
             assert!(status.contains(message.as_str()), "cut: {status}");
-            assert!(status.contains("Quit (q)"), "{status}");
+            assert!(status.contains("Quit (q ^C)"), "{status}");
         };
         let mut s = Screen::new(80, 24);
         s.draw();

@@ -7,7 +7,7 @@ plan on Postgres does.
 
 | # | Task | Status |
 |---|---|---|
-| 31.1 | `Ctrl+C` ends tablecli | Planned |
+| 31.1 | `Ctrl+C` ends tablecli | Done |
 | 31.2 | Tests that fail once in a while | Planned |
 | 31.3 | MariaDB plans as a tree | Planned |
 
@@ -69,6 +69,27 @@ nothing; under the modeless preset it copies the cell in the results and
 the name in the catalog; a user's own binding of `ctrl+c` wins; `Ctrl+T`,
 `Ctrl+N`, `Alt+C` unbound do nothing; with a menu open it closes the menu
 and asks nothing.
+
+Done: the "letter alone" rule is applied in one place, before the panes'
+NORMAL-mode handlers and the shared commands: a character typed with
+Ctrl, Alt or ⌘ goes on only when the pane names the chord, which today
+is `Ctrl+D` / `Ctrl+U` (or ⌘) paging in the catalog and the results.
+That also stops the editor's NORMAL mode reading `Ctrl+R` as run,
+`Ctrl+U` as undo, `Ctrl+V` as `$EDITOR` and so on, the catalog
+`Ctrl+X` as disconnect, the results `Ctrl+E` as edit; none was
+documented. "Something to copy" for the modeless preset's keys is a
+cell or a selection in the grid (not a message or diagram shown in its
+place) and a selected catalog node; with nothing to copy the preset's
+`Ctrl+C` asks to quit too. A user's own `ctrl+c` binding always wins,
+whether or not it has something to act on. Copying the editor's
+selection on `Ctrl+C` works in both modes of the default keys (NORMAL
+with a `V` selection, and INSERT), and reaches the system clipboard as
+the modeless preset's copy did. Of the dialogs and menus, the
+connections list is the one that closed on `Ctrl+C` before (it read `c`
+as close) and still does; the others are left as they were, and the
+quit question is the only one in which `Ctrl+C` is a yes; in any other
+question it is a no, as every key but `y` is. The hint bar and the `?`
+menu show quitting as `q ^C`.
 
 ## 31.2 Tests that fail once in a while
 

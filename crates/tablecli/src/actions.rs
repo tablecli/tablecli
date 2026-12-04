@@ -710,7 +710,7 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Ask a question (GitHub Discussions)",
         false,
     ),
-    a(A::Quit, S::Global, "q", "Quit", true),
+    a(A::Quit, S::Global, "q ^C", "Quit", true),
 ];
 
 /// How the run shortcut is shown: Ctrl+Enter where the terminal tells it
@@ -764,7 +764,7 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::CatalogSearch => ("Find", "/"),
         A::Keys => ("Keys", "?"),
         A::Command => ("Commands", ":"),
-        A::Quit => ("Quit", "q"),
+        A::Quit => ("Quit", "q ^C"),
         A::ToggleChart if info.scope == S::Chart => ("Grid", "p"),
         A::ChartAcross => ("Across", "a"),
         A::ChartUp => ("Up", "u"),

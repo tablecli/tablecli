@@ -306,6 +306,18 @@ impl Keymap {
     }
 
     pub(crate) fn lookup(&self, key: &KeyEvent, focus: Focus, inserting: bool) -> Option<Action> {
+        self.lookup_bound(key, focus, inserting)
+            .map(|(action, _)| action)
+    }
+
+    /// [`Keymap::lookup`], also saying whether the binding is the preset's
+    /// (`true`) or the user's own.
+    pub(crate) fn lookup_bound(
+        &self,
+        key: &KeyEvent,
+        focus: Focus,
+        inserting: bool,
+    ) -> Option<(Action, bool)> {
         let chord = Chord::from_event(key);
         let pane = Scope::of(focus);
         self.bindings
@@ -318,7 +330,7 @@ impl Keymap {
                     || (b.scope == Scope::Dashboard && pane == Scope::Results)
             })
             .min_by_key(|b| (b.preset, b.scope == Scope::Global))
-            .map(|b| b.action)
+            .map(|b| (b.action, b.preset))
     }
 
     /// The configured keys for `action` (user's first, then the preset's),

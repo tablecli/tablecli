@@ -1824,6 +1824,11 @@ impl App {
         {
             return self.cancel();
         }
+        // Otherwise it copies where there is something to copy, or asks
+        // to quit.
+        if is_ctrl_c(&key) {
+            return self.on_ctrl_c(&key);
+        }
 
         // Enter on a browsed table restored at start loads its rows.
         if self.focus == Focus::Results
@@ -2047,6 +2052,58 @@ impl App {
         }
     }
 
+    /// `Ctrl+C` with nothing running: what the user bound it to; else the
+    /// preset's copy key when there is something to copy; else the text
+    /// selected in the editor is copied; else the quit question `q` asks,
+    /// which a second `Ctrl+C` answers yes. Asked rather than done: the
+    /// same key cancels a statement, and one that ends a moment before the
+    /// key arrives must not take the program with it.
+    fn on_ctrl_c(&mut self, key: &KeyEvent) {
+        match self
+            .keymap
+            .lookup_bound(key, self.focus, self.is_inserting())
+        {
+            Some((action, false)) => return self.perform(action),
+            Some((action, true)) if self.has_something_for(action) => {
+                return self.perform(action);
+            }
+            _ => {}
+        }
+        if self.focus == Focus::Editor && self.tabs[self.tab].editor.has_selection() {
+            let t = self.tabs[self.tab].editor.textarea_mut();
+            t.copy();
+            let text = t.yank_text();
+            self.copy(&text, "selection");
+            return;
+        }
+        self.completion = None;
+        self.push_overlay(Overlay::Confirm {
+            message: self.quit_message(),
+            action: ConfirmAction::Quit,
+        });
+    }
+
+    /// Whether a copy action has something to copy where it is pressed.
+    fn has_something_for(&mut self, action: crate::actions::Action) -> bool {
+        use crate::actions::Action;
+        match action {
+            Action::CopyCell => {
+                self.focus == Focus::Results && self.tabs[self.tab].pane().is_none() && {
+                    let r = self.tabs[self.tab].results();
+                    r.selection().is_some() || r.selected_value().is_some()
+                }
+            }
+            Action::CopyName => {
+                self.focus == Focus::Catalog
+                    && self
+                        .catalog
+                        .selection()
+                        .is_some_and(|s| self.sessions.get(s.session).is_some())
+            }
+            _ => true,
+        }
+    }
+
     /// The chords the focused pane reads in NORMAL mode: `Ctrl+D` / `Ctrl+U`
     /// (or with ⌘) page in the catalog and the results.
     fn pane_takes_chord(&self, key: &KeyEvent) -> bool {
@@ -2246,8 +2303,8 @@ impl App {
     }
 
     /// Editing keys of the modeless preset (GUI-editor style). Returns
-    /// whether the key was handled. Copy and cut also reach the system
-    /// clipboard.
+    /// whether the key was handled. Cut also reaches the system clipboard;
+    /// `Ctrl+C` (copy) is read before, in [`App::on_ctrl_c`].
     fn modeless_edit(&mut self, key: &KeyEvent) -> bool {
         use ratatui_textarea::CursorMove;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -2272,10 +2329,6 @@ impl App {
                 e.textarea_mut().redo();
             }
             KeyCode::Char('a') if ctrl => e.textarea_mut().select_all(),
-            KeyCode::Char('c') if ctrl => {
-                e.textarea_mut().copy();
-                clip = Some("selection");
-            }
             KeyCode::Char('x') if ctrl => {
                 e.textarea_mut().cut();
                 clip = Some("selection");
@@ -3127,11 +3180,12 @@ impl App {
             let action = action.clone();
             // Back to whatever was underneath (e.g. the connections list).
             self.close_overlay();
-            // Quitting also accepts Enter and a second `q`;
-            // destructive actions require an explicit `y`.
+            // Quitting also accepts Enter, a second `q` and a second
+            // `Ctrl+C`; destructive actions require an explicit `y`.
             let yes = matches!(key.code, KeyCode::Char('y' | 'Y'))
                 || (action == ConfirmAction::Quit
-                    && matches!(key.code, KeyCode::Enter | KeyCode::Char('q')));
+                    && (matches!(key.code, KeyCode::Enter | KeyCode::Char('q'))
+                        || is_ctrl_c(&key)));
             // A declined run leaves its tab as it was (`tabs::NextRun`).
             if !yes
                 && let ConfirmAction::RunProtected { tab, .. }
@@ -4209,6 +4263,12 @@ fn said_before(tab: &crate::tabs::Tab) -> String {
         .join("\n\n")
 }
 
+/// `Ctrl+C` (not ⌘C, which terminals keep for copying).
+fn is_ctrl_c(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Char('c')
+        && key.modifiers.difference(KeyModifiers::SHIFT) == KeyModifiers::CONTROL
+}
+
 /// A character typed with Ctrl, Alt or ⌘ held.
 fn key_is_chord(key: &KeyEvent) -> bool {
     matches!(key.code, KeyCode::Char(_))
@@ -4331,6 +4391,169 @@ mod tests {
         let mut a = normal_in(Focus::Results);
         chord(&mut a, 'B', KeyModifiers::SHIFT);
         assert!(!a.show_catalog);
+    }
+
+    fn ctrl_c(app: &mut App) {
+        chord(app, 'c', KeyModifiers::CONTROL);
+    }
+
+    fn asks_to_quit(app: &App) -> bool {
+        matches!(
+            app.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::Quit,
+                ..
+            })
+        )
+    }
+
+    /// Each pane in NORMAL mode, and the editor typing (the first screen).
+    fn every_pane_and_mode() -> Vec<(&'static str, App)> {
+        vec![
+            ("catalog", normal_in(Focus::Catalog)),
+            ("editor NORMAL", normal_in(Focus::Editor)),
+            ("results", normal_in(Focus::Results)),
+            ("editor INSERT", app()),
+        ]
+    }
+
+    #[test]
+    fn ctrl_c_asks_to_quit_and_a_second_one_quits() {
+        for (name, mut a) in every_pane_and_mode() {
+            ctrl_c(&mut a);
+            assert!(asks_to_quit(&a), "{name}: {:?}", a.overlay);
+            assert!(!a.should_quit, "{name}: asks first");
+            let expected = a.quit_message();
+            assert!(
+                matches!(&a.overlay, Some(Overlay::Confirm { message, .. }) if *message == expected),
+                "{name}: the question `q` asks"
+            );
+            ctrl_c(&mut a);
+            assert!(a.should_quit, "{name}: a second Ctrl+C quits");
+        }
+    }
+
+    #[test]
+    fn any_other_key_takes_the_quit_question_away() {
+        for key in [KeyCode::Char('x'), KeyCode::Char('n'), KeyCode::Esc] {
+            for (name, mut a) in every_pane_and_mode() {
+                ctrl_c(&mut a);
+                assert!(asks_to_quit(&a), "{name}: {:?}", a.overlay);
+                press(&mut a, key);
+                assert!(a.overlay.is_none(), "{name} {key:?}");
+                assert!(!a.should_quit, "{name} {key:?}");
+            }
+        }
+        // Ctrl+C is a yes to quitting only: other questions it declines.
+        let mut a = normal_in(Focus::Editor);
+        a.tabs[0].editor.set_text("select 1");
+        press(&mut a, KeyCode::Char('W'));
+        assert!(matches!(
+            a.overlay,
+            Some(Overlay::Confirm {
+                action: ConfirmAction::CloseTab(_),
+                ..
+            })
+        ));
+        ctrl_c(&mut a);
+        assert!(a.overlay.is_none());
+        assert_eq!(a.tabs[0].editor.text(), "select 1", "the tab stays");
+    }
+
+    fn running() -> Running {
+        Running {
+            history: true,
+            started: Instant::now(),
+            canceller: None,
+            total: 1,
+            current: 0,
+            session: 0,
+            schema_changed: false,
+            statements: vec![String::new()],
+            connection_label: String::new(),
+            profile_id: None,
+            adapter_id: "sqlite",
+            keep_results_until: None,
+            apply_error: None,
+            waiting: None,
+            without_transaction: false,
+        }
+    }
+
+    #[test]
+    fn ctrl_c_cancels_a_running_statement_and_asks_nothing() {
+        for (name, mut a) in every_pane_and_mode() {
+            a.tabs[a.tab].running = Some(running());
+            ctrl_c(&mut a);
+            assert!(a.overlay.is_none(), "{name}: {:?}", a.overlay);
+            assert!(
+                matches!(&a.status, Some(Outcome::Error(e)) if e.contains("cannot cancel")),
+                "{name}: went to cancelling: {:?}",
+                a.status
+            );
+        }
+    }
+
+    #[test]
+    fn ctrl_c_copies_text_selected_in_the_editor() {
+        for insert in [true, false] {
+            let mut a = app();
+            a.insert = insert;
+            a.tabs[0].editor.set_text("select 1");
+            a.tabs[0].editor.textarea_mut().select_all();
+            ctrl_c(&mut a);
+            assert!(a.overlay.is_none(), "insert {insert}: {:?}", a.overlay);
+            assert!(
+                matches!(&a.status, Some(Outcome::Info(m)) if m == "Copied selection to clipboard"),
+                "insert {insert}: {:?}",
+                a.status
+            );
+            assert_eq!(a.tabs[0].editor.textarea().yank_text(), "select 1");
+            assert_eq!(a.tabs[0].editor.text(), "select 1");
+        }
+    }
+
+    #[test]
+    fn a_users_own_ctrl_c_wins() {
+        let mut keys = std::collections::BTreeMap::new();
+        keys.insert(
+            "history".to_owned(),
+            tablecli_store::KeyList::One("ctrl+c".into()),
+        );
+        let keymap = || {
+            let (map, errors) =
+                crate::keymap::Keymap::from_settings(&keys, tablecli_store::KeyPreset::Default);
+            assert!(errors.is_empty(), "{errors:?}");
+            map
+        };
+        for (name, mut a) in every_pane_and_mode() {
+            a.keymap = keymap();
+            // Even with text selected in the editor.
+            a.tabs[0].editor.set_text("select 1");
+            a.tabs[0].editor.textarea_mut().select_all();
+            ctrl_c(&mut a);
+            assert!(
+                matches!(a.overlay, Some(Overlay::History { .. })),
+                "{name}: {:?}",
+                a.overlay
+            );
+        }
+        // A running statement is still cancelled, whatever the key is bound to.
+        let mut a = app();
+        a.keymap = keymap();
+        a.tabs[0].running = Some(running());
+        ctrl_c(&mut a);
+        assert!(a.overlay.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_closes_the_connections_list_and_asks_nothing() {
+        let mut a = normal_in(Focus::Results);
+        press(&mut a, KeyCode::Char('c'));
+        assert!(matches!(a.overlay, Some(Overlay::Connections { .. })));
+        ctrl_c(&mut a);
+        assert!(a.overlay.is_none(), "{:?}", a.overlay);
+        assert!(!a.should_quit);
     }
 
     #[test]
