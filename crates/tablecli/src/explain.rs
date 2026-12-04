@@ -13,6 +13,8 @@
 //! same tree.
 
 #[cfg(test)]
+mod app_tests;
+#[cfg(test)]
 mod captured;
 #[cfg(test)]
 mod hostile;
@@ -724,51 +726,156 @@ mod tests {
         assert!(showplan::nodes(&["<ShowPlanXML/>".to_owned()], false).is_err());
     }
 
-    /// A test SQL Server (`crate::testdb`): estimated and actual plans.
+    /// The shape of a plan tree as drawn, before the notes under it: each
+    /// step one level below the one above at most, with its branch (but a
+    /// single step at the top), a label, and a figure where `figure` says;
+    /// a step marked when `marked` (or two that weigh the same). A server
+    /// whose plan format changed fails here. Returns the steps, without
+    /// their branches.
+    fn assert_tree(text: &str, marked: bool, figure: impl Fn(&str) -> bool) -> Vec<&str> {
+        let tree: Vec<&str> = text.split("\n\n").next().unwrap_or("").lines().collect();
+        assert!(!tree.is_empty(), "{text}");
+        let mut above: Option<usize> = None;
+        let mut steps = Vec::new();
+        for (i, line) in tree.iter().enumerate() {
+            let mut rest = *line;
+            let mut depth = 0;
+            while let Some(r) = rest.strip_prefix("│  ").or(rest.strip_prefix("   ")) {
+                rest = r;
+                depth += 1;
+            }
+            match rest.strip_prefix("├─ ").or(rest.strip_prefix("└─ ")) {
+                Some(r) => {
+                    rest = r;
+                    depth += 1;
+                }
+                None => assert!(i == 0 && depth == 0, "line {i}: {text}"),
+            }
+            assert!(depth <= above.map_or(1, |a| a + 1), "line {i}: {text}");
+            above = Some(depth);
+            assert!(
+                !rest.is_empty() && !rest.starts_with('?') && !rest.starts_with(' '),
+                "line {i}: {text}"
+            );
+            assert!(figure(rest), "line {i}: {text}");
+            steps.push(rest);
+        }
+        let marks = tree.iter().filter(|l| l.ends_with("  ◀ most work")).count();
+        assert_eq!(marks > 0, marked, "{text}");
+        steps
+    }
+
+    /// A test SQL Server (`crate::testdb`): a join and a sort, estimated
+    /// and actual, as a tree.
     #[cfg(feature = "sqlserver")]
     #[tokio::test]
     async fn explains_on_sqlserver() {
         let Some((_db, conn)) = crate::testdb::sqlserver().await else {
             return;
         };
-        let sql =
-            "SELECT o.name FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id";
+        let run = |sql: &'static str| {
+            let conn = conn.clone();
+            async move {
+                tablecli_core::collect_rows(conn.as_ref(), sql)
+                    .await
+                    .expect(sql)
+            }
+        };
+        for sql in [
+            "IF OBJECT_ID('plan_child') IS NOT NULL DROP TABLE plan_child",
+            "IF OBJECT_ID('plan_parent') IS NOT NULL DROP TABLE plan_parent",
+            "CREATE TABLE plan_parent (id INT PRIMARY KEY, name VARCHAR(20))",
+            "CREATE TABLE plan_child (id INT PRIMARY KEY, parent_id INT NOT NULL \
+             REFERENCES plan_parent(id), note VARCHAR(20))",
+            "WITH n AS (SELECT TOP 50 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i \
+             FROM sys.all_objects) INSERT INTO plan_parent SELECT i, CONCAT('p', i) FROM n",
+            "WITH n AS (SELECT TOP 2000 ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i \
+             FROM sys.all_objects a CROSS JOIN sys.all_objects b) \
+             INSERT INTO plan_child SELECT i, 1 + i % 50, CONCAT('n', i % 300) FROM n",
+        ] {
+            run(sql).await;
+        }
+        let sql = "SELECT p.name, c.note FROM plan_parent p JOIN plan_child c \
+                   ON c.parent_id = p.id ORDER BY c.note DESC";
         for analyze in [false, true] {
             let text = fetch_plan(conn.as_ref(), Dialect::SqlServer, sql, analyze)
                 .await
                 .expect("plan");
-            assert!(text.contains("Index"), "{text}");
-            assert!(text.contains("◀ most work"), "{text}");
+            let steps = assert_tree(&text, true, |s| s.contains("cost "));
+            let has = |what: &str| steps.iter().any(|s| s.contains(what));
+            assert!(
+                has("Join") || has("Nested Loops") || has("Hash Match"),
+                "{text}"
+            );
+            assert!(has("Sort"), "{text}");
+            assert!(has("on [dbo].[plan_child]"), "{text}");
             assert_eq!(analyze, text.contains(" ms · cost"), "{text}");
         }
+        run("DROP TABLE plan_child").await;
+        run("DROP TABLE plan_parent").await;
     }
 
-    /// a test Postgres (`crate::testdb`): a real plan, analyzed.
+    /// A test Postgres (`crate::testdb`): a join and a sort, estimated and
+    /// analysed, as a tree; and a function's scan named.
     #[cfg(feature = "postgres")]
     #[tokio::test]
     async fn explains_on_postgres() {
         let Some((_db, conn)) = crate::testdb::postgres().await else {
             return;
         };
-        let sql = "select * from generate_series(1, 100) g join pg_class c on c.oid = g";
-        for analyze in [false, true] {
-            let q = explain_sql(Dialect::Postgres, sql, analyze)
-                .expect("sql")
-                .expect("a statement");
-            let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
-                .await
-                .expect("explain");
-            let text = plan_text(Dialect::Postgres, &rows, analyze).expect("plan");
-            assert!(text.contains("Function Scan"), "{text}");
-            assert!(text.contains("◀ most work"), "{text}");
-            assert_eq!(analyze, text.contains("Execution time"), "{text}");
+        let run = |sql: &'static str| {
+            let conn = conn.clone();
+            async move {
+                tablecli_core::collect_rows(conn.as_ref(), sql)
+                    .await
+                    .expect(sql)
+            }
+        };
+        for sql in [
+            "drop table if exists plan_child, plan_parent",
+            "create table plan_parent (id int primary key, name text)",
+            "create table plan_child (id int primary key, parent_id int not null \
+             references plan_parent, note text)",
+            "insert into plan_parent select i, 'p' || i from generate_series(1, 50) i",
+            "insert into plan_child select i, 1 + i % 50, 'n' || (i % 300) \
+             from generate_series(1, 2000) i",
+            "analyze plan_parent, plan_child",
+        ] {
+            run(sql).await;
         }
+        let joined = "select p.name, c.note from plan_parent p join plan_child c \
+                      on c.parent_id = p.id order by c.note desc";
+        let function = "select * from generate_series(1, 100) g join pg_class c on c.oid = g";
+        for analyze in [false, true] {
+            for sql in [joined, function] {
+                let text = fetch_plan(conn.as_ref(), Dialect::Postgres, sql, analyze)
+                    .await
+                    .expect("plan");
+                let steps = assert_tree(&text, true, |s| {
+                    if analyze {
+                        s.contains(" ms") || s.contains("(never executed")
+                    } else {
+                        s.contains("  (cost ")
+                    }
+                });
+                let has = |what: &str| steps.iter().any(|s| s.contains(what));
+                assert!(has("Join") || has("Nested Loop"), "{text}");
+                if sql == joined {
+                    assert!(has("Sort") && has("Seq Scan on plan_child c"), "{text}");
+                } else {
+                    assert!(has("Function Scan on generate_series g"), "{text}");
+                }
+                assert_eq!(analyze, text.contains("\n\nExecution time: "), "{text}");
+            }
+        }
+        run("drop table plan_child, plan_parent").await;
     }
 
     /// A test MySQL (`crate::testdb`): `FORMAT=TREE`, shown as is; ANALYZE
     /// adds timings. MariaDB (`TABLECLI_TEST_MYSQL_IMAGE=mariadb:11`): its
     /// JSON plan as a tree, on a join that uses an index and one that
-    /// cannot.
+    /// cannot. On both, a join and a sort, estimated and analysed, and the
+    /// tree's shape.
     #[cfg(feature = "mysql")]
     #[tokio::test]
     async fn explains_on_mysql() {
@@ -806,21 +913,38 @@ mod tests {
         let indexed = "select * from plan_parent p join plan_child c on c.parent_id = p.id \
                        where p.name <> 'z'";
         let unindexed = "select * from plan_parent p join plan_child c on c.note = p.name";
+        let sorted = "select p.name, count(*) as n from plan_parent p join plan_child c \
+                      on c.parent_id = p.id group by p.name order by n desc";
         for analyze in [false, true] {
-            for sql in [indexed, unindexed] {
+            for sql in [indexed, unindexed, sorted] {
                 let text = fetch_plan(conn.as_ref(), Dialect::MySql, sql, analyze)
                     .await
                     .expect("plan");
                 if mariadb {
+                    let steps = assert_tree(&text, true, |_| true);
                     assert!(text.starts_with("select #1"), "{text}");
-                    assert!(text.contains("◀ most work"), "{text}");
-                    assert!(text.contains("(ALL) on "), "{text}");
+                    assert!(text.contains("(ALL) on ") || sql == sorted, "{text}");
                     assert_eq!(analyze, text.contains("Execution time:"), "{text}");
                     assert_eq!(analyze, text.contains(" ms · "), "{text}");
-                    assert_eq!(sql == indexed, text.contains("index lookup"), "{text}");
+                    if sql != sorted {
+                        assert_eq!(sql == indexed, text.contains("index lookup"), "{text}");
+                    }
+                    let has = |what: &str| steps.iter().any(|s| s.contains(what));
+                    assert_eq!(sql == sorted, has("sort (filesort)"), "{text}");
                 } else {
-                    assert!(text.contains("->"), "{text}");
-                    assert_eq!(analyze, text.contains("actual time"), "{text}");
+                    // MySQL's own tree: an arrow a step, four spaces a level.
+                    let lines: Vec<&str> = text.lines().collect();
+                    assert!(lines[0].starts_with("-> "), "{text}");
+                    let mut above = 0;
+                    for line in &lines {
+                        let indent = line.len() - line.trim_start().len();
+                        assert!(indent % 4 == 0 && indent <= above + 4, "{text}");
+                        assert!(line.trim_start().starts_with("-> "), "{text}");
+                        above = indent;
+                    }
+                    assert!(text.contains("join"), "{text}");
+                    assert_eq!(sql == sorted, lines[0].starts_with("-> Sort"), "{text}");
+                    assert_eq!(analyze, text.contains("(actual time="), "{text}");
                 }
             }
         }
@@ -839,7 +963,6 @@ mod tests {
         }
         run("drop table plan_child, plan_parent").await;
     }
-
     /// A test ClickHouse (`crate::testdb`): `EXPLAIN` as it comes; the
     /// server has no `EXPLAIN ANALYZE`, which is why it isn't sent.
     #[cfg(feature = "clickhouse")]
@@ -892,31 +1015,105 @@ mod tests {
         run("DROP TABLE plan_customers").await.expect("drop");
     }
 
-    /// Real SQLite: a plan with an index.
-    #[cfg(feature = "sqlite")]
-    #[tokio::test]
-    async fn explains_on_sqlite() {
-        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
-        let parsed = adapter.parse_target("sqlite::memory:").expect("target");
+    /// A connection to an in-process database.
+    async fn local(
+        adapter: &dyn tablecli_core::Adapter,
+        target: &str,
+        setup: &[&str],
+    ) -> std::sync::Arc<dyn tablecli_core::Connection> {
+        let parsed = adapter.parse_target(target).expect("target");
         let config =
             tablecli_core::ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets)
                 .expect("config");
         let conn = adapter.connect(config).await.expect("connect");
-        for sql in [
-            "create table t(id integer primary key, n int)",
-            "create index t_n on t(n)",
-        ] {
+        for sql in setup {
             tablecli_core::collect_rows(conn.as_ref(), sql)
                 .await
                 .expect(sql);
         }
-        let q = explain_sql(Dialect::Sqlite, "select * from t where n = 3", false)
-            .expect("sql")
-            .expect("a statement");
-        let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
+        conn
+    }
+
+    /// Real SQLite: a search by index, and a join and a sort as a tree;
+    /// no ANALYZE.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn explains_on_sqlite() {
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let conn = local(
+            adapter,
+            "sqlite::memory:",
+            &[
+                "create table t(id integer primary key, n int)",
+                "create index t_n on t(n)",
+                "create table u(id integer primary key, t_id int references t, note text)",
+            ],
+        )
+        .await;
+        let text = fetch_plan(
+            conn.as_ref(),
+            Dialect::Sqlite,
+            "select * from t where n = 3",
+            false,
+        )
+        .await
+        .expect("plan");
+        assert_eq!(text, "SEARCH t USING COVERING INDEX t_n (n=?)");
+        let sql = "select t.n, u.note from t join u on u.t_id = t.id order by u.note desc";
+        let text = fetch_plan(conn.as_ref(), Dialect::Sqlite, sql, false)
             .await
-            .expect("explain");
-        let text = plan_text(Dialect::Sqlite, &rows, false).expect("plan");
-        assert!(text.contains("USING") && text.contains("t_n"), "{text}");
+            .expect("plan");
+        let steps = assert_tree(&text, false, |_| true);
+        let has = |what: &str| steps.iter().any(|s| s.starts_with(what));
+        assert!(
+            has("SCAN u") && has("SEARCH t USING INTEGER PRIMARY KEY"),
+            "{text}"
+        );
+        assert!(has("USE TEMP B-TREE FOR ORDER BY"), "{text}");
+        assert_eq!(
+            fetch_plan(conn.as_ref(), Dialect::Sqlite, sql, true).await,
+            Err("SQLite has no EXPLAIN ANALYZE".into())
+        );
+    }
+
+    /// Real DuckDB (the bundled one): a join and a sort, estimated and
+    /// analysed, shown as DuckDB draws them.
+    #[cfg(any(feature = "duckdb", feature = "duckdb-plugin"))]
+    #[tokio::test]
+    async fn explains_on_duckdb() {
+        static DUCKDB: tablecli_duckdb::DuckDbAdapter = tablecli_duckdb::DuckDbAdapter;
+        let conn = local(
+            &DUCKDB,
+            "duckdb:",
+            &[
+                "create table t (id integer primary key, n integer)",
+                "create table u (id integer primary key, t_id integer, note text)",
+                "insert into t select i, i % 7 from range(1, 201) r(i)",
+                "insert into u select i, 1 + i % 200, 'n' || (i % 30) from range(1, 2001) r(i)",
+            ],
+        )
+        .await;
+        let sql = "select t.n, u.note from t join u on u.t_id = t.id order by u.note desc";
+        for analyze in [false, true] {
+            let q = explain_sql(Dialect::DuckDb, sql, analyze)
+                .expect("sql")
+                .expect("a statement");
+            let rows = tablecli_core::collect_rows(conn.as_ref(), &q)
+                .await
+                .expect("explain");
+            let text = fetch_plan(conn.as_ref(), Dialect::DuckDb, sql, analyze)
+                .await
+                .expect("plan");
+            // The plan column as it came (the times of a second run
+            // aside): boxes, the sort above the join.
+            let plan = rows[0].last().expect("a column").to_string();
+            let untimed = |t: &str| t.replace(|c: char| c.is_ascii_digit(), "");
+            assert_eq!(untimed(&text), untimed(&plan));
+            let sort = text.find("Order By").expect("a sort");
+            let join = text.find("Hash Join").expect("a join");
+            assert!(sort < join, "{text}");
+            assert!(text.contains("╭─"), "{text}");
+            assert_eq!(analyze, text.contains("Total Time:"), "{text}");
+        }
     }
 }

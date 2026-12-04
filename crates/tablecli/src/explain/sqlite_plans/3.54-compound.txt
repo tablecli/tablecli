@@ -1,0 +1,5 @@
+2|0|0|MERGE (UNION)
+4|2|0|LEFT
+7|4|55|SEARCH customers USING COVERING INDEX customers_city (city=?)
+16|2|0|RIGHT
+20|16|225|SCAN orders USING INDEX orders_customer

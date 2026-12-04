@@ -828,3 +828,196 @@ mod sqlserver {
         }
     }
 }
+
+/// SQLite plans: `<version>-<statement>.txt` in `sqlite_plans/`, the rows
+/// of `EXPLAIN QUERY PLAN` (`id|parent|notused|detail`) from SQLite 3.54.1
+/// (the version the adapter bundles), on tables made for them:
+///
+/// ```sql
+/// CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, city TEXT);
+/// CREATE INDEX customers_city ON customers (city);
+/// CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers,
+///   total REAL);
+/// CREATE INDEX orders_customer ON orders (customer_id);
+/// ```
+///
+/// - scan: `SELECT * FROM orders WHERE total > 90`
+/// - search: `SELECT * FROM orders WHERE customer_id = 7`
+/// - join: `SELECT c.name, o.total FROM customers c JOIN orders o ON o.customer_id = c.id
+///   WHERE c.city = 'north'`
+/// - subquery: `SELECT name FROM customers c WHERE (SELECT count(*) FROM orders o
+///   WHERE o.customer_id = c.id) > 5`
+/// - compound: `SELECT id FROM customers WHERE city = 'north' UNION SELECT customer_id
+///   FROM orders WHERE total > 90`
+/// - sort: `SELECT city, count(*) AS n FROM customers GROUP BY city ORDER BY n DESC`
+mod sqlite {
+    use super::*;
+
+    macro_rules! plan {
+        ($name:literal) => {
+            ($name, include_str!(concat!("sqlite_plans/", $name)))
+        };
+    }
+
+    const PLANS: &[(&str, &str)] = &[
+        plan!("3.54-compound.txt"),
+        plan!("3.54-join.txt"),
+        plan!("3.54-scan.txt"),
+        plan!("3.54-search.txt"),
+        plan!("3.54-sort.txt"),
+        plan!("3.54-subquery.txt"),
+    ];
+
+    /// Each captured plan, and the tree drawn from it. SQLite gives no
+    /// figures: no step is marked. A join's tables are steps side by side,
+    /// in the order they are read.
+    const TREES: &[(&str, &str)] = &[
+        (
+            "3.54-compound.txt",
+            "MERGE (UNION)
+├─ LEFT
+│  └─ SEARCH customers USING COVERING INDEX customers_city (city=?)
+└─ RIGHT
+   └─ SCAN orders USING INDEX orders_customer",
+        ),
+        (
+            "3.54-join.txt",
+            "├─ SEARCH c USING INDEX customers_city (city=?)
+└─ SEARCH o USING INDEX orders_customer (customer_id=?)",
+        ),
+        ("3.54-scan.txt", "SCAN orders"),
+        (
+            "3.54-search.txt",
+            "SEARCH orders USING INDEX orders_customer (customer_id=?)",
+        ),
+        (
+            "3.54-sort.txt",
+            "├─ SCAN customers USING COVERING INDEX customers_city
+└─ USE TEMP B-TREE FOR ORDER BY",
+        ),
+        (
+            "3.54-subquery.txt",
+            "├─ SCAN c
+└─ CORRELATED SCALAR SUBQUERY 1
+   └─ SEARCH o USING COVERING INDEX orders_customer (customer_id=?)",
+        ),
+    ];
+
+    /// The rows as the adapter returns them: integers, then the detail.
+    fn rows(file: &str) -> Vec<Vec<Value>> {
+        file.lines()
+            .map(|line| {
+                let mut parts = line.splitn(4, '|');
+                let mut int = || {
+                    Value::Int(
+                        parts
+                            .next()
+                            .and_then(|p| p.parse().ok())
+                            .expect("an integer"),
+                    )
+                };
+                let (id, parent, unused) = (int(), int(), int());
+                let detail = Value::text(parts.next().expect("the detail"));
+                vec![id, parent, unused, detail]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn captured_plans_become_trees() {
+        assert_eq!(TREES.len(), PLANS.len());
+        for (name, expected) in TREES {
+            let (_, file) = PLANS
+                .iter()
+                .find(|(n, _)| n == name)
+                .expect("a captured plan of that name");
+            let text = plan_text(Dialect::Sqlite, &rows(file), false).expect("a plan");
+            assert_eq!(text, *expected, "{name}");
+        }
+    }
+}
+
+/// Plans that come as trees already and are shown as they came: MySQL's
+/// `EXPLAIN FORMAT=TREE` and `EXPLAIN ANALYZE` (one row, the tree in its
+/// one column), DuckDB's `EXPLAIN` and `EXPLAIN ANALYZE` (one row, the
+/// plan in its last column) and ClickHouse's `EXPLAIN` (a row a line).
+/// Taken from MySQL 8.4.13, DuckDB 2.0.0 (the version the adapter
+/// bundles) and ClickHouse 25.8, the versions the tests run on, for
+/// `SELECT c.city, COUNT(*) AS n, SUM(o.total) AS spent FROM customers c
+/// JOIN orders o ON o.customer_id = c.id WHERE c.city <> 'west' GROUP BY
+/// c.city ORDER BY spent DESC` (with `!=` and `count()` on ClickHouse) on
+/// tables like the SQLite ones above, with 200 customers and 2000 orders.
+mod as_they_come {
+    use super::*;
+
+    const MYSQL: &[(&str, bool, &str)] = &[
+        (
+            "8.4-joinsort-estimated.txt",
+            false,
+            include_str!("mysql_plans/8.4-joinsort-estimated.txt"),
+        ),
+        (
+            "8.4-joinsort-analyzed.txt",
+            true,
+            include_str!("mysql_plans/8.4-joinsort-analyzed.txt"),
+        ),
+    ];
+
+    const DUCKDB: &[(&str, bool, &str)] = &[
+        (
+            "2.0-joinsort-estimated.txt",
+            false,
+            include_str!("duckdb_plans/2.0-joinsort-estimated.txt"),
+        ),
+        (
+            "2.0-joinsort-analyzed.txt",
+            true,
+            include_str!("duckdb_plans/2.0-joinsort-analyzed.txt"),
+        ),
+    ];
+
+    const CLICKHOUSE: &str = include_str!("clickhouse_plans/25.8-joinsort-estimated.txt");
+
+    #[test]
+    fn mysql_trees_are_shown_as_they_came() {
+        for (name, analyze, file) in MYSQL {
+            let plan = file.trim_end();
+            let text = plan_text(Dialect::MySql, &[vec![Value::text(plan)]], *analyze);
+            assert_eq!(text.as_deref(), Ok(plan), "{name}");
+            // The tree as MySQL draws it: an arrow a step, four spaces a
+            // level, the sort above the join.
+            let lines: Vec<&str> = plan.lines().collect();
+            assert!(lines[0].starts_with("-> Sort: spent DESC"), "{name}");
+            assert!(lines[3].starts_with("            -> Nested loop inner join"));
+            assert_eq!(*analyze, plan.contains("(actual time="), "{name}");
+        }
+    }
+
+    #[test]
+    fn duckdb_plans_are_shown_as_they_came() {
+        for (name, analyze, file) in DUCKDB {
+            let plan = file.trim_end();
+            let key = if *analyze {
+                "analyzed_plan"
+            } else {
+                "physical_plan"
+            };
+            let rows = [vec![Value::text(key), Value::text(plan)]];
+            assert_eq!(
+                plan_text(Dialect::DuckDb, &rows, *analyze).as_deref(),
+                Ok(plan),
+                "{name}"
+            );
+            assert!(plan.contains("╭─ Hash Join"), "{name}");
+            assert_eq!(*analyze, plan.contains("Total Time:"), "{name}");
+        }
+    }
+
+    #[test]
+    fn clickhouse_plans_are_shown_as_they_came() {
+        let rows: Vec<Vec<Value>> = CLICKHOUSE.lines().map(|l| vec![Value::text(l)]).collect();
+        let text = plan_text(Dialect::ClickHouse, &rows, false).expect("a plan");
+        assert_eq!(text, CLICKHOUSE.trim_end());
+        assert!(text.starts_with("Expression (Project names)\n  Sorting (Sorting for ORDER BY)"));
+    }
+}

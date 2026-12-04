@@ -1,0 +1,50 @@
+╭─ Projection ────────────────────────────╮
+│ Projections:                            │
+│ __internal_decompress_string(#0), #1,   │
+│ #2                                      │
+│ ~5 rows                                 │
+╰────────────────────┬────────────────────╯
+╭─ Order By ─────────┴────────────────────╮
+│ Order By: spent DESC                    │
+│ ~5 rows                                 │
+╰────────────────────┬────────────────────╯
+╭─ Projection ───────┴────────────────────╮
+│ Projections:                            │
+│ __internal_compress_string_ubigint(#0), │
+│ #1, #2                                  │
+│ ~5 rows                                 │
+╰────────────────────┬────────────────────╯
+╭─ Projection ───────┴────────────────────╮
+│ Projections:                            │
+│ __internal_decompress_string(#0), #1,   │
+│ #2                                      │
+│ ~5 rows                                 │
+╰────────────────────┬────────────────────╯
+╭─ Hash Group By ────┴────────────────────╮
+│ Groups: #0                              │
+│ Aggregates: count_star(), sum(#1)       │
+│ ~5 rows                                 │
+╰────────────────────┬────────────────────╯
+╭─ Projection ───────┴────────────────────╮
+│ Projections: city, total                │
+│ ~276 rows                               │
+╰────────────────────┬────────────────────╯
+╭─ Projection ───────┴────────────────────╮
+│ Projections:                            │
+│ #0,                                     │
+│ __internal_compress_string_ubigint(#1)  │
+│ ~276 rows                               │
+╰────────────────────┬────────────────────╯
+╭─ Hash Join ────────┴────────────────────╮
+│ Join Type: INNER                        │
+│ Conditions: customer_id = id            │
+│ ~276 rows                               │
+╰────────────────────┬────────────────────╯
+                     ├───────────────────────────────────────╮
+╭─ Seq Scan ─────────┴────────────────────╮  ╭─ Seq Scan ────┴──────────────╮
+│ Table: memory.main.orders               │  │ Table: memory.main.customers │
+│ Type: Sequential Scan                   │  │ Type: Sequential Scan        │
+│ Projections: customer_id, total         │  │ Projections: id, city        │
+│ ~2,000 rows                             │  │ Filters: city != 'west'      │
+╰─────────────────────────────────────────╯  │ ~40 rows                     │
+                                             ╰──────────────────────────────╯

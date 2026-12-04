@@ -282,6 +282,25 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — The plan view tested on every database
+
+Only MariaDB's plans were tested against what real servers send. Now
+every reader is: plans captured from Postgres 15 and 19 (32 each, every
+kind of step the reader knows, estimated and analysed), SQLite 3.54,
+SQL Server 2022, MySQL 8.4, DuckDB and ClickHouse 25.8 are kept beside
+the code with the whole tree expected for each, so a change to the
+drawing that breaks one says so. Those that are shown as they come
+(MySQL's, DuckDB's and ClickHouse's own trees) are checked to be shown
+exactly so. The tests against live servers now ask each for a join and a
+sort, estimated and analysed, and check the tree's shape, labels and
+figures, so a server version that changes its plan format fails there
+first. And the way through the application is tested: `X` and
+`:explain` explain the statement under the cursor or the selection's
+first, `:explain analyze` of a write is refused on every database with
+nothing sent, a missing connection or statement and a server's error are
+said, and a plan opens the overlay with its title and copies as text.
+Hostile plans are in their own entry above.
+
 ### 2026-12-04 — Plans no server should send: errors, not crashes
 
 Tests that feed every plan reader what no server should send found

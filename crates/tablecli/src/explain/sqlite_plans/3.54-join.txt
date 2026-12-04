@@ -1,0 +1,2 @@
+5|0|62|SEARCH c USING INDEX customers_city (city=?)
+10|0|62|SEARCH o USING INDEX orders_customer (customer_id=?)
