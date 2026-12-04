@@ -1992,6 +1992,13 @@ impl App {
             return;
         }
 
+        // A single-letter command is the letter alone (Shift is part of an
+        // upper-case letter): with Ctrl, Alt or ⌘ held, only the chords a
+        // pane names act, and a chord nothing binds does nothing.
+        if key_is_chord(&key) && !self.pane_takes_chord(&key) {
+            return;
+        }
+
         // NORMAL mode: pane keys first, then global single-key commands
         // so a pane can reuse a letter for something local.
         let handled = match self.focus {
@@ -2038,6 +2045,15 @@ impl App {
             KeyCode::Esc if self.zoomed => self.zoomed = false,
             _ => {}
         }
+    }
+
+    /// The chords the focused pane reads in NORMAL mode: `Ctrl+D` / `Ctrl+U`
+    /// (or with ⌘) page in the catalog and the results.
+    fn pane_takes_chord(&self, key: &KeyEvent) -> bool {
+        matches!(self.focus, Focus::Catalog | Focus::Results)
+            && crate::keys::cmd(key)
+            && !key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(key.code, KeyCode::Char('d' | 'u'))
     }
 
     /// Jumps to the position of a click on a scrollbar track.
@@ -4193,6 +4209,14 @@ fn said_before(tab: &crate::tabs::Tab) -> String {
         .join("\n\n")
 }
 
+/// A character typed with Ctrl, Alt or ⌘ held.
+fn key_is_chord(key: &KeyEvent) -> bool {
+    matches!(key.code, KeyCode::Char(_))
+        && key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+}
+
 fn plural(n: u64) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -4253,6 +4277,60 @@ mod tests {
         ));
         press(&mut a, KeyCode::Char('q'));
         assert!(a.should_quit, "second q confirms");
+    }
+
+    fn chord(app: &mut App, c: char, modifiers: KeyModifiers) {
+        app.on_key(KeyEvent::new(KeyCode::Char(c), modifiers));
+    }
+
+    /// In NORMAL mode, from `focus`, with nothing open.
+    fn normal_in(focus: Focus) -> App {
+        let mut a = app();
+        a.set_focus(focus);
+        a.insert = false;
+        a
+    }
+
+    #[test]
+    fn a_letter_with_ctrl_or_alt_held_is_not_its_command() {
+        let chords = [
+            ('t', KeyModifiers::CONTROL),
+            ('n', KeyModifiers::CONTROL),
+            ('c', KeyModifiers::ALT),
+            ('t', KeyModifiers::ALT),
+            ('r', KeyModifiers::CONTROL),
+            ('x', KeyModifiers::CONTROL),
+            ('y', KeyModifiers::CONTROL),
+            ('B', KeyModifiers::ALT | KeyModifiers::SHIFT),
+        ];
+        for focus in [Focus::Catalog, Focus::Editor, Focus::Results] {
+            for (c, m) in chords {
+                let mut a = normal_in(focus);
+                a.tabs[a.tab].editor.set_text("select 1");
+                chord(&mut a, c, m);
+                assert_eq!(a.tabs.len(), 1, "{c:?} {m:?} in {focus:?}: no new tab");
+                assert!(a.form.is_none(), "{c:?} {m:?} in {focus:?}: no form");
+                assert!(
+                    a.overlay.is_none(),
+                    "{c:?} {m:?} in {focus:?}: nothing opens"
+                );
+                assert!(
+                    a.status.is_none(),
+                    "{c:?} {m:?} in {focus:?}: {:?}",
+                    a.status
+                );
+                assert!(a.show_catalog, "{c:?} {m:?} in {focus:?}: catalog stays");
+                assert_eq!(a.tabs[a.tab].editor.text(), "select 1");
+                assert_eq!(a.focus, focus);
+            }
+        }
+        // The letter alone still works, Shift included.
+        let mut a = normal_in(Focus::Results);
+        chord(&mut a, 't', KeyModifiers::NONE);
+        assert_eq!(a.tabs.len(), 2);
+        let mut a = normal_in(Focus::Results);
+        chord(&mut a, 'B', KeyModifiers::SHIFT);
+        assert!(!a.show_catalog);
     }
 
     #[test]

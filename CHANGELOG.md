@@ -152,6 +152,22 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — A single-letter command is the letter alone
+
+In NORMAL mode the commands shared by every pane (`c` connections, `t`
+new tab, `n` new connection, `q` quit, …) and the panes' own letters
+looked at the key and not at its modifiers, so `Ctrl+C` opened the
+connections list, `Ctrl+T` a tab, `Alt+C` the connections too, and in
+the editor `Ctrl+R` ran the statement, `Ctrl+U` undid, `Ctrl+V` opened
+`$EDITOR`; in the catalog `Ctrl+X` disconnected, in the results
+`Ctrl+E` edited a cell. Nobody asked for those: they were the letter
+read with Ctrl or Alt ignored. Now a character typed with Ctrl, Alt or
+⌘ held reaches the panes and the shared commands only when the pane
+names that chord: `Ctrl+D` / `Ctrl+U` page in the catalog and the
+results, as before. A chord nothing binds does nothing. Shift still
+counts as part of an upper-case letter (`H`, `W`). Keys read before
+NORMAL mode (`Ctrl+S`, `Ctrl+O`, `Ctrl+Q`, `Ctrl+Z`, `Alt+1`…`3`, ⌘
+shortcuts, the user's `[keys]` and the modeless preset) are unchanged.
 
 ### 2026-12-04 — Milestone 31 is planned: Ctrl+C, and tests that fail once in a while
 
