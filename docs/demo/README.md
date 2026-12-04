@@ -27,6 +27,10 @@ Postgres that `make-demo-pg.sh start` runs in a container (Docker; pull
 `postgres:17-alpine` first), with a small load and a blocked session on it.
 The tape starts the server and removes it at the end.
 
+`explain.tape` records `explain.gif` on the same throwaway Postgres: the
+plan of a three-table join as a tree (`X`), then the analysed plan
+(`:explain analyze`) with time, rows and loops per step.
+
 `demo.gif` is committed and shown at the top of the README. Re-record it
 when the UI changes visibly, rather than on every change: each version
 stays in git history (about 3 MB).

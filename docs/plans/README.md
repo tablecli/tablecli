@@ -209,10 +209,13 @@ table, and SQL piped in: see [milestone-30.md](milestone-30.md).
 
 ## Milestone 31
 
-Before 0.2.0: `Ctrl+C` asks to quit when there is nothing to cancel or
-copy (it opened the connections list), and the tests that failed once in
-a while are made to pass every time, and a plan on MariaDB is drawn as
-a tree, as on Postgres: see [milestone-31.md](milestone-31.md).
+Before 0.2.0 (done): `Ctrl+C` asks to quit when there is nothing to
+cancel or copy (it opened the connections list); the tests that failed
+once in a while pass every time, with two faults in tablecli itself that
+the load exposed; a plan on MariaDB is drawn as a tree, as on Postgres;
+and the plan view is tested on every database against plans from real
+servers, wraps a long step under itself and has a recording: see
+[milestone-31.md](milestone-31.md).
 
 ## Roadmap
 
@@ -243,6 +246,12 @@ After milestone 31; each gets its own plan when its turn comes.
 
 ## Backlog (not scheduled)
 
+- **Postgres plans: an InitPlan's time is charged to the step that first
+  uses it.** Postgres counts the time of an uncorrelated subquery inside
+  the step whose condition first needs its result, so that step can be
+  marked as doing the most work when the subquery did. Taking the time
+  back means finding the step by the subquery's name in its conditions
+  (`(InitPlan 1).col1` since 17, `$0` before).
 - **More adapters:** Redis, MongoDB,
   libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
 - **SQL Server follow-ups** (ADR 0012): cancel that keeps the session (needs

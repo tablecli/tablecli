@@ -143,6 +143,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Milestone 31 is done, with a recording of the plan view
+
+`Ctrl+C` asks to quit; the tests that failed once in a while pass every
+time, and the load that found them also found tablecli spinning on a
+closed terminal; MariaDB's plans are a tree; and the plan view is tested
+on every database against plans taken from real servers. Each was
+checked by using it: `Ctrl+C` from every pane and during a statement,
+plans on MariaDB 10.11 and 11.8 and on Postgres at 80 columns and wide,
+the terminal closed and the external editor visited some hundred times.
+The README gains a recording of the plan view
+(`docs/demo/explain.tape`): a join of three tables on Postgres,
+estimated, then analysed. One thing is left for later and is in the
+backlog: Postgres charges an uncorrelated subquery's time to the step
+that first uses its result, so that step can carry the mark.
+
 ### 2026-12-04 — Milestone 31.2 is done: tests that failed once in a while
 
 The three failures seen once each are explained and fixed, with three

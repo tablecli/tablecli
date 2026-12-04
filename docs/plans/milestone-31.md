@@ -347,6 +347,10 @@ in view are built: a frame of 5,000 steps takes about 35 ms, of 500
 levels about 55 ms, in a debug build. Left to the recording: the demo database's join, `X`, then
 `:explain analyze`, after these changes.
 
+The recording is `docs/demo/explain.gif` (`explain.tape`): on the demo
+Postgres, the plan of a join of three tables with `X`, then analysed. It
+is in the README under the charts.
+
 ## Checked by doing
 
 `Ctrl+C` by hand in the real program: from the first screen, from each

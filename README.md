@@ -102,6 +102,8 @@ install, delete `tablecli-duckdb`: everything else works.
 
 ![tablecli charts: revenue by week as a line with a marker reading a value, then revenue by category as bars](docs/demo/chart.gif)
 
+![tablecli query plans: the estimated plan of a three-table join on Postgres as a tree with the heaviest step marked, then the analysed plan with time, rows and loops per step](docs/demo/explain.gif)
+
 ## Install
 
 macOS and Linux:
