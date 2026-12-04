@@ -167,6 +167,15 @@ the question was there to prevent. For one second after `Ctrl+C`
 cancelled a statement, the same key asks nothing, and each press in
 that second starts it again, so the key has to rest before it means
 "quit".
+### 2026-12-04 — A plan whose top step has one step under it is indented
+
+The plan tree drew every step without a branch as long as each had a
+single step under it, from the top down: a `Limit` over a `Sort` over a
+scan came out as three lines at the same depth, as if they were side by
+side. Only the step at the very top goes without a branch now; the
+steps under it are drawn as its children, whatever their number. Found
+while making MariaDB's plans into trees, where a query block over a
+sort over a temporary table is the common case.
 
 ### 2026-12-04 — Milestone 31 gains MariaDB plans as a tree
 

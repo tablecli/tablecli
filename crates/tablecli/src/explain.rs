@@ -157,10 +157,12 @@ fn heaviest(nodes: &[Node]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-fn draw(out: &mut String, nodes: &[Node], prefix: &str, top: f64) {
+/// Draws `nodes` under `prefix`; a single step at the top (`root`) has no
+/// branch, the steps under it do.
+fn draw(out: &mut String, nodes: &[Node], prefix: &str, top: f64, root: bool) {
     for (i, n) in nodes.iter().enumerate() {
         let last = i + 1 == nodes.len();
-        let (branch, more) = if prefix.is_empty() && nodes.len() == 1 {
+        let (branch, more) = if root && nodes.len() == 1 {
             ("", "")
         } else if last {
             ("└─ ", "   ")
@@ -178,13 +180,13 @@ fn draw(out: &mut String, nodes: &[Node], prefix: &str, top: f64) {
             format!("  ({})", n.detail)
         };
         let _ = writeln!(out, "{prefix}{branch}{}{detail}{mark}", n.label);
-        draw(out, &n.children, &format!("{prefix}{more}"), top);
+        draw(out, &n.children, &format!("{prefix}{more}"), top, false);
     }
 }
 
 fn tree_text(nodes: &[Node]) -> String {
     let mut out = String::new();
-    draw(&mut out, nodes, "", heaviest(nodes));
+    draw(&mut out, nodes, "", heaviest(nodes), true);
     out.trim_end().to_owned()
 }
 
@@ -379,6 +381,19 @@ mod tests {
             lines[3].starts_with("   └─ Index Scan using b_idx on b"),
             "{text}"
         );
+    }
+
+    /// A step with one step under it, at the top: the steps below it are
+    /// still drawn as its children.
+    #[test]
+    fn a_chain_under_one_root_is_indented() {
+        let node = |label: &str, children| Node {
+            label: label.into(),
+            children,
+            ..Node::default()
+        };
+        let tree = node("Limit", vec![node("Sort", vec![node("Seq Scan", vec![])])]);
+        assert_eq!(tree_text(&[tree]), "Limit\n└─ Sort\n   └─ Seq Scan");
     }
 
     #[test]
