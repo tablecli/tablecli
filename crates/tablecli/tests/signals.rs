@@ -79,14 +79,17 @@ fn alive(pid: &str) -> bool {
 }
 
 /// Runs a command in a pseudo-terminal, answering the terminal's queries;
-/// types `argv[2]` once the editor is on screen, then right after either
-/// sends `SIGTERM` (`argv[1]` is `term`) or closes the terminal (`close`,
-/// as closing its window does); `editor` opens the external editor first
-/// (`Esc`, `v`) and sends `SIGTERM` a moment after; `run` waits until the
-/// status bar shows a connection, runs what was typed (`F5`), and sends
-/// `SIGTERM`. With `PTY_GO` set, the signal waits until the file it names
-/// exists. Prints the exit status on the first line, then what the command
-/// wrote after the signal.
+/// types `argv[2]` once the editor is on screen, then `Esc`, and once both
+/// are handled (the status bar says `NORMAL`) either sends `SIGTERM`
+/// (`argv[1]` is `term`) or closes the terminal (`close`, as closing its
+/// window does); `editor` opens the external editor (`v`) and then sends
+/// `SIGTERM`; `run` waits until the status bar shows a connection, runs
+/// what was typed (`F5`), and sends `SIGTERM`. With `PTY_GO` set, the
+/// signal waits until the file it names exists; with `PTY_BACK` set as
+/// well, it then waits until tablecli has drawn its screen again after the
+/// external editor. Waits are for those events, with deadlines that a
+/// loaded machine stays well within. Prints the exit status on the first
+/// line, then what the command wrote after the signal.
 const PTY_DRIVER: &str = r#"
 import fcntl, os, pty, select, signal, struct, sys, termios, time
 action, typed = sys.argv[1], sys.argv[2].encode()
@@ -95,9 +98,14 @@ if pid == 0:
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
     os.execv(sys.argv[3], sys.argv[3:])
 out = b""
-def pump(seconds, until=None):
+def give_up(why):
+    sys.stdout.buffer.write(why + b"\n" + out)
+    os.kill(pid, signal.SIGKILL)
+    sys.exit(0)
+# Reads for `seconds`, or until `until` is written after offset `since`.
+def pump(seconds, until=None, since=0):
     global out
-    if until is not None and until in out:
+    if until is not None and until in out[since:]:
         return True
     end = time.time() + seconds
     while time.time() < end:
@@ -115,32 +123,39 @@ def pump(seconds, until=None):
             os.write(fd, b"\x1b[1;1R")
         if b"\x1b[c" in chunk or b"\x1b[0c" in chunk:
             os.write(fd, b"\x1b[?62c")
-        if until is not None and until in out:
+        if until is not None and until in out[since:]:
             return True
     return None
 if pump(60, b"Editor") is not True:
-    sys.stdout.buffer.write(b"not drawn\n" + out)
-    os.kill(pid, signal.SIGKILL)
-    sys.exit(0)
+    give_up(b"not drawn")
 # The mark the status bar shows before the name of a connection in use.
 if action == "run" and pump(60, "\u25cf".encode()) is not True:
-    sys.stdout.buffer.write(b"not connected\n" + out)
-    os.kill(pid, signal.SIGKILL)
-    sys.exit(0)
+    give_up(b"not connected")
 pump(1)
-os.write(fd, typed)
-pump(0.3)
+typing = len(out)
+# In pieces, reading in between: the terminal's input buffer is small, and
+# tablecli stops reading keys while its own output is not read.
+for i in range(0, len(typed), 256):
+    os.write(fd, typed[i:i + 256])
+    pump(0.01)
 if action == "run":
+    pump(0.3)
     os.write(fd, b"\x1b[15~")
-if action == "editor":
+else:
+    # Keys are handled in order: once the `Esc` after the text has left
+    # INSERT mode, every key typed before it has been handled too.
     os.write(fd, b"\x1b")
-    pump(0.5)
+    if pump(60, b"NORMAL", typing) is not True:
+        give_up(b"keys not handled")
+editing = len(out)
+if action == "editor":
     os.write(fd, b"v")
-    pump(3)
 if "PTY_GO" in os.environ:
     end = time.time() + 90
     while not os.path.exists(os.environ["PTY_GO"]) and time.time() < end:
         pump(0.1)
+if "PTY_BACK" in os.environ and pump(60, b"NORMAL", editing) is not True:
+    give_up(b"not drawn again after the editor")
 start = len(out)
 if action != "close":
     os.kill(pid, signal.SIGTERM)
@@ -259,12 +274,20 @@ fn a_ctrl_c_meant_for_the_external_editor_does_not_end_tablecli() {
     let dir = temp_dir("signal-editor-bin");
     let editor = dir.join("editor");
     let ran = dir.join("ran");
+    // `ran` is written after the signal is sent; the `SIGTERM` waits for it
+    // and for tablecli's screen to be back.
     let script = format!(
-        "#!/bin/sh\ntouch '{}'\nkill -INT $PPID\nexit 0\n",
+        "#!/bin/sh\nkill -INT $PPID\ntouch '{}'\nexit 0\n",
         ran.display()
     );
     tablecli_testdb::write_executable(&editor, &script);
-    let env = [("VISUAL", editor.as_path()), ("EDITOR", editor.as_path())];
+    let one = Path::new("1");
+    let env = [
+        ("VISUAL", editor.as_path()),
+        ("EDITOR", editor.as_path()),
+        ("PTY_GO", ran.as_path()),
+        ("PTY_BACK", one),
+    ];
     let Some((status, written, _)) = tui_ended_by("editor", "signal-editor", "select 1", &env)
     else {
         return;
@@ -385,10 +408,13 @@ fn an_editor_killed_by_force_does_not_leave_its_terminal_mode() {
     );
     tablecli_testdb::write_executable(&editor, &script);
     let one = Path::new("1");
+    // The signal waits until the editor has written `said`, its last step
+    // before it sleeps.
     let env = [
         ("VISUAL", editor.as_path()),
         ("EDITOR", editor.as_path()),
         ("PTY_MODE", one),
+        ("PTY_GO", said.as_path()),
     ];
     let Some((status, written, _)) = tui_ended_by("editor", "signal-deaf-editor", "select 1", &env)
     else {
@@ -462,13 +488,24 @@ fn sigterm_in_the_external_editor_ends_both() {
         said.display()
     );
     tablecli_testdb::write_executable(&editor, &script);
-    let env = [("VISUAL", editor.as_path()), ("EDITOR", editor.as_path())];
+    // The signal waits until the editor runs.
+    let env = [
+        ("VISUAL", editor.as_path()),
+        ("EDITOR", editor.as_path()),
+        ("PTY_GO", said.as_path()),
+    ];
     let typed = "select 'typed before the editor'";
-    let started = Instant::now();
     let Some((status, written, saved)) = tui_ended_by("editor", "signal-in-editor", typed, &env)
     else {
         return;
     };
+    // Since the editor started (and the signal was sent right after): far
+    // less than the two minutes it would wait.
+    let editor_ran = std::fs::metadata(&said)
+        .and_then(|m| m.modified())
+        .expect("the editor ran")
+        .elapsed()
+        .unwrap_or_default();
     let said = std::fs::read_to_string(&said).expect("the editor ran");
     let (pid, file) = said.trim().split_once(' ').expect("pid and file");
     let editor_gone = !alive(pid);
@@ -477,9 +514,8 @@ fn sigterm_in_the_external_editor_ends_both() {
     }
     assert_eq!(status, "143", "{written:?}");
     assert!(
-        started.elapsed() < Duration::from_secs(60),
-        "waited for the editor: {:?}",
-        started.elapsed()
+        editor_ran < Duration::from_secs(60),
+        "waited for the editor: {editor_ran:?}"
     );
     assert!(editor_gone, "the editor is still running");
     assert!(!Path::new(file).exists(), "the temporary file is left");
@@ -491,8 +527,10 @@ fn sigterm_in_the_external_editor_ends_both() {
 /// %1`, which signals the stopped job and continues it. With `JOB_BG` set
 /// the job is continued in the background first (`bg`). With `JOB_FG` set
 /// it is brought back (`fg`) and sent `SIGTERM` directly, and what follows
-/// the process id starts with `drawn again` if the screen was. Prints the
-/// job's process id, then what the shell said after the `kill`.
+/// the process id starts with `drawn again` if the screen was. Each step
+/// waits for what shows it is done (the shell's prompt, tablecli's screen),
+/// with deadlines that a loaded machine stays well within. Prints the job's
+/// process id, then what the shell said after the `kill`.
 const JOB_DRIVER: &str = r#"
 import fcntl, os, pty, re, select, signal, struct, sys, termios, time
 pid, fd = pty.fork()
@@ -501,7 +539,8 @@ if pid == 0:
     os.environ["PS1"] = "ready> "
     os.execvp("bash", ["bash", "--norc", "--noprofile", "-i"])
 out = b""
-def pump(seconds, until=None):
+# Reads for `seconds`, or until `until` is written after offset `since`.
+def pump(seconds, until=None, since=0):
     global out
     end = time.time() + seconds
     while time.time() < end:
@@ -517,48 +556,61 @@ def pump(seconds, until=None):
             os.write(fd, b"\x1b[1;1R")
         if b"\x1b[c" in chunk or b"\x1b[0c" in chunk:
             os.write(fd, b"\x1b[?62c")
-        if until is not None and until in out:
+        if until is not None and until in out[since:]:
             return True
     return None
-pump(60, b"ready> ")
+PROMPT = b"ready> "
+# Types a command line and waits for the shell's next prompt.
+def shell(line):
+    mark = len(out)
+    os.write(fd, line + b"\r")
+    return pump(60, PROMPT, mark)
+pump(60, PROMPT)
 os.write(fd, (" ".join("'%s'" % a for a in sys.argv[1:]) + "\r").encode())
 if pump(60, b"Editor") is not True:
     sys.stdout.buffer.write(b"not drawn\n" + out)
     sys.exit(0)
 pump(1)
+mark = len(out)
 os.write(fd, b"select 'typed before Ctrl+Z'")
-pump(0.5)
+# Keys are handled in order: once the `Esc` after the text has left INSERT
+# mode, the text has been handled too.
 os.write(fd, b"\x1b")
-pump(0.7)
+pump(60, b"NORMAL", mark)
+# Stopped: the shell's prompt is back.
+mark = len(out)
 os.write(fd, b"\x1a")
-pump(2)
+pump(60, PROMPT, mark)
 start = len(out)
-os.write(fd, b"jobs -l\r")
-pump(1.5)
+shell(b"jobs -l")
 job = re.search(rb"\[1\]\+?\s+(\d+)", out[start:])
 if os.environ.get("JOB_FG"):
     # Back to the foreground: the screen is drawn again, and the job is
     # ended by a signal sent to it directly, the shell being behind it.
     start = len(out)
     os.write(fd, b"fg\r")
-    pump(3)
-    drawn = b"\x1b[?1049h" in out[start:]
+    drawn = pump(60, b"\x1b[?1049h", start) is True
     start = len(out)
     if job:
         os.kill(int(job.group(1)), signal.SIGTERM)
-    pump(3)
+    # The job has ended once the shell prompts again.
+    pump(60, PROMPT, start)
     sys.stdout.buffer.write((job.group(1) if job else b"?") + b"\n")
     sys.stdout.buffer.write((b"drawn again " if drawn else b"") + out[start:])
     os.write(fd, b"exit\r")
     sys.exit(0)
 if os.environ.get("JOB_BG"):
-    os.write(fd, b"bg\r")
-    pump(1.5)
+    shell(b"bg")
 start = len(out)
-os.write(fd, b"kill %1\r")
-pump(3)
-os.write(fd, b"jobs -l\r")
-pump(1.5)
+shell(b"kill %1")
+# The shell reports the job's end at a prompt once it has noticed it: ask
+# until it has, or the deadline passes.
+end = time.time() + 60
+while time.time() < end:
+    shell(b"jobs -l")
+    if re.search(rb"Exit|Terminated|Done|Killed", out[start:]):
+        break
+    pump(0.2)
 sys.stdout.buffer.write((job.group(1) if job else b"?") + b"\n" + out[start:])
 os.write(fd, b"exit\r")
 "#;

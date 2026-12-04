@@ -272,6 +272,37 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — The signal tests wait for what they test, not for the clock
+
+Three tests of `tests/signals.rs` had failed once on a loaded machine and
+passed alone. With the test binary run sixteen times at once beside
+two dozen busy loops, nearly every run failed. The tests drive tablecli
+in a pseudo-terminal from a Python script, and that script slept fixed
+times that assumed a quick machine:
+
+- The external editor's tests opened the editor and sent `SIGTERM` three
+  seconds later, whether the editor had started or not (it had not, under
+  load: "the editor ran" failed). The signal now waits for the file the
+  editor writes when it starts. The test where the editor sends `Ctrl+C`
+  writes its file after the signal, and also waits until tablecli has
+  drawn its screen again, so that tablecli has lived through the `SIGINT`
+  before `SIGTERM` comes. The test that tablecli doesn't wait for an
+  editor that stays open measures from the editor's start instead of the
+  test's (still well under the two minutes the editor would wait).
+- The tests that tablecli saves the tab it was typing into sent the
+  signal 0.3 s after the keys, and found only part of the text saved.
+  The script now types `Esc` after the text and waits until the status
+  bar says `NORMAL`: keys are handled in order, so the text has been
+  handled too. Keys are typed in pieces, with tablecli's output read in
+  between, so that a long text can't fill the terminal's small input
+  buffer while tablecli waits for its output to be read.
+- The job-control tests (`Ctrl+Z`, `bg`, `fg`, `kill %1`) slept after
+  each step; they now wait for the shell's prompt or tablecli's screen,
+  and ask `jobs` again until the shell has noticed the job's end.
+
+Deadlines stay, generous ones (a minute), so that a broken tablecli fails
+the test instead of hanging it. No assertion was removed.
+
 ### 2026-12-04 — Tests write the programs they run without the "Text file busy" race
 
 A test of the plugin host failed once in CI with `cannot start: Text file
