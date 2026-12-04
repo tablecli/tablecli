@@ -2185,7 +2185,7 @@ fn huge_plans_draw_within_a_frame() {
     let deep: String = (0..500)
         .map(|i| {
             format!(
-                "{}└─ Filter  (cost {i}.0 · ~1 rows · Filter: (x > {i}))\n",
+                "{}└─ Filter  (cost {i}.0 · ~1 row · Filter: (x > {i}))\n",
                 "   ".repeat(i)
             )
         })

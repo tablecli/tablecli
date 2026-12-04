@@ -290,13 +290,13 @@ mod tests {
         // The last step at its level: spaces where its branch was.
         assert_eq!(
             drawn(
-                "x\n└─ Index Scan using t_pkey on t  (cost 8.3 · ~1 rows)",
+                "x\n└─ Index Scan using t_pkey on t  (cost 8.3 · ~1 row)",
                 30
             ),
             [
                 "x",
                 "└─ Index Scan using t_pkey on",
-                "   t  (cost 8.3 · ~1 rows)",
+                "   t  (cost 8.3 · ~1 row)",
             ]
         );
     }

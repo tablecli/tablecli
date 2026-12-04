@@ -210,6 +210,13 @@ pub(super) fn cost(c: f64) -> String {
     }
 }
 
+/// `n` and what it counts: `1 row`, `2 rows`, `0.5 rows`.
+pub(super) fn counted(n: f64, what: &str) -> String {
+    let n = rows(n);
+    let s = if n == "1" { "" } else { "s" };
+    format!("{n} {what}{s}")
+}
+
 pub(super) fn rows(r: f64) -> String {
     if r.fract() == 0.0 || r >= 100.0 {
         format!("{r:.0}")
@@ -280,14 +287,14 @@ fn relop(op: &Element, w: Weigh) -> (Node, f64) {
             }
             batch |= t.attr("ActualExecutionMode") == Some("Batch");
         }
-        detail.push(format!("{} rows", rows(actual)));
+        detail.push(counted(actual, "row"));
         if let Some(ms) = ms {
             detail.push(format!("{ms} ms"));
         }
     }
     detail.push(format!("cost {}", cost(total)));
     if let Some(r) = op.num("EstimateRows") {
-        detail.push(format!("~{} rows", rows(r)));
+        detail.push(format!("~{}", counted(r, "row")));
     }
     if let Some(filter) = op
         .own("Predicate")
@@ -337,7 +344,7 @@ fn statement(stmt: &Element, w: Weigh) -> (Node, f64) {
         detail.push(format!("cost {}", cost(c)));
     }
     if let Some(r) = stmt.num("StatementEstRows") {
-        detail.push(format!("~{} rows", rows(r)));
+        detail.push(format!("~{}", counted(r, "row")));
     }
     let (children, wholes): (Vec<Node>, Vec<f64>) = steps(stmt, w).into_iter().unzip();
     let node = Node {
@@ -439,5 +446,10 @@ mod tests {
         assert_eq!(cost(0.0), "0");
         assert_eq!(rows(2.0), "2");
         assert_eq!(rows(1.53), "1.5");
+        assert_eq!(counted(1.0, "row"), "1 row");
+        assert_eq!(counted(0.0, "row"), "0 rows");
+        assert_eq!(counted(2.0, "worker"), "2 workers");
+        assert_eq!(counted(0.5, "row"), "0.5 rows");
+        assert_eq!(counted(1.04, "row"), "1.0 rows");
     }
 }

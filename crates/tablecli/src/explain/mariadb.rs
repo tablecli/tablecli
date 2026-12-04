@@ -28,7 +28,7 @@ use std::fmt::{self, Write as _};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::Node;
-use super::showplan::{cost, rows};
+use super::showplan::{cost, counted, rows};
 
 /// A JSON value that keeps an object's members in order, repeated names
 /// included.
@@ -333,14 +333,14 @@ fn detail(v: &J, analyze: bool, own_time: Option<f64>) -> Vec<String> {
             d.push(ms(t));
         }
         if let Some(r) = v.num("r_rows").or(v.num("r_output_rows")) {
-            let mut s = format!("{} rows", rows(r));
+            let mut s = counted(r, "row");
             if let Some(e) = est_rows {
                 let _ = write!(s, " (~{})", rows(e));
             }
             d.push(s);
         }
         if let Some(l) = v.num("r_loops").filter(|l| *l != 1.0) {
-            d.push(format!("{} loops", rows(l)));
+            d.push(counted(l, "loop"));
         }
         let (f, rf) = (v.num("filtered"), v.num("r_filtered"));
         if let Some(rf) = rf
@@ -357,10 +357,10 @@ fn detail(v: &J, analyze: bool, own_time: Option<f64>) -> Vec<String> {
             d.push(format!("cost {}", cost(c)));
         }
         if let Some(r) = est_rows {
-            d.push(format!("~{} rows", rows(r)));
+            d.push(format!("~{}", counted(r, "row")));
         }
         if let Some(l) = v.num("loops").filter(|l| *l != 1.0) {
-            d.push(format!("{} loops", rows(l)));
+            d.push(counted(l, "loop"));
         }
         if let Some(f) = v.num("filtered").filter(|f| *f < 100.0) {
             d.push(format!("filtered {}", pct(f)));
@@ -798,7 +798,7 @@ Execution time: 0.47 ms"#,
             r#"select #1  (0.58 ms)
 └─ nested loop join
    ├─ full table scan (ALL) on products  (0.04 ms · 100 rows (~100))
-   └─ unique index lookup (eq_ref) on <subquery2> using distinct_key  (0.08 ms · 1 rows (~1) · 100 loops · key product_id = func)
+   └─ unique index lookup (eq_ref) on <subquery2> using distinct_key  (0.08 ms · 1 row (~1) · 100 loops · key product_id = func)
       └─ materialize  (unique)
          └─ select #2
             └─ full table scan (ALL) on order_lines  (0.45 ms · 5883 rows (~5883) · filtered 25.1% (~100%) · where order_lines.qty = 4)  ◀ most work

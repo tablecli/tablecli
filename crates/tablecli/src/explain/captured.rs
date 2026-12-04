@@ -217,7 +217,7 @@ Execution time: 0.06 ms"#,
             "15-initplan-analyzed.json",
             true,
             r#"Seq Scan on orders  (2.80 ms · 824 rows · Filter: (total > $0))
-└─ InitPlan 1 (returns $0): Aggregate  (1.86 ms · 1 rows)  ◀ most work
+└─ InitPlan 1 (returns $0): Aggregate  (1.86 ms · 1 row)  ◀ most work
    └─ Seq Scan on orders orders_1  (0.76 ms · 20000 rows)
 
 Execution time: 2.83 ms"#,
@@ -226,7 +226,7 @@ Execution time: 2.83 ms"#,
             "15-initplan-estimated.json",
             false,
             r#"Seq Scan on orders  (cost 756.0 · ~6667 rows · Filter: (total > $0))  ◀ most work
-└─ InitPlan 1 (returns $0): Aggregate  (cost 378.0 · ~1 rows)
+└─ InitPlan 1 (returns $0): Aggregate  (cost 378.0 · ~1 row)
    └─ Seq Scan on orders orders_1  (cost 328.0 · ~20000 rows)"#,
         ),
         (
@@ -304,9 +304,9 @@ Execution time: 0.09 ms"#,
         (
             "15-parallel-analyzed.json",
             true,
-            r#"Finalize Aggregate  (6.72 ms · 1 rows)
+            r#"Finalize Aggregate  (6.72 ms · 1 row)
 └─ Gather  (6.72 ms · 3 rows · 2 workers)  ◀ most work
-   └─ Partial Aggregate  (1.89 ms · 1 rows · 3 loops)
+   └─ Partial Aggregate  (1.89 ms · 1 row · 3 loops)
       └─ Parallel Seq Scan on order_lines  (1.68 ms · 4000 rows · 3 loops · Filter: (qty = 3))
 
 Execution time: 6.79 ms"#,
@@ -314,9 +314,9 @@ Execution time: 6.79 ms"#,
         (
             "15-parallel-estimated.json",
             false,
-            r#"Finalize Aggregate  (cost 650.0 · ~1 rows)
+            r#"Finalize Aggregate  (cost 650.0 · ~1 row)
 └─ Gather  (cost 650.0 · ~2 rows · 2 workers)
-   └─ Partial Aggregate  (cost 650.0 · ~1 rows)
+   └─ Partial Aggregate  (cost 650.0 · ~1 row)
       └─ Parallel Seq Scan on order_lines  (cost 637.5 · ~5012 rows · Filter: (qty = 3))  ◀ most work"#,
         ),
         (
@@ -357,7 +357,7 @@ Execution time: 4.61 ms"#,
             "15-subplan-analyzed.json",
             true,
             r#"Index Scan using customers_pkey on customers c  (0.03 ms · 5 rows · Index Cond: (id < 6))
-└─ SubPlan 1: Aggregate  (0.02 ms · 1 rows · 5 loops)
+└─ SubPlan 1: Aggregate  (0.02 ms · 1 row · 5 loops)
    └─ Index Only Scan using orders_customer on orders o  (0.01 ms · 10 rows · 5 loops · Index Cond: (customer_id = c.id))  ◀ most work
 
 Execution time: 0.06 ms"#,
@@ -366,7 +366,7 @@ Execution time: 0.06 ms"#,
             "15-subplan-estimated.json",
             false,
             r#"Index Scan using customers_pkey on customers c  (cost 30.9 · ~5 rows · Index Cond: (id < 6))
-└─ SubPlan 1: Aggregate  (cost 4.5 · ~1 rows · ~5 loops)
+└─ SubPlan 1: Aggregate  (cost 4.5 · ~1 row · ~5 loops)
    └─ Index Only Scan using orders_customer on orders o  (cost 4.5 · ~10 rows · ~5 loops · Index Cond: (customer_id = c.id))  ◀ most work"#,
         ),
         (
@@ -390,8 +390,8 @@ Execution time: 1.06 ms"#,
         (
             "15-update-estimated.json",
             false,
-            r#"Update on orders  (cost 8.3 · ~1 rows)
-└─ Index Scan using orders_pkey on orders  (cost 8.3 · ~1 rows · Index Cond: (id = 7))  ◀ most work"#,
+            r#"Update on orders  (cost 8.3 · ~1 row)
+└─ Index Scan using orders_pkey on orders  (cost 8.3 · ~1 row · Index Cond: (id = 7))  ◀ most work"#,
         ),
         (
             "15-window-analyzed.json",
@@ -445,7 +445,7 @@ Execution time: 0.21 ms"#,
             r#"Inner Hash Join  (6.77 ms · 0 rows · Hash Cond: (c.id = b.customer_id))
 ├─ CTE big: HashAggregate  (6.29 ms · 2000 rows · Group Key: orders.customer_id)  ◀ most work
 │  └─ Seq Scan on orders  (1.27 ms · 20000 rows)
-├─ Seq Scan on customers c  (0.01 ms · 1 rows)
+├─ Seq Scan on customers c  (0.01 ms · 1 row)
 └─ Hash  (6.75 ms · 0 rows)
    └─ CTE Scan on big b  (6.75 ms · 0 rows · Filter: (spent > '600'::numeric))
 
@@ -489,7 +489,7 @@ Execution time: 0.08 ms"#,
             "19-initplan-analyzed.json",
             true,
             r#"Seq Scan on orders  (5.36 ms · 824 rows · Filter: (total > (InitPlan expr_1).col1))
-└─ InitPlan expr_1: Aggregate  (3.57 ms · 1 rows)  ◀ most work
+└─ InitPlan expr_1: Aggregate  (3.57 ms · 1 row)  ◀ most work
    └─ Seq Scan on orders orders_1  (1.29 ms · 20000 rows)
 
 Execution time: 5.47 ms"#,
@@ -498,7 +498,7 @@ Execution time: 5.47 ms"#,
             "19-initplan-estimated.json",
             false,
             r#"Seq Scan on orders  (cost 756.0 · ~6667 rows · Filter: (total > (InitPlan expr_1).col1))  ◀ most work
-└─ InitPlan expr_1: Aggregate  (cost 378.0 · ~1 rows)
+└─ InitPlan expr_1: Aggregate  (cost 378.0 · ~1 row)
    └─ Seq Scan on orders orders_1  (cost 328.0 · ~20000 rows)"#,
         ),
         (
@@ -576,9 +576,9 @@ Execution time: 0.10 ms"#,
         (
             "19-parallel-analyzed.json",
             true,
-            r#"Finalize Aggregate  (6.98 ms · 1 rows)
+            r#"Finalize Aggregate  (6.98 ms · 1 row)
 └─ Gather  (6.97 ms · 3 rows · 2 workers)  ◀ most work
-   └─ Partial Aggregate  (1.44 ms · 1 rows · 3 loops)
+   └─ Partial Aggregate  (1.44 ms · 1 row · 3 loops)
       └─ Parallel Seq Scan on order_lines  (1.23 ms · 4000 rows · 3 loops · Filter: (qty = 3))
 
 Execution time: 7.08 ms"#,
@@ -586,9 +586,9 @@ Execution time: 7.08 ms"#,
         (
             "19-parallel-estimated.json",
             false,
-            r#"Finalize Aggregate  (cost 650.1 · ~1 rows)
+            r#"Finalize Aggregate  (cost 650.1 · ~1 row)
 └─ Gather  (cost 650.1 · ~2 rows · 2 workers)
-   └─ Partial Aggregate  (cost 650.1 · ~1 rows)
+   └─ Partial Aggregate  (cost 650.1 · ~1 row)
       └─ Parallel Seq Scan on order_lines  (cost 637.5 · ~5028 rows · Filter: (qty = 3))  ◀ most work"#,
         ),
         (
@@ -629,7 +629,7 @@ Execution time: 4.35 ms"#,
             "19-subplan-analyzed.json",
             true,
             r#"Index Scan using customers_pkey on customers c  (0.06 ms · 5 rows · Index Cond: (id < 6))
-└─ SubPlan expr_1: Aggregate  (0.04 ms · 1 rows · 5 loops)
+└─ SubPlan expr_1: Aggregate  (0.04 ms · 1 row · 5 loops)
    └─ Index Only Scan using orders_customer on orders o  (0.04 ms · 10 rows · 5 loops · Index Cond: (customer_id = c.id))  ◀ most work
 
 Execution time: 0.15 ms"#,
@@ -638,7 +638,7 @@ Execution time: 0.15 ms"#,
             "19-subplan-estimated.json",
             false,
             r#"Index Scan using customers_pkey on customers c  (cost 30.9 · ~5 rows · Index Cond: (id < 6))
-└─ SubPlan expr_1: Aggregate  (cost 4.5 · ~1 rows · ~5 loops)
+└─ SubPlan expr_1: Aggregate  (cost 4.5 · ~1 row · ~5 loops)
    └─ Index Only Scan using orders_customer on orders o  (cost 4.5 · ~10 rows · ~5 loops · Index Cond: (customer_id = c.id))  ◀ most work"#,
         ),
         (
@@ -662,8 +662,8 @@ Execution time: 1.97 ms"#,
         (
             "19-update-estimated.json",
             false,
-            r#"Update on orders  (cost 8.3 · ~1 rows)
-└─ Index Scan using orders_pkey on orders  (cost 8.3 · ~1 rows · Index Cond: (id = 7))  ◀ most work"#,
+            r#"Update on orders  (cost 8.3 · ~1 row)
+└─ Index Scan using orders_pkey on orders  (cost 8.3 · ~1 row · Index Cond: (id = 7))  ◀ most work"#,
         ),
         (
             "19-window-analyzed.json",

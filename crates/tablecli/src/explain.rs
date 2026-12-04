@@ -23,6 +23,8 @@ mod showplan;
 
 use std::fmt::Write as _;
 
+use showplan::counted;
+
 use tablecli_core::{Dialect, Value};
 
 use crate::app::{App, Msg, Outcome, Overlay};
@@ -175,30 +177,28 @@ impl Pg {
         } else if analyze {
             detail.push(format!("{time:.2} ms"));
             if let Some(r) = num(v.get("Actual Rows")) {
-                detail.push(format!("{} rows", showplan::rows(r)));
+                detail.push(counted(r, "row"));
             }
             if loops != 1.0 {
-                detail.push(format!("{} loops", showplan::rows(loops)));
+                detail.push(counted(loops, "loop"));
             }
             match (launched, planned) {
-                (Some(l), Some(p)) if l != p => detail.push(format!(
-                    "{} of {} workers",
-                    showplan::rows(l),
-                    showplan::rows(p)
-                )),
-                (Some(l), _) => detail.push(format!("{} workers", showplan::rows(l))),
+                (Some(l), Some(p)) if l != p => {
+                    detail.push(format!("{} of {}", showplan::rows(l), counted(p, "worker")))
+                }
+                (Some(l), _) => detail.push(counted(l, "worker")),
                 _ => {}
             }
         } else {
             detail.push(format!("cost {total:.1}"));
             if let Some(r) = num(v.get("Plan Rows")) {
-                detail.push(format!("~{} rows", showplan::rows(r)));
+                detail.push(format!("~{}", counted(r, "row")));
             }
             if times != 1.0 {
-                detail.push(format!("~{} loops", showplan::rows(times)));
+                detail.push(format!("~{}", counted(times, "loop")));
             }
             if let Some(p) = planned {
-                detail.push(format!("{} workers", showplan::rows(p)));
+                detail.push(counted(p, "worker"));
             }
         }
         for key in [

@@ -282,6 +282,13 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — `1 row`, not `1 rows`, in every plan
+
+The plan trees with figures (Postgres, MariaDB, SQL Server) wrote
+`1 rows` and `~1 rows`; they now write `1 row`, and `1 worker` for
+a `Gather` with one. Any other count, fractions included (`0.5 rows`,
+an average over loops), stays plural.
+
 ### 2026-12-04 — A long step of a plan wraps under itself
 
 The plan overlay wrapped its text at the overlay's width like any text:
