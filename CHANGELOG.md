@@ -282,6 +282,27 @@ The product is left alone: tablecli never runs a file it has just
 written. It starts plugins and editors that are already on disk, and the
 files it writes (the external editor's temporary file, its state) are
 not run.
+### 2026-12-04 — Postgres plans: steps named as Postgres names them, loops and subplans counted
+
+Plans taken from Postgres 15 and 19, kept beside the code with the tree
+expected for each, showed where the reader was wrong. An `Aggregate`
+whose strategy is hashed is now `HashAggregate`, as in Postgres's own
+text output, with `Partial` and `Finalize`, `Parallel Seq Scan`, `Update
+on orders` (not `ModifyTable`), `CTE Scan on big b` and `Function Scan
+on generate_series g`; a `Gather` says how many workers it had, and
+`Group Key` is shown. A subplan is named (`InitPlan 1`, `SubPlan 1`,
+`CTE big`): without that it looked like an input of the step it hangs
+under. An analysed step that never ran says `never executed` instead of
+`0.00 ms · 0 rows`, and a step run more than once shows its loops: the
+rows are those of one loop, as Postgres gives them. Which step is marked
+as doing the most work was wrong in three cases. Under a `Gather` the
+workers run their loops side by side, so a step's time is its loops'
+divided among them, not added up. A CTE runs when its `CTE Scan` reads
+it, so its time is taken from that scan's and not from the step it
+hangs under. And in an estimated plan the inner side of a nested loop
+runs once per outer row, a subplan once per row of its step: their cost
+is counted that many times (shown as `~3 loops`), so the estimate marks
+the same step the analysed plan does.
 
 ### 2026-12-04 — Milestone 31 gains the plan view's tests, wrapping and a recording
 

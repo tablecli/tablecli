@@ -1,0 +1,19 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Index Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Scan Direction": "Forward",
+      "Index Name": "orders_pkey",
+      "Relation Name": "orders",
+      "Alias": "orders",
+      "Startup Cost": 0.29,
+      "Total Cost": 8.51,
+      "Plan Rows": 11,
+      "Plan Width": 18,
+      "Disabled": false,
+      "Index Cond": "((id >= 100) AND (id <= 110))"
+    }
+  }
+]

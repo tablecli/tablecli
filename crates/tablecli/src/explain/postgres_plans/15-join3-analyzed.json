@@ -1,0 +1,157 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Hash Join",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Join Type": "Inner",
+      "Startup Cost": 460.99,
+      "Total Cost": 1730.86,
+      "Plan Rows": 12000,
+      "Plan Width": 21,
+      "Actual Startup Time": 5.726,
+      "Actual Total Time": 18.099,
+      "Actual Rows": 12000,
+      "Actual Loops": 1,
+      "Inner Unique": false,
+      "Hash Cond": "(l.order_id = o.id)",
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Relation Name": "order_lines",
+          "Alias": "l",
+          "Startup Cost": 0.00,
+          "Total Cost": 925.00,
+          "Plan Rows": 60000,
+          "Plan Width": 8,
+          "Actual Startup Time": 0.004,
+          "Actual Total Time": 3.963,
+          "Actual Rows": 60000,
+          "Actual Loops": 1
+        },
+        {
+          "Node Type": "Hash",
+          "Parent Relationship": "Inner",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 410.99,
+          "Total Cost": 410.99,
+          "Plan Rows": 4000,
+          "Plan Width": 21,
+          "Actual Startup Time": 5.695,
+          "Actual Total Time": 5.697,
+          "Actual Rows": 4000,
+          "Actual Loops": 1,
+          "Hash Buckets": 4096,
+          "Original Hash Buckets": 4096,
+          "Hash Batches": 1,
+          "Original Hash Batches": 1,
+          "Peak Memory Usage": 251,
+          "Plans": [
+            {
+              "Node Type": "Hash Join",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Join Type": "Inner",
+              "Startup Cost": 30.38,
+              "Total Cost": 410.99,
+              "Plan Rows": 4000,
+              "Plan Width": 21,
+              "Actual Startup Time": 0.261,
+              "Actual Total Time": 4.808,
+              "Actual Rows": 4000,
+              "Actual Loops": 1,
+              "Inner Unique": true,
+              "Hash Cond": "(o.customer_id = c.id)",
+              "Plans": [
+                {
+                  "Node Type": "Seq Scan",
+                  "Parent Relationship": "Outer",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Relation Name": "orders",
+                  "Alias": "o",
+                  "Startup Cost": 0.00,
+                  "Total Cost": 328.00,
+                  "Plan Rows": 20000,
+                  "Plan Width": 12,
+                  "Actual Startup Time": 0.008,
+                  "Actual Total Time": 1.687,
+                  "Actual Rows": 20000,
+                  "Actual Loops": 1
+                },
+                {
+                  "Node Type": "Hash",
+                  "Parent Relationship": "Inner",
+                  "Parallel Aware": false,
+                  "Async Capable": false,
+                  "Startup Cost": 25.38,
+                  "Total Cost": 25.38,
+                  "Plan Rows": 400,
+                  "Plan Width": 17,
+                  "Actual Startup Time": 0.244,
+                  "Actual Total Time": 0.245,
+                  "Actual Rows": 400,
+                  "Actual Loops": 1,
+                  "Hash Buckets": 1024,
+                  "Original Hash Buckets": 1024,
+                  "Hash Batches": 1,
+                  "Original Hash Batches": 1,
+                  "Peak Memory Usage": 29,
+                  "Plans": [
+                    {
+                      "Node Type": "Bitmap Heap Scan",
+                      "Parent Relationship": "Outer",
+                      "Parallel Aware": false,
+                      "Async Capable": false,
+                      "Relation Name": "customers",
+                      "Alias": "c",
+                      "Startup Cost": 7.38,
+                      "Total Cost": 25.38,
+                      "Plan Rows": 400,
+                      "Plan Width": 17,
+                      "Actual Startup Time": 0.052,
+                      "Actual Total Time": 0.175,
+                      "Actual Rows": 400,
+                      "Actual Loops": 1,
+                      "Recheck Cond": "(city = 'north'::text)",
+                      "Rows Removed by Index Recheck": 0,
+                      "Exact Heap Blocks": 13,
+                      "Lossy Heap Blocks": 0,
+                      "Plans": [
+                        {
+                          "Node Type": "Bitmap Index Scan",
+                          "Parent Relationship": "Outer",
+                          "Parallel Aware": false,
+                          "Async Capable": false,
+                          "Index Name": "customers_city",
+                          "Startup Cost": 0.00,
+                          "Total Cost": 7.28,
+                          "Plan Rows": 400,
+                          "Plan Width": 0,
+                          "Actual Startup Time": 0.040,
+                          "Actual Total Time": 0.040,
+                          "Actual Rows": 400,
+                          "Actual Loops": 1,
+                          "Index Cond": "(city = 'north'::text)"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 1.784,
+    "Triggers": [
+    ],
+    "Execution Time": 18.593
+  }
+]

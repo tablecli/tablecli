@@ -12,6 +12,8 @@
 //! showplan XML ([`tablecli_core::Connection::plan`]), which becomes the
 //! same tree.
 
+#[cfg(test)]
+mod captured;
 mod mariadb;
 mod showplan;
 
@@ -37,88 +39,240 @@ fn num(v: Option<&serde_json::Value>) -> Option<f64> {
     v.and_then(serde_json::Value::as_f64)
 }
 
-/// A Postgres plan node (`EXPLAIN (FORMAT JSON)`).
-fn pg_node(v: &serde_json::Value, analyze: bool) -> Node {
+/// The name Postgres gives a plan node in its text format: `HashAggregate`
+/// for an `Aggregate` whose strategy is `Hashed`, `Parallel Seq Scan`,
+/// `Update on orders`, `CTE Scan on big b`; prefixed with the subplan it
+/// is (`InitPlan 1`, `SubPlan 1`, `CTE big`), which is why it hangs under
+/// a step it isn't an input of.
+fn pg_label(v: &serde_json::Value) -> String {
     let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
-    let mut label = s("Node Type").unwrap_or("?").to_owned();
-    if let Some(j) = s("Join Type")
-        && label.contains("Join")
-    {
-        label = format!("{j} {label}");
+    let node = s("Node Type").unwrap_or("?");
+    let mut label = String::new();
+    if let Some(sub) = s("Subplan Name") {
+        let _ = write!(label, "{sub}: ");
+    }
+    if let Some(m) = s("Partial Mode").filter(|m| *m != "Simple") {
+        let _ = write!(label, "{m} ");
+    }
+    if v.get("Parallel Aware") == Some(&serde_json::Value::Bool(true)) {
+        label.push_str("Parallel ");
+    }
+    let strategy = match (node, s("Strategy")) {
+        ("Aggregate", Some("Sorted")) => "Group",
+        ("Aggregate" | "SetOp", Some("Hashed")) => "Hash",
+        ("Aggregate", Some("Mixed")) => "Mixed",
+        _ => "",
+    };
+    match (node, s("Operation")) {
+        ("ModifyTable", Some(op)) => label.push_str(op),
+        _ => {
+            if let Some(j) = s("Join Type").filter(|_| node.contains("Join")) {
+                let _ = write!(label, "{j} ");
+            }
+            let _ = write!(label, "{strategy}{node}");
+        }
+    }
+    if let Some(c) = s("Command") {
+        let _ = write!(label, " {c}");
+    }
+    if s("Scan Direction") == Some("Backward") {
+        label.push_str(" Backward");
     }
     if let Some(i) = s("Index Name") {
         let _ = write!(label, " using {i}");
     }
-    if let Some(r) = s("Relation Name") {
-        let _ = write!(label, " on {r}");
-        if let Some(a) = s("Alias").filter(|a| *a != r) {
-            let _ = write!(label, " {a}");
+    let name = s("Relation Name")
+        .or(s("CTE Name"))
+        .or(s("Function Name"))
+        .or(s("Table Function Name"));
+    match (name, s("Alias")) {
+        (Some(n), alias) => {
+            let _ = write!(label, " on {n}");
+            if let Some(a) = alias.filter(|a| *a != n) {
+                let _ = write!(label, " {a}");
+            }
         }
+        (None, Some(a)) => {
+            let _ = write!(label, " on {a}");
+        }
+        (None, None) => {}
     }
-    let mut detail = Vec::new();
-    let total = num(v.get("Total Cost")).unwrap_or(0.0);
-    let time =
-        num(v.get("Actual Total Time")).unwrap_or(0.0) * num(v.get("Actual Loops")).unwrap_or(1.0);
-    if analyze {
-        detail.push(format!("{time:.2} ms"));
-        if let Some(r) = num(v.get("Actual Rows")) {
-            detail.push(format!("{r} rows"));
+    label
+}
+
+/// Reads a Postgres plan (`EXPLAIN (FORMAT JSON)`).
+struct Pg {
+    analyze: bool,
+    /// The time of each CTE's subplan (`CTE big`), by name: a CTE runs
+    /// when a `CTE Scan` reads it, so its time is inside that scan's, not
+    /// in the step it hangs under.
+    ctes: Vec<(String, f64)>,
+}
+
+impl Pg {
+    fn new(root: &serde_json::Value, analyze: bool) -> Self {
+        /// Depth: bounded by `serde_json`'s 128 levels.
+        fn walk(v: &serde_json::Value, out: &mut Vec<(String, f64)>) {
+            if let Some(name) = v
+                .get("Subplan Name")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|n| n.strip_prefix("CTE "))
+            {
+                let time = num(v.get("Actual Total Time")).unwrap_or(0.0)
+                    * num(v.get("Actual Loops")).unwrap_or(1.0);
+                out.push((name.to_owned(), time));
+            }
+            for p in v
+                .get("Plans")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                walk(p, out);
+            }
         }
-    } else {
-        detail.push(format!("cost {total:.1}"));
-        if let Some(r) = num(v.get("Plan Rows")) {
-            detail.push(format!("~{r} rows"));
+        let mut ctes = Vec::new();
+        if analyze {
+            walk(root, &mut ctes);
         }
+        Pg { analyze, ctes }
     }
-    for key in [
-        "Index Cond",
-        "Hash Cond",
-        "Merge Cond",
-        "Join Filter",
-        "Filter",
-        "Sort Key",
-    ] {
-        match v.get(key) {
-            Some(serde_json::Value::String(c)) => detail.push(format!("{key}: {c}")),
-            Some(serde_json::Value::Array(items)) => detail.push(format!(
-                "{key}: {}",
-                items
-                    .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )),
-            _ => {}
+
+    /// A plan node and its whole figure (cost, or time with what is below
+    /// it). `workers` is how many processes share the node's loops: 1, or
+    /// under a `Gather` its workers and the leader, whose loops run side
+    /// by side.
+    ///
+    /// An analysed node's time and rows are per loop, as Postgres gives
+    /// them: the time shown is the loops' together (divided among the
+    /// processes running them at once), the rows those of one loop, with
+    /// the loops beside them.
+    ///
+    /// An estimated node's cost is that of one run, and `times` is how
+    /// often it is expected to run: the inner side of a nested loop once
+    /// per row of the outer, a subplan once per row of the step holding
+    /// it. Its cost times that is what it weighs against the others.
+    ///
+    /// Depth: `serde_json` refuses JSON nested deeper than 128 levels,
+    /// which bounds this recursion.
+    fn node(&self, v: &serde_json::Value, workers: f64, times: f64) -> (Node, f64) {
+        let analyze = self.analyze;
+        let str_of = |k: &str| v.get(k).and_then(serde_json::Value::as_str);
+        let label = pg_label(v);
+        let mut detail = Vec::new();
+        let total = num(v.get("Total Cost")).unwrap_or(0.0);
+        let loops = num(v.get("Actual Loops")).unwrap_or(1.0);
+        let time = num(v.get("Actual Total Time")).unwrap_or(0.0) * loops / workers;
+        let gather = matches!(str_of("Node Type"), Some("Gather" | "Gather Merge"));
+        let planned = num(v.get("Workers Planned"));
+        let launched = num(v.get("Workers Launched"));
+        if analyze && loops == 0.0 {
+            detail.push("never executed".to_owned());
+        } else if analyze {
+            detail.push(format!("{time:.2} ms"));
+            if let Some(r) = num(v.get("Actual Rows")) {
+                detail.push(format!("{} rows", showplan::rows(r)));
+            }
+            if loops != 1.0 {
+                detail.push(format!("{} loops", showplan::rows(loops)));
+            }
+            match (launched, planned) {
+                (Some(l), Some(p)) if l != p => detail.push(format!(
+                    "{} of {} workers",
+                    showplan::rows(l),
+                    showplan::rows(p)
+                )),
+                (Some(l), _) => detail.push(format!("{} workers", showplan::rows(l))),
+                _ => {}
+            }
+        } else {
+            detail.push(format!("cost {total:.1}"));
+            if let Some(r) = num(v.get("Plan Rows")) {
+                detail.push(format!("~{} rows", showplan::rows(r)));
+            }
+            if times != 1.0 {
+                detail.push(format!("~{} loops", showplan::rows(times)));
+            }
+            if let Some(p) = planned {
+                detail.push(format!("{} workers", showplan::rows(p)));
+            }
         }
-    }
-    let children: Vec<Node> = v
-        .get("Plans")
-        .and_then(serde_json::Value::as_array)
-        .map(|plans| plans.iter().map(|p| pg_node(p, analyze)).collect())
-        .unwrap_or_default();
-    let mine = if analyze { time } else { total };
-    let below: f64 = v
-        .get("Plans")
-        .and_then(serde_json::Value::as_array)
-        .map(|plans| {
-            plans
+        for key in [
+            "Index Cond",
+            "Hash Cond",
+            "Merge Cond",
+            "Join Filter",
+            "Filter",
+            "Group Key",
+            "Sort Key",
+        ] {
+            match v.get(key) {
+                Some(serde_json::Value::String(c)) => detail.push(format!("{key}: {c}")),
+                Some(serde_json::Value::Array(items)) => detail.push(format!(
+                    "{key}: {}",
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+                _ => {}
+            }
+        }
+        // Under a Gather, its workers and the leader run the loops at once.
+        let below_workers = match launched {
+            Some(l) if analyze && gather => (l + 1.0).max(1.0),
+            _ => workers,
+        };
+        let plans = v.get("Plans").and_then(serde_json::Value::as_array);
+        fn relation(p: &serde_json::Value) -> Option<&str> {
+            p.get("Parent Relationship")
+                .and_then(serde_json::Value::as_str)
+        }
+        let outer_rows = plans
+            .into_iter()
+            .flatten()
+            .find(|p| relation(p) == Some("Outer"))
+            .and_then(|p| num(p.get("Plan Rows")));
+        let mut children = Vec::new();
+        let mut below = 0.0;
+        for p in plans.into_iter().flatten() {
+            let runs = match (relation(p), str_of("Node Type"), outer_rows) {
+                _ if analyze => 1.0,
+                (Some("Inner"), Some("Nested Loop"), Some(r)) => times * r.max(0.0),
+                (Some("SubPlan"), ..) => times * num(v.get("Plan Rows")).unwrap_or(1.0).max(0.0),
+                _ => times,
+            };
+            let (child, whole) = self.node(p, below_workers, runs);
+            // A CTE's time is counted where it is read (below).
+            let cte = p
+                .get("Subplan Name")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|n| n.starts_with("CTE "));
+            if !(analyze && cte) {
+                below += whole;
+            }
+            children.push(child);
+        }
+        if analyze
+            && str_of("Node Type") == Some("CTE Scan")
+            && let Some(name) = str_of("CTE Name")
+        {
+            below += self
+                .ctes
                 .iter()
-                .map(|p| {
-                    if analyze {
-                        num(p.get("Actual Total Time")).unwrap_or(0.0)
-                            * num(p.get("Actual Loops")).unwrap_or(1.0)
-                    } else {
-                        num(p.get("Total Cost")).unwrap_or(0.0)
-                    }
-                })
-                .sum()
-        })
-        .unwrap_or(0.0);
-    Node {
-        label,
-        detail: detail.join(" · "),
-        own: (mine - below).max(0.0),
-        children,
+                .filter(|(n, _)| n == name)
+                .map(|(_, t)| t)
+                .sum::<f64>();
+        }
+        let mine = if analyze { time } else { total * times };
+        let node = Node {
+            label,
+            detail: detail.join(" · "),
+            own: (mine - below).max(0.0),
+            children,
+        };
+        (node, mine)
     }
 }
 
@@ -226,7 +380,7 @@ fn plan_text(dialect: Dialect, rows: &[Vec<Value>], analyze: bool) -> Result<Str
                 .get(0)
                 .and_then(|p| p.get("Plan"))
                 .ok_or("unexpected plan format")?;
-            let mut text = tree_text(&[pg_node(root, analyze)]);
+            let mut text = tree_text(&[Pg::new(root, analyze).node(root, 1.0, 1.0).0]);
             if let Some(t) = num(v.get(0).and_then(|p| p.get("Execution Time"))) {
                 let _ = write!(text, "\n\nExecution time: {t:.2} ms");
             }

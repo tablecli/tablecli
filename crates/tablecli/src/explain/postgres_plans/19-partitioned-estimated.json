@@ -1,0 +1,62 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Hashed",
+      "Partial Mode": "Simple",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 707.69,
+      "Total Cost": 707.72,
+      "Plan Rows": 3,
+      "Plan Width": 12,
+      "Disabled": false,
+      "Group Key": ["events.kind"],
+      "Planned Partitions": 0,
+      "Plans": [
+        {
+          "Node Type": "Append",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.00,
+          "Total Cost": 622.85,
+          "Plan Rows": 16969,
+          "Plan Width": 4,
+          "Disabled": false,
+          "Subplans Removed": 0,
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "events_2025",
+              "Alias": "events_1",
+              "Startup Cost": 0.00,
+              "Total Cost": 281.18,
+              "Plan Rows": 2664,
+              "Plan Width": 5,
+              "Disabled": false,
+              "Filter": "(at >= '2025-11-01'::date)"
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "events_2026",
+              "Alias": "events_2",
+              "Startup Cost": 0.00,
+              "Total Cost": 256.83,
+              "Plan Rows": 14305,
+              "Plan Width": 4,
+              "Disabled": false,
+              "Filter": "(at >= '2025-11-01'::date)"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,30 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Bitmap Heap Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Relation Name": "orders",
+      "Alias": "orders",
+      "Startup Cost": 17.46,
+      "Total Cost": 103.15,
+      "Plan Rows": 40,
+      "Plan Width": 18,
+      "Recheck Cond": "(customer_id = ANY ('{5,6,7,8}'::integer[]))",
+      "Plans": [
+        {
+          "Node Type": "Bitmap Index Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Index Name": "orders_customer",
+          "Startup Cost": 0.00,
+          "Total Cost": 17.45,
+          "Plan Rows": 40,
+          "Plan Width": 0,
+          "Index Cond": "(customer_id = ANY ('{5,6,7,8}'::integer[]))"
+        }
+      ]
+    }
+  }
+]

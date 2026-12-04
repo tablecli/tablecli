@@ -1,0 +1,63 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Nested Loop",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Join Type": "Inner",
+      "Startup Cost": 4.64,
+      "Total Cost": 108.62,
+      "Plan Rows": 30,
+      "Plan Width": 19,
+      "Disabled": false,
+      "Inner Unique": false,
+      "Plans": [
+        {
+          "Node Type": "Index Scan",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Scan Direction": "Forward",
+          "Index Name": "customers_pkey",
+          "Relation Name": "customers",
+          "Alias": "c",
+          "Startup Cost": 0.28,
+          "Total Cost": 8.33,
+          "Plan Rows": 3,
+          "Plan Width": 17,
+          "Disabled": false,
+          "Index Cond": "(id < 4)"
+        },
+        {
+          "Node Type": "Bitmap Heap Scan",
+          "Parent Relationship": "Inner",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Relation Name": "orders",
+          "Alias": "o",
+          "Startup Cost": 4.37,
+          "Total Cost": 33.33,
+          "Plan Rows": 10,
+          "Plan Width": 10,
+          "Disabled": false,
+          "Recheck Cond": "(c.id = customer_id)",
+          "Plans": [
+            {
+              "Node Type": "Bitmap Index Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Index Name": "orders_customer",
+              "Startup Cost": 0.00,
+              "Total Cost": 4.36,
+              "Plan Rows": 10,
+              "Plan Width": 0,
+              "Disabled": false,
+              "Index Cond": "(customer_id = c.id)"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

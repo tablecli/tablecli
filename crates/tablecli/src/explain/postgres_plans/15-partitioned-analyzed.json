@@ -1,0 +1,83 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Hashed",
+      "Partial Mode": "Simple",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Startup Cost": 707.69,
+      "Total Cost": 707.72,
+      "Plan Rows": 3,
+      "Plan Width": 12,
+      "Actual Startup Time": 7.301,
+      "Actual Total Time": 7.304,
+      "Actual Rows": 3,
+      "Actual Loops": 1,
+      "Group Key": ["events.kind"],
+      "Planned Partitions": 0,
+      "HashAgg Batches": 1,
+      "Peak Memory Usage": 24,
+      "Disk Usage": 0,
+      "Plans": [
+        {
+          "Node Type": "Append",
+          "Parent Relationship": "Outer",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 0.00,
+          "Total Cost": 622.85,
+          "Plan Rows": 16969,
+          "Plan Width": 4,
+          "Actual Startup Time": 0.053,
+          "Actual Total Time": 4.590,
+          "Actual Rows": 16929,
+          "Actual Loops": 1,
+          "Subplans Removed": 0,
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "events_2025",
+              "Alias": "events_1",
+              "Startup Cost": 0.00,
+              "Total Cost": 281.18,
+              "Plan Rows": 2664,
+              "Plan Width": 5,
+              "Actual Startup Time": 0.052,
+              "Actual Total Time": 1.658,
+              "Actual Rows": 2623,
+              "Actual Loops": 1,
+              "Filter": "(at >= '2025-11-01'::date)",
+              "Rows Removed by Filter": 13071
+            },
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Member",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "events_2026",
+              "Alias": "events_2",
+              "Startup Cost": 0.00,
+              "Total Cost": 256.83,
+              "Plan Rows": 14305,
+              "Plan Width": 4,
+              "Actual Startup Time": 0.016,
+              "Actual Total Time": 1.832,
+              "Actual Rows": 14306,
+              "Actual Loops": 1,
+              "Filter": "(at >= '2025-11-01'::date)",
+              "Rows Removed by Filter": 0
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 0.633,
+    "Triggers": [
+    ],
+    "Execution Time": 7.391
+  }
+]

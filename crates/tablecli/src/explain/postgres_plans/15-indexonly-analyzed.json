@@ -1,0 +1,28 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Index Only Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Scan Direction": "Forward",
+      "Index Name": "orders_pkey",
+      "Relation Name": "orders",
+      "Alias": "orders",
+      "Startup Cost": 0.29,
+      "Total Cost": 5.14,
+      "Plan Rows": 49,
+      "Plan Width": 4,
+      "Actual Startup Time": 0.006,
+      "Actual Total Time": 0.008,
+      "Actual Rows": 49,
+      "Actual Loops": 1,
+      "Index Cond": "(id < 50)",
+      "Rows Removed by Index Recheck": 0,
+      "Heap Fetches": 0
+    },
+    "Planning Time": 0.292,
+    "Triggers": [
+    ],
+    "Execution Time": 0.030
+  }
+]

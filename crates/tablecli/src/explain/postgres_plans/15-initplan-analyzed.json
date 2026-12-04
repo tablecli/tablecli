@@ -1,0 +1,62 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Seq Scan",
+      "Parallel Aware": false,
+      "Async Capable": false,
+      "Relation Name": "orders",
+      "Alias": "orders",
+      "Startup Cost": 378.01,
+      "Total Cost": 756.01,
+      "Plan Rows": 6667,
+      "Plan Width": 4,
+      "Actual Startup Time": 1.866,
+      "Actual Total Time": 2.800,
+      "Actual Rows": 824,
+      "Actual Loops": 1,
+      "Filter": "(total > $0)",
+      "Rows Removed by Filter": 19176,
+      "Plans": [
+        {
+          "Node Type": "Aggregate",
+          "Strategy": "Plain",
+          "Partial Mode": "Simple",
+          "Parent Relationship": "InitPlan",
+          "Subplan Name": "InitPlan 1 (returns $0)",
+          "Parallel Aware": false,
+          "Async Capable": false,
+          "Startup Cost": 378.00,
+          "Total Cost": 378.01,
+          "Plan Rows": 1,
+          "Plan Width": 32,
+          "Actual Startup Time": 1.857,
+          "Actual Total Time": 1.857,
+          "Actual Rows": 1,
+          "Actual Loops": 1,
+          "Plans": [
+            {
+              "Node Type": "Seq Scan",
+              "Parent Relationship": "Outer",
+              "Parallel Aware": false,
+              "Async Capable": false,
+              "Relation Name": "orders",
+              "Alias": "orders_1",
+              "Startup Cost": 0.00,
+              "Total Cost": 328.00,
+              "Plan Rows": 20000,
+              "Plan Width": 6,
+              "Actual Startup Time": 0.003,
+              "Actual Total Time": 0.760,
+              "Actual Rows": 20000,
+              "Actual Loops": 1
+            }
+          ]
+        }
+      ]
+    },
+    "Planning Time": 0.304,
+    "Triggers": [
+    ],
+    "Execution Time": 2.834
+  }
+]
