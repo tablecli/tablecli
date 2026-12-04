@@ -91,6 +91,14 @@ quit question is the only one in which `Ctrl+C` is a yes; in any other
 question it is a no, as every key but `y` is. The hint bar and the `?`
 menu show quitting as `q ^C`.
 
+Found by using it: `Ctrl+C` pressed three times to cancel a slow
+statement cancelled it, asked to quit and answered yes. Within a second
+of cancelling a statement the key now asks nothing. And the "letter
+alone" rule would have taken `[`, `]`, `{` and `}` from Windows users
+whose keyboard types them with AltGr, which the console reports as Ctrl
+and Alt: such a character is now read as the character alone, which
+also lets the editor type it.
+
 ## 31.2 Tests that fail once in a while
 
 Three failures were seen once each and not again; each cost a red run

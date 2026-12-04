@@ -552,6 +552,11 @@ pub(crate) enum CellKind {
 /// Lines (or rows) one wheel notch moves, everywhere.
 const WHEEL_STEP: usize = 3;
 
+/// How long after `Ctrl+C` cancelled a statement the same key does not ask
+/// to quit: it is pressed several times to cancel, and the presses after
+/// the one that worked must not be read as "quit" and then "yes".
+const CANCEL_SETTLES: Duration = Duration::from_secs(1);
+
 /// Screen areas from the last render, for mouse hit-testing.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Areas {
@@ -691,6 +696,9 @@ pub(crate) struct App {
     /// dashboard's own, ADR 0020).
     pub(crate) reconnect: HashMap<SessionId, Arc<crate::tunnel::Again>>,
     pub(crate) should_quit: bool,
+    /// When `Ctrl+C` last cancelled a statement, or was last held back for
+    /// having just done so ([`CANCEL_SETTLES`]).
+    cancel_key: Option<Instant>,
 }
 
 impl App {
@@ -758,6 +766,7 @@ impl App {
             queued: Vec::new(),
             reconnect: HashMap::new(),
             should_quit: false,
+            cancel_key: None,
         };
         app.new_tab(None);
         app
@@ -1822,6 +1831,7 @@ impl App {
             && key.modifiers.contains(KeyModifiers::CONTROL)
             && self.tabs[self.tab].running.is_some()
         {
+            self.cancel_key = Some(Instant::now());
             return self.cancel();
         }
         // Otherwise it copies where there is something to copy, or asks
@@ -2074,6 +2084,15 @@ impl App {
             t.copy();
             let text = t.yank_text();
             self.copy(&text, "selection");
+            return;
+        }
+        // Pressed again just after it cancelled a statement, it is still
+        // the cancelling: nothing is asked until the key has rested.
+        if self
+            .cancel_key
+            .is_some_and(|at| at.elapsed() < CANCEL_SETTLES)
+        {
+            self.cancel_key = Some(Instant::now());
             return;
         }
         self.completion = None;
@@ -4491,6 +4510,28 @@ mod tests {
                 "{name}: went to cancelling: {:?}",
                 a.status
             );
+        }
+    }
+
+    /// `Ctrl+C` is pressed several times to cancel: the presses after the
+    /// one that worked ask nothing, and once the key has rested it asks.
+    #[test]
+    fn ctrl_c_right_after_it_cancelled_does_not_ask_to_quit() {
+        for (name, mut a) in every_pane_and_mode() {
+            a.tabs[a.tab].running = Some(running());
+            ctrl_c(&mut a);
+            // The statement has ended; the key is still being pressed.
+            a.tabs[a.tab].running = None;
+            ctrl_c(&mut a);
+            ctrl_c(&mut a);
+            assert!(a.overlay.is_none(), "{name}: {:?}", a.overlay);
+            assert!(!a.should_quit, "{name}");
+            // Later it is a key of its own again.
+            a.cancel_key = Instant::now().checked_sub(CANCEL_SETTLES * 2);
+            ctrl_c(&mut a);
+            assert!(asks_to_quit(&a), "{name}: {:?}", a.overlay);
+            ctrl_c(&mut a);
+            assert!(a.should_quit, "{name}");
         }
     }
 

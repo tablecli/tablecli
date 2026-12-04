@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — `Ctrl+C` pressed again after cancelling asks nothing
+
+Found by using the change below: `Ctrl+C` pressed three times to cancel
+a slow statement, as one does, cancelled it with the first, asked to
+quit with the second and answered yes with the third. That is the loss
+the question was there to prevent. For one second after `Ctrl+C`
+cancelled a statement, the same key asks nothing, and each press in
+that second starts it again, so the key has to rest before it means
+"quit".
+
 ### 2026-12-04 — Milestone 31 gains MariaDB plans as a tree
 
 A reader of the announcement asked whether the plan view reads
@@ -152,6 +162,7 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+
 ### 2026-12-04 — `Ctrl+C` asks to quit, and twice leaves
 
 Someone who presses `Ctrl+C` to leave, as in most terminal programs, got

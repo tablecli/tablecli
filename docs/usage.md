@@ -339,7 +339,9 @@ the question `q` asks, which says what would be lost; a second `Ctrl+C`
 answers yes, so pressing it twice leaves from any pane and mode. It asks
 rather than quits at once because the same key cancels a statement, and
 one that ends a moment before the key arrives must not take its session
-and an open transaction with it. A key you bind to `ctrl+c` in `[keys]`
+and an open transaction with it. For the same reason, pressed again
+within a second of cancelling a statement it asks nothing: the key is
+often pressed several times to cancel. A key you bind to `ctrl+c` in `[keys]`
 wins over copying and quitting, not over cancelling. A `SIGINT` sent
 from outside (`kill -INT`) is a signal, not a key, and still ends
 tablecli at once.
