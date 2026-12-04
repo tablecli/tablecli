@@ -11,6 +11,44 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
+Three days after 0.1.0, and mostly what its first readers asked for.
+
+- **Dashboard:** one click from any connection: sessions, who blocks
+  whom, queries per second with a line over time, table and index
+  sizes, slow queries; a query cancelled or a session ended from its
+  row. Postgres, MySQL and MariaDB, SQLite and DuckDB. On a connection
+  of its own; nothing is polled in the background.
+- **Maintenance:** each database's own actions (`VACUUM`, `ANALYZE`,
+  `REINDEX`, …), each saying what it does and what it locks, on a
+  table or a database, confirmed before it runs.
+- **Charts:** any result with a number column as a line or bar chart, a
+  first chart guessed from the columns, what goes across and up chosen
+  from labels on the chart, exact values read with a marker.
+- **Query plans:** MariaDB's `EXPLAIN` and `ANALYZE` as a tree, like
+  Postgres, SQLite and SQL Server. Postgres steps are named as Postgres
+  names them, with loops, workers and subplans, and the step that took
+  the most time is the one marked, also in parallel plans and on SQL
+  Server's actual plans. A long step wraps under itself.
+- **Diagram:** a row in the catalog; three levels of detail (columns,
+  keys, names); a table with what is one or two steps around it, walked
+  from table to table.
+- **Results:** columns use the width there is, and `F` fits one column
+  to its content. Notices and warnings from the server are shown.
+- **In a shell:** SQL piped in runs (`echo "select 1" | tablecli db`).
+  `Ctrl+C` asks to quit when there is nothing to cancel or copy, and a
+  second one leaves.
+- **Fixed:** a terminal window closed on tablecli could leave it running
+  at full CPU; a plan of an unexpected shape could crash the plan view;
+  on MariaDB a statement's own error was hidden behind one about the
+  plan's format.
+- **Windows (preview):** characters typed with AltGr (`@`, `{`, `[`) are
+  no longer read as Ctrl+Alt chords, which kept them out of the editor.
+
+Settings files, the plugin protocol (version 1) and the state database
+are compatible with 0.1.0 in both directions.
+
 ## [0.1.0] - 2026-12-01
 
 The first release: a terminal UI for databases in one binary, for macOS
@@ -142,6 +180,14 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-04 — Version 0.2.0
+
+Milestones 28 to 31 are released as 0.2.0, as planned in
+[docs/plans/release-0.2.0.md](docs/plans/release-0.2.0.md). A minor
+version: features were added and nothing a 0.1.0 user has (settings,
+saved connections, state, plugins) needs changing. The release notes
+above are written from this log.
 
 ### 2026-12-04 — Release 0.2.0 is planned
 

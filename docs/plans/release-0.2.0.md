@@ -8,7 +8,7 @@ database stay compatible, as 0.1.0 promised.
 | # | Step | Status |
 |---|---|---|
 | 1 | Checks before the version is set | Done |
-| 2 | Set the version, with its release notes | Planned |
+| 2 | Set the version, with its release notes | Done |
 | 3 | Tag, and watch the release build | Planned |
 | 4 | Check what was published | Planned |
 | 5 | Say that it is out | Planned |
