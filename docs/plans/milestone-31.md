@@ -10,6 +10,7 @@ plan on Postgres does.
 | 31.1 | `Ctrl+C` ends tablecli | Done |
 | 31.2 | Tests that fail once in a while | Planned |
 | 31.3 | MariaDB plans as a tree | Done |
+| 31.4 | The plan view: tests for every database, lines that wrap in place, a recording | Planned |
 
 ## 31.1 `Ctrl+C` ends tablecli
 
@@ -215,6 +216,75 @@ no step below carries (a semi-join's lookups, a subquery run per row).
 The top step of every tree now draws its children with branches (a
 chain of single steps was drawn at one depth, Postgres' included). CI's
 MariaDB steps run the plan test on `mariadb:11` and `mariadb:10.6`.
+
+## 31.4 The plan view: tests, lines that wrap in place, a recording
+
+The plan tree is what readers of the announcement ask about. MariaDB's
+reader came with 23 plans taken from real servers and the tree expected
+for each. The others have far less: Postgres, SQLite and SQL Server one
+hand-written plan and one test against a server each; MySQL one test
+against a server; DuckDB and ClickHouse none; and nothing tests the way
+through the application (which statement is explained, the refusal of
+`analyze` on a write, the overlay, an error). A change to the drawing
+shared by all of them (as in 31.3) could break any without a test
+saying so.
+
+- **Plans from real servers, per database, with the tree expected for
+  each**, estimated and analysed where the database has both, kept as
+  files beside the code as MariaDB's are:
+  - Postgres (the oldest and the newest version the tests run on): a
+    join of three tables (nested loop, hash, merge), a sort with a
+    limit, an aggregate, an index scan, an index-only scan and a bitmap
+    scan, a subquery and an InitPlan, a CTE, a union (Append), a window
+    function, a parallel plan (workers and loops: times are per loop),
+    a step that never ran, a write (`UPDATE … RETURNING` estimated), a
+    partitioned table.
+  - SQLite: a scan, a search by index, a join, a subquery, a compound
+    select, a sort that needs a temporary b-tree.
+  - SQL Server: estimated and actual, a join, a sort, a scan and a
+    seek, a parallel plan if the test server makes one.
+  - MySQL (its tree is shown as it comes): that it is shown as it came,
+    estimated and analysed, on the versions the tests run on; DuckDB
+    and ClickHouse the same, each on what the tests already start.
+- **What is asserted is the whole tree**, not that a word appears: the
+  shape, the labels, the figures' form, and which step is marked. A
+  figure that changes from run to run (a time) is in the captured file,
+  not asked again of a server.
+- **Against live servers**, the tests that exist stay and say more:
+  each asks for a join and a sort, estimated and analysed, and checks
+  the tree's shape, so a new server version that changes its plan
+  format fails here first.
+- **Through the application**: `X` and `:explain` explain the statement
+  under the cursor, and the selection's first when there is one;
+  `:explain analyze` on a statement that writes is refused, on every
+  database, and nothing is sent; without a connection it says so; an
+  error from the server is shown as the status, whole enough to read; a
+  plan opens the overlay with the right title; `c` copies the tree as
+  text; the overlay scrolls a plan longer than the screen and closes on
+  `Esc`. Drawn at 80x24 and wide, in a test that looks at the screen.
+- **Hostile input, for every reader**: a plan that is not the shape
+  expected (another database's, empty, a list where an object should
+  be, cut short) is an error message or the text as it came, never a
+  panic; names and conditions with escape sequences are drawn as text;
+  a plan of 5,000 steps and one 500 levels deep draw without the stack
+  overflowing and within a frame's time.
+
+Two changes to the drawing, each its own commit:
+
+- **A long line wraps in place.** Today a step longer than the overlay
+  is cut at the edge and goes on from the left margin, through the
+  tree's lines: the shape is lost exactly where plans are widest. The
+  part that goes over continues under the step's own text, with the
+  vertical lines of the levels above carried down beside it, and breaks
+  between figures (at ` · `) before it breaks inside one. The mark of
+  the heaviest step stays on the step's first line. What `c` copies is
+  one line per step, not wrapped.
+- **`1 row`, not `1 rows`**, in every tree.
+
+Then **a recording** for the README and `docs/demo/`: the plan of a join
+on the demo Postgres database (`docs/demo/make-demo-pg.sh`), estimated
+with `X`, then analysed, the heaviest step marked. Made once the two
+changes above are in, since they change what it shows.
 
 ## Checked by doing
 

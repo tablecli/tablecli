@@ -143,6 +143,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-04 — Milestone 31 gains the plan view's tests, wrapping and a recording
+
+The plan tree is what readers ask about, and only MariaDB's reader is
+tested against plans from real servers. Task 31.4 gives every database
+the same (captured plans with the whole tree expected, the way through
+the application, hostile input), makes a long step wrap under itself
+instead of through the tree's lines, and adds a recording of the plan
+view to the README:
+[docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+
 ### 2026-12-04 — A plan's small words on MariaDB: no table, and a sort's limit
 
 Two things read badly once plans were tried on real servers. A
