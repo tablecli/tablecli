@@ -1118,11 +1118,20 @@ mod tests {
             let text = fetch_plan(conn.as_ref(), Dialect::DuckDb, sql, analyze)
                 .await
                 .expect("plan");
-            // The plan column as it came (the times of a second run
-            // aside): boxes, the sort above the join.
+            // The plan column as it came: the same boxes as a second
+            // run's (whose times, and their units, differ), the sort above
+            // the join.
             let plan = rows[0].last().expect("a column").to_string();
-            let untimed = |t: &str| t.replace(|c: char| c.is_ascii_digit(), "");
-            assert_eq!(untimed(&text), untimed(&plan));
+            let boxes = |t: &str| -> Vec<String> {
+                t.lines()
+                    .map(|l| {
+                        l.chars()
+                            .filter(|c| ('\u{2500}'..='\u{257f}').contains(c))
+                            .collect()
+                    })
+                    .collect()
+            };
+            assert_eq!(boxes(&text), boxes(&plan), "{text}");
             let sort = text.find("Order By").expect("a sort");
             let join = text.find("Hash Join").expect("a join");
             assert!(sort < join, "{text}");
