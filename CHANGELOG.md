@@ -272,6 +272,35 @@ tools that support several databases stop at browsing tables on MySQL
 and MariaDB, so a readable plan there is worth having before the
 release: task 31.3 in
 [docs/plans/milestone-31.md](docs/plans/milestone-31.md).
+### 2026-12-04 — A closed terminal ends tablecli with `SIGHUP`, never an error or a hang
+
+Closing the terminal's window sends `SIGHUP`, and tablecli ends the way
+quitting does, with status 129 as a shell expects. Running the signal
+tests under load found two ways that went wrong, both in tablecli itself:
+
+- **Status 1 instead of 129.** A failed read of the terminal waited for
+  the signal, 200 ms, but a failed write did not wait at all. When the
+  window closed while tablecli was still busy with keys typed just
+  before, the next frame failed first and tablecli ended with an error.
+  A failed frame now waits for the signal as a failed read does, and
+  both wait up to 5 s: the signal ends the wait as soon as it is handled,
+  and the limit is reached only when none comes (`SIGHUP` ignored, as
+  under `nohup`), with the terminal gone and nobody waiting. A new test
+  closes the terminal at once after typing a long text; it failed ten
+  runs out of ten before.
+- **A hang at full CPU.** Once the terminal is closed, reading it gives
+  end-of-file, and crossterm's reader (0.29) reads again and again inside
+  one poll, without returning. Most of the time crossterm's own helper
+  thread was the one caught in that loop, and tablecli still saw the
+  signal; now and then the event loop was, and tablecli never saw it (3 to 5
+  runs in 80 of the closed-terminal test under load, stopped by the
+  test's 30 s limit). The terminal's input is now read on a task of its
+  own and handed to the loop through a channel, so the loop always sees
+  the signal. Dropping the input (for the external editor, or `Ctrl+Z`)
+  still stops crossterm's reading at once, so the editor gets every key.
+
+The tabs were saved in every case where the loop ended.
+
 ### 2026-12-04 — The signal tests wait for what they test, not for the clock
 
 Three tests of `tests/signals.rs` had failed once on a loaded machine and

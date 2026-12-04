@@ -82,14 +82,15 @@ fn alive(pid: &str) -> bool {
 /// types `argv[2]` once the editor is on screen, then `Esc`, and once both
 /// are handled (the status bar says `NORMAL`) either sends `SIGTERM`
 /// (`argv[1]` is `term`) or closes the terminal (`close`, as closing its
-/// window does); `editor` opens the external editor (`v`) and then sends
-/// `SIGTERM`; `run` waits until the status bar shows a connection, runs
-/// what was typed (`F5`), and sends `SIGTERM`. With `PTY_GO` set, the
-/// signal waits until the file it names exists; with `PTY_BACK` set as
-/// well, it then waits until tablecli has drawn its screen again after the
-/// external editor. Waits are for those events, with deadlines that a
-/// loaded machine stays well within. Prints the exit status on the first
-/// line, then what the command wrote after the signal.
+/// window does); `close-at-once` closes it right after typing, while
+/// tablecli is still busy with the keys; `editor` opens the external editor
+/// (`v`) and then sends `SIGTERM`; `run` waits until the status bar shows a
+/// connection, runs what was typed (`F5`), and sends `SIGTERM`. With
+/// `PTY_GO` set, the signal waits until the file it names exists; with
+/// `PTY_BACK` set as well, it then waits until tablecli has drawn its
+/// screen again after the external editor. Waits are for those events, with
+/// deadlines that a loaded machine stays well within. Prints the exit
+/// status on the first line, then what the command wrote after the signal.
 const PTY_DRIVER: &str = r#"
 import fcntl, os, pty, select, signal, struct, sys, termios, time
 action, typed = sys.argv[1], sys.argv[2].encode()
@@ -141,7 +142,7 @@ for i in range(0, len(typed), 256):
 if action == "run":
     pump(0.3)
     os.write(fd, b"\x1b[15~")
-else:
+elif action != "close-at-once":
     # Keys are handled in order: once the `Esc` after the text has left
     # INSERT mode, every key typed before it has been handled too.
     os.write(fd, b"\x1b")
@@ -157,7 +158,7 @@ if "PTY_GO" in os.environ:
 if "PTY_BACK" in os.environ and pump(60, b"NORMAL", editing) is not True:
     give_up(b"not drawn again after the editor")
 start = len(out)
-if action != "close":
+if not action.startswith("close"):
     os.kill(pid, signal.SIGTERM)
     pump(20)
 else:
@@ -265,6 +266,22 @@ fn a_closed_terminal_saves_tabs_and_ends_with_sighup() {
     // Not a panic writing to the dead terminal, nor a read error.
     assert_eq!(status, "129", "exit status 128 + SIGHUP: {written:?}");
     assert!(saved.contains(typed), "{saved}");
+}
+
+/// The terminal closed while tablecli is still busy with keys typed just
+/// before: drawing the next frame fails before any read does. It still ends
+/// with `SIGHUP`; it used to end with an error (status 1) when the signal
+/// came after the failed write.
+#[test]
+fn a_terminal_closed_while_tablecli_draws_ends_with_sighup() {
+    // Enough keys to keep it drawing for a while after the terminal closed.
+    let typed = "select 1; ".repeat(400);
+    let Some((status, written, _)) =
+        tui_ended_by("close-at-once", "signal-closed-drawing", &typed, &[])
+    else {
+        return;
+    };
+    assert_eq!(status, "129", "exit status 128 + SIGHUP: {written:?}");
 }
 
 #[test]

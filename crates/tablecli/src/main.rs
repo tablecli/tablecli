@@ -58,7 +58,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{CommandFactory, FromArgMatches, Parser};
-use crossterm::event::EventStream;
+use crossterm::event::{Event, EventStream};
 use futures_util::StreamExt;
 use tokio::sync::mpsc;
 
@@ -877,7 +877,7 @@ async fn event_loop(
     since_boot: impl Fn() -> u64,
     crash_at: Option<tokio::time::Instant>,
 ) -> std::io::Result<Option<i32>> {
-    let mut events = EventStream::new();
+    let mut events = Input::start();
     // Only ticks while something is running, to refresh the elapsed timer.
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -893,7 +893,11 @@ async fn event_loop(
         let started = std::time::Instant::now();
         // A restored tab's view (a diagram…) is rebuilt once shown.
         app.rebuild_view_if_needed();
-        tui.draw(|frame| ui::draw(frame, app))?;
+        // A closed terminal fails writes too, and a frame can come before
+        // the read that fails (keys typed just before are still handled).
+        if let Err(e) = tui.draw(|frame| ui::draw(frame, app)) {
+            return after_input_ends(signals, Err(e)).await;
+        }
         if std::mem::take(&mut first_frame) {
             tracing::debug!(us = since_boot(), "start: first frame drawn");
         }
@@ -956,7 +960,7 @@ async fn event_loop(
             }
             terminal::resume()?;
             terminal::clear(tui)?;
-            events = EventStream::new();
+            events = Input::start();
             signals.forget_interrupts()?;
         }
         if std::mem::take(&mut app.external_edit) {
@@ -990,7 +994,7 @@ async fn event_loop(
             };
             terminal::resume()?;
             terminal::clear(tui)?;
-            events = EventStream::new();
+            events = Input::start();
             signals.forget_interrupts()?;
             app.finish_external_edit(result);
         }
@@ -998,15 +1002,80 @@ async fn event_loop(
     Ok(None)
 }
 
-/// How the loop ends when the terminal's input does: by the signal that
-/// arrives with it (a closed terminal sends `SIGHUP`), else as `outcome`.
+/// How long the loop waits, once the terminal fails, for the `SIGHUP` that
+/// comes with a closed terminal. The signal ends the wait as soon as it is
+/// there; the limit is reached only when none comes (it is ignored, as
+/// under `nohup`), with the terminal gone and nobody waiting. Generous: on
+/// a loaded machine the signal can be handled a good while after the read
+/// or write failed.
+const HANGUP_GRACE: Duration = Duration::from_secs(5);
+
+/// How the loop ends when the terminal's input or output does: by the
+/// signal that arrives with it (a closed terminal sends `SIGHUP`), else as
+/// `outcome`.
 async fn after_input_ends(
     signals: &mut signals::Signals,
     outcome: std::io::Result<Option<i32>>,
 ) -> std::io::Result<Option<i32>> {
-    match tokio::time::timeout(Duration::from_millis(200), signals.recv()).await {
+    match tokio::time::timeout(HANGUP_GRACE, signals.recv()).await {
         Ok(signal) => Ok(Some(signal)),
         Err(_) => outcome,
+    }
+}
+
+/// The terminal's input, read on a task of its own and handed over through
+/// a channel. Not polled in the loop itself: once the terminal is closed,
+/// crossterm's reader reads end-of-file again and again inside one poll and
+/// never returns, and the loop would never see the `SIGHUP` that ends it.
+/// Read on a task, that spin holds one worker until the signal ends the
+/// process.
+struct Input {
+    rx: mpsc::UnboundedReceiver<std::io::Result<Event>>,
+    /// Shared with the task, so that dropping `Input` stops crossterm's
+    /// reading at once (the external editor must get every key), not when
+    /// the aborted task is next looked at.
+    stream: std::sync::Arc<std::sync::Mutex<Option<EventStream>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Input {
+    fn start() -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let stream = std::sync::Arc::new(std::sync::Mutex::new(Some(EventStream::new())));
+        let shared = stream.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let event = std::future::poll_fn(|cx| {
+                    // A poisoned lock (a panic while reading): the input ends.
+                    match shared.lock().ok().as_deref_mut().and_then(Option::as_mut) {
+                        Some(events) => events.poll_next_unpin(cx),
+                        None => std::task::Poll::Ready(None),
+                    }
+                })
+                .await;
+                let Some(event) = event else { break };
+                if tx.send(event).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { rx, stream, task }
+    }
+
+    /// The next event; `None` when the input has ended.
+    async fn next(&mut self) -> Option<std::io::Result<Event>> {
+        self.rx.recv().await
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        self.task.abort();
+        // Not waited for if the task holds it: that is the endless read of
+        // a closed terminal, and nobody types into that.
+        if let Ok(mut stream) = self.stream.try_lock() {
+            stream.take();
+        }
     }
 }
 
