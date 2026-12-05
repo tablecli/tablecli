@@ -1226,3 +1226,120 @@ async fn diagram_across_databases() {
             .expect("cleanup");
     }
 }
+
+/// Keys as the core reads them, across two databases that each hold
+/// `customers`, `orders` and `products`: a key into the other database, a
+/// key of two columns declared in another order than the primary key of
+/// the table it references, and the same-named tables that reference one
+/// table told apart by their database. MariaDB reads the same views.
+#[tokio::test]
+async fn keys_across_databases() {
+    use tablecli_core::{Dialect, IncomingKey, referencing, table_info};
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let c = fresh_db(&conn, "keys_crm").await;
+    let s = fresh_db(&conn, "keys_sales").await;
+    for sql in [
+        format!("CREATE TABLE {c}.customers (id int PRIMARY KEY, name text)"),
+        format!("CREATE TABLE {s}.customers (id int PRIMARY KEY, name text)"),
+        // MySQL 8.4 wants a unique key on exactly the referenced columns.
+        format!(
+            "CREATE TABLE {c}.products (region varchar(8), sku varchar(8), name text, \
+             PRIMARY KEY (region, sku), UNIQUE KEY (sku, region))"
+        ),
+        format!(
+            "CREATE TABLE {s}.products (region varchar(8), sku varchar(8), name text, \
+             PRIMARY KEY (region, sku))"
+        ),
+        format!(
+            "CREATE TABLE {c}.orders (id int PRIMARY KEY, customer_id int, \
+             FOREIGN KEY (customer_id) REFERENCES {c}.customers (id))"
+        ),
+        format!(
+            "CREATE TABLE {s}.orders (id int PRIMARY KEY, customer_id int, \
+             FOREIGN KEY (customer_id) REFERENCES {c}.customers (id))"
+        ),
+        format!(
+            "CREATE TABLE {s}.order_lines (order_id int, line int, sku varchar(8), \
+             region varchar(8), PRIMARY KEY (order_id, line), \
+             CONSTRAINT lines_order FOREIGN KEY (order_id) REFERENCES {s}.orders (id), \
+             CONSTRAINT lines_product FOREIGN KEY (sku, region) \
+             REFERENCES {c}.products (sku, region))"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let table = |db: &str, name: &str| {
+        ObjectPath::root()
+            .child(ObjectKind::Database, db)
+            .child(ObjectKind::Table, name)
+    };
+    let keys = async |db: &str, name: &str| -> Vec<String> {
+        table_info(conn.as_ref(), Dialect::MySql, &table(db, name))
+            .await
+            .expect("structure")
+            .expect("a table")
+            .foreign_keys
+            .iter()
+            .map(|k| {
+                let schema = k
+                    .ref_schema
+                    .as_ref()
+                    .map_or(String::new(), |s| format!("{s}."));
+                format!(
+                    "({}) -> {schema}{}({})",
+                    k.columns.join(", "),
+                    k.ref_table,
+                    k.ref_columns.join(", ")
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        keys(&s, "order_lines").await,
+        [
+            "(order_id) -> orders(id)".to_owned(),
+            format!("(sku, region) -> {c}.products(sku, region)"),
+        ]
+    );
+    assert_eq!(
+        keys(&s, "orders").await,
+        [format!("(customer_id) -> {c}.customers(id)")]
+    );
+    assert_eq!(keys(&c, "orders").await, ["(customer_id) -> customers(id)"]);
+
+    let incoming = async |db: &str, name: &str| -> Vec<IncomingKey> {
+        referencing(conn.as_ref(), Dialect::MySql, &table(db, name))
+            .await
+            .expect("incoming")
+    };
+    let key = |db: &str, table: &str, columns: &[&str], refs: &[&str]| IncomingKey {
+        schema: Some(db.to_owned()),
+        table: table.to_owned(),
+        columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        ref_columns: refs.iter().map(|c| (*c).to_owned()).collect(),
+    };
+    assert_eq!(
+        incoming(&c, "customers").await,
+        [
+            key(&c, "orders", &["customer_id"], &["id"]),
+            key(&s, "orders", &["customer_id"], &["id"]),
+        ]
+    );
+    assert_eq!(incoming(&s, "customers").await, []);
+    assert_eq!(
+        incoming(&c, "products").await,
+        [key(
+            &s,
+            "order_lines",
+            &["sku", "region"],
+            &["sku", "region"]
+        )]
+    );
+    for db in [&s, &c] {
+        run(&conn, &format!("DROP DATABASE {db}"), None)
+            .await
+            .expect("cleanup");
+    }
+}

@@ -215,6 +215,25 @@ open as they did. Tested on the model (links, labels, picks and the
 round trip with same-named tables in two MySQL databases, two schemas,
 and two databases with schemas) and on a real MySQL or MariaDB server
 with two databases.
+### 2026-12-05 — Tests of the keys read on every database
+
+What `table_info` and `referencing` read for keys of several columns and
+across schemas had been tried by hand and had no test. Each database now
+has one, on a fixture of the same shape: two schemas (two databases on
+MySQL and MariaDB) that each hold `customers`, `orders` and `products`,
+a key into the other one, and a key of two columns declared in another
+order than the primary key it references. They check the key's columns
+paired in order with the referenced ones, the referenced schema named
+only when it is not the table's own, and the two same-named `orders`
+tables that reference one `customers` told apart by their schema.
+Postgres, MySQL (run on MariaDB in CI as well) and SQL Server read keys
+across schemas; SQLite has no schemas, so its test covers `REFERENCES t`
+without columns (the primary key in key order, not column order) and a
+database attached with tables of the same names and other keys. Each
+fails when a key's columns after the first, the referenced schema or
+the referencing table's schema are dropped from what is read.
+Milestone 32.5.
+
 ### 2026-12-05 — A key's mark in the header says which schema
 
 The results header marked a key column `→ customers` even when the key

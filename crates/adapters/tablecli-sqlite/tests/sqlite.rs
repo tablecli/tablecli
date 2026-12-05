@@ -321,3 +321,87 @@ async fn says_whether_a_transaction_is_open() {
         .expect("count");
     assert_eq!(rows, vec![vec![Value::Int(3)]], "nothing of it is left");
 }
+
+/// Keys as the core reads them: a key of two columns declared in another
+/// order than the primary key it references, the same key written
+/// `REFERENCES t` without columns (the primary key, in its order, not the
+/// columns' order), and a database attached with tables of the same names
+/// but other keys, which are not mixed in.
+#[tokio::test]
+async fn keys_of_several_columns() {
+    use tablecli_core::{Dialect, IncomingKey, referencing, table_info};
+    let conn = open(":memory:").await;
+    for sql in [
+        // Columns in one order, the primary key in the other.
+        "CREATE TABLE products (sku TEXT, region TEXT, name TEXT, PRIMARY KEY (region, sku))",
+        "CREATE TABLE order_lines (id INTEGER PRIMARY KEY, sku TEXT, region TEXT, \
+         FOREIGN KEY (sku, region) REFERENCES products (sku, region))",
+        "CREATE TABLE returns (id INTEGER PRIMARY KEY, region TEXT, sku TEXT, \
+         FOREIGN KEY (region, sku) REFERENCES products)",
+        "ATTACH ':memory:' AS other",
+        "CREATE TABLE other.products (sku TEXT PRIMARY KEY, name TEXT)",
+        "CREATE TABLE other.order_lines (id INTEGER PRIMARY KEY, \
+         sku TEXT REFERENCES products (sku), region TEXT)",
+    ] {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    let table = |db: &str, name: &str| {
+        ObjectPath::root()
+            .child(ObjectKind::Database, db)
+            .child(ObjectKind::Table, name)
+    };
+    let keys = async |db: &str, name: &str| -> Vec<String> {
+        table_info(conn.as_ref(), Dialect::Sqlite, &table(db, name))
+            .await
+            .expect("structure")
+            .expect("a table")
+            .foreign_keys
+            .iter()
+            .map(|k| {
+                assert_eq!(k.ref_schema, None);
+                format!(
+                    "({}) -> {}({})",
+                    k.columns.join(", "),
+                    k.ref_table,
+                    k.ref_columns.join(", ")
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        keys("main", "order_lines").await,
+        ["(sku, region) -> products(sku, region)"]
+    );
+    assert_eq!(
+        keys("main", "returns").await,
+        ["(region, sku) -> products(region, sku)"]
+    );
+    assert_eq!(
+        keys("other", "order_lines").await,
+        ["(sku) -> products(sku)"]
+    );
+
+    let incoming = async |db: &str, name: &str| -> Vec<IncomingKey> {
+        referencing(conn.as_ref(), Dialect::Sqlite, &table(db, name))
+            .await
+            .expect("incoming")
+    };
+    let key = |table: &str, columns: &[&str], refs: &[&str]| IncomingKey {
+        schema: None,
+        table: table.to_owned(),
+        columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        ref_columns: refs.iter().map(|c| (*c).to_owned()).collect(),
+    };
+    assert_eq!(
+        incoming("main", "products").await,
+        [
+            key("order_lines", &["sku", "region"], &["sku", "region"]),
+            // Without columns: the primary key, filled in when the row is known.
+            key("returns", &["region", "sku"], &[]),
+        ]
+    );
+    assert_eq!(
+        incoming("other", "products").await,
+        [key("order_lines", &["sku"], &["sku"])]
+    );
+}

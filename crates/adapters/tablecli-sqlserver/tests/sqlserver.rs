@@ -71,6 +71,7 @@ async fn sqlserver() {
     plans(&conn).await;
     catalog_and_ddl(&conn, &name).await;
     structure(&conn, &name).await;
+    keys_across_schemas(&conn, &name).await;
     cancel(&conn).await;
     lost_session(&db.url).await;
     plain_reads(&db.url).await;
@@ -958,4 +959,104 @@ async fn plain_reads(url: &str) {
     ok(&conn, "ROLLBACK").await;
     assert_eq!(conn.transaction_open(), Some(false));
     ok(&other, &format!("DROP TABLE {t}")).await;
+}
+
+/// Keys across two schemas that each hold `customers`, `orders` and
+/// `products`: a key into the other schema, a key of two columns declared
+/// in another order than the primary key it references, and the
+/// same-named tables that reference one table told apart by their schema.
+async fn keys_across_schemas(conn: &Arc<dyn Connection>, db: &str) {
+    use tablecli_core::{Dialect, IncomingKey, referencing, table_info};
+    for sql in [
+        "CREATE SCHEMA kcrm",
+        "CREATE SCHEMA ksales",
+        "CREATE TABLE kcrm.customers (id int PRIMARY KEY, name nvarchar(50))",
+        "CREATE TABLE ksales.customers (id int PRIMARY KEY, name nvarchar(50))",
+        "CREATE TABLE kcrm.products (region varchar(8) NOT NULL, sku varchar(8) NOT NULL, \
+         name nvarchar(50), PRIMARY KEY (region, sku), UNIQUE (sku, region))",
+        "CREATE TABLE ksales.products (region varchar(8) NOT NULL, sku varchar(8) NOT NULL, \
+         name nvarchar(50), PRIMARY KEY (region, sku))",
+        "CREATE TABLE kcrm.orders (id int PRIMARY KEY, \
+         customer_id int REFERENCES kcrm.customers (id))",
+        "CREATE TABLE ksales.orders (id int PRIMARY KEY, \
+         customer_id int REFERENCES kcrm.customers (id))",
+        "CREATE TABLE ksales.order_lines (order_id int NOT NULL, line int NOT NULL, \
+         sku varchar(8), region varchar(8), PRIMARY KEY (order_id, line), \
+         CONSTRAINT lines_order FOREIGN KEY (order_id) REFERENCES ksales.orders (id), \
+         CONSTRAINT lines_product FOREIGN KEY (sku, region) \
+         REFERENCES kcrm.products (sku, region))",
+    ] {
+        ok(conn, sql).await;
+    }
+    let table = |schema: &str, name: &str| {
+        ObjectPath::root()
+            .child(ObjectKind::Database, db)
+            .child(ObjectKind::Schema, schema)
+            .child(ObjectKind::Table, name)
+    };
+    let keys = async |schema: &str, name: &str| -> Vec<String> {
+        table_info(conn.as_ref(), Dialect::SqlServer, &table(schema, name))
+            .await
+            .expect("structure")
+            .expect("a table")
+            .foreign_keys
+            .iter()
+            .map(|k| {
+                let schema = k
+                    .ref_schema
+                    .as_ref()
+                    .map_or(String::new(), |s| format!("{s}."));
+                format!(
+                    "({}) -> {schema}{}({})",
+                    k.columns.join(", "),
+                    k.ref_table,
+                    k.ref_columns.join(", ")
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        keys("ksales", "order_lines").await,
+        [
+            "(order_id) -> orders(id)",
+            "(sku, region) -> kcrm.products(sku, region)",
+        ]
+    );
+    assert_eq!(
+        keys("ksales", "orders").await,
+        ["(customer_id) -> kcrm.customers(id)"]
+    );
+    assert_eq!(
+        keys("kcrm", "orders").await,
+        ["(customer_id) -> customers(id)"]
+    );
+
+    let incoming = async |schema: &str, name: &str| -> Vec<IncomingKey> {
+        referencing(conn.as_ref(), Dialect::SqlServer, &table(schema, name))
+            .await
+            .expect("incoming")
+    };
+    let key = |schema: &str, table: &str, columns: &[&str], refs: &[&str]| IncomingKey {
+        schema: Some(schema.to_owned()),
+        table: table.to_owned(),
+        columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        ref_columns: refs.iter().map(|c| (*c).to_owned()).collect(),
+    };
+    assert_eq!(
+        incoming("kcrm", "customers").await,
+        [
+            key("kcrm", "orders", &["customer_id"], &["id"]),
+            key("ksales", "orders", &["customer_id"], &["id"]),
+        ]
+    );
+    assert_eq!(incoming("ksales", "customers").await, []);
+    assert_eq!(
+        incoming("kcrm", "products").await,
+        [key(
+            "ksales",
+            "order_lines",
+            &["sku", "region"],
+            &["sku", "region"]
+        )]
+    );
 }

@@ -958,3 +958,118 @@ async fn types_without_a_decoder_show_as_postgres_writes_them() {
     }
     schema.drop().await;
 }
+
+/// A foreign key as one line: `(columns) -> [schema.]table(columns)`.
+fn key_line(k: &tablecli_core::ForeignKey) -> String {
+    let schema = k
+        .ref_schema
+        .as_ref()
+        .map_or(String::new(), |s| format!("{s}."));
+    format!(
+        "({}) -> {schema}{}({})",
+        k.columns.join(", "),
+        k.ref_table,
+        k.ref_columns.join(", ")
+    )
+}
+
+/// Keys as the core reads them, across two schemas that each hold
+/// `customers`, `orders` and `products`: a key into the other schema, a
+/// key of two columns declared in another order than the primary key it
+/// references, and the same-named tables that reference one table told
+/// apart by their schema.
+#[tokio::test]
+async fn keys_across_schemas() {
+    use tablecli_core::{Dialect, IncomingKey, referencing, table_info};
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let crm_schema = Schema::new(&conn, "keys_crm").await;
+    let sales_schema = Schema::new(&conn, "keys_sales").await;
+    let (c, s) = (crm_schema.name.clone(), sales_schema.name.clone());
+    for sql in [
+        format!("CREATE TABLE {c}.customers (id int PRIMARY KEY, name text)"),
+        format!("CREATE TABLE {s}.customers (id int PRIMARY KEY, name text)"),
+        format!(
+            "CREATE TABLE {c}.products (region text, sku text, name text, \
+             PRIMARY KEY (region, sku))"
+        ),
+        format!(
+            "CREATE TABLE {s}.products (region text, sku text, name text, \
+             PRIMARY KEY (region, sku))"
+        ),
+        format!(
+            "CREATE TABLE {c}.orders (id int PRIMARY KEY, \
+             customer_id int REFERENCES {c}.customers (id))"
+        ),
+        format!(
+            "CREATE TABLE {s}.orders (id int PRIMARY KEY, \
+             customer_id int REFERENCES {c}.customers (id))"
+        ),
+        format!(
+            "CREATE TABLE {s}.order_lines (order_id int REFERENCES {s}.orders (id), line int, \
+             sku text, region text, PRIMARY KEY (order_id, line), \
+             FOREIGN KEY (sku, region) REFERENCES {c}.products (sku, region))"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let table = |schema: &str, name: &str| {
+        ObjectPath::root()
+            .child(ObjectKind::Schema, schema)
+            .child(ObjectKind::Table, name)
+    };
+    let keys = async |schema: &str, name: &str| -> Vec<String> {
+        table_info(conn.as_ref(), Dialect::Postgres, &table(schema, name))
+            .await
+            .expect("structure")
+            .expect("a table")
+            .foreign_keys
+            .iter()
+            .map(key_line)
+            .collect()
+    };
+    assert_eq!(
+        keys(&s, "order_lines").await,
+        [
+            "(order_id) -> orders(id)".to_owned(),
+            format!("(sku, region) -> {c}.products(sku, region)"),
+        ]
+    );
+    assert_eq!(
+        keys(&s, "orders").await,
+        [format!("(customer_id) -> {c}.customers(id)")]
+    );
+    assert_eq!(keys(&c, "orders").await, ["(customer_id) -> customers(id)"]);
+
+    let incoming = async |schema: &str, name: &str| -> Vec<IncomingKey> {
+        referencing(conn.as_ref(), Dialect::Postgres, &table(schema, name))
+            .await
+            .expect("incoming")
+    };
+    let key = |schema: &str, table: &str, columns: &[&str], refs: &[&str]| IncomingKey {
+        schema: Some(schema.to_owned()),
+        table: table.to_owned(),
+        columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        ref_columns: refs.iter().map(|c| (*c).to_owned()).collect(),
+    };
+    assert_eq!(
+        incoming(&c, "customers").await,
+        [
+            key(&c, "orders", &["customer_id"], &["id"]),
+            key(&s, "orders", &["customer_id"], &["id"]),
+        ]
+    );
+    assert_eq!(incoming(&s, "customers").await, []);
+    assert_eq!(
+        incoming(&c, "products").await,
+        [key(
+            &s,
+            "order_lines",
+            &["sku", "region"],
+            &["sku", "region"]
+        )]
+    );
+    sales_schema.drop().await;
+    crm_schema.drop().await;
+}
