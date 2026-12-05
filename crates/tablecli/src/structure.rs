@@ -112,7 +112,7 @@ impl App {
             .iter()
             .map(|c| {
                 if let Some(fk) = info.foreign_key_of(&c.name) {
-                    Some(format!("→ {}", fk.ref_table))
+                    Some(key_mark(fk))
                 } else if pk.contains(&c.name.as_str()) {
                     Some(format!(
                         "PK {}",
@@ -292,6 +292,16 @@ impl App {
     }
 }
 
+/// A key column's mark in the header: `→ customers`, or `→ crm.customers`
+/// when the key goes to another schema (database, on MySQL) than the
+/// table's own, where a `customers` may sit beside the table too.
+fn key_mark(fk: &tablecli_core::ForeignKey) -> String {
+    match &fk.ref_schema {
+        Some(schema) => format!("→ {schema}.{}", fk.ref_table),
+        None => format!("→ {}", fk.ref_table),
+    }
+}
+
 /// The schema of the table at `path` as catalog queries name it: its
 /// schema, or on MySQL (whose databases are its schemas) its database.
 /// The segment [`sibling_path`] replaces.
@@ -444,6 +454,19 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_key_mark_names_the_schema_only_when_it_differs() {
+        let fk = |schema: Option<&str>| tablecli_core::ForeignKey {
+            name: None,
+            columns: vec!["customer_id".into()],
+            ref_schema: schema.map(str::to_owned),
+            ref_table: "customers".into(),
+            ref_columns: vec!["id".into()],
+        };
+        assert_eq!(key_mark(&fk(None)), "→ customers");
+        assert_eq!(key_mark(&fk(Some("crm"))), "→ crm.customers");
+    }
+
     #[test]
     fn a_file_shows_its_facts() {
         let info = tablecli_core::TableInfo {

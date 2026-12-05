@@ -25,7 +25,7 @@ two columns declared in another order than the key it references:
 |---|---|---|
 | 32.1 | DuckDB: a key is read once when another database is attached | Done |
 | 32.2 | The list of referencing tables says which schema | Done |
-| 32.3 | A key's mark in the header says which schema | Planned |
+| 32.3 | A key's mark in the header says which schema | Done |
 | 32.4 | The diagram tells tables of the same name apart | Done |
 | 32.5 | Tests on every database for keys of several columns and across schemas | Planned |
 
@@ -98,6 +98,13 @@ the referenced table is in another schema (or database, on MySQL and
 MariaDB), `→ customers` otherwise.
 
 Done when: the mark names the schema only when it differs, tested.
+
+Done: the mark is built from the key's `ref_schema`, which the catalog
+queries already leave empty when the referenced table is in the table's
+own schema (or database), as the structure view does. A mark longer
+than its column is cut where it is drawn, like any other. Tested by
+`a_key_mark_names_the_schema_only_when_it_differs`, and through the app
+on Postgres in 32.5.
 
 ## 32.4 The diagram tells tables of the same name apart
 

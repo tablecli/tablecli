@@ -215,6 +215,15 @@ open as they did. Tested on the model (links, labels, picks and the
 round trip with same-named tables in two MySQL databases, two schemas,
 and two databases with schemas) and on a real MySQL or MariaDB server
 with two databases.
+### 2026-12-05 — A key's mark in the header says which schema
+
+The results header marked a key column `→ customers` even when the key
+went to `crm.customers` and a `customers` table sat in the row's own
+schema, so the mark pointed at the wrong table to the eye. It now reads
+`→ crm.customers` when the referenced table is in another schema (or
+database, on MySQL and MariaDB), as the structure view already wrote
+it, and `→ customers` otherwise. Milestone 32.3.
+
 ### 2026-12-05 — The list of referencing rows says which schema
 
 `O` on a row of `crm.customers` listed `orders.customer_id` twice, once
