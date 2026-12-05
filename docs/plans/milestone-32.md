@@ -23,7 +23,7 @@ two columns declared in another order than the key it references:
 
 | # | Task | Status |
 |---|---|---|
-| 32.1 | DuckDB: a key is read once when another database is attached | Planned |
+| 32.1 | DuckDB: a key is read once when another database is attached | Done |
 | 32.2 | The list of referencing tables says which schema | Planned |
 | 32.3 | A key's mark in the header says which schema | Planned |
 | 32.4 | The diagram tells tables of the same name apart | Done |
@@ -47,6 +47,24 @@ Done when: with a copy attached, `o` on a key of two columns runs a
 condition with two parts, the structure shows the key with two columns,
 `O` lists the keys of that database only, and tests on a real DuckDB
 with a database attached fail without the change.
+
+Done: the joins between `table_constraints`, `key_column_usage` and
+`referential_constraints` match the catalog as well as the name and
+schema, for a table's keys, its primary key (which had the same fault:
+each column twice) and the keys that reference it, which are also
+limited to the catalog of the table's path. DuckDB has these columns;
+a database reached through ODBC or a plugin may not, and is asked again
+without them when it refuses, so that an `information_schema` without
+catalogs keeps its keys (and one without keys at all still shows none,
+not an error). `duckdb_constraints()` was the other way: it gives
+both lists of columns in order, but the generic path shares the fault
+and needs the fix anyway, and one query for both keeps one thing to
+test. Tests:
+`keys_are_read_from_their_own_database` in the DuckDB adapter (an
+in-memory database with another attached, both with `crm` and `sales`;
+it fails without the change, first on the primary key read as
+`order_id, order_id, line, line`) and
+`keys_are_read_without_catalog_columns` in core, for the fallback.
 
 ## 32.2 The list of referencing tables says which schema
 

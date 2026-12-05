@@ -471,3 +471,122 @@ async fn no_type_panics() {
         .expect("all types with views");
     assert_eq!(rows.len(), 3);
 }
+
+/// Keys as the core reads them (`table_info`, `referencing`), with a second
+/// database attached whose schemas and tables have the same names: each
+/// key is read once, from the database the table is in. Two schemas with
+/// tables of the same name; a key of two columns declared in another order
+/// than the primary key of the table it references (DuckDB keeps a key
+/// within its schema, and wants a UNIQUE on the referenced columns in the
+/// key's order).
+#[tokio::test]
+async fn keys_are_read_from_their_own_database() {
+    use tablecli_core::{Dialect, IncomingKey, referencing, table_info};
+    let conn = memory().await;
+    run(&conn, "ATTACH ':memory:' AS other", None)
+        .await
+        .expect("attach");
+    for db in ["memory", "other"] {
+        for s in ["crm", "sales"] {
+            for sql in [
+                format!("CREATE SCHEMA {db}.{s}"),
+                format!("CREATE TABLE {db}.{s}.customers (id INTEGER PRIMARY KEY, name VARCHAR)"),
+                format!(
+                    "CREATE TABLE {db}.{s}.products (region VARCHAR, sku VARCHAR, name VARCHAR, \
+                     PRIMARY KEY (region, sku), UNIQUE (sku, region))"
+                ),
+                format!(
+                    "CREATE TABLE {db}.{s}.orders (id INTEGER PRIMARY KEY, \
+                     customer_id INTEGER REFERENCES {db}.{s}.customers (id))"
+                ),
+                format!(
+                    "CREATE TABLE {db}.{s}.order_lines (order_id INTEGER \
+                     REFERENCES {db}.{s}.orders (id), line INTEGER, sku VARCHAR, region VARCHAR, \
+                     PRIMARY KEY (order_id, line), \
+                     FOREIGN KEY (sku, region) REFERENCES {db}.{s}.products (sku, region))"
+                ),
+            ] {
+                run(&conn, &sql, None).await.expect(&sql);
+            }
+        }
+    }
+    // Only in the attached database: not to be listed for `memory`.
+    run(
+        &conn,
+        "CREATE TABLE other.sales.invoices (id INTEGER PRIMARY KEY, \
+         customer_id INTEGER REFERENCES other.sales.customers (id))",
+        None,
+    )
+    .await
+    .expect("invoices");
+
+    let sales = |db: &str| {
+        ObjectPath::root()
+            .child(ObjectKind::Database, db)
+            .child(ObjectKind::Schema, "sales")
+    };
+    for db in ["memory", "other"] {
+        let lines = sales(db).child(ObjectKind::Table, "order_lines");
+        let info = table_info(conn.as_ref(), Dialect::DuckDb, &lines)
+            .await
+            .expect("structure")
+            .expect("a table");
+        assert_eq!(info.primary_key(), ["order_id", "line"], "{db}");
+        let keys: Vec<String> = info
+            .foreign_keys
+            .iter()
+            .map(|k| {
+                format!(
+                    "({}) -> {}{}({})",
+                    k.columns.join(", "),
+                    k.ref_schema
+                        .as_ref()
+                        .map_or(String::new(), |s| format!("{s}.")),
+                    k.ref_table,
+                    k.ref_columns.join(", ")
+                )
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "(order_id) -> orders(id)",
+                "(sku, region) -> products(sku, region)"
+            ],
+            "{db}"
+        );
+    }
+
+    let customers = |db: &str| sales(db).child(ObjectKind::Table, "customers");
+    let orders = IncomingKey {
+        schema: Some("sales".into()),
+        table: "orders".into(),
+        columns: vec!["customer_id".into()],
+        ref_columns: vec!["id".into()],
+    };
+    let incoming = referencing(conn.as_ref(), Dialect::DuckDb, &customers("memory"))
+        .await
+        .expect("incoming");
+    assert_eq!(incoming, std::slice::from_ref(&orders));
+    let incoming = referencing(conn.as_ref(), Dialect::DuckDb, &customers("other"))
+        .await
+        .expect("incoming");
+    let invoices = IncomingKey {
+        table: "invoices".into(),
+        ..orders.clone()
+    };
+    assert_eq!(incoming, [invoices, orders]);
+    let products = sales("memory").child(ObjectKind::Table, "products");
+    let incoming = referencing(conn.as_ref(), Dialect::DuckDb, &products)
+        .await
+        .expect("incoming");
+    assert_eq!(
+        incoming,
+        [IncomingKey {
+            schema: Some("sales".into()),
+            table: "order_lines".into(),
+            columns: vec!["sku".into(), "region".into()],
+            ref_columns: vec!["sku".into(), "region".into()],
+        }]
+    );
+}

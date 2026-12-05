@@ -215,6 +215,18 @@ open as they did. Tested on the model (links, labels, picks and the
 round trip with same-named tables in two MySQL databases, two schemas,
 and two databases with schemas) and on a real MySQL or MariaDB server
 with two databases.
+### 2026-12-05 — DuckDB reads a key once when another database is attached
+
+With a second DuckDB database attached that has a schema and a table of
+the same name, every column of a key came back once per database: `o`
+ran `WHERE "region" = 'us' AND "region" = 'us' AND …`, the structure
+listed a key's columns repeated, and `O` mixed in the other database's
+keys. The `information_schema` queries joined their views on the
+constraint's name and schema, which are unique within one catalog only.
+They now match the catalog too, and the keys that reference a table are
+limited to the table's own catalog. A database reached through ODBC or
+a plugin whose `information_schema` lacks the catalog columns is asked
+again the old way, so it keeps its keys. Milestone 32.1.
 
 ### 2026-12-05 — Milestone 32 is planned: keys across schemas
 

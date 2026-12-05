@@ -909,31 +909,31 @@ pub async fn referencing(
             if let Some(s) = path.find(ObjectKind::Schema) {
                 filter.push_str(&format!(" AND r.table_schema = {}", q(s)?));
             }
-            format!(
-                "SELECT tc.constraint_name, k.table_schema, k.table_name, k.column_name, r.column_name \
-                 FROM information_schema.table_constraints tc \
-                 JOIN information_schema.key_column_usage k \
-                   ON k.constraint_name = tc.constraint_name \
-                  AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
-                 JOIN information_schema.referential_constraints rc \
-                   ON rc.constraint_name = tc.constraint_name \
-                  AND rc.constraint_schema = tc.table_schema \
-                 JOIN information_schema.key_column_usage r \
-                   ON r.constraint_name = rc.unique_constraint_name \
-                  AND r.table_schema = rc.unique_constraint_schema \
-                  AND r.ordinal_position = k.position_in_unique_constraint \
-                 WHERE {filter} AND tc.constraint_type = 'FOREIGN KEY' \
-                 ORDER BY k.table_schema, k.table_name, tc.constraint_name, k.ordinal_position"
-            )
+            let catalog = match path.find(ObjectKind::Database) {
+                Some(db) => format!(" AND r.table_catalog = {}", q(db)?),
+                None => String::new(),
+            };
+            let sql = |by_catalog: bool| {
+                let catalog = if by_catalog { catalog.as_str() } else { "" };
+                format!(
+                    "SELECT tc.constraint_name, k.table_schema, k.table_name, k.column_name, \
+                     r.column_name {} WHERE {filter}{catalog} \
+                     AND tc.constraint_type = 'FOREIGN KEY' \
+                     ORDER BY k.table_schema, k.table_name, tc.constraint_name, k.ordinal_position",
+                    foreign_key_joins(by_catalog)
+                )
+            };
+            return Ok(group_incoming(&key_rows(conn, dialect, sql).await?));
         }
     };
-    let rows = match dialect {
-        // Databases without these catalogs answer with an error: no keys.
-        Dialect::Ansi | Dialect::ClickHouse => rows(conn, &sql).await.unwrap_or_default(),
-        _ => rows(conn, &sql).await?,
-    };
+    Ok(group_incoming(&rows(conn, &sql).await?))
+}
+
+/// Groups rows `(name, schema, table, column, ref column)` into incoming
+/// keys, in order.
+fn group_incoming(rows: &[Vec<Value>]) -> Vec<IncomingKey> {
     let mut out: Vec<(Option<String>, IncomingKey)> = Vec::new();
-    for r in &rows {
+    for r in rows {
         let name = text(r.first());
         let Some(table) = text(r.get(2)) else {
             continue;
@@ -957,7 +957,54 @@ pub async fn referencing(
             )),
         }
     }
-    Ok(out.into_iter().map(|(_, k)| k).collect())
+    out.into_iter().map(|(_, k)| k).collect()
+}
+
+/// `FROM … JOIN …` from a foreign key (`tc`) to its columns (`k`), its
+/// referential constraint (`rc`) and the referenced key's columns (`r`),
+/// in `information_schema`. Names are unique within a schema of one
+/// catalog only: `by_catalog` matches the catalogs too, without which a
+/// second database (DuckDB's `ATTACH`) with the same schema and table names
+/// multiplies every column of a key.
+fn foreign_key_joins(by_catalog: bool) -> String {
+    let [k, rc, r] = if by_catalog {
+        [
+            " AND k.table_catalog = tc.table_catalog",
+            " AND rc.constraint_catalog = tc.constraint_catalog",
+            " AND r.constraint_catalog = rc.unique_constraint_catalog",
+        ]
+    } else {
+        ["", "", ""]
+    };
+    format!(
+        "FROM information_schema.table_constraints tc \
+         JOIN information_schema.key_column_usage k \
+           ON k.constraint_name = tc.constraint_name \
+          AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name{k} \
+         JOIN information_schema.referential_constraints rc \
+           ON rc.constraint_name = tc.constraint_name \
+          AND rc.constraint_schema = tc.table_schema{rc} \
+         JOIN information_schema.key_column_usage r \
+           ON r.constraint_name = rc.unique_constraint_name \
+          AND r.table_schema = rc.unique_constraint_schema{r} \
+          AND r.ordinal_position = k.position_in_unique_constraint"
+    )
+}
+
+/// Runs a key query of `information_schema` built by `sql`, matching
+/// catalogs. DuckDB has them; another database (through ODBC, or a plugin
+/// without a dialect) may lack those columns, and is asked again without
+/// them; if it refuses that too, it has no keys to show (not an error).
+async fn key_rows(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    sql: impl Fn(bool) -> String,
+) -> Result<Vec<Vec<Value>>> {
+    match rows(conn, &sql(true)).await {
+        Ok(rows) => Ok(rows),
+        Err(e) if dialect == Dialect::DuckDb => Err(e),
+        Err(_) => Ok(rows(conn, &sql(false)).await.unwrap_or_default()),
+    }
 }
 
 /// Standard `information_schema` queries (DuckDB, ODBC databases).
@@ -985,39 +1032,32 @@ async fn information_schema(
     )
     .await?;
     let key_filter = filter.replace("c.", "tc.");
-    let pk = rows(
-        conn,
-        &format!(
+    let pk = key_rows(conn, dialect, |by_catalog| {
+        let catalog = if by_catalog {
+            " AND k.table_catalog = tc.table_catalog"
+        } else {
+            ""
+        };
+        format!(
             "SELECT tc.constraint_name, true, true, k.column_name \
              FROM information_schema.table_constraints tc \
              JOIN information_schema.key_column_usage k \
                ON k.constraint_name = tc.constraint_name \
-              AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
+              AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name{catalog} \
              WHERE {key_filter} AND tc.constraint_type = 'PRIMARY KEY' \
              ORDER BY k.ordinal_position"
-        ),
-    )
+        )
+    })
     .await
     .unwrap_or_default();
-    let fks = rows(
-        conn,
-        &format!(
+    let fks = key_rows(conn, dialect, |by_catalog| {
+        format!(
             "SELECT tc.constraint_name, r.table_schema, r.table_name, k.column_name, r.column_name \
-             FROM information_schema.table_constraints tc \
-             JOIN information_schema.key_column_usage k \
-               ON k.constraint_name = tc.constraint_name \
-              AND k.table_schema = tc.table_schema AND k.table_name = tc.table_name \
-             JOIN information_schema.referential_constraints rc \
-               ON rc.constraint_name = tc.constraint_name \
-              AND rc.constraint_schema = tc.table_schema \
-             JOIN information_schema.key_column_usage r \
-               ON r.constraint_name = rc.unique_constraint_name \
-              AND r.table_schema = rc.unique_constraint_schema \
-              AND r.ordinal_position = k.position_in_unique_constraint \
-             WHERE {key_filter} AND tc.constraint_type = 'FOREIGN KEY' \
-             ORDER BY tc.constraint_name, k.ordinal_position"
-        ),
-    )
+             {} WHERE {key_filter} AND tc.constraint_type = 'FOREIGN KEY' \
+             ORDER BY tc.constraint_name, k.ordinal_position",
+            foreign_key_joins(by_catalog)
+        )
+    })
     .await
     .unwrap_or_default();
     let mut pk_index = group_indexes(&pk);
@@ -1165,6 +1205,65 @@ mod tests {
             r"'\x01ff'::bytea"
         );
         assert_eq!(l(Dialect::MySql, &Value::Bytes(vec![1].into())), "X'01'");
+    }
+
+    /// An `information_schema` without catalog columns (as some databases
+    /// reached through ODBC have): keys are read without matching catalogs.
+    struct NoCatalogs;
+
+    #[async_trait::async_trait]
+    impl Connection for NoCatalogs {
+        async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<crate::ExecSummary> {
+            if sql.contains("_catalog") {
+                return Err(crate::Error::query("no such column"));
+            }
+            let t = |s: &str| Value::text(s);
+            let rows = if sql.contains("'FOREIGN KEY'") && sql.contains("WHERE r.") {
+                vec![vec![t("f"), t("s"), t("lines"), t("sku"), t("sku")]]
+            } else if sql.contains("'FOREIGN KEY'") {
+                vec![
+                    vec![t("f"), t("s"), t("products"), t("sku"), t("sku")],
+                    vec![t("f"), t("s"), t("products"), t("region"), t("region")],
+                ]
+            } else if sql.contains("'PRIMARY KEY'") {
+                vec![vec![t("pk"), Value::Bool(true), Value::Bool(true), t("id")]]
+            } else {
+                vec![vec![t("id"), t("int"), t("NO"), Value::Null]]
+            };
+            for row in rows {
+                let _ = sink.push(row).await;
+            }
+            Ok(sink.finish(None).await)
+        }
+
+        async fn children(&self, _: &ObjectPath) -> Result<Vec<crate::CatalogEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_are_read_without_catalog_columns() {
+        let lines = ObjectPath::root()
+            .child(ObjectKind::Schema, "s")
+            .child(ObjectKind::Table, "lines");
+        let info = table_info(&NoCatalogs, Dialect::Ansi, &lines)
+            .await
+            .expect("structure")
+            .expect("a table");
+        assert_eq!(info.primary_key(), ["id"]);
+        assert_eq!(info.foreign_keys.len(), 1);
+        assert_eq!(info.foreign_keys[0].columns, ["sku", "region"]);
+        let incoming = referencing(&NoCatalogs, Dialect::Ansi, &lines)
+            .await
+            .expect("incoming");
+        assert_eq!(incoming.len(), 1);
+        assert_eq!(incoming[0].table, "lines");
+        // DuckDB has the columns: an error there is an error.
+        assert!(
+            referencing(&NoCatalogs, Dialect::DuckDb, &lines)
+                .await
+                .is_err()
+        );
     }
 
     #[test]
