@@ -215,6 +215,21 @@ open as they did. Tested on the model (links, labels, picks and the
 round trip with same-named tables in two MySQL databases, two schemas,
 and two databases with schemas) and on a real MySQL or MariaDB server
 with two databases.
+### 2026-12-05 — Tests of `o` and `O` through the app, keys across schemas
+
+Following a key and opening the rows that reference a row are now
+tested end to end on Postgres and SQLite: the app driven by key
+presses, checking the statement that is run and the rows that come
+back. The fixtures have a key of two columns declared in another order
+than the primary key it references, rows that share one column of that
+key (so a condition on one column would bring back several), a row with
+one key column NULL, and on Postgres a key into another schema with a
+table of the same name beside the row's, and two same-named tables that
+reference one row. Each test was checked against a deliberate break of
+the jump (a key column dropped from the condition, the schema dropped
+from the target) before it was trusted. With this, milestone 32's
+tasks 32.1 to 32.3 and 32.5 are done.
+
 ### 2026-12-05 — Tests of the keys read on every database
 
 What `table_info` and `referencing` read for keys of several columns and

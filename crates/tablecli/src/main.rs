@@ -25,6 +25,8 @@ mod files;
 mod fuzzy;
 mod headless;
 mod import;
+#[cfg(all(test, any(feature = "sqlite", feature = "postgres")))]
+mod jump_tests;
 mod keymap;
 mod keys;
 mod logging;

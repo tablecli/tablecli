@@ -27,7 +27,7 @@ two columns declared in another order than the key it references:
 | 32.2 | The list of referencing tables says which schema | Done |
 | 32.3 | A key's mark in the header says which schema | Done |
 | 32.4 | The diagram tells tables of the same name apart | Done |
-| 32.5 | Tests on every database for keys of several columns and across schemas | Planned |
+| 32.5 | Tests on every database for keys of several columns and across schemas | Done |
 
 ## 32.1 DuckDB: a key is read once when another database is attached
 
@@ -187,3 +187,31 @@ dropped from the condition; the schema dropped from the target) before
 it is trusted.
 
 Done when: the tests exist, run in CI, and each fails against its break.
+
+Done: what is read is tested by `keys_across_schemas` (Postgres, and
+inside the SQL Server test's run), `keys_across_databases` (MySQL; CI
+also runs it on MariaDB 11), `keys_are_read_from_their_own_database`
+(DuckDB, from 32.1) and `keys_of_several_columns` (SQLite). Through the
+app, `jump_tests.rs` has `postgres_keys_across_schemas` and
+`sqlite_keys_of_two_columns`, pressing `o` and `O` and checking the
+statement run and the rows shown: the key of two columns from either of
+its columns, rows that share one column of it, a row with one column
+NULL (no tab opens), a key into the other schema with a table of that
+name beside the row's, the header marks, and `O` listing both `orders`
+tables with different labels, each opening its own rows. Each test was
+run against these breaks, one at a time, and failed where it should:
+one column of the key dropped from the condition of `o`, and of `O`
+(both app tests); the schema dropped from the target of `o`, and of `O`
+(the Postgres app test); 32.2's label and 32.3's mark reverted
+(Postgres app test); a key read with its first column only (every test,
+SQL Server included); the referenced schema dropped (Postgres, MySQL,
+SQL Server, Postgres app test); the referencing table's schema dropped
+(Postgres, MySQL, DuckDB, SQL Server, Postgres app test); SQLite's
+`REFERENCES t` filled in column order instead of key order (both SQLite
+tests); 32.1's catalog joins removed (DuckDB).
+
+Found by using it: DuckDB cannot have a key across schemas or databases,
+so its test covers the attached database rather than a second schema.
+The first SQLite app fixture declared the referenced table's columns in
+the order of its primary key, and so passed with `REFERENCES t` filled
+in column order; the columns are now declared in the other order.
