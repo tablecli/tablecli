@@ -224,6 +224,18 @@ and its notes, the tag, what to verify once published, and what is left
 for 0.2.1 (older Linux): see [release-0.2.0.md](release-0.2.0.md).
 Published on 2026-12-04.
 
+## Milestone 32
+
+Keys across schemas, after a reader asked for the coverage: following a
+key (`o`), the rows that reference a row (`O`) and the diagram, with
+keys of several columns and tables of the same name in different schemas
+or databases. Tried on real servers first: the jumps were right and had
+no test; four things around them were not (a key read several times on
+DuckDB with a database attached, two entries of one name in the list of
+referencing tables, a header mark that does not say the schema, a
+diagram of a MySQL connection that mixes up databases): see
+[milestone-32.md](milestone-32.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -236,9 +248,9 @@ is still missing is listed at the end of
 
 ### Planned
 
-After milestone 31; each gets its own plan when its turn comes.
+After milestone 32; each gets its own plan when its turn comes.
 
-- **Schema diff** (milestone 32): two schemas or databases, on one
+- **Schema diff** (milestone 33): two schemas or databases, on one
   connection or two, compared table by table from what the structure
   page already reads (columns, keys, indexes, checks, triggers): what was
   added, removed and changed, the definitions side by side. Then a script

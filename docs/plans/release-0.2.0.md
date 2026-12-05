@@ -117,6 +117,6 @@ by the project's author; the install line is the README's.
   release pipeline, so it gets a trial run of its own (a draft pull
   request that uploads archives, tried in those distributions'
   containers) and goes into 0.2.1.
-- Schema diff (milestone 32).
+- Schema diff (now milestone 33).
 - Benchmarks and the comparison page are not measured again: nothing in
   this release changes start time or streaming.

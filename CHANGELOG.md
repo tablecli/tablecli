@@ -181,6 +181,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-05 — Milestone 32 is planned: keys across schemas
+
+A reader asked for tests of the foreign-key jumps with keys of several
+columns and with tables of the same name in different schemas. Before
+writing them, the jumps were tried on Postgres, MySQL, MariaDB, DuckDB
+and SQLite with such a fixture. `o` and `O` build the right statement
+(every column of the key, the schema the key names) and had no test for
+it. Four things around them are wrong: DuckDB reads each column of a key
+several times when another database with the same tables is attached;
+`O` lists two entries with the same name when two schemas have a table
+of that name; the header marks a key to another schema as if it were to
+the table beside it; and a diagram of a whole MySQL connection draws the
+system databases, gives tables of the same name the same label and
+links keys to the wrong one. The fixes and the tests are in
+[docs/plans/milestone-32.md](docs/plans/milestone-32.md); schema diff
+moves to milestone 33.
+
 ### 2026-12-04 — Release 0.2.0 is out
 
 0.2.0 is published: binaries for five targets, the two installers and
