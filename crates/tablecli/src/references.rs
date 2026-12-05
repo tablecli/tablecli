@@ -12,7 +12,8 @@ use crate::ui::catalog::SessionId;
 /// One table to open from the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reference {
-    /// `orders.customer_id`
+    /// `orders.customer_id`; `sales.orders.customer_id` when the table is
+    /// in another schema than the row's (see [`reference_label`]).
     pub(crate) label: String,
     session: SessionId,
     path: ObjectPath,
@@ -100,6 +101,7 @@ impl App {
             .map(|i| i.primary_key().into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
         let value_of = |col: &str| row.iter().find(|(c, _)| c == col).map(|(_, v)| v);
+        let own_schema = crate::structure::own_schema(&path);
         let mut items = Vec::new();
         for key in &keys {
             let refs: Vec<String> = if key.ref_columns.is_empty() {
@@ -135,7 +137,7 @@ impl App {
             };
             let condition = parts.join(" AND ");
             items.push(Reference {
-                label: format!("{}.{}", key.table, key.columns.join(", ")),
+                label: reference_label(own_schema, key),
                 session,
                 path: target,
                 table: key.table.clone(),
@@ -184,6 +186,43 @@ impl App {
             }
             _ => {}
         }
+    }
+}
+
+/// How `key` is listed: its table and columns, the table named with its
+/// schema (or database, on MySQL) when that isn't `own_schema`, the one of
+/// the row's table. Two tables of one name in two schemas then read
+/// differently: `orders.customer_id` and `sales.orders.customer_id`.
+fn reference_label(own_schema: Option<&str>, key: &IncomingKey) -> String {
+    let columns = key.columns.join(", ");
+    match key.schema.as_deref() {
+        Some(schema) if Some(schema) != own_schema => {
+            format!("{schema}.{}.{columns}", key.table)
+        }
+        _ => format!("{}.{columns}", key.table),
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use tablecli_core::IncomingKey;
+
+    #[test]
+    fn an_entry_names_the_schema_only_when_it_differs() {
+        let key = |schema: Option<&str>| IncomingKey {
+            schema: schema.map(str::to_owned),
+            table: "orders".into(),
+            columns: vec!["sku".into(), "region".into()],
+            ref_columns: vec!["sku".into(), "region".into()],
+        };
+        let label = |own, schema| super::reference_label(own, &key(schema));
+        assert_eq!(label(Some("crm"), Some("crm")), "orders.sku, region");
+        assert_eq!(
+            label(Some("crm"), Some("sales")),
+            "sales.orders.sku, region"
+        );
+        // SQLite names no schema.
+        assert_eq!(label(None, None), "orders.sku, region");
     }
 }
 

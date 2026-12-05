@@ -24,7 +24,7 @@ two columns declared in another order than the key it references:
 | # | Task | Status |
 |---|---|---|
 | 32.1 | DuckDB: a key is read once when another database is attached | Done |
-| 32.2 | The list of referencing tables says which schema | Planned |
+| 32.2 | The list of referencing tables says which schema | Done |
 | 32.3 | A key's mark in the header says which schema | Planned |
 | 32.4 | The diagram tells tables of the same name apart | Done |
 | 32.5 | Tests on every database for keys of several columns and across schemas | Planned |
@@ -78,6 +78,15 @@ referencing table is not in the schema of the row's own table:
 
 Done when: the two entries read differently, an entry for a table in the
 row's own schema reads as now, and a test covers both.
+
+Done: an entry is `schema.table.columns` when the referencing table's
+schema (its database on MySQL and MariaDB, where the catalog has no
+schema level) is not the one of the row's table, `table.columns`
+otherwise; SQLite names no schema, so its entries are unchanged. The
+row's schema is read from its path the way the jump already replaces
+it, so the label and the table opened agree. Tested by
+`an_entry_names_the_schema_only_when_it_differs`, and through the app
+on Postgres in 32.5.
 
 ## 32.3 A key's mark in the header says which schema
 

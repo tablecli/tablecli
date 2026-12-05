@@ -292,8 +292,15 @@ impl App {
     }
 }
 
-/// The path of the table `fk` references, next to `from` (same database,
-/// and same schema unless the key names another).
+/// The schema of the table at `path` as catalog queries name it: its
+/// schema, or on MySQL (whose databases are its schemas) its database.
+/// The segment [`sibling_path`] replaces.
+pub(crate) fn own_schema(path: &ObjectPath) -> Option<&str> {
+    use tablecli_core::ObjectKind;
+    path.find(ObjectKind::Schema)
+        .or_else(|| path.find(ObjectKind::Database))
+}
+
 /// The path of table `table` (in `schema` when it differs) next to the
 /// table at `from`: same connection and database, the schema replaced.
 pub(crate) fn sibling_path(from: &ObjectPath, schema: Option<&str>, table: &str) -> ObjectPath {

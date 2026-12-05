@@ -215,6 +215,17 @@ open as they did. Tested on the model (links, labels, picks and the
 round trip with same-named tables in two MySQL databases, two schemas,
 and two databases with schemas) and on a real MySQL or MariaDB server
 with two databases.
+### 2026-12-05 — The list of referencing rows says which schema
+
+`O` on a row of `crm.customers` listed `orders.customer_id` twice, once
+for `crm.orders` and once for `sales.orders`, with nothing to tell which
+was which before opening one. An entry now names the schema (the
+database on MySQL and MariaDB) when the referencing table is in another
+than the row's own table: `orders.customer_id` and
+`sales.orders.customer_id`. Entries for tables beside the row's read as
+before, since that is the common case and the shorter label is enough
+there. Milestone 32.2.
+
 ### 2026-12-05 — DuckDB reads a key once when another database is attached
 
 With a second DuckDB database attached that has a schema and a table of
