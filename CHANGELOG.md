@@ -181,6 +181,41 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-05 — The diagram tells tables of the same name apart
+
+A diagram of a whole MySQL or MariaDB connection drew the system
+databases (160 tables on a small fixture), labelled `crm.customers` and
+`sales.customers` both `customers`, and drew 2 of its 4 keys: a key to
+another database was dropped, a key within one was linked to the first
+table of that name in any database. The diagram knew a table's schema
+only, and MySQL's databases are the level above, where it has no
+schemas.
+
+A diagram's table now knows its database as well as its schema, both
+read from its place in the catalog. A system database is left out, as a
+system schema is. A key links to the table of its name in the schema it
+names, or, where databases hold tables directly (MySQL, MariaDB), in the
+database it names; else beside the table holding it; never to a table of
+that name elsewhere. Labels say what differs between the tables drawn:
+the name alone in one schema of one database, `schema.table` across
+schemas (as before: a Postgres diagram reads as it did),
+`database.table` across MySQL databases and `database.schema.table`
+across databases that hold schemas (DuckDB with a database attached,
+SQL Server). Including the schema whenever the databases differ keeps a
+label from reading as either level: `main.orders` could be a database
+or a schema, `main.main.orders` cannot. `:erd` and the jumps find a
+table by any of those names, so `:erd crm.customers+` works on MySQL as
+on Postgres, and every label a diagram draws finds that table.
+
+Mermaid text is read as before: a name's part before its last dot is
+the table's schema. A label with a database reads back as a schema of
+that longer name, which writes the same text again and links the same
+tables, so nothing in the reader changed and diagrams saved by 0.2.0
+open as they did. Tested on the model (links, labels, picks and the
+round trip with same-named tables in two MySQL databases, two schemas,
+and two databases with schemas) and on a real MySQL or MariaDB server
+with two databases.
+
 ### 2026-12-05 — Milestone 32 is planned: keys across schemas
 
 A reader asked for tests of the foreign-key jumps with keys of several

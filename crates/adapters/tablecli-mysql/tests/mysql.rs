@@ -1085,3 +1085,144 @@ async fn a_lost_session_in_other_ways() {
         .await
         .expect("cleanup");
 }
+
+/// The diagram of the whole connection spans its databases: not the
+/// system ones, each key between the right two tables when both databases
+/// hold tables of the same names, and labels that tell them apart.
+#[tokio::test]
+async fn diagram_across_databases() {
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let crm = fresh_db(&conn, "erd_crm").await;
+    let sales = fresh_db(&conn, "erd_sales").await;
+    for sql in [
+        format!("CREATE TABLE {crm}.customers (id INT PRIMARY KEY, name TEXT)"),
+        format!("CREATE TABLE {sales}.customers (id INT PRIMARY KEY, name TEXT)"),
+        format!(
+            "CREATE TABLE {crm}.products (region VARCHAR(8), sku VARCHAR(8), \
+             PRIMARY KEY (region, sku), UNIQUE KEY (sku, region))"
+        ),
+        format!(
+            "CREATE TABLE {sales}.products (region VARCHAR(8), sku VARCHAR(8), \
+             PRIMARY KEY (region, sku))"
+        ),
+        format!(
+            "CREATE TABLE {crm}.orders (id INT PRIMARY KEY, customer_id INT, \
+             FOREIGN KEY (customer_id) REFERENCES {crm}.customers (id))"
+        ),
+        format!(
+            "CREATE TABLE {sales}.orders (id INT PRIMARY KEY, customer_id INT, \
+             FOREIGN KEY (customer_id) REFERENCES {crm}.customers (id))"
+        ),
+        format!(
+            "CREATE TABLE {sales}.order_lines (order_id INT, line INT, sku VARCHAR(8), \
+             region VARCHAR(8), PRIMARY KEY (order_id, line), \
+             FOREIGN KEY (order_id) REFERENCES {sales}.orders (id), \
+             FOREIGN KEY (sku, region) REFERENCES {crm}.products (sku, region))"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let dialect = tablecli_core::Dialect::MySql;
+    let root = ObjectPath::root();
+    let d = tablecli_core::erd::diagram(conn.as_ref(), dialect, &root, &[])
+        .await
+        .expect("diagram");
+    let system = ["mysql", "sys", "performance_schema", "information_schema"];
+    let databases: Vec<&str> = d
+        .tables
+        .iter()
+        .filter_map(|t| t.database.as_deref())
+        .collect();
+    assert!(
+        !databases
+            .iter()
+            .any(|db| system.contains(&db.to_ascii_lowercase().as_str())),
+        "{databases:?}"
+    );
+    // Other tests' databases may be drawn too: these two's tables.
+    let ours = |i: usize| {
+        let db = d.tables[i].database.as_deref();
+        db == Some(crm.as_str()) || db == Some(sales.as_str())
+    };
+    let mut drawn: Vec<String> = (0..d.tables.len())
+        .filter(|&i| ours(i))
+        .map(|i| d.label(i))
+        .collect();
+    drawn.sort();
+    let mut expected = vec![
+        format!("{crm}.customers"),
+        format!("{crm}.orders"),
+        format!("{crm}.products"),
+        format!("{sales}.customers"),
+        format!("{sales}.order_lines"),
+        format!("{sales}.orders"),
+        format!("{sales}.products"),
+    ];
+    expected.sort();
+    assert_eq!(drawn, expected);
+    let link =
+        |from: &str, to: &str, columns: &str| (from.to_owned(), to.to_owned(), columns.to_owned());
+    let mut links: Vec<(String, String, String)> = d
+        .links()
+        .iter()
+        .filter(|l| ours(l.from) || ours(l.to))
+        .map(|l| (d.label(l.from), d.label(l.to), l.columns.join(", ")))
+        .collect();
+    links.sort();
+    assert_eq!(
+        links,
+        vec![
+            link(
+                &format!("{crm}.customers"),
+                &format!("{crm}.orders"),
+                "customer_id"
+            ),
+            link(
+                &format!("{crm}.customers"),
+                &format!("{sales}.orders"),
+                "customer_id"
+            ),
+            link(
+                &format!("{crm}.products"),
+                &format!("{sales}.order_lines"),
+                "sku, region"
+            ),
+            link(
+                &format!("{sales}.orders"),
+                &format!("{sales}.order_lines"),
+                "order_id"
+            ),
+        ]
+    );
+    let text = d.mermaid();
+    assert!(
+        text.contains(&format!(
+            "\"{crm}.customers\" |o--o{{ \"{sales}.orders\" : \"customer_id\""
+        )),
+        "{text}"
+    );
+
+    // A pick names a table by its database where there is no schema.
+    let picks = tablecli_core::erd::Pick::parse(&format!("{crm}.customers+"));
+    let around = tablecli_core::erd::diagram(conn.as_ref(), dialect, &root, &picks)
+        .await
+        .expect("around");
+    let mut around: Vec<String> = (0..around.tables.len()).map(|i| around.label(i)).collect();
+    around.sort();
+    assert_eq!(
+        around,
+        vec![
+            format!("{crm}.customers"),
+            format!("{crm}.orders"),
+            format!("{sales}.orders"),
+        ]
+    );
+    // `sales` references `crm`: dropped first.
+    for db in [sales, crm] {
+        run(&conn, &format!("DROP DATABASE {db}"), None)
+            .await
+            .expect("cleanup");
+    }
+}

@@ -371,6 +371,7 @@ mod tests {
             });
         }
         DiagramTable {
+            database: None,
             schema: None,
             name: name.into(),
             path: tablecli_core::ObjectPath::root().child(tablecli_core::ObjectKind::Table, name),

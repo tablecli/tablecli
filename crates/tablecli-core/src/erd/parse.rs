@@ -338,6 +338,10 @@ fn build(r: Reader) -> Diagram {
                 ..TableInfo::default()
             };
             DiagramTable {
+                // `a.b.orders` (a database and a schema) reads as schema
+                // `a.b`: written again, the same name; linked, the same
+                // relationships.
+                database: None,
                 schema: schema.clone(),
                 name: name.clone(),
                 info,

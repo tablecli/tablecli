@@ -26,7 +26,7 @@ two columns declared in another order than the key it references:
 | 32.1 | DuckDB: a key is read once when another database is attached | Planned |
 | 32.2 | The list of referencing tables says which schema | Planned |
 | 32.3 | A key's mark in the header says which schema | Planned |
-| 32.4 | The diagram tells tables of the same name apart | Planned |
+| 32.4 | The diagram tells tables of the same name apart | Done |
 | 32.5 | Tests on every database for keys of several columns and across schemas | Planned |
 
 ## 32.1 DuckDB: a key is read once when another database is attached
@@ -108,6 +108,29 @@ tables of `crm` and `sales` only, with 4 keys, each between the right
 two tables, the labels tell the same-named tables apart, the same
 diagram on Postgres is unchanged, and tests cover it (the model in
 core, and one real server spanning two databases).
+
+Done: a diagram's table knows its database as well as its schema, both
+from its catalog path. A key resolves to the table of its name in the
+schema it names (the holder's schema replaced), or on MySQL and MariaDB,
+which have no schema level, in the database it names (the holder's
+database replaced); else beside the holder. Labels: the name alone in
+one schema of one database; `schema.table` across schemas of one
+database; across databases, the database first and then the schema
+when there is one (`crm.customers` on MySQL, `other.main.orders` on
+DuckDB): the schema is kept whenever the databases differ, so no label
+reads as either level. A pick names a table by any of those forms
+(`table`, `schema.table`, `database.table` where there is no schema,
+`database.schema.table` where there is), and every label finds its own
+table. The Mermaid reader is unchanged: a label with a database reads
+back as a schema of that longer name, which writes the same text and
+links the same tables. On the MySQL and MariaDB fixtures the
+connection's diagram shows 7 tables and 4 keys, each between the right
+two tables; on Postgres it reads exactly as before.
+
+Found by using it: a diagram drawn around a table relabels its tables by
+what it shows: around `crm.orders` on MySQL (all in `crm`) the boxes say
+`customers` and `orders`, as a Postgres diagram around a table in one
+schema already did.
 
 ## 32.5 Tests on every database for keys of several columns and across schemas
 

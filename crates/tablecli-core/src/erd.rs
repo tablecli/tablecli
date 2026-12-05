@@ -29,8 +29,11 @@ pub async fn tables_under(conn: &dyn Connection, parent: &ObjectPath) -> Result<
                 ObjectKind::Table => out.push(child),
                 // Not the server's other databases (a different session).
                 ObjectKind::Folder if entry.name == crate::catalog::OTHER_DATABASES => {}
-                // Nor system schemas (`pg_catalog`, `information_schema`).
-                ObjectKind::Schema if entry.detail.as_deref() == Some("system") => {}
+                // Nor system schemas (`pg_catalog`, `information_schema`)
+                // or databases (MySQL's `mysql` and `sys`, SQL Server's
+                // `master`, ClickHouse's `system`).
+                ObjectKind::Schema | ObjectKind::Database
+                    if entry.detail.as_deref() == Some("system") => {}
                 ObjectKind::Folder | ObjectKind::Schema | ObjectKind::Database
                     if depth < 2 && entry.has_children =>
                 {
@@ -49,7 +52,10 @@ pub async fn tables_under(conn: &dyn Connection, parent: &ObjectPath) -> Result<
 /// step), `name++` the tables linked to those too (two steps), and so on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pick {
-    /// `table` or `schema.table`, matched ignoring case.
+    /// The table as a diagram labels it, matched ignoring case: `table`,
+    /// `schema.table`, `database.table` (where a database holds tables
+    /// directly: MySQL, MariaDB, SQLite) or `database.schema.table` (where
+    /// it holds schemas: Postgres, SQL Server, DuckDB). See [`spellings`].
     pub name: String,
     /// Steps of foreign keys, either way, taken around the table: one per
     /// `+`.
@@ -81,23 +87,44 @@ impl Pick {
         format!("{}{}", self.name, "+".repeat(self.steps))
     }
 
-    /// Whether the table at `path` is one this pick names: by its name,
-    /// or `schema.name`, ignoring case.
+    /// Whether the table at `path` is one this pick names: by any of its
+    /// [`spellings`], ignoring case.
     pub fn matches(&self, path: &ObjectPath) -> bool {
-        let Some(table) = path.last().map(|s| s.name.as_str()) else {
-            return false;
-        };
-        // A table whose own name has a dot in it, first.
-        if self.name.eq_ignore_ascii_case(table) {
-            return true;
-        }
-        self.name.rsplit_once('.').is_some_and(|(schema, name)| {
-            name.eq_ignore_ascii_case(table)
-                && path
-                    .find(ObjectKind::Schema)
-                    .is_some_and(|s| s.eq_ignore_ascii_case(schema))
-        })
+        spellings(path)
+            .iter()
+            .any(|s| self.name.eq_ignore_ascii_case(s))
     }
+
+    /// Whether this pick spells the table at `path` exactly as one of its
+    /// [`spellings`], case included.
+    fn spells(&self, path: &ObjectPath) -> bool {
+        spellings(path).contains(&self.name)
+    }
+}
+
+/// The ways a pick may name the table at `path`: its name, `schema.name`,
+/// `database.name` when the database holds the table directly (MySQL,
+/// MariaDB and SQLite have no schema level) and `database.schema.name`
+/// when it holds schemas. Every label [`Diagram::label`] writes is one of
+/// these. Names are compared whole, so a table or schema with a dot in its
+/// name is found too.
+fn spellings(path: &ObjectPath) -> Vec<String> {
+    let Some(table) = path.last().map(|s| s.name.as_str()) else {
+        return Vec::new();
+    };
+    let database = path.find(ObjectKind::Database);
+    let schema = path.find(ObjectKind::Schema);
+    let mut out = vec![table.to_owned()];
+    match (database, schema) {
+        (Some(d), Some(s)) => {
+            out.push(format!("{s}.{table}"));
+            out.push(format!("{d}.{s}.{table}"));
+        }
+        (None, Some(s)) => out.push(format!("{s}.{table}")),
+        (Some(d), None) => out.push(format!("{d}.{table}")),
+        (None, None) => {}
+    }
+    out
 }
 
 /// The structure of each of `paths` (those that have one).
@@ -109,9 +136,11 @@ async fn read_tables(
     let mut tables = Vec::new();
     for path in paths {
         if let Some(info) = table_info(conn, dialect, &path).await? {
+            let database = path.find(ObjectKind::Database).map(str::to_owned);
             let schema = path.find(ObjectKind::Schema).map(str::to_owned);
             let name = path.last().map(|s| s.name.clone()).unwrap_or_default();
             tables.push(DiagramTable {
+                database,
                 schema,
                 name,
                 info,
@@ -215,13 +244,7 @@ fn select(all: &Diagram, picks: &[Pick]) -> Vec<bool> {
         let exact: Vec<usize> = matching
             .iter()
             .copied()
-            .filter(|&i| {
-                let t = &all.tables[i];
-                t.name == p.name
-                    || t.schema
-                        .as_ref()
-                        .is_some_and(|s| format!("{s}.{}", t.name) == p.name)
-            })
+            .filter(|&i| p.spells(&all.tables[i].path))
             .collect();
         let mut frontier = if exact.is_empty() { matching } else { exact };
         let mut seen = vec![false; n];
@@ -292,21 +315,39 @@ impl KeyMark {
 }
 
 impl Diagram {
-    /// Tables are named `schema.table` when they span several schemas.
-    fn qualified(&self) -> bool {
-        let schemas: std::collections::BTreeSet<Option<&str>> =
-            self.tables.iter().map(|t| t.schema.as_deref()).collect();
-        schemas.len() > 1
+    /// Whether the tables span several databases, and several schemas.
+    fn spans(&self) -> (bool, bool) {
+        let mut databases = std::collections::BTreeSet::new();
+        let mut schemas = std::collections::BTreeSet::new();
+        for t in &self.tables {
+            databases.insert(t.database.as_deref());
+            schemas.insert(t.schema.as_deref());
+        }
+        (databases.len() > 1, schemas.len() > 1)
     }
 
-    /// Table `i`'s name as shown: `schema.table` when the diagram spans
-    /// several schemas, else its name.
+    /// Table `i`'s name as shown, saying what differs between the tables
+    /// drawn: `database.schema.table` (`database.table` where databases
+    /// hold tables directly, as on MySQL) when they span several
+    /// databases, `schema.table` when they span several schemas of one
+    /// database, else the name alone. Each is one of the names a [`Pick`]
+    /// finds the table by.
     pub fn label(&self, i: usize) -> String {
         let t = &self.tables[i];
-        match (self.qualified(), &t.schema) {
-            (true, Some(s)) => format!("{s}.{}", t.name),
-            _ => t.name.clone(),
+        let (databases, schemas) = self.spans();
+        let mut out = String::new();
+        if databases && let Some(d) = &t.database {
+            out.push_str(d);
+            out.push('.');
         }
+        if (databases || schemas)
+            && let Some(s) = &t.schema
+        {
+            out.push_str(s);
+            out.push('.');
+        }
+        out.push_str(&t.name);
+        out
     }
 
     /// Table `i`'s columns with how each is part of a key.
@@ -330,17 +371,18 @@ impl Diagram {
     }
 
     /// The foreign keys between drawn tables; keys to tables that aren't
-    /// drawn are left out.
+    /// drawn are left out. A key links to the table of its name in the
+    /// schema it names, or in the database it names where databases hold
+    /// tables directly (MySQL), else beside the table holding it: never to
+    /// a table of that name elsewhere.
     pub fn links(&self) -> Vec<Link> {
         let mut out = Vec::new();
         for (to, t) in self.tables.iter().enumerate() {
             for fk in &t.info.foreign_keys {
-                let ref_schema = fk.ref_schema.as_deref().or(t.schema.as_deref());
-                let Some(from) = self
-                    .tables
-                    .iter()
-                    .position(|o| o.name == fk.ref_table && o.schema.as_deref() == ref_schema)
-                else {
+                let place = referenced_place(t, fk.ref_schema.as_deref());
+                let Some(from) = self.tables.iter().position(|o| {
+                    o.name == fk.ref_table && (o.database.as_deref(), o.schema.as_deref()) == place
+                }) else {
                     continue;
                 };
                 let optional = fk.columns.iter().any(|c| {
@@ -399,9 +441,33 @@ impl Diagram {
     }
 }
 
+/// The (database, schema) of the table a key of `holder` references, the
+/// key naming `ref_schema` (see [`crate::structure::ForeignKey`]: the
+/// schema, or on MySQL and MariaDB the database, when it isn't the
+/// holder's own). The holder's schema is replaced when it has one, else
+/// its database (MySQL has no schema level, and its keys may reach another
+/// database); keys never leave a database that holds schemas.
+fn referenced_place<'a>(
+    holder: &'a DiagramTable,
+    ref_schema: Option<&'a str>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let database = holder.database.as_deref();
+    let schema = holder.schema.as_deref();
+    match ref_schema {
+        None => (database, schema),
+        Some(r) if schema.is_none() && database.is_some() => (Some(r), None),
+        Some(r) => (database, Some(r)),
+    }
+}
+
 /// A table to draw.
 #[derive(Debug, Clone)]
 pub struct DiagramTable {
+    /// The database the table is in, where the catalog has that level
+    /// (MySQL's databases, DuckDB's and SQLite's attached files, SQL
+    /// Server's databases); `None` read from Mermaid text.
+    pub database: Option<String>,
+    /// The schema the table is in, where the catalog has that level.
     pub schema: Option<String>,
     pub name: String,
     pub info: TableInfo,
@@ -409,9 +475,11 @@ pub struct DiagramTable {
     pub path: ObjectPath,
 }
 
-/// The `erDiagram` text for `tables`. Tables are named `schema.table` when
-/// they span several schemas, else by name; relationships to tables that
-/// aren't drawn are left out.
+/// The `erDiagram` text for `tables`. Tables are named as
+/// [`Diagram::label`] names them (qualified by what differs between them,
+/// else by name); relationships to tables that aren't drawn are left out.
+/// Read back ([`parse`]), a qualified name's part before its last dot is
+/// the table's schema: the same names, and the same relationships.
 pub fn mermaid(tables: &[DiagramTable]) -> String {
     let diagram = Diagram {
         tables: tables.to_vec(),
@@ -505,10 +573,29 @@ mod tests {
         columns: Vec<ColumnInfo>,
         fks: Vec<ForeignKey>,
     ) -> DiagramTable {
+        table_in(None, schema, name, columns, fks)
+    }
+
+    /// A table in `database` and `schema`, its path as the catalog has it.
+    fn table_in(
+        database: Option<&str>,
+        schema: Option<&str>,
+        name: &str,
+        columns: Vec<ColumnInfo>,
+        fks: Vec<ForeignKey>,
+    ) -> DiagramTable {
+        let mut path = ObjectPath::root();
+        if let Some(d) = database {
+            path = path.child(ObjectKind::Database, d);
+        }
+        if let Some(s) = schema {
+            path = path.child(ObjectKind::Schema, s);
+        }
         DiagramTable {
+            database: database.map(str::to_owned),
             schema: schema.map(str::to_owned),
             name: name.into(),
-            path: ObjectPath::root().child(ObjectKind::Table, name),
+            path: path.child(ObjectKind::Table, name),
             info: TableInfo {
                 columns,
                 foreign_keys: fks,
@@ -825,6 +912,273 @@ mod tests {
                 vec![],
             ),
         ]);
+    }
+
+    /// Each link as (referenced label, holder label, columns).
+    fn linked(d: &Diagram) -> Vec<(String, String, String)> {
+        let mut out: Vec<_> = d
+            .links()
+            .iter()
+            .map(|l| (d.label(l.from), d.label(l.to), l.columns.join(", ")))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn labels(d: &Diagram) -> Vec<String> {
+        (0..d.tables.len()).map(|i| d.label(i)).collect()
+    }
+
+    fn link(from: &str, to: &str, columns: &str) -> (String, String, String) {
+        (from.into(), to.into(), columns.into())
+    }
+
+    /// The tables of `picked` (drawn from `all`) as `all` labels them: a
+    /// diagram of tables in one schema names them alone.
+    fn labels_in(all: &Diagram, picked: &Diagram) -> Vec<String> {
+        picked
+            .tables
+            .iter()
+            .filter_map(|t| all.tables.iter().position(|o| o.path == t.path))
+            .map(|i| all.label(i))
+            .collect()
+    }
+
+    /// Two MySQL databases (no schema level), each with `customers`,
+    /// `orders` and `products`; keys within one and to the other. In
+    /// catalog order: `crm` first, so a key matched by name alone goes to
+    /// `crm`'s table of that name whatever database it is in.
+    fn two_databases() -> Diagram {
+        let id = || vec![col("id", "int", false, true)];
+        let fk2 = |columns: &[&str], db: Option<&str>, table: &str| {
+            let mut k = fk(columns, db, table);
+            k.ref_columns = vec!["sku".into(), "region".into()];
+            k
+        };
+        let t =
+            |db: &str, name: &str, fks: Vec<ForeignKey>| table_in(Some(db), None, name, id(), fks);
+        Diagram {
+            tables: vec![
+                t("crm", "customers", vec![]),
+                t(
+                    "crm",
+                    "orders",
+                    vec![fk(&["customer_id"], None, "customers")],
+                ),
+                t("crm", "products", vec![]),
+                t("sales", "customers", vec![]),
+                t(
+                    "sales",
+                    "order_lines",
+                    vec![
+                        fk(&["order_id"], None, "orders"),
+                        fk2(&["sku", "region"], Some("crm"), "products"),
+                    ],
+                ),
+                t(
+                    "sales",
+                    "orders",
+                    vec![fk(&["customer_id"], Some("crm"), "customers")],
+                ),
+                t("sales", "products", vec![]),
+            ],
+            skipped: 0,
+        }
+    }
+
+    #[test]
+    fn same_names_in_two_databases_link_and_read_apart() {
+        let d = two_databases();
+        assert_eq!(
+            linked(&d),
+            vec![
+                link("crm.customers", "crm.orders", "customer_id"),
+                link("crm.customers", "sales.orders", "customer_id"),
+                link("crm.products", "sales.order_lines", "sku, region"),
+                link("sales.orders", "sales.order_lines", "order_id"),
+            ]
+        );
+        assert_eq!(
+            labels(&d),
+            [
+                "crm.customers",
+                "crm.orders",
+                "crm.products",
+                "sales.customers",
+                "sales.order_lines",
+                "sales.orders",
+                "sales.products"
+            ]
+        );
+        let text = d.mermaid();
+        assert!(
+            text.contains("    \"crm.customers\" ||--o{ \"sales.orders\" : \"customer_id\"\n"),
+            "{text}"
+        );
+        assert!(text.contains("    \"sales.customers\" {\n"), "{text}");
+        round_trips(&d.tables);
+        // Read back, the same tables linked the same way.
+        assert_eq!(linked(&parse(&text).expect("parses")), linked(&d));
+
+        // One database alone: names, as before.
+        let crm = Diagram {
+            tables: d.tables[..3].to_vec(),
+            skipped: 0,
+        };
+        assert_eq!(labels(&crm), ["customers", "orders", "products"]);
+        assert_eq!(
+            linked(&crm),
+            vec![link("customers", "orders", "customer_id")]
+        );
+    }
+
+    #[test]
+    fn picks_name_a_database_where_there_is_no_schema() {
+        let d = two_databases();
+        let around = |text: &str| labels_in(&d, &d.pick(&Pick::parse(text)).expect("known"));
+        assert_eq!(
+            around("crm.customers+"),
+            ["crm.customers", "crm.orders", "sales.orders"]
+        );
+        assert_eq!(around("CRM.Customers"), ["crm.customers"]);
+        assert_eq!(around("sales.orders"), ["sales.orders"]);
+        assert_eq!(around("customers"), ["crm.customers", "sales.customers"]);
+        // A database is no schema: `x.y.customers` names neither.
+        assert!(d.pick(&Pick::parse("crm.crm.customers")).is_err());
+        // Every label finds its own table, and only it.
+        for i in 0..d.tables.len() {
+            let found = d.pick(&[Pick::new(d.label(i), 0)]).expect("known");
+            assert_eq!(labels_in(&d, &found), [d.label(i)]);
+        }
+    }
+
+    #[test]
+    fn same_names_in_two_schemas_are_labelled_as_before() {
+        let id = || vec![col("id", "int", false, true)];
+        // A Postgres diagram: one database (named in the path or not),
+        // two schemas.
+        for db in [None, Some("shop")] {
+            let t = |schema: &str, name: &str, fks: Vec<ForeignKey>| {
+                table_in(db, Some(schema), name, id(), fks)
+            };
+            let d = Diagram {
+                tables: vec![
+                    t("crm", "customers", vec![]),
+                    t(
+                        "crm",
+                        "orders",
+                        vec![fk(&["customer_id"], None, "customers")],
+                    ),
+                    t("sales", "customers", vec![]),
+                    t(
+                        "sales",
+                        "orders",
+                        vec![fk(&["customer_id"], Some("crm"), "customers")],
+                    ),
+                ],
+                skipped: 0,
+            };
+            assert_eq!(
+                labels(&d),
+                [
+                    "crm.customers",
+                    "crm.orders",
+                    "sales.customers",
+                    "sales.orders"
+                ]
+            );
+            assert_eq!(
+                linked(&d),
+                vec![
+                    link("crm.customers", "crm.orders", "customer_id"),
+                    link("crm.customers", "sales.orders", "customer_id"),
+                ]
+            );
+            round_trips(&d.tables);
+            let around = |text: &str| labels_in(&d, &d.pick(&Pick::parse(text)).expect("known"));
+            assert_eq!(
+                around("crm.customers+"),
+                ["crm.customers", "crm.orders", "sales.orders"]
+            );
+            assert_eq!(around("sales.customers+"), ["sales.customers"]);
+            if db.is_some() {
+                assert_eq!(around("shop.sales.orders"), ["sales.orders"]);
+            }
+        }
+    }
+
+    #[test]
+    fn two_databases_with_schemas_say_both() {
+        let id = || vec![col("id", "int", false, true)];
+        // DuckDB with a copy attached as `other`: the same schemas and
+        // tables in both; keys never leave their database.
+        let mut tables = Vec::new();
+        for db in ["main", "other"] {
+            let t = |schema: &str, name: &str, fks: Vec<ForeignKey>| {
+                table_in(Some(db), Some(schema), name, id(), fks)
+            };
+            tables.extend([
+                t("main", "customers", vec![]),
+                t(
+                    "main",
+                    "orders",
+                    vec![fk(&["customer_id"], None, "customers")],
+                ),
+                t("sales", "customers", vec![]),
+                t(
+                    "sales",
+                    "orders",
+                    vec![fk(&["customer_id"], Some("main"), "customers")],
+                ),
+            ]);
+        }
+        let d = Diagram { tables, skipped: 0 };
+        assert_eq!(
+            labels(&d)[4..],
+            [
+                "other.main.customers",
+                "other.main.orders",
+                "other.sales.customers",
+                "other.sales.orders"
+            ]
+        );
+        assert_eq!(
+            linked(&d),
+            vec![
+                link("main.main.customers", "main.main.orders", "customer_id"),
+                link("main.main.customers", "main.sales.orders", "customer_id"),
+                link("other.main.customers", "other.main.orders", "customer_id"),
+                link("other.main.customers", "other.sales.orders", "customer_id"),
+            ]
+        );
+        let text = d.mermaid();
+        assert!(
+            text.contains(
+                "    \"other.main.customers\" ||--o{ \"other.sales.orders\" : \"customer_id\"\n"
+            ),
+            "{text}"
+        );
+        round_trips(&d.tables);
+        let read = parse(&text).expect("parses");
+        assert_eq!(linked(&read), linked(&d));
+        let around = |text: &str| labels_in(&d, &d.pick(&Pick::parse(text)).expect("known"));
+        assert_eq!(
+            around("other.main.customers+"),
+            [
+                "other.main.customers",
+                "other.main.orders",
+                "other.sales.orders"
+            ]
+        );
+        // A schema alone names the table in each database.
+        assert_eq!(
+            around("sales.orders"),
+            ["main.sales.orders", "other.sales.orders"]
+        );
+        // So does a pick of the text read back, by the same labels.
+        let around_read =
+            |text: &str| labels_in(&read, &read.pick(&Pick::parse(text)).expect("known"));
+        assert_eq!(around_read("other.sales.orders"), ["other.sales.orders"]);
     }
 
     #[test]

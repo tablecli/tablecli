@@ -400,6 +400,7 @@ pub(crate) mod tests {
             });
         }
         DiagramTable {
+            database: None,
             schema: None,
             name: name.into(),
             path: ObjectPath::root().child(ObjectKind::Table, name),
