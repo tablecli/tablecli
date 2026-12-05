@@ -226,7 +226,7 @@ Published on 2026-12-04.
 
 ## Milestone 32
 
-Keys across schemas, after a reader asked for the coverage: following a
+Keys across schemas (done), after a reader asked for the coverage: following a
 key (`o`), the rows that reference a row (`O`) and the diagram, with
 keys of several columns and tables of the same name in different schemas
 or databases. Tried on real servers first: the jumps were right and had
