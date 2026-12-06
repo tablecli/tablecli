@@ -206,6 +206,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-06 — Release 0.2.1 is out
+
+0.2.1 is published: binaries for five targets, the two installers and
+the Homebrew formula, and `releases/latest` points at it. Every job of
+the release build passed the first time.
+
+Checked from what was published, not from the build: the README's
+installer command in fresh Ubuntu 22.04 containers, x86_64 and arm64,
+installs a `tablecli` that says 0.2.1 and runs SQL piped in against a
+SQLite file. The macOS archive (Apple silicon), run from a scratch
+directory with settings of its own, follows a key of two columns on a
+SQLite file with both columns in the condition, and on a DuckDB file
+with a copy of itself attached, through the plugin beside it, with each
+column once; the 0.2.0 archive, given the same keys, repeats the
+condition once per database. The formula's four checksums are those of
+the release's archives. The Windows archive and the macOS one for Intel
+were built and published but not run. The plan,
+[docs/plans/release-0.2.1.md](docs/plans/release-0.2.1.md), is done.
+
 ### 2026-12-06 — Version 0.2.1
 
 Milestone 32 is released as 0.2.1, as planned in

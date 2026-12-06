@@ -9,9 +9,9 @@ needs learning; the settings files, the plugin protocol (still version
 |---|---|---|
 | 1 | Checks before the version is set | Done |
 | 2 | Set the version, with its release notes | Done |
-| 3 | Tag, and watch the release build | To do |
-| 4 | Check what was published | To do |
-| 5 | Say that it is out | To do |
+| 3 | Tag, and watch the release build | Done |
+| 4 | Check what was published | Done |
+| 5 | Say that it is out | Done |
 
 ## 1. Checks before the version is set
 
@@ -39,6 +39,9 @@ push origin v0.2.1`: the tag starts `release.yml` (cargo-dist), as for
 0.2.0. A failed job is fixed on `main` and the tag made again only if
 nothing was published.
 
+Done on 2026-12-06: CI was green on the version commit, the tag was
+pushed, and every job of the release build passed the first time.
+
 ## 4. Check what was published
 
 What 0.2.0 checked, and what this release is for:
@@ -56,6 +59,18 @@ What 0.2.0 checked, and what this release is for:
   the published archives. Upgrading the installed copy is its owner's
   to do.
 - `releases/latest` points at 0.2.1.
+
+Done on 2026-12-06, all five as written. The README's installer command
+in fresh Ubuntu 22.04 containers (x86_64 and arm64) installed a
+`tablecli` that says 0.2.1 and runs SQL piped in against a SQLite file.
+The macOS archive (Apple silicon), unpacked in a scratch directory with
+settings and state of its own: on a SQLite file, `o` on a key of two
+columns runs `WHERE "region" = 'us' AND "sku" = 'A'`; on a DuckDB file
+with a copy of itself attached, through the plugin beside it, `o` runs
+`WHERE "sku" = 'A' AND "region" = 'us'` and shows the one row. The same
+steps on the 0.2.0 archive repeat the condition once per database, so
+the check tells the two versions apart. The formula's four checksums are
+those of the release's archives.
 
 ## 5. Say that it is out
 

@@ -241,7 +241,7 @@ diagram of a MySQL connection that mixes up databases): see
 Milestone 32 as a patch version: see
 [release-0.2.1.md](release-0.2.1.md). Older Linux, which the 0.2.0 plan
 left for 0.2.1, waits for its trial run and goes into the release after
-it.
+it. Published on 2026-12-06.
 
 ## Roadmap
 
