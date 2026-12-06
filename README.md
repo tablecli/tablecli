@@ -16,7 +16,7 @@
 
 ![tablecli: catalog, editor with autocomplete, results, the JSON tree and the command palette](docs/demo/demo.gif)
 
-> **Status:** 0.2.0, for macOS and Linux (Windows is a preview).
+> **Status:** 0.2.1, for macOS and Linux (Windows is a preview).
 > Everything is tested against real servers. Since 0.1.0 the settings
 > files and the plugin protocol stay compatible.
 

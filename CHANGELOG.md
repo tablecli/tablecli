@@ -11,6 +11,31 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-06
+
+Two days after 0.2.0, from a reader's suggestion: follow keys of several
+columns between tables of the same name in different schemas. Following
+a key (`o`) and listing the rows that reference a row (`O`) were right,
+and are now tested that way on Postgres, MySQL and MariaDB, DuckDB,
+SQLite and SQL Server. Four things around them were not.
+
+- **Fixed:** on DuckDB with another database attached, the columns of a
+  key (and of a primary key) were read once per database, and `O` listed
+  the other database's keys as well.
+- **Fixed:** the diagram of a whole MySQL or MariaDB connection drew the
+  system databases, gave tables of the same name in two databases one
+  label, and dropped or mislinked the keys between them. A table's label
+  now says its schema or database when the diagram spans several, and
+  `:erd crm.customers+` finds a table by its database.
+- **Changed:** `O` names the schema of a referencing table when it is
+  not the row's own (`sales.orders.customer_id`), so two tables of one
+  name read differently.
+- **Changed:** the header mark of a key into another schema says which
+  (`→ crm.customers`).
+
+Settings files, the plugin protocol (version 1) and the state database
+are as in 0.2.0.
+
 ## [0.2.0] - 2026-12-04
 
 Three days after 0.1.0, and mostly what its first readers asked for.
@@ -181,6 +206,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-06 — Version 0.2.1
+
+Milestone 32 is released as 0.2.1, as planned in
+[docs/plans/release-0.2.1.md](docs/plans/release-0.2.1.md). A patch:
+fixes and tests, and nothing a 0.2.0 user has (settings, saved
+connections, state, plugins, saved diagrams) needs changing. The release
+notes above are written from this log.
+
 ### 2026-12-06 — Release 0.2.1 is planned
 
 Milestone 32 goes out as 0.2.1: a patch, since it is fixes and tests
@@ -308,6 +341,7 @@ open as they did. Tested on the model (links, labels, picks and the
 round trip with same-named tables in two MySQL databases, two schemas,
 and two databases with schemas) and on a real MySQL or MariaDB server
 with two databases.
+
 ### 2026-12-05 — Milestone 32 is planned: keys across schemas
 
 A reader asked for tests of the foreign-key jumps with keys of several

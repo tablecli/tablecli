@@ -8,7 +8,7 @@ needs learning; the settings files, the plugin protocol (still version
 | # | Step | Status |
 |---|---|---|
 | 1 | Checks before the version is set | Done |
-| 2 | Set the version, with its release notes | To do |
+| 2 | Set the version, with its release notes | Done |
 | 3 | Tag, and watch the release build | To do |
 | 4 | Check what was published | To do |
 | 5 | Say that it is out | To do |
