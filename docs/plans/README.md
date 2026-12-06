@@ -236,6 +236,13 @@ referencing tables, a header mark that does not say the schema, a
 diagram of a MySQL connection that mixes up databases): see
 [milestone-32.md](milestone-32.md).
 
+## Release 0.2.1
+
+Milestone 32 as a patch version: see
+[release-0.2.1.md](release-0.2.1.md). Older Linux, which the 0.2.0 plan
+left for 0.2.1, waits for its trial run and goes into the release after
+it.
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete

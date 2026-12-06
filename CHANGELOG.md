@@ -181,6 +181,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-06 — Release 0.2.1 is planned
+
+Milestone 32 goes out as 0.2.1: a patch, since it is fixes and tests
+around following keys and the diagram, and no saved file changed its
+form. Support for older Linux, which the 0.2.0 plan left for 0.2.1, is
+not in it: it changes how the release is built and its trial run has not
+been done, and fixes that are ready do not wait for it. The steps are in
+[docs/plans/release-0.2.1.md](docs/plans/release-0.2.1.md).
+
 ### 2026-12-05 — Milestone 32 is done
 
 Following a key, the rows that reference a row and the diagram are
