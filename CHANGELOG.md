@@ -206,6 +206,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — serde_json 1.0.157, for two advisories
+
+`cargo deny` in CI began to fail on `main` and on the trial pull request
+without a change of ours: two advisories were published against
+`serde_json` 1.0.154 (RUSTSEC-2026-0649, a `RawValue` read from a `Map`
+is not checked to be one JSON value; RUSTSEC-2026-0650, a crafted input
+gets past the nesting limit and can overflow the stack). tablecli does
+not use `RawValue` itself, but it parses JSON that comes from databases
+and plugins (the JSON tree, plans, plugin messages), so the second one
+is about data it reads. Updated to 1.0.157, which fixes both; nothing
+else in `Cargo.lock` moved.
+
 ### 2026-12-07 — MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone
 
 With a row limit, the MySQL adapter sets `sql_select_limit` before a
