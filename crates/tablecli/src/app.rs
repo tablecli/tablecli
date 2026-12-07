@@ -423,6 +423,22 @@ pub(crate) enum ConfirmAction {
     Quit,
 }
 
+impl ConfirmAction {
+    /// Whether a run of statements waits for this confirmation (reported
+    /// to the terminal as `blocked`, `kind=permission`).
+    fn runs(&self) -> bool {
+        matches!(
+            self,
+            Self::RunSql { .. }
+                | Self::ApplyEdits { .. }
+                | Self::RunProtected { .. }
+                | Self::DiscardEditsAndRun { .. }
+                | Self::Maintenance { .. }
+                | Self::DashboardRow { .. }
+        )
+    }
+}
+
 /// A running batch of statements.
 #[derive(Debug)]
 pub(crate) struct Running {
@@ -702,6 +718,9 @@ pub(crate) struct App {
     /// When `Ctrl+C` last cancelled a statement, or was last held back for
     /// having just done so ([`CANCEL_SETTLES`]).
     cancel_key: Option<Instant>,
+    /// What the terminal is told tablecli is doing (`program_status.rs`);
+    /// `None` when `status_reports = false`.
+    pub(crate) program_status: Option<crate::program_status::Tracker>,
 }
 
 impl App {
@@ -770,6 +789,7 @@ impl App {
             reconnect: HashMap::new(),
             should_quit: false,
             cancel_key: None,
+            program_status: None,
         };
         app.new_tab(None);
         app
@@ -813,6 +833,46 @@ impl App {
             self.rss = Some((Instant::now(), m.physical_mem as u64));
         }
         self.rss.map(|(_, b)| b)
+    }
+
+    /// The status report to write to the terminal now, encoded, when the
+    /// state or its message changed (`program_status.rs`); `None` when
+    /// nothing changed or reports are off.
+    pub(crate) fn program_status_report(&mut self, now: Instant) -> Option<String> {
+        use crate::program_status::Kind;
+        let blocked = match &self.overlay {
+            Some(Overlay::Password { .. }) => {
+                Some((Kind::Auth, "A connection asks for its password".to_owned()))
+            }
+            Some(Overlay::Confirm { action, .. }) if action.runs() => Some((
+                Kind::Permission,
+                format!(
+                    "{}: waiting for a confirmation to run",
+                    self.tabs[self.tab].name
+                ),
+            )),
+            _ => None,
+        };
+        let tabs = &self.tabs;
+        let t = self.program_status.as_mut()?;
+        // A tab closed while it ran never sees its run end.
+        t.retain(|id| tabs.iter().any(|tab| tab.id == id && tab.running.is_some()));
+        t.report(now, blocked.as_ref().map(|(k, m)| (*k, m.as_str())))
+            .map(|r| r.encode())
+    }
+
+    /// When to ask for [`App::program_status_report`] again without an
+    /// event: a run turns two seconds old.
+    pub(crate) fn program_status_due(&self) -> Option<Instant> {
+        self.program_status.as_ref()?.due()
+    }
+
+    /// The terminal was another program's (the shell, the external
+    /// editor): the next report is written even if it did not change.
+    pub(crate) fn program_status_resend(&mut self) {
+        if let Some(t) = &mut self.program_status {
+            t.resend();
+        }
     }
 
     /// Whether a periodic redraw is needed (elapsed-time counter).
@@ -1220,6 +1280,20 @@ impl App {
                 elapsed,
                 transaction,
             } => {
+                if let Some(t) = &mut self.program_status {
+                    use crate::program_status::Ended;
+                    let tab = self.tabs[ti].id;
+                    t.statement_done(
+                        tab,
+                        match &result {
+                            Ok(s) if s.has_result_set => Some(Ended::Rows(s.rows)),
+                            Ok(s) => Some(s.rows_affected.map_or(Ended::Ok, Ended::Affected)),
+                            // Never the error's text: some servers quote
+                            // the statement in it.
+                            Err(_) => None,
+                        },
+                    );
+                }
                 match &result {
                     Ok(s) => tracing::debug!(
                         statement = index + 1,
@@ -1281,6 +1355,9 @@ impl App {
                 }));
             }
             QueryMsg::Finished => {
+                if let Some(t) = &mut self.program_status {
+                    t.finished(self.tabs[ti].id, Instant::now());
+                }
                 if let Some(r) = self.tabs[ti].running.take()
                     && r.schema_changed
                 {
@@ -1296,6 +1373,18 @@ impl App {
     // ----- terminal events ----------------------------------------------------
 
     pub(crate) fn on_event(&mut self, event: Event) {
+        // A key or a click: a result reported to the terminal is seen.
+        // Not the pointer passing over the pane, nor a resize.
+        if let Some(t) = &mut self.program_status
+            && match &event {
+                Event::Key(k) => k.kind != KeyEventKind::Release,
+                Event::Mouse(m) => !matches!(m.kind, MouseEventKind::Moved),
+                Event::Paste(_) => true,
+                _ => false,
+            }
+        {
+            t.input();
+        }
         self.handle_event(event);
         self.dashboard_if_needed();
         // Reaching the end of a browsed table loads more of it.
@@ -3936,6 +4025,9 @@ impl App {
             timeout: self.query_timeout,
         };
         self.turns.insert(session_id, Holder::Run { tab, run });
+        if let Some(t) = &mut self.program_status {
+            t.started(tab, &self.tabs[ti].name, Instant::now());
+        }
         tokio::spawn(run_statements(conn, spec, self.tx.clone(), (tab, run)));
     }
 
@@ -4016,6 +4108,9 @@ impl App {
         };
         match running.canceller.clone() {
             Some(canceller) => {
+                if let Some(t) = &mut self.program_status {
+                    t.cancelled(self.tabs[self.tab].id);
+                }
                 self.status = Some(Outcome::Info("Cancelling…".into()));
                 tokio::spawn(async move {
                     let _ = canceller.cancel().await;

@@ -225,6 +225,42 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — The TUI tells its terminal what it is doing (37.1)
+
+tablecli writes Program Status Protocol reports (OSC 7501) to its
+terminal, so a terminal or multiplexer that reads them can show the
+pane's state: `idle` at start; `working` once a statement the user ran
+has been running for two seconds; `done` (the tab, rows and time) or
+`error` (the tab and the time: `Query 1: failed after 3.52 s`) when it
+ends, only after a `working`; `idle` again at the first key or click, the result seen;
+`blocked` while a confirmation a run waits for (`kind=permission`) or a
+password prompt (`kind=auth`) is open; `clear` however tablecli leaves,
+a signal and a panic included. A report is written only when the state
+or its message changes. The message names the tab and never holds the
+statement, which may hold a secret and which the terminal would show
+outside the pane, and holds no text from the database either: an error
+says only that it failed, because some servers quote the statement in
+their errors (MySQL's syntax error quotes up to 80 characters of it,
+which can be the password of a `CREATE USER … IDENTIFIED BY`). What
+tablecli does by itself (the catalog, counts, the dashboard) is never
+told to the state machine, so it reports nothing.
+A cancelled run is `idle`, as the protocol asks of a program the user
+interrupted. `status_reports = false` in `settings.toml` turns it off,
+for a terminal that prints the sequence; with `TERM` unset, empty or
+`dumb` (an Emacs shell buffer, a log capturer on a pseudo-terminal)
+nothing is written either. Reports are written without asking the
+terminal first (no `?` query), as the plan decided.
+
+The code is in the binary (`program_status.rs`), not in
+`tablecli-core`: core is the database domain the adapters share, and no
+adapter reports to a terminal; the only writer is the binary, which
+already had the base64 encoder of OSC 52 (reused, no new dependency).
+The encoder and the state machine are pure, the state machine taking
+the time as an argument, so both are tested without a terminal. The
+reports go out between frames through the frames' own buffer (ratatui
+flushes it at the end of each draw), so one never lands inside a frame.
+The plan is [docs/plans/milestone-37.md](docs/plans/milestone-37.md).
+
 ### 2026-12-07 — Milestone 37 is planned: the terminal is told what tablecli is doing
 
 Terminals and multiplexers have begun to show what the program in each

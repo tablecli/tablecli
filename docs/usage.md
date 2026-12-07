@@ -918,6 +918,7 @@ theme = "auto"       # "auto" (default), "dark", "light", or a preset (below); -
 query_timeout = 30   # seconds; 0 or absent = no limit; --timeout overrides
 key_preset = "default"  # or "modeless" (see "Modeless keys"); --keys overrides
 tab_width = 4        # spaces per indent level and per Tab in the editor
+status_reports = true  # tell the terminal what tablecli is doing (below); false turns it off
 
 [keys]               # your own keys, see "Your own keys" above
 format_sql = "="
@@ -931,6 +932,31 @@ tab_active = "16 on 117"
 `auto` asks the terminal for its background colour, so light terminals get
 the light theme. A statement running past `query_timeout` is cancelled like
 `Esc` does (on the server where the adapter can) and the run stops there.
+
+### Status reports to the terminal
+
+tablecli tells its terminal what it is doing with the Program Status
+Protocol (OSC 7501), so that a terminal or multiplexer that reads it can
+show it for the pane, for instance a query that finished in a pane you
+have left:
+
+| State | When |
+|---|---|
+| `idle` | At start, and at the first key or click after `done` or `error` |
+| `working` | A statement you ran has been running for two seconds (a quicker one reports nothing) |
+| `done` | It ended well: the tab, the rows and the time (`Query 1: 1234 rows in 3.52 s`) |
+| `error` | It failed: the tab and the time (`Query 1: failed after 3.52 s`), not the error, which some servers quote the statement in. Cancelled with `Esc` or `Ctrl+C`, it is `idle` instead |
+| `blocked` | A confirmation a run waits for is open (`kind=permission`), or a password is asked for (`kind=auth`) |
+| `clear` | tablecli leaves, however it leaves: nothing stays in the pane |
+
+The message names the tab, never the statement, which may hold a
+secret, nor any text from the database. What tablecli does by itself
+(loading the catalog, counting rows, the dashboard's refresh) reports
+nothing. A terminal that does not know the sequence ignores it; one that
+prints it instead takes `status_reports = false` in `settings.toml`,
+which turns the reports off. Nothing is written either when `TERM` is
+unset, empty or `dumb` (an Emacs shell buffer, a log capturer), a
+terminal that would show the sequence.
 
 ### Themes
 

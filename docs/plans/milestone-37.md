@@ -8,7 +8,7 @@ number only says when it was planned.
 
 | # | Task | Status |
 |---|---|---|
-| 37.1 | Status reports in the TUI | To do |
+| 37.1 | Status reports in the TUI | Done |
 | 37.2 | Status reports for a run without the TUI | To do |
 
 ## The protocol
@@ -43,8 +43,9 @@ which tablecli is not. Backlog.
   can hold a secret, and the terminal shows the message outside the
   pane).
 - **`done`** when such a statement ends well, with the rows and the
-  time in the message; **`error`** when it fails, with the first line of
-  the error. Only after a `working` was reported.
+  time in the message; **`error`** when it fails, with the tab and the
+  time, not the error's text (some servers quote the statement in it).
+  Only after a `working` was reported.
 - **`blocked`**, `kind=permission`, while a confirmation is open that a
   run waits for (a write on a production connection, a statement the
   guard asks about); `kind=auth` while a password is asked for.
@@ -56,7 +57,8 @@ which tablecli is not. Backlog.
 - What tablecli does by itself (the catalog loading, a count, the
   dashboard refreshing) reports nothing.
 - `status_reports = false` in `settings.toml` turns it off, for a
-  terminal that shows the sequence instead of ignoring it.
+  terminal that shows the sequence instead of ignoring it; nothing is
+  written when `TERM` is unset, empty or `dumb`.
 
 Done when: unit tests cover the encoding (the limits, control
 characters and newlines out of a message, base64) and the state machine
@@ -65,6 +67,45 @@ background read); a test through the app sees the bytes written for a
 slow statement, a failing one, a confirmation and the exit; and in a
 terminal that reads the protocol the pane is seen to go to working,
 done and blocked.
+
+Done: `crates/tablecli/src/program_status.rs` holds the encoder, the
+message cleaning (control characters and line separators to spaces, cut
+to 2048 bytes on a character boundary) and the state machine, which is
+told by the app when a tab's run starts, how each statement ends, when
+the user cancels and when the run ends, and is asked with the time and
+the prompt open. The event loop asks before each frame and writes a
+changed report through the frames' own buffer, which every draw leaves
+flushed, and wakes when a run turns two seconds old even in a tab not
+shown. `clear` is written after the loop ends (quitting, a signal, the
+terminal gone) and in the panic hook. Found by trying it: the mouse
+capture reports every pointer movement, so movement is not counted as
+input (a pointer crossing a pane is not the user reading it); a run
+cancelled is reported `idle`, as the protocol asks, not as an error;
+after `Ctrl+Z` and a `kill` tablecli ends in the background, where it
+writes no `clear` (writing to the shell's terminal could stop it); a
+tab closed while its run goes on is forgotten without an outcome; and
+back from the shell or the external editor the state is written again,
+since the terminal may have dropped it at the prompt. Changed after
+trying it in a terminal that reads the protocol: the `error` message
+first carried the first line of the database's error, which some
+servers fill with the statement (MySQL's syntax error quotes up to 80
+characters of it, a password in `CREATE USER … IDENTIFIED BY` among
+them), and the terminal shows, may store and may forward the message;
+it now says the tab and the time (`Query 1: failed after 3.52 s`), and
+no text from the database reaches a report. And nothing is written when
+`TERM` is unset, empty or `dumb` (an Emacs shell buffer, a log capturer
+on a pseudo-terminal), which would show the sequence. Tested in a
+pseudo-terminal (idle, working past two seconds, idle after a cancel,
+clear after `SIGTERM` and after a panic, nothing with the setting off,
+nothing with `TERM=dumb`) and through the app (done, error with an
+error that quotes the statement, blocked). Seen in Rex 1.0.1, which
+reads the protocol, from its event stream: `idle` at start, `working`
+two seconds into a slow statement, `done` with the rows and the time,
+`idle` at the next key, `error` after a slow statement followed by a
+failing one, `blocked` with `kind=permission` while a confirmation on a
+production connection is open and `idle` once it is declined, `idle`
+after `Ctrl+C` on a running statement, the record removed on `Ctrl+Q`
+and on `SIGTERM`, and nothing at all with `TERM=dumb`.
 
 ## 37.2 Status reports for a run without the TUI
 

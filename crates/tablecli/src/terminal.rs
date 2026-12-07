@@ -189,6 +189,7 @@ fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         if panic_ends_tablecli() {
             crate::tunnel::close_all_now();
+            crate::program_status::clear_at_exit();
         }
         restore();
         crate::crash::report(info);
@@ -290,7 +291,9 @@ pub(crate) fn read_clipboard() -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn base64(input: &[u8]) -> String {
+/// Standard base64 (RFC 4648, with padding), for OSC 52 and the status
+/// reports (`program_status.rs`).
+pub(crate) fn base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {

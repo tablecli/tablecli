@@ -32,6 +32,7 @@ mod keys;
 mod logging;
 mod maintenance;
 mod messages;
+mod program_status;
 mod project;
 mod protect;
 mod references;
@@ -545,6 +546,11 @@ fn main() -> ExitCode {
         .or(settings.query_timeout)
         .filter(|s| *s > 0)
         .map(Duration::from_secs);
+    let status_reports = program_status::reports_on(settings.status_reports());
+    if status_reports {
+        // `clear` is written however tablecli leaves, a panic included.
+        program_status::enable();
+    }
     let result = runtime.block_on(async move {
         let mut tui = terminal::init()?;
         let mut crash_at = None;
@@ -572,8 +578,13 @@ fn main() -> ExitCode {
             tab_width: settings.tab_width,
             project,
             crash_at,
+            status_reports,
         };
         let res = run(&mut tui, options, target, profiles, theme, notices).await;
+        // Nothing of tablecli's stays in the pane: however the loop ended
+        // (quitting, a signal, the terminal gone). A panic writes it in
+        // its hook.
+        program_status::clear_at_exit();
         terminal::restore();
         // `restore` showed the cursor already. ratatui's drop would show it
         // again and, when that fails because the terminal is gone (a
@@ -797,6 +808,8 @@ struct RunOptions {
     project: Option<project::Project>,
     /// When `--crash=main:…` panics.
     crash_at: Option<tokio::time::Instant>,
+    /// Status reports to the terminal (`status_reports` in settings).
+    status_reports: bool,
 }
 
 async fn run(
@@ -822,6 +835,9 @@ async fn run(
     app.keymap = options.keymap;
     app.startup = options.startup;
     app.project = options.project;
+    if options.status_reports {
+        app.program_status = Some(program_status::Tracker::default());
+    }
     if let Some(w) = options.tab_width {
         app.set_tab_width(w);
     }
@@ -895,6 +911,14 @@ async fn event_loop(
         let started = std::time::Instant::now();
         // A restored tab's view (a diagram…) is rebuilt once shown.
         app.rebuild_view_if_needed();
+        // The status report, if it changed: between frames, through the
+        // frames' own buffer (which every draw leaves flushed), so that
+        // it never lands inside a frame. A failed write is the terminal
+        // gone, which the draw below finds too.
+        if let Some(report) = app.program_status_report(std::time::Instant::now()) {
+            let out = tui.backend_mut();
+            let _ = out.write_all(report.as_bytes()).and_then(|()| out.flush());
+        }
         // A closed terminal fails writes too, and a frame can come before
         // the read that fails (keys typed just before are still handled).
         if let Err(e) = tui.draw(|frame| ui::draw(frame, app)) {
@@ -934,6 +958,11 @@ async fn event_loop(
                 app.dashboard_due()
                     .map_or_else(tokio::time::Instant::now, tokio::time::Instant::from_std),
             ), if app.dashboard_due().is_some() => app.dashboard_timer(),
+            // A run turns two seconds old: `working` is reported.
+            () = tokio::time::sleep_until(
+                app.program_status_due()
+                    .map_or_else(tokio::time::Instant::now, tokio::time::Instant::from_std),
+            ), if app.program_status_due().is_some() => {}
             () = tokio::time::sleep_until(crash_at.unwrap_or_else(tokio::time::Instant::now)),
                 if crash_at.is_some() => panic!("crash requested with --crash=main"),
         }
@@ -962,6 +991,7 @@ async fn event_loop(
             }
             terminal::resume()?;
             terminal::clear(tui)?;
+            app.program_status_resend();
             events = Input::start();
             signals.forget_interrupts()?;
         }
@@ -996,6 +1026,7 @@ async fn event_loop(
             };
             terminal::resume()?;
             terminal::clear(tui)?;
+            app.program_status_resend();
             events = Input::start();
             signals.forget_interrupts()?;
             app.finish_external_edit(result);

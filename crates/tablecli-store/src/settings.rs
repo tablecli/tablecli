@@ -110,6 +110,11 @@ pub struct Settings {
     /// 256-colour number, a colour name, or `fg on bg`).
     #[serde(default)]
     pub colors: std::collections::BTreeMap<String, String>,
+    /// Tell the terminal what tablecli is doing (OSC 7501 status reports;
+    /// absent: yes). `false` for a terminal that shows the sequence
+    /// instead of ignoring it.
+    #[serde(default)]
+    pub status_reports: Option<bool>,
 }
 
 /// One key or several, as written in `[keys]`.
@@ -121,6 +126,12 @@ pub enum KeyList {
 }
 
 impl Settings {
+    /// Whether status reports are written to the terminal
+    /// (`status_reports`, on unless set to `false`).
+    pub fn status_reports(&self) -> bool {
+        self.status_reports != Some(false)
+    }
+
     /// Loads `settings.toml` from `dir`; defaults when it doesn't exist.
     pub fn load(dir: &Path) -> Result<Self> {
         let path = dir.join(FILE_NAME);
@@ -166,6 +177,9 @@ mod tests {
         assert_eq!(s.theme, ThemeChoice::Preset("nord".into()));
         assert_eq!(s.colors["keyword"], "#c678dd");
         assert_eq!("Dark".parse::<ThemeChoice>(), Ok(ThemeChoice::Dark));
+        assert!(Settings::default().status_reports());
+        let s: Settings = toml::from_str("status_reports = false").expect("valid");
+        assert!(!s.status_reports());
     }
 
     #[test]
