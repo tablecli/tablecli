@@ -225,6 +225,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — Milestone 37 is done
+
+Both tasks are in: the TUI and a run without it tell the terminal what
+they are doing (the two entries below). Seen in Rex 1.0.1, which reads
+the protocol, before merging; trying it there is what brought the
+two-second rule to the runs without the TUI and took the database's
+text out of the `error` message. The plans index says so. Not in a
+release yet.
+
 ### 2026-12-07 — A run without the TUI reports to its terminal too (37.2)
 
 `-e`, `-f` and SQL piped in report `working` once they have run for two

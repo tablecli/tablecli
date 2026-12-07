@@ -254,11 +254,12 @@ warnings: see [release-0.2.2.md](release-0.2.2.md). Published on
 
 ## Milestone 37
 
-The terminal is told what tablecli is doing, through the Program Status
-Protocol (OSC 7501): a query running, finished or failed in a pane the
-user has left, a confirmation waiting. Small, and done before MongoDB
-(milestones 34 to 36), which was planned first: see
-[milestone-37.md](milestone-37.md).
+The terminal is told what tablecli is doing (done), through the Program
+Status Protocol (OSC 7501): a statement running for more than two
+seconds, finished or failed in a pane the user has left, a confirmation
+waiting; in the TUI and for a run without it. Seen in a multiplexer that
+reads the protocol. Small, and done before MongoDB (milestones 34 to
+36), which was planned first: see [milestone-37.md](milestone-37.md).
 
 ## Roadmap
 
