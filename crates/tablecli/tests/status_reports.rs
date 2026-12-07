@@ -27,10 +27,11 @@ fn has_python() -> bool {
 /// Runs `argv[n:]` (after the steps) in a pseudo-terminal, answering the
 /// terminal's queries, and follows the steps given before `--`:
 /// `wait=TEXT` reads until TEXT is written after what the previous wait
-/// found (60 s at most, else it gives up), `write=TEXT` types it, `term`
-/// sends `SIGTERM`. Then waits for the
-/// process (killing it after 30 s) and prints its exit status on the first
-/// line and everything it wrote after.
+/// found (60 s at most, else it gives up), `write=TEXT` types it,
+/// `sleep=SECONDS` reads for that long (where the passing of time is what
+/// a test is about), `term` sends `SIGTERM` and `int` `SIGINT`. Then waits
+/// for the process (killing it after 30 s) and prints its exit status on
+/// the first line and everything it wrote after.
 const PTY_DRIVER: &str = r#"
 import os, pty, select, signal, struct, sys, termios, fcntl, time
 split = sys.argv.index("--")
@@ -76,8 +77,12 @@ for step in steps:
     elif step.startswith("write="):
         os.write(fd, step[6:].encode())
         pump(0.2)
+    elif step.startswith("sleep="):
+        pump(float(step[6:]))
     elif step == "term":
         os.kill(pid, signal.SIGTERM)
+    elif step == "int":
+        os.kill(pid, signal.SIGINT)
 end = time.time() + 30
 while True:
     pump(0.05)
@@ -227,6 +232,177 @@ fn a_dumb_terminal_gets_no_reports() {
     let home = temp_dir("status-dumb");
     let Some((status, written)) = tui_with_term(&home, &["wait=Editor", "term"], &[], "dumb")
     else {
+        return;
+    };
+    assert_eq!(status, "143", "{written:?}");
+    assert!(!written.contains("\x1b]7501;"), "{written:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// The message of a report, decoded (`""` without one).
+fn message(report: &str) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let msg = report
+        .trim_end_matches("\x1b\\")
+        .split(':')
+        .find_map(|p| p.strip_prefix("msg="))
+        .unwrap_or_default();
+    let (mut bits, mut n, mut out) = (0u32, 0, Vec::new());
+    for c in msg.bytes().filter(|&c| c != b'=') {
+        let v = TABLE.iter().position(|&t| t == c).expect("base64") as u32;
+        bits = (bits << 6) | v;
+        n += 6;
+        if n >= 8 {
+            n -= 8;
+            out.push((bits >> n) as u8);
+        }
+    }
+    String::from_utf8(out).expect("UTF-8")
+}
+
+/// A statement that counts for ever, until cancelled.
+const ENDLESS: &str =
+    "with recursive c(x) as (select 1 union all select x + 1 from c) select count(*) from c";
+
+/// [`ENDLESS`] after a statement whose result says the run has started (a
+/// freshly built binary can take a while to start): 20,000 rows, more
+/// than the output's buffer holds, so `10000` is written while the
+/// endless statement runs.
+const STARTED_THEN_ENDLESS: &str = "with recursive c(x) as (select 1 union all \
+     select x + 1 from c where x < 20000) select x from c; with recursive c(x) as \
+     (select 1 union all select x + 1 from c) select count(*) from c";
+
+/// What says [`STARTED_THEN_ENDLESS`] has started.
+const STARTED: &str = "10000";
+
+/// How long a test that is about the passing of time lets an endless
+/// statement run once started: past the two seconds after which `working`
+/// would be written.
+const PAST_WORKING: &str = "sleep=2.5";
+
+#[test]
+fn a_long_run_without_the_tui_reports_working_then_how_it_stopped() {
+    let home = temp_dir("status-headless-long");
+    let script = home.join("endless.sql");
+    std::fs::write(&script, format!("{ENDLESS};\n")).expect("script");
+    let script = script.display().to_string();
+    // SIGTERM: an error that says so.
+    let steps = [&format!("wait={WORKING}") as &str, "term"];
+    let Some((status, written)) = tui(&home, &steps, &["-f", &script]) else {
+        return;
+    };
+    assert_eq!(status, "143", "{written:?}");
+    let seen = reports(&written);
+    assert_eq!(seen.len(), 2, "{written:?}");
+    assert_eq!(message(seen[0]), "Running endless.sql");
+    assert!(
+        seen[1].starts_with("\x1b]7501;state=error:app=tablecli:msg="),
+        "{seen:?}"
+    );
+    assert_eq!(message(seen[1]), "Stopped by SIGTERM");
+
+    // SIGINT (Ctrl+C): idle, the user stopped it.
+    let steps = [&format!("wait={WORKING}") as &str, "int"];
+    let Some((status, written)) = tui(&home, &steps, &["-e", ENDLESS]) else {
+        return;
+    };
+    assert_eq!(status, "130", "{written:?}");
+    let seen = reports(&written);
+    assert_eq!(seen.len(), 2, "{written:?}");
+    assert_eq!(message(seen[0]), "Running SQL");
+    assert!(
+        seen[1].starts_with("\x1b]7501;state=idle:app=tablecli:msg="),
+        "{seen:?}"
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A quick run leaves nothing on the pane, failing or not: `done` would
+/// outlive the process and the next prompt.
+#[test]
+fn a_quick_run_without_the_tui_reports_nothing() {
+    let home = temp_dir("status-headless-quick");
+    let Some((status, written)) = tui(&home, &[], &["-e", "select 42"]) else {
+        return;
+    };
+    assert_eq!(status, "0", "{written:?}");
+    assert!(written.contains("42"), "{written:?}");
+    assert!(!written.contains("\x1b]7501;"), "{written:?}");
+
+    let script = home.join("migrate.sql");
+    std::fs::write(&script, "select 1;\nselect * from nope;\n").expect("script");
+    let script = script.display().to_string();
+    let Some((status, written)) = tui(&home, &[], &["-f", &script]) else {
+        return;
+    };
+    assert_eq!(status, "1", "{written:?}");
+    assert!(written.contains("no such table"), "{written:?}");
+    assert!(!written.contains("\x1b]7501;"), "{written:?}");
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Standard error a file, `TERM=dumb`, or the setting off: nothing, even
+/// for a run past two seconds.
+#[test]
+fn a_run_without_the_tui_reports_nothing_to_a_file_a_dumb_terminal_or_when_off() {
+    let home = temp_dir("status-headless-none");
+    let db = home.join("app.db");
+    std::fs::write(&db, b"").expect("database file");
+    let errors = home.join("stderr.txt");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tablecli"))
+        .arg(&db)
+        .args(["--format", "csv", "-e", STARTED_THEN_ENDLESS])
+        .env("TABLECLI_CONFIG_DIR", home.join("config"))
+        .env("TABLECLI_STATE_DIR", home.join("state"))
+        .env("TERM", "xterm-256color")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::fs::File::create(&errors).expect("stderr file"))
+        .spawn()
+        .expect("tablecli runs");
+    // Started once the first result is out.
+    let mut out = child.stdout.take().expect("stdout");
+    let mut seen = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !String::from_utf8_lossy(&seen).contains(STARTED) {
+        let n = std::io::Read::read(&mut out, &mut buf).expect("stdout");
+        assert!(n > 0, "ended before it started");
+        seen.extend_from_slice(&buf[..n]);
+    }
+    // The passing of time is the subject: past the two seconds.
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    let status = child.wait().expect("tablecli ends");
+    assert_eq!(status.code(), Some(143), "{status:?}");
+    let text = std::fs::read_to_string(&errors).expect("stderr");
+    assert!(text.contains("stopped by SIGTERM"), "{text:?}");
+    assert!(!text.contains("\x1b]7501;"), "{text:?}");
+
+    // A terminal that does not read escape sequences.
+    let steps = [&format!("wait={STARTED}") as &str, PAST_WORKING, "term"];
+    let Some((status, written)) = tui_with_term(
+        &home,
+        &steps,
+        &["--format", "csv", "-e", STARTED_THEN_ENDLESS],
+        "dumb",
+    ) else {
+        return;
+    };
+    assert_eq!(status, "143", "{written:?}");
+    assert!(!written.contains("\x1b]7501;"), "{written:?}");
+
+    // A terminal, with the reports turned off.
+    let config = home.join("config");
+    std::fs::create_dir_all(&config).expect("config dir");
+    std::fs::write(config.join("settings.toml"), "status_reports = false\n").expect("settings");
+    let Some((status, written)) = tui(
+        &home,
+        &steps,
+        &["--format", "csv", "-e", STARTED_THEN_ENDLESS],
+    ) else {
         return;
     };
     assert_eq!(status, "143", "{written:?}");

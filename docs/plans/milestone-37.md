@@ -9,7 +9,7 @@ number only says when it was planned.
 | # | Task | Status |
 |---|---|---|
 | 37.1 | Status reports in the TUI | Done |
-| 37.2 | Status reports for a run without the TUI | To do |
+| 37.2 | Status reports for a run without the TUI | Done |
 
 ## The protocol
 
@@ -110,10 +110,47 @@ and on `SIGTERM`, and nothing at all with `TERM=dumb`.
 ## 37.2 Status reports for a run without the TUI
 
 `tablecli db -f migrate.sql`, `-e` and SQL piped in report `working`
-when they start and `done` or `error` right before they leave, as the
-specification asks of a program that exits when it finishes. The
-reports go to standard error when it is a terminal, and nowhere
-otherwise, so that nothing lands in a file or a pipe.
+once they have run for two seconds, as in the TUI, and `done` or
+`error` right before they leave, as the specification asks of a program
+that exits when it finishes, only if `working` was reported: a quick
+run, failing or not, reports nothing. The `error` message says what ran
+and the time, not the database's error. The reports go to standard
+error when it is a terminal, and nowhere otherwise, so that nothing
+lands in a file or a pipe.
 
 Done when: tested with standard error as a terminal (a pty) and as a
 file, and seen in a terminal that reads the protocol.
+
+Done: `program_status::Headless` writes `working` from a timer thread
+once the run has lasted two seconds (`Running migrate.sql` for `-f`,
+`Running SQL` for `-e` and standard input) and, if it did, `done` (`Ran
+migrate.sql in 1.20 s`) or `error` (`migrate.sql failed after 1.20 s`)
+after the last message, right before tablecli leaves; only when
+`status_reports` is on, `TERM` is set and not `dumb`, and standard
+error is a terminal. A lock held while a report is written keeps
+`working` and the end in order; the last-resort thread that ends a
+stuck run only tries it, and skips its report when it is held. Changed
+after trying it in a terminal that reads the protocol: `working` was
+first written at once and the end always, so every quick `-e` left a
+`done` record ("Ran SQL in 1 ms") that outlives the process and the
+next prompt; the run now follows the TUI's two-second rule. The `error`
+message first carried the error's first line, which can quote the
+statement; it now says what ran and the time. And nothing is written
+with `TERM` unset, empty or `dumb`. Also found by trying it: a run
+stopped by `SIGINT` (the user's `Ctrl+C` when there is no TUI) reports
+`idle`, as the protocol asks of a program the user interrupts, and one
+stopped by `SIGTERM` or `SIGHUP` an `error` saying so; the forced end a
+second after a signal (a run stuck writing to a full pipe) reports the
+same, when it can take the lock. A run that never starts (no
+target, a file that can't be read, an empty pipe) reports nothing, and a
+panic writes nothing: the terminal drops a `working` record when the
+process ends. Tested in a pseudo-terminal (a statement that never
+ends: `working`, then `error` at `SIGTERM` and `idle` at `SIGINT`; a
+quick `-e` and a quick failing `-f`: nothing; past two seconds with
+`TERM=dumb` or the setting off: nothing) and with standard error a file
+(nothing, past two seconds). Seen in Rex 1.0.1 from its event stream:
+nothing for a quick `-e` and a quick failing `-f`; `working` then
+`done` (`Ran slow.sql in 3.21 s`) for a slow file, the `done` record
+staying after tablecli has left; `working` then `error`
+(`slowfail.sql failed after 3.19 s`) when it fails; nothing with
+`TERM=dumb`.

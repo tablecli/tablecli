@@ -752,6 +752,19 @@ fn headless_main(
     };
     // A panic aborts in a release build: what was started is stopped first.
     terminal::install_headless_panic_hook();
+    // `working` once the run has lasted two seconds, then `done` or
+    // `error` right before leaving (to standard error, when it is a
+    // terminal).
+    let file = cli
+        .file
+        .as_deref()
+        .filter(|_| cli.execute.is_none() && !file_is_stdin)
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned());
+    let reports = program_status::Headless::start(
+        program_status::reports_on(settings.status_reports()),
+        file,
+    );
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -777,7 +790,7 @@ fn headless_main(
     });
     runtime.shutdown_background();
     tunnel::close_all();
-    match result {
+    let code = match &result {
         Ok(()) => ExitCode::SUCCESS,
         Err(headless::Stopped::Error(e)) => {
             eprintln!("tablecli: {e}");
@@ -788,11 +801,13 @@ fn headless_main(
             let _ = writeln!(
                 std::io::stderr(),
                 "tablecli: stopped by {}",
-                signals::name(signal)
+                signals::name(*signal)
             );
-            signals::exit_code(signal)
+            signals::exit_code(*signal)
         }
-    }
+    };
+    reports.finish(result.as_ref().map(|_| ()));
+    code
 }
 
 /// Command-line limits and modes for the session.

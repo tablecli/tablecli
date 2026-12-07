@@ -13,6 +13,7 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The program's name in every report (`[A-Za-z0-9_.+-]{1,32}`).
@@ -343,14 +344,201 @@ pub(crate) fn clear_at_exit() {
     if !ENABLED.swap(false, Ordering::SeqCst) || crate::terminal::in_foreground() == Some(false) {
         return;
     }
+    write_stderr(&Report::new(State::Clear, None));
+}
+
+/// Writes `report` to standard error. Failures are ignored: a terminal
+/// gone is found elsewhere, and a report is never worth an error.
+fn write_stderr(report: &Report) {
     let mut err = std::io::stderr();
-    let _ = err.write_all(Report::new(State::Clear, None).encode().as_bytes());
+    let _ = err.write_all(report.encode().as_bytes());
     let _ = err.flush();
+}
+
+/// A run without the TUI that reports (see [`Headless`]): what it runs and
+/// whether `working` was written. Held while a report is written, so that
+/// `working` (from the timer) and the end (from the main thread) come out
+/// in order, and the end only after a `working`.
+struct HeadlessRun {
+    /// What runs, for the messages: the file's name, or `None` for SQL
+    /// given with `-e` or on standard input.
+    file: Option<String>,
+    started: Instant,
+    /// `working` was written.
+    announced: bool,
+    /// The end was reported (or found not worth reporting): nothing more.
+    ended: bool,
+}
+
+/// The run without the TUI, when it reports.
+static HEADLESS: Mutex<Option<HeadlessRun>> = Mutex::new(None);
+
+/// What a run without the TUI is called in its messages.
+fn what(file: Option<&str>) -> &str {
+    file.unwrap_or("SQL")
+}
+
+/// The `working` report of a run without the TUI.
+fn headless_working(file: Option<&str>) -> Report {
+    Report::new(State::Working, Some(&format!("Running {}", what(file))))
+}
+
+/// The report a run without the TUI ends with, after `took`: nothing
+/// unless `working` was `announced` (a quick run, failing or not, leaves
+/// nothing behind); `done`; `error` with the time, never the database's
+/// text (some servers quote the statement in it); for a signal `idle`
+/// when it is `SIGINT` (the user's `Ctrl+C`: a program the user
+/// interrupts reports `idle`), `error` otherwise.
+fn headless_end(
+    announced: bool,
+    file: Option<&str>,
+    took: Duration,
+    result: Result<(), &crate::headless::Stopped>,
+) -> Option<Report> {
+    use crate::headless::Stopped;
+    if !announced {
+        return None;
+    }
+    let what = what(file);
+    let took = crate::app::fmt_duration(took);
+    Some(match result {
+        Ok(()) => Report::new(State::Done, Some(&format!("Ran {what} in {took}"))),
+        Err(Stopped::Error(_)) => {
+            Report::new(State::Error, Some(&format!("{what} failed after {took}")))
+        }
+        Err(Stopped::Signal(2)) => Report::new(State::Idle, Some("Stopped by SIGINT")),
+        Err(Stopped::Signal(n)) => Report::new(
+            State::Error,
+            Some(&format!("Stopped by {}", crate::signals::name(*n))),
+        ),
+    })
+}
+
+/// The reports of a run without the TUI (`-e`, `-f`, SQL piped in), with
+/// the TUI's two-second rule: `working` once the run has lasted
+/// [`WORKING_AFTER`] (written by a timer thread), and `done` or `error`
+/// right before it leaves, as the protocol asks of a program that exits
+/// when it finishes, only if `working` was written. They go to standard
+/// error when it is a terminal ([`reports_on`] too) and nowhere otherwise,
+/// so that nothing lands in a file or a pipe.
+pub(crate) struct Headless;
+
+impl Headless {
+    /// Starts reporting when `on` (`status_reports` and `TERM`,
+    /// [`reports_on`]) and standard error is a terminal.
+    pub(crate) fn start(on: bool, file: Option<String>) -> Self {
+        use std::io::IsTerminal;
+        if !on || !std::io::stderr().is_terminal() {
+            return Self;
+        }
+        let started = Instant::now();
+        *HEADLESS.lock().unwrap_or_else(PoisonError::into_inner) = Some(HeadlessRun {
+            file,
+            started,
+            announced: false,
+            ended: false,
+        });
+        // Ends with the process, if the run ends first.
+        let _ = std::thread::Builder::new()
+            .name("status-report".into())
+            .spawn(move || {
+                std::thread::sleep(WORKING_AFTER);
+                let mut run = HEADLESS.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(run) = run.as_mut().filter(|r| !r.ended) {
+                    write_stderr(&headless_working(run.file.as_deref()));
+                    run.announced = true;
+                }
+            });
+        Self
+    }
+
+    /// Reports how the run ended, right before tablecli leaves.
+    pub(crate) fn finish(&self, result: Result<(), &crate::headless::Stopped>) {
+        let mut run = HEADLESS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(run) = run.as_mut().filter(|r| !r.ended) {
+            run.ended = true;
+            let took = run.started.elapsed();
+            if let Some(report) = headless_end(run.announced, run.file.as_deref(), took, result) {
+                write_stderr(&report);
+            }
+        }
+    }
+}
+
+/// A run without the TUI ends by force after signal `number` (it could not
+/// end itself in time): reported as the signal ending it would be. Never
+/// waits for the lock: this is the thread that ends a stuck process, and
+/// the lock may be held by a write the terminal does not take; then the
+/// report is skipped.
+pub(crate) fn headless_killed(number: i32) {
+    let Ok(mut run) = HEADLESS.try_lock() else {
+        return;
+    };
+    if let Some(run) = run.as_mut().filter(|r| !r.ended) {
+        run.ended = true;
+        let stopped = crate::headless::Stopped::Signal(number);
+        let took = run.started.elapsed();
+        if let Some(report) = headless_end(run.announced, run.file.as_deref(), took, Err(&stopped))
+        {
+            write_stderr(&report);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_without_the_tui_says_what_runs_and_how_it_ended() {
+        use crate::headless::Stopped;
+        let took = Duration::from_millis(1500);
+        let file = Some("migrate.sql");
+        assert_eq!(
+            headless_working(file),
+            Report::new(State::Working, Some("Running migrate.sql"))
+        );
+        assert_eq!(
+            headless_working(None),
+            Report::new(State::Working, Some("Running SQL"))
+        );
+        // Without a `working` before it, nothing, however it ended.
+        assert_eq!(headless_end(false, file, took, Ok(())), None);
+        let failed = Stopped::Error("near \"hunter2\": syntax error".into());
+        assert_eq!(headless_end(false, file, took, Err(&failed)), None);
+        assert_eq!(
+            headless_end(false, None, took, Err(&Stopped::Signal(15))),
+            None
+        );
+        assert_eq!(
+            headless_end(false, None, took, Err(&Stopped::Signal(2))),
+            None
+        );
+        // After one.
+        assert_eq!(
+            headless_end(true, file, took, Ok(())),
+            Some(Report::new(State::Done, Some("Ran migrate.sql in 1.50 s")))
+        );
+        assert_eq!(
+            headless_end(true, file, took, Err(&failed)),
+            Some(Report::new(
+                State::Error,
+                Some("migrate.sql failed after 1.50 s")
+            ))
+        );
+        assert_eq!(
+            headless_end(true, None, took, Err(&failed)),
+            Some(Report::new(State::Error, Some("SQL failed after 1.50 s")))
+        );
+        assert_eq!(
+            headless_end(true, None, took, Err(&Stopped::Signal(2))).map(|r| r.state),
+            Some(State::Idle)
+        );
+        assert_eq!(
+            headless_end(true, None, took, Err(&Stopped::Signal(15))),
+            Some(Report::new(State::Error, Some("Stopped by SIGTERM")))
+        );
+    }
 
     /// The message of an encoded report, decoded.
     pub(super) fn decoded(sequence: &str) -> Option<String> {

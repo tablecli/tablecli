@@ -225,6 +225,29 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — A run without the TUI reports to its terminal too (37.2)
+
+`-e`, `-f` and SQL piped in report `working` once they have run for two
+seconds and then `done` or `error` right before they leave, as the
+Program Status Protocol asks of a program that exits when it finishes,
+so the result of a long script can be found in a pane left meanwhile.
+The two-second rule is the TUI's: a `done` outlives the process and the
+next prompt, so without it every quick `-e` left a "Ran SQL in 1 ms"
+record on the pane for the user to dismiss; a quick run, failing or
+not, writes nothing. A timer thread writes `working`; a lock held while
+a report is written keeps it and the end in order, and the end comes
+only after a `working`. The thread that ends a stuck run by force only
+tries the lock and skips its report when the lock is held, so a
+terminal that does not take a write cannot keep tablecli from exiting.
+`error` says what ran and the time (`migrate.sql failed after 1.20 s`),
+not the database's error, which may quote the statement. The reports
+go to standard error when it is a terminal and nowhere otherwise, so
+nothing lands in a file or a pipe; `status_reports = false` and a
+`TERM` unset, empty or `dumb` turn them off as in the TUI. Stopped by
+`Ctrl+C` (`SIGINT`) the run reports `idle`, the protocol's state for a
+program the user interrupted; by `SIGTERM` or `SIGHUP`, an `error` that
+says which.
+
 ### 2026-12-07 — The TUI tells its terminal what it is doing (37.1)
 
 tablecli writes Program Status Protocol reports (OSC 7501) to its

@@ -958,6 +958,17 @@ which turns the reports off. Nothing is written either when `TERM` is
 unset, empty or `dumb` (an Emacs shell buffer, a log capturer), a
 terminal that would show the sequence.
 
+A run without the interface (`-e`, `-f`, SQL piped in) follows the same
+two-second rule: once it has run for two seconds it reports `working`
+(`Running migrate.sql`, or `Running SQL`) and, right before it leaves,
+`done` (`Ran migrate.sql in 1.20 s`) or `error` (`migrate.sql failed
+after 1.20 s`, not the error itself); stopped with `Ctrl+C`, it reports
+`idle`, and by `SIGTERM` or `SIGHUP` an `error` that says which. A
+quicker run, failing or not, reports nothing, so a quick command leaves
+nothing on the pane. Its reports go to standard error only when that is
+a terminal (and `TERM` is not unset, empty or `dumb`), never into a file
+or a pipe.
+
 ### Themes
 
 `theme` can be `dark`, `light` or a preset: `nord`, `gruvbox`, `dracula`,

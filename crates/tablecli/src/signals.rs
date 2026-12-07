@@ -125,6 +125,7 @@ pub(crate) fn last_resort(after: Duration) -> std::io::Result<()> {
             &mut std::io::stderr(),
             format_args!("tablecli: stopped by {}\n", name(signal)),
         );
+        crate::program_status::headless_killed(signal);
         // Stdout's buffer isn't flushed: the main thread holds it, in the
         // write that doesn't return.
         std::process::exit(128 + signal);
