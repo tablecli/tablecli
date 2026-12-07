@@ -263,8 +263,19 @@ is still missing is listed at the end of
 
 ### Planned
 
-After milestone 32; each gets its own plan when its turn comes.
+After release 0.2.2; each gets its own plan when its turn comes.
 
+- **MongoDB**, in three milestones: reading (34, planned in
+  [milestone-34.md](milestone-34.md)): the catalog, a collection
+  browsed, filtered and counted, queries in the shell's syntax without
+  JavaScript, documents in the grid and the JSON tree, a plan as a tree;
+  then writing (35) and the dashboard with maintenance (36), both
+  sketched at the end of that plan. Put ahead of schema diff, which was
+  numbered first: a new kind of database brings new readers.
+- **Redis and Valkey**, after MongoDB, on the same change to how the app
+  writes its statements: keys as a tree, a key opened as rows by its
+  type, commands in the editor, a dashboard from `INFO`, the slow log and
+  the client list.
 - **Schema diff** (milestone 33): two schemas or databases, on one
   connection or two, compared table by table from what the structure
   page already reads (columns, keys, indexes, checks, triggers): what was
@@ -286,8 +297,7 @@ After milestone 32; each gets its own plan when its turn comes.
   marked as doing the most work when the subquery did. Taking the time
   back means finding the step by the subquery's name in its conditions
   (`(InitPlan 1).col1` since 17, `$0` before).
-- **More adapters:** Redis, MongoDB,
-  libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
+- **More adapters:** libSQL/Turso, Cloudflare D1, BigQuery, Snowflake, Trino, ODBC/ADBC bridges.
 - **SQL Server follow-ups** (ADR 0012): cancel that keeps the session (needs
   tiberius to read the attention acknowledgement), stopping a result at the
   row limit on the server, Windows and Entra ID authentication, dropping

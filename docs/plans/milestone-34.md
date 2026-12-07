@@ -1,0 +1,256 @@
+# Milestone 34 — MongoDB: read
+
+Goal: a MongoDB connection is browsed and queried as a SQL one is: its
+databases and collections in the catalog, a collection opened, filtered,
+sorted and counted, queries typed in the shell's syntax, documents shown
+in the grid and the JSON tree, a query's plan as a tree. Nothing is
+written to the database in this milestone; editing is milestone 35, the
+dashboard and maintenance milestone 36 (both sketched at the end).
+
+Why MongoDB, and why before schema diff (milestone 33, numbered first
+and now done after): it is the fifth most used database and the first
+that is not relational (DB-Engines, December 2026), and nothing in a
+terminal has for it what tablecli has for Postgres. A new kind of
+database also brings readers that another SQL feature would not.
+
+| # | Task | Status |
+|---|---|---|
+| 34.1 | The adapter: connect, the catalog, a command | To do |
+| 34.2 | Queries in the shell's syntax, without JavaScript | To do |
+| 34.3 | Documents in the grid | To do |
+| 34.4 | A collection is browsed: filter, sort, count | To do |
+| 34.5 | Structure: fields from a sample, indexes, validation | To do |
+| 34.6 | A query's plan as a tree | To do |
+| 34.7 | Completion, documentation, CI | To do |
+
+## What other tools do
+
+Looked up on 2026-12-07; star counts are GitHub's that day.
+
+- **`mongocli` (mongodb/mongodb-cli) does not query.** It manages Cloud
+  Manager and Ops Manager deployments; the Atlas CLI does the same for
+  Atlas. Data is queried with `mongosh`, a JavaScript shell on Node.js:
+  `db.orders.find({status: "open"}).sort({created: -1})`.
+  <https://www.mongodb.com/docs/mongocli/current/>,
+  <https://www.mongodb.com/docs/mongodb-shell/>
+- **Compass**, MongoDB's desktop program, has a bar with Filter, Project,
+  Sort, Skip and Limit that takes the shell's way of writing values
+  (unquoted keys, `ObjectId(…)`, `ISODate(…)`), a view of the fields of a
+  sample of documents with their types, an aggregation built stage by
+  stage, and a plan as a tree with documents returned, documents
+  examined and keys examined.
+  <https://www.mongodb.com/docs/compass/current/query/filter/>,
+  <https://www.mongodb.com/docs/compass/current/query-plan/>
+- **SQL over MongoDB** is offered by Studio 3T, NoSQLBooster and
+  DataGrip, `SELECT` only in each; MongoDB's own (the Atlas SQL
+  interface) is read-only, needs a paid Atlas tier and a schema for each
+  collection. <https://www.mongodb.com/docs/sql-interface/>
+- **In a terminal:** vi-mongo (Go, 250 stars, active) takes a filter in
+  the shell's syntax and has an index tab; lazymongo (Go, 21 stars) takes
+  strict JSON only; tongo and mongotui are smaller. None has a plan
+  tree, a dashboard of what runs, or the profiler.
+  <https://github.com/kopecmaciej/vi-mongo>,
+  <https://github.com/saheersk/lazymongo>
+
+What this says: the shell's syntax is what a MongoDB user's fingers
+know, and strict JSON in its place is felt as a fault; a filter bar on
+an open collection is the common way to look at data; SQL is a sales
+point nobody writes in.
+
+## Decisions taken here
+
+- **No JavaScript.** `mongosh` is a JavaScript program; tablecli will
+  not embed an engine for it. What is typed is read by a parser of our
+  own that knows the shell's method calls and its way of writing values,
+  and refuses the rest (variables, functions, loops) with a message that
+  names `mongosh`. That covers what is typed day to day: `find`,
+  `aggregate`, counts, `distinct`, commands.
+- **No SQL over MongoDB.** A translator that is right needs each
+  collection's schema, and wrong answers from a guessed one are worse
+  than no SQL.
+- **The dialect says how a statement of each kind is written.** The app
+  asks the connection's dialect for the statement that opens a table,
+  filters it, counts it or changes a cell. MongoDB is one more dialect
+  whose answers are shell statements (`db.orders.find({}).limit(1001)`),
+  written to the editor like the SQL ones, so what ran is visible and can
+  be edited. This is the work outside the adapter's crate, and Redis
+  will use it too.
+- **Built into the main binary or shipped beside it as a plugin** (as
+  DuckDB is) is decided in 34.1 by measuring: a plugin if the driver
+  adds more than about 1.5 MB to the release binary, since the backlog
+  already wants the main binary smaller.
+- **The driver** is the official `mongodb` crate (Apache-2.0; `bson` is
+  MIT), async on tokio, with rustls and ring as the other adapters use.
+  It supports MongoDB 4.4 and later; tested here on 6, 7 and 8.
+  Compatible services (Amazon DocumentDB, Azure Cosmos DB, FerretDB) may
+  work and are not promised.
+
+## 34.1 The adapter: connect, the catalog, a command
+
+A crate `tablecli-mongodb`. `mongodb://` and `mongodb+srv://` URLs and a
+saved connection with the usual fields (hosts, user, password through
+the secret store, authentication database, replica set, TLS); an SSH
+tunnel where there is one host. The catalog: databases, then collections
+(views and time-series collections marked as such; `system.` collections
+left out, as system schemas are), a collection expanding to its fields
+(from a sample, 34.5) and its indexes. `execute` takes one statement and
+streams its documents as rows; in this task the statement is a command
+document (`{find: "orders", filter: {…}}`), which is the server's own
+language and needs only the value parser of 34.2. Cancel ends the
+operation on the server (`killOp` on the operation the statement
+started, found by a comment the adapter puts on it).
+
+Done when: tests against real MongoDB 6, 7 and 8 (containers, as the
+other adapters do; with authentication, and one replica set) connect,
+list the catalog, run `find` and `aggregate` commands past the first
+batch, stop at the row limit without reading the rest, and cancel a
+slow operation; the binary's size is measured with and without the
+driver and the built-in or plugin decision is recorded.
+
+## 34.2 Queries in the shell's syntax, without JavaScript
+
+What is read:
+
+- `db.<collection>.<method>(…)`, `db.getCollection("a name")`,
+  `db.getSiblingDB("other")`, `db.runCommand({…})`,
+  `db.adminCommand({…})`, and the helpers `show dbs`, `show
+  collections`, `use <database>`.
+- Methods that read: `find`, `findOne`, `aggregate`, `countDocuments`,
+  `estimatedDocumentCount`, `distinct`, `getIndexes`, `stats`; chained
+  `sort`, `limit`, `skip`, `projection`, `hint`, `collation`,
+  `maxTimeMS`, `explain`.
+- Values: JSON with the shell's freedoms (unquoted keys, single quotes,
+  trailing commas, comments) and its constructors (`ObjectId`,
+  `ISODate`, `new Date`, `NumberLong`, `NumberInt`, `NumberDecimal`,
+  `UUID`, `BinData`, `Timestamp`, `MinKey`, `MaxKey`), regular
+  expressions between slashes, and Extended JSON (`{"$oid": "…"}`).
+- Several statements in the editor, separated by `;` or by lines, with
+  `//` and `/* */` comments: the statement under the cursor runs, as
+  with SQL.
+
+A method that writes (`insertOne`, `updateMany`, `deleteOne`, `drop`,
+…) is recognised and refused in this milestone, saying that this
+version reads only. Anything else is an error at the place it starts,
+saying what is read and that `mongosh` runs JavaScript.
+
+Done when: each form above runs against a real server with the result
+`mongosh` gives for it; a test feeds the parser arbitrary text and it
+never panics; an error names the line and column.
+
+## 34.3 Documents in the grid
+
+A result is rows of documents. Columns are `_id`, then the top-level
+fields of the first page in the order first seen; a field no document
+of the page has yet appears when one does (the DynamoDB adapter has
+this as a known gap; both are fixed by the same change if the grid can
+take a column late, else it is said in the footer). A nested document
+or an array is a JSON cell, opened in the JSON tree as JSON columns are
+today. Types keep their meaning: an ObjectId as its 24 characters, a
+date as a timestamp, a Decimal128 as a decimal, a long as an integer,
+binary as bytes or a UUID. A command's reply, one document, is one row.
+Export (CSV, JSON, JSON Lines) and copy work as for any result.
+
+Done when: a collection whose documents differ (fields missing, nested
+documents, arrays, every BSON type) shows without loss in the grid and
+the JSON tree, and exports to JSON Lines that `mongoimport` reads back
+as the same documents.
+
+## 34.4 A collection is browsed: filter, sort, count
+
+Opening a collection from the catalog writes and runs
+`db.orders.find({}).limit(1001)`. On it, as on a table:
+
+- `/` filters. The usual forms (`status = open`, `total > 100`, a bare
+  word for "contains") become a filter document, the value written as
+  the type the field has in the documents shown (a number, a date, an
+  ObjectId, else text); text that starts with `{` is taken as the filter
+  document itself, as Compass's bar does.
+- `s` sorts on the column (`.sort({total: -1})`).
+- `#` counts (`countDocuments` with the filter); the estimate shown at
+  once is the collection's own (`estimatedDocumentCount`).
+- Moving past the last row loads more, as now.
+- A field that leads an index is marked in the header, as a key column
+  is on a table: a filter or a sort on it is the one the server can
+  answer without reading the collection.
+
+Done when: tests through the app (keys pressed, the statement that is
+run, the rows shown) cover each of these on a real server, with fields
+of each type and a field that some documents lack.
+
+## 34.5 Structure: fields from a sample, indexes, validation
+
+`I` on a collection shows: its fields from a sample of documents (the
+path, the types seen, the share of documents that have it), the way
+Compass's schema view does, saying how many were sampled; its indexes
+(keys, unique, sparse, partial, TTL, hidden, size, uses since the
+server started); its validation rule; its options (capped, time series,
+collation). `s` shows statements that would create it again
+(`createCollection` with its options, a `createIndex` for each index).
+The catalog's fields under a collection come from the same sample, read
+when the collection is expanded and kept.
+
+Done when: tested on a real server against collections built for it; a
+sample of an empty collection, and of one whose documents share no
+field, show something sensible.
+
+## 34.6 A query's plan as a tree
+
+`X` on a `find`, an `aggregate`, a count or a `distinct` asks the server
+to explain it and draws the winning plan as the tree other databases
+have: each stage in words with the server's name beside it (`reads
+every document (COLLSCAN)`, `index scan (IXSCAN) on status_1`), and
+with `:explain analyze` (the statement is run; these only read) the
+documents returned, the documents and keys examined, and the time, the
+stage doing the most work marked. A plan that reads every document to
+return few says so. Both formats the server has (the classic one and
+the slot-based engine's) are read, from plans captured on real servers
+of each tested version, as milestone 31 did for the SQL databases.
+
+Done when: plans captured from MongoDB 6, 7 and 8 for a collection
+scan, an index scan, a covered query, a sort in memory, an `$lookup`
+and a `$group` draw as trees and are kept as test fixtures; a plan of a
+shape not seen before is shown as text and never crashes the view.
+
+## 34.7 Completion, documentation, CI
+
+In the editor, `db.` completes collections, a collection's `.` its
+methods, and inside a filter the collection's fields (from the sample)
+and the operators (`$gt`, `$in`, …). `docs/usage.md`, the README's list
+of databases and the adapters table say what MongoDB has in this
+version and that it reads only. CI runs the adapter's tests against a
+MongoDB service.
+
+Done when: a first-time reader can connect, open a collection, filter
+it and read a plan from the documentation alone, tried by doing it on
+the published build.
+
+## After this milestone
+
+- **Milestone 35, MongoDB: write.** The methods that write, behind the
+  same guards as SQL (confirmation on a production connection, nothing
+  in read-only mode); a cell edited becomes `updateOne` on the
+  document's `_id` with `$set`, shown before it runs; a document added,
+  removed, or edited whole in `$EDITOR`; indexes created, dropped and
+  hidden; import of JSON Lines.
+- **Milestone 36, MongoDB: dashboard and maintenance.** Pages, each
+  from a command the server already has: what runs now, with an
+  operation ended from its row (`$currentOp`, `killOp`); operations per
+  second over time, connections and cache (`serverStatus`); collections
+  and indexes by size, and indexes nobody uses (`$collStats`,
+  `$indexStats`); slow operations from the profiler, whose level is set
+  from here; a replica set's members and their lag. Maintenance:
+  `compact`, `validate`, the profiling level, hiding an index, each
+  saying what it does and what it blocks. Each page says what is
+  missing where the user's role or the service does not allow it (Atlas
+  free clusters refuse `compact`, `validate` and the profiler).
+- **Redis and Valkey**, after MongoDB, on the same change to how the
+  app writes statements: keys as a tree by their `:` parts (listed with
+  `SCAN`, never `KEYS`), a key opened as rows by its type, commands in
+  the editor, a dashboard from `INFO`, the slow log and the client list.
+
+## Not planned
+
+- JavaScript in the editor, and SQL over MongoDB (both above).
+- Managing Atlas, Cloud Manager or Ops Manager: that is what MongoDB's
+  own command-line tools are for.
+- Change streams and GridFS, until someone asks.

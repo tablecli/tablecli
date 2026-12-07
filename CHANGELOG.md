@@ -206,6 +206,30 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — MongoDB is planned, ahead of schema diff
+
+MongoDB comes next, in three milestones: reading (34), writing (35),
+the dashboard and maintenance (36). Looked at what exists first.
+MongoDB's own command-line tool manages deployments and does not query;
+data is queried in `mongosh`, a JavaScript shell. Compass, its desktop
+program, has a filter bar that takes the shell's way of writing values,
+a view of a sample's fields and a plan tree. The terminal programs there
+are browse and filter, the most used of them in the shell's syntax, and
+none has a plan tree or a view of what the server is doing. SQL over
+MongoDB exists in three commercial tools, `SELECT` only.
+
+Decided from that: queries are typed in the shell's syntax and read by
+a parser of our own, with no JavaScript engine (what is not a method
+call with values is refused, naming `mongosh`); no SQL over MongoDB,
+since a right translation needs a schema each collection does not have;
+and the statement that opens, filters, counts or edits is written by
+the connection's dialect, MongoDB being one more, so that what ran
+stays visible in the editor as it is for SQL. That last one is the work
+outside the adapter, and Redis, planned after, uses it. Schema diff
+keeps its number (33) and is done after: it serves the readers there
+are, and a new kind of database brings others. The plan, with sources,
+is [docs/plans/milestone-34.md](docs/plans/milestone-34.md).
+
 ### 2026-12-07 — Release 0.2.2 is planned
 
 Two things go into the next patch. Linux binaries built against glibc
