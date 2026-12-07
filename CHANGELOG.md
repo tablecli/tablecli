@@ -225,6 +225,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — Release 0.2.2 is out
+
+0.2.2 is published: binaries for five targets, the two installers and
+the Homebrew formula, and `releases/latest` points at it. Every job of
+the release build passed the first time, the Linux ones now inside
+their `manylinux_2_28` containers.
+
+Checked from what was published, not from the build: the README's
+installer command in fresh containers of Rocky Linux 8, Debian 11 and
+Ubuntu 22.04, x86_64 and arm64, installs a `tablecli` that says 0.2.2,
+runs SQL piped in against a SQLite file and a query on a DuckDB file
+through the plugin; the installer checks for glibc 2.28. The macOS
+archive (Apple silicon), run from a scratch directory against a MySQL
+8.4 server with a row limit, lists an `UPDATE`'s five warnings in `SHOW
+WARNINGS` and gives its `ROW_COUNT()`. The formula's four checksums are
+those of the release's archives. The Windows archive and the macOS one
+for Intel were built and published but not run. The plan,
+[docs/plans/release-0.2.2.md](docs/plans/release-0.2.2.md), is done.
+
 ### 2026-12-07 — Version 0.2.2
 
 Linux binaries for older distributions, the MySQL fix and the

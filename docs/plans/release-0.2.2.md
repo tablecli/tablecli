@@ -11,9 +11,9 @@ out, and a fault on MySQL that a row limit causes. A patch: nothing a
 | 2 | Linux binaries built against glibc 2.28: on `main` | Done |
 | 3 | MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone | Done |
 | 4 | Set the version, with its release notes | Done |
-| 5 | Tag, and watch the release build | To do |
-| 6 | Check what was published | To do |
-| 7 | Say that it is out | To do |
+| 5 | Tag, and watch the release build | Done |
+| 6 | Check what was published | Done |
+| 7 | Say that it is out | Done |
 
 ## 1. Linux binaries built against glibc 2.28: a trial run
 
@@ -124,6 +124,28 @@ now includes that file.
 As for 0.2.1 ([release-0.2.1.md](release-0.2.1.md)). The tag is pushed
 when the project's author asks for the release. The check of what was
 published adds the installer in Rocky Linux 8 and Debian 11 containers.
+
+Done on 2026-12-07. CI was green on the version commit, the tag was
+pushed, and every job of the release build passed the first time, the
+Linux ones in their containers. Checked from what was published:
+
+- the README's installer command in fresh containers of Rocky Linux 8,
+  Debian 11 and Ubuntu 22.04, x86_64 and arm64: it installs a `tablecli`
+  that says 0.2.2, runs SQL piped in against a SQLite file and a query
+  on a DuckDB file through the plugin. The installer script checks for
+  glibc 2.28. (Debian 11's own archive no longer serves some packages a
+  bare image needs for the installer, `curl` and `xz`; they were
+  installed from its main archive for the check.)
+- the macOS archive (Apple silicon), from a scratch directory with
+  settings of its own, against a MySQL 8.4 server with a row limit:
+  after a read and an `UPDATE` that warns, `SHOW WARNINGS` lists the
+  five warnings and `SELECT ROW_COUNT(), @@warning_count` gives 5 and 5;
+  a DuckDB file opens through the plugin beside it.
+- the Homebrew formula is at 0.2.2 with the four checksums of the
+  release's archives, and `releases/latest` points at 0.2.2.
+
+The Windows archive and the macOS one for Intel were built and
+published but not run.
 
 ## Not in this release
 

@@ -249,7 +249,8 @@ Linux binaries that run on older distributions (glibc 2.28: RHEL 8 and
 9, Amazon Linux 2023, Debian 11, Ubuntu 20.04), tried in a pull request
 that builds the archives before the release build is changed, and a
 MySQL fault where a row limit reset `ROW_COUNT()` and cleared the
-warnings: see [release-0.2.2.md](release-0.2.2.md).
+warnings: see [release-0.2.2.md](release-0.2.2.md). Published on
+2026-12-07.
 
 ## Roadmap
 
