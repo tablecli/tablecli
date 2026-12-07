@@ -45,6 +45,13 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # The cache action removes every file from the folders of `target` it
+      # does not know, so DuckDB's unpacked sources come back as empty
+      # folders without the mark that says they are complete, and
+      # libduckdb-sys cannot unpack over them when its build script runs
+      # again (after an update of one of its own dependencies).
+      - name: Drop what the cache kept of DuckDB's sources
+        run: rm -rf target/duckdb-sources
       - name: unixODBC and psqlODBC
         run: sudo apt-get update && sudo apt-get install -y unixodbc-dev odbc-postgresql
       - name: fmt

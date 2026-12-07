@@ -206,6 +206,24 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — CI drops what its cache kept of DuckDB's sources
+
+After the `serde_json` update, CI's `test` job failed in every step
+that builds DuckDB: `libduckdb-sys` could not unpack its bundled sources
+("Directory not empty"). Its build script unpacks them once into
+`target/duckdb-sources` and marks the folder complete with a file. The
+cache action (`Swatinem/rust-cache`) removes every file from the
+folders of `target` it does not recognise before saving, so the cache
+gave back the folders without their files and without the mark, and the
+build script, run again because one of its own dependencies had
+changed, could not move a fresh copy onto a folder that was not empty.
+It had not shown before because the script does not run again while
+its dependencies stay as they are. CI now removes
+`target/duckdb-sources` after restoring the cache; the sources are
+unpacked again only when the script runs, which is when DuckDB is
+compiled anyway. The Windows job does not build DuckDB, and a release
+build starts without a cache.
+
 ### 2026-12-07 — Linux binaries are built against glibc 2.28
 
 The Linux binaries were built on Ubuntu 22.04: the installer refused
