@@ -11,6 +11,25 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-07
+
+- **Older Linux:** the Linux binaries need glibc 2.28 instead of 2.35,
+  so tablecli installs and runs on RHEL, Rocky and AlmaLinux 8 and 9,
+  Amazon Linux 2023, Debian 11 and Ubuntu 20.04. On RHEL 9 and Amazon
+  Linux 2023 the installer refused before, and the DuckDB plugin did not
+  load.
+- **Fixed, MySQL and MariaDB:** with a row limit (the default), a
+  `SHOW WARNINGS` after an edit could list nothing and `ROW_COUNT()` say
+  0: a statement tablecli sends for the limit came between the two.
+  `SHOW WARNINGS`, `SHOW ERRORS`, `GET DIAGNOSTICS`, `ROW_COUNT()` and
+  `@@warning_count` now answer about the statement before them.
+- **Security:** `serde_json` 1.0.157, for two advisories
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650); tablecli parses JSON that
+  comes from databases and plugins.
+
+Settings files, the plugin protocol (version 1) and the state database
+are as in 0.2.1.
+
 ## [0.2.1] - 2026-12-06
 
 Two days after 0.2.0, from a reader's suggestion: follow keys of several
@@ -205,6 +224,14 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-07 — Version 0.2.2
+
+Linux binaries for older distributions, the MySQL fix and the
+`serde_json` update are released as 0.2.2, as planned in
+[docs/plans/release-0.2.2.md](docs/plans/release-0.2.2.md). A patch:
+nothing a 0.2.1 user has needs changing. The release notes above are
+written from this log.
 
 ### 2026-12-07 — CI drops what its cache kept of DuckDB's sources
 

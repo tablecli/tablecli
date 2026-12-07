@@ -10,7 +10,7 @@ out, and a fault on MySQL that a row limit causes. A patch: nothing a
 | 1 | Linux binaries built against glibc 2.28: a trial run | Done |
 | 2 | Linux binaries built against glibc 2.28: on `main` | Done |
 | 3 | MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone | Done |
-| 4 | Set the version, with its release notes | To do |
+| 4 | Set the version, with its release notes | Done |
 | 5 | Tag, and watch the release build | To do |
 | 6 | Check what was published | To do |
 | 7 | Say that it is out | To do |
