@@ -206,6 +206,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone
+
+With a row limit, the MySQL adapter sets `sql_select_limit` before a
+statement whose cap differs from the session's (ADR 0019). That `SET` is
+a statement: it set `ROW_COUNT()` to 0 and, on MySQL, cleared the
+warnings, so a `SHOW WARNINGS` after an `UPDATE` could list nothing and
+`SELECT ROW_COUNT()` say 0. Now nothing is set before a statement that
+asks about the one before it: `SHOW WARNINGS`, `SHOW ERRORS`, their
+`COUNT(*)` forms and `GET DIAGNOSTICS` run at the session's cap, which
+has no effect on them, as does a `SET` or `DO` that calls `ROW_COUNT()`
+or reads `@@warning_count` or `@@error_count`. A read that does keeps
+the session's cap when that cuts no row its own wouldn't (no cap, or a
+higher one), so it is never cut short; under a lower one, after the row
+limit was raised, the `SET` is still sent. `FOUND_ROWS()` needed nothing:
+a `SET` leaves it as it was, on MySQL 8.4 and MariaDB 11. The rest of
+`SHOW` keeps running uncapped, because the cap cuts some of it (`SHOW
+TABLES`), which ADR 0019 had said it didn't. Checked on MySQL 8.4 and
+MariaDB 11 after a capped read, after a statement that lifted the cap,
+and in a new session; the new test fails on both without the change, and
+CI's MariaDB run now includes `tests/warnings.rs`. ADR 0019 is amended
+([docs/decisions/0019-row-limit-on-the-server.md](docs/decisions/0019-row-limit-on-the-server.md)).
+
 ### 2026-12-07 — MongoDB is planned, ahead of schema diff
 
 MongoDB comes next, in three milestones: reading (34), writing (35),
@@ -229,7 +251,6 @@ outside the adapter, and Redis, planned after, uses it. Schema diff
 keeps its number (33) and is done after: it serves the readers there
 are, and a new kind of database brings others. The plan, with sources,
 is [docs/plans/milestone-34.md](docs/plans/milestone-34.md).
-
 ### 2026-12-07 — Release 0.2.2 is planned
 
 Two things go into the next patch. Linux binaries built against glibc

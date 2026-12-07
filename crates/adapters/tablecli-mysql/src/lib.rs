@@ -386,6 +386,16 @@ impl SelectLimit {
         limit.map_or(Self::Default, |n| Self::Rows(n.saturating_add(1)))
     }
 
+    /// Whether a statement run under `self` loses no row it would have
+    /// under `want`: no cap, or one at least as high.
+    fn cuts_no_more_than(self, want: Self) -> bool {
+        match (self, want) {
+            (Self::Default, _) => true,
+            (Self::Rows(have), Self::Rows(want)) => have >= want,
+            _ => false,
+        }
+    }
+
     /// The statement that sets it, if this is one the adapter sets.
     fn statement(self) -> Option<String> {
         match self {
@@ -407,8 +417,11 @@ fn names_select_limit(sql: &str) -> bool {
 enum Capping {
     /// A read whose rows only go to the client: the cap stops it early and
     /// changes nothing else, unless one of `calls` (the names it calls, in
-    /// lower case) is a stored function that changes something.
-    Cap { calls: Vec<String> },
+    /// lower case) is a stored function that changes something. `asks`
+    /// when it reads what the statement before it left
+    /// ([`asks_about_last`]): then the session's cap is kept if it cuts no
+    /// more rows than this statement's would.
+    Cap { calls: Vec<String>, asks: bool },
     /// A statement the cap has no effect on, so the session's is left as
     /// it is and costs no round trip (an edit between two reads).
     Keep,
@@ -441,6 +454,61 @@ const UNCAPPED: &[&str] = &[
 const REDEFINES: &[&str] = &[
     "create", "alter", "drop", "call", "execute", "grant", "revoke",
 ];
+
+/// Whether the code of a statement (no whitespace or comments) reads what
+/// the statement before it left: calls `ROW_COUNT()`, or reads
+/// `@@warning_count` or `@@error_count` (also after `SESSION.` or
+/// `LOCAL.`). The adapter's own `SET SESSION sql_select_limit` is a
+/// statement too: it sets `ROW_COUNT()` to 0 and, on MySQL, clears the
+/// warnings, so it must not run between the two. (A `SET` leaves
+/// `FOUND_ROWS()` as it was, on MySQL 8.4 and MariaDB 11.)
+fn asks_about_last<'a>(code: &[&Token], text: impl Fn(&Token) -> &'a str) -> bool {
+    let is = |i: usize, what: &str| {
+        code.get(i)
+            .is_some_and(|t| text(t).eq_ignore_ascii_case(what))
+    };
+    code.iter().enumerate().any(|(i, t)| match t.kind {
+        // The built-in: a quoted name is a stored function.
+        TokenKind::Keyword | TokenKind::Function | TokenKind::Identifier => {
+            text(t).eq_ignore_ascii_case("row_count") && is(i + 1, "(")
+        }
+        // `@@x` is an `@` and the parameter `@x`.
+        TokenKind::Parameter if i > 0 && text(code[i - 1]) == "@" => {
+            let var = text(t).get(1..).unwrap_or("");
+            let counts = |v: &str| {
+                v.eq_ignore_ascii_case("warning_count") || v.eq_ignore_ascii_case("error_count")
+            };
+            let scope = var.eq_ignore_ascii_case("session") || var.eq_ignore_ascii_case("local");
+            counts(var)
+                || (scope && is(i + 1, ".") && code.get(i + 2).is_some_and(|t| counts(text(t))))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a statement starting with `words` (its first tokens, in lower
+/// case) is a diagnostic statement: `SHOW WARNINGS`, `SHOW ERRORS`, their
+/// `SHOW COUNT(*) …` forms, `GET [CURRENT | STACKED] DIAGNOSTICS`. They
+/// answer about the statement before, and the cap has no effect on them
+/// (`SHOW WARNINGS` lists them all with the variable below their number).
+fn diagnostic(words: &[String]) -> bool {
+    let word = |i: usize| words.get(i).map_or("", String::as_str);
+    match word(0) {
+        "show" => {
+            matches!(word(1), "warnings" | "errors")
+                || (word(1) == "count"
+                    && word(2) == "("
+                    && word(3) == "*"
+                    && word(4) == ")"
+                    && matches!(word(5), "warnings" | "errors"))
+        }
+        "get" => {
+            word(1) == "diagnostics"
+                || (matches!(word(1), "current" | "stacked") && word(2) == "diagnostics")
+        }
+        _ => false,
+    }
+}
 
 /// Built-in functions that change something each time they are called: a
 /// read calling one for each row is cut short by the cap, like a write.
@@ -496,6 +564,19 @@ fn capping(sql: &str) -> Capping {
         _ => return Capping::Lift { forget: true },
     };
     if UNCAPPED.contains(&first.as_str()) {
+        return Capping::Keep;
+    }
+    let words: Vec<String> = code
+        .iter()
+        .take(6)
+        .map(|t| text(t).to_ascii_lowercase())
+        .collect();
+    // A `SET` or `DO` gives the same answer under the cap (a subquery in
+    // it isn't capped), so one that asks about the statement before
+    // (`SET @n = ROW_COUNT()`) leaves the cap as it is.
+    if diagnostic(&words)
+        || (matches!(first.as_str(), "set" | "do") && asks_about_last(&code, text))
+    {
         return Capping::Keep;
     }
     let reads = matches!(first.as_str(), "select" | "with" | "table" | "values");
@@ -559,7 +640,10 @@ fn capping(sql: &str) -> Capping {
     }
     calls.sort_unstable();
     calls.dedup();
-    Capping::Cap { calls }
+    Capping::Cap {
+        calls,
+        asks: asks_about_last(&code, text),
+    }
 }
 
 impl Exec {
@@ -580,10 +664,19 @@ impl Exec {
             return Ok(());
         }
         let want = match capping(sql) {
-            Capping::Cap { calls } if limit.is_some() && owner.changes_something(&calls).await => {
-                SelectLimit::Default
+            Capping::Cap { calls, asks } => {
+                let want = if limit.is_some() && owner.changes_something(&calls).await {
+                    SelectLimit::Default
+                } else {
+                    SelectLimit::for_limit(limit)
+                };
+                // A `SET` would change its answer; the session's cap
+                // doesn't, unless it would cut rows this one wouldn't.
+                if asks && self.select_limit.cuts_no_more_than(want) {
+                    return Ok(());
+                }
+                want
             }
-            Capping::Cap { .. } => SelectLimit::for_limit(limit),
             Capping::Keep => return Ok(()),
             Capping::Lift { forget } => {
                 if forget {
@@ -1232,7 +1325,7 @@ mod tests {
     #[test]
     fn a_capped_read_lists_what_it_calls() {
         let calls = |sql| match capping(sql) {
-            Capping::Cap { calls } => calls,
+            Capping::Cap { calls, .. } => calls,
             other => panic!("{sql}: {other:?}"),
         };
         assert_eq!(calls("select a, b from t where c = 'f(x)'"), [""; 0]);
@@ -1247,6 +1340,80 @@ mod tests {
         assert!(!found.iter().any(|f| f == "app"), "{found:?}");
         // Lower case as the server makes it, not only for ASCII.
         assert_eq!(calls("select Élan(a) from t"), ["élan"]);
+    }
+
+    /// Statements that ask about the statement before them get no `SET`
+    /// before them: the diagnostic statements and a `SET` or `DO` that
+    /// reads the counts are left at the session's cap, and a read of them
+    /// says so.
+    #[test]
+    fn what_asks_about_the_statement_before_is_seen() {
+        for sql in [
+            "show warnings",
+            "SHOW WARNINGS LIMIT 10",
+            "show errors",
+            "show count(*) warnings",
+            "SHOW COUNT ( * ) ERRORS",
+            "get diagnostics @n = number",
+            "GET CURRENT DIAGNOSTICS CONDITION 1 @m = MESSAGE_TEXT",
+            "get stacked diagnostics @n = number",
+            "set @r = row_count()",
+            "SET @w = @@warning_count, @e = @@SESSION.error_count",
+            "do row_count()",
+        ] {
+            assert_eq!(capping(sql), Capping::Keep, "{sql}");
+        }
+        for sql in [
+            "show tables",
+            "show variables like 'warning_count'",
+            "show count(*) tables",
+            "show profile",
+            "set @r = 1",
+            "set @r = `row_count`()",
+            "get_diagnostics",
+        ] {
+            assert!(matches!(capping(sql), Capping::Lift { .. }), "{sql}");
+        }
+        let asks = |sql| match capping(sql) {
+            Capping::Cap { asks, .. } => asks,
+            other => panic!("{sql}: {other:?}"),
+        };
+        for sql in [
+            "select row_count()",
+            "SELECT ROW_COUNT ( )",
+            "select @@warning_count",
+            "select @@error_count, 1",
+            "select @@session.warning_count",
+            "select @@LOCAL.error_count",
+            "select /* c */ row_count() as n",
+        ] {
+            assert!(asks(sql), "{sql}");
+        }
+        for sql in [
+            "select found_rows()",
+            "select 'row_count()', \"@@warning_count\"",
+            "select `row_count`()",
+            "select row_count from t",
+            "select @warning_count",
+            "select @@global.warning_count",
+            "select @@sql_mode",
+            "select a /* row_count() */ from t",
+        ] {
+            assert!(!asks(sql), "{sql}");
+        }
+    }
+
+    /// A cap already set is kept for a statement that asks about the one
+    /// before when it cuts no row that statement's cap wouldn't.
+    #[test]
+    fn a_cap_that_cuts_no_more_is_kept() {
+        use SelectLimit::{Default, Rows};
+        assert!(Default.cuts_no_more_than(Rows(11)));
+        assert!(Default.cuts_no_more_than(Default));
+        assert!(Rows(11).cuts_no_more_than(Rows(11)));
+        assert!(Rows(101).cuts_no_more_than(Rows(11)));
+        assert!(!Rows(11).cuts_no_more_than(Rows(101)));
+        assert!(!Rows(11).cuts_no_more_than(Default));
     }
 
     /// `prefer` retries in plain text only when TLS itself failed.

@@ -231,3 +231,39 @@ session when no transaction was open, and isn't run when one was.
 Rejected: retrying the statement that met the closed session (it may have
 run); a `COM_PING` before each statement to find a closed session before
 sending anything (a round trip a statement).
+
+## Amended 2026-12-07: what asks about the statement before keeps the session's cap
+
+The adapter's `SET SESSION sql_select_limit` is a statement of its own.
+Checked on MySQL 8.4 and MariaDB 11: it sets `ROW_COUNT()` to 0, and on
+MySQL it also clears the warnings and errors, so `SHOW WARNINGS`, `SHOW
+ERRORS`, `@@warning_count` and `GET DIAGNOSTICS` after it say nothing
+(MariaDB keeps those, but `GET DIAGNOSTICS … ROW_COUNT` is 0 there too).
+Sent between an edit and the statement that asks about it, it answered
+for itself. So these statements get no `SET` before them:
+
+- `SHOW WARNINGS`, `SHOW ERRORS`, `SHOW COUNT(*) WARNINGS`, `SHOW
+  COUNT(*) ERRORS` and `GET [CURRENT | STACKED] DIAGNOSTICS` run at
+  whatever cap the session has: the cap has no effect on them
+  (`SHOW WARNINGS` lists five warnings with the variable at 1).
+- A `SET` or `DO` that calls `ROW_COUNT()` or reads `@@warning_count` or
+  `@@error_count` (`SET @n = ROW_COUNT()`), the same: a subquery in a
+  `SET` is not capped.
+- A capped read that does (`SELECT ROW_COUNT()`, `SELECT
+  @@SESSION.warning_count`) keeps the session's cap when that cuts no
+  row this read's cap wouldn't: no cap (a new session, or after a
+  statement that lifted it), or one at least as high. It is then read
+  uncapped or under the higher cap, which is never wrong. Only a lower
+  cap (the row limit raised during the session) still gets its `SET`.
+
+`FOUND_ROWS()` is not among them: a `SET` leaves it as it was, on both
+servers, so the `SET` between `SELECT SQL_CALC_FOUND_ROWS … LIMIT 2` and
+`SELECT FOUND_ROWS()` never changed the count (and with the cap at 3 and
+no `LIMIT`, `SQL_CALC_FOUND_ROWS` still counts every row). Nor is the
+rest of `SHOW`: the cap does cut some of it (`SHOW TABLES` with the
+variable at 1 lists one of two tables, on both servers), so the
+"not capped: `SHOW`" in the list above holds only for some, and other
+`SHOW` statements still run with the cap lifted. Still not seen: a read
+that asks and must run uncapped (`SELECT ROW_COUNT() INTO OUTFILE …`, or
+`INTO @v`, which is lifted with the other `INTO`s) right after an edit
+that followed a capped read gets the `SET` before it.

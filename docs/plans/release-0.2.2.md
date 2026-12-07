@@ -9,7 +9,7 @@ out, and a fault on MySQL that a row limit causes. A patch: nothing a
 |---|---|---|
 | 1 | Linux binaries built against glibc 2.28: a trial run | To do |
 | 2 | Linux binaries built against glibc 2.28: on `main` | To do |
-| 3 | MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone | To do |
+| 3 | MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone | Done |
 | 4 | Set the version, with its release notes | To do |
 | 5 | Tag, and watch the release build | To do |
 | 6 | Check what was published | To do |
@@ -78,6 +78,22 @@ that warns is followed by a `SHOW WARNINGS` that lists its warnings and
 a `SELECT ROW_COUNT()` that gives its count, whatever ran before the
 update (a capped read, a statement that lifted the cap, nothing); tests
 on both servers fail without the change; ADR 0019 says so.
+
+Done: the diagnostic statements and a `SET` or `DO` that reads the
+counts (`SET @n = ROW_COUNT()`, which the plan didn't list) never get a
+`SET` before them. A read of `ROW_COUNT()`, `@@warning_count` or
+`@@error_count` keeps the session's cap when it cuts no row its own
+wouldn't (none, or a higher one); that is not "whatever it is" as
+planned, because a read under a lower cap would lose rows. Found by
+trying it: `FOUND_ROWS()` is left as it was by a `SET` on both servers,
+so it needed nothing; MariaDB keeps the warnings across a `SET`, and
+only `ROW_COUNT()` (also in `GET DIAGNOSTICS`) was wrong there; and the
+cap does cut some `SHOW` statements (`SHOW TABLES`), against what ADR
+0019 said, so only the diagnostic ones are left at the session's cap.
+`with_a_row_limit_the_diagnostics_still_answer_about_the_edit` in the
+adapter's `tests/warnings.rs` fails without the change on both servers
+(8 of its 18 cases on MySQL 8.4, 4 on MariaDB 11), and CI's MariaDB run
+now includes that file.
 
 ## 4 to 7. The version, the tag, the checks, the record
 
