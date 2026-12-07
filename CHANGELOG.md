@@ -206,6 +206,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — Release 0.2.2 is planned
+
+Two things go into the next patch. Linux binaries built against glibc
+2.28 instead of 2.35, so that tablecli installs on RHEL 8 and 9, Amazon
+Linux 2023, Debian 11 and Ubuntu 20.04: servers are where a terminal
+program is used most, and this was put off at 0.2.0 and again at 0.2.1
+because it changes how a release is built. It is tried first in a pull
+request that builds every archive and publishes nothing. And on MySQL,
+the row limit's own `SET` before a statement no longer comes between an
+edit and the `SHOW WARNINGS` or `ROW_COUNT()` that asks about it. The
+steps are in [docs/plans/release-0.2.2.md](docs/plans/release-0.2.2.md).
+
 ### 2026-12-06 — Release 0.2.1 is out
 
 0.2.1 is published: binaries for five targets, the two installers and

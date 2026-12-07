@@ -1,0 +1,90 @@
+# Release 0.2.2
+
+Two things before the next version, then the version itself: Linux
+binaries that run on older distributions, which 0.2.0 and 0.2.1 left
+out, and a fault on MySQL that a row limit causes. A patch: nothing a
+0.2.1 user has needs changing.
+
+| # | Step | Status |
+|---|---|---|
+| 1 | Linux binaries built against glibc 2.28: a trial run | To do |
+| 2 | Linux binaries built against glibc 2.28: on `main` | To do |
+| 3 | MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone | To do |
+| 4 | Set the version, with its release notes | To do |
+| 5 | Tag, and watch the release build | To do |
+| 6 | Check what was published | To do |
+| 7 | Say that it is out | To do |
+
+## 1. Linux binaries built against glibc 2.28: a trial run
+
+The Linux binaries are built on Ubuntu 22.04, so the installer asks for
+glibc 2.35 and refuses anything older, and the DuckDB plugin needs the
+C++ library of GCC 12. That leaves out RHEL, Rocky and AlmaLinux 8 and
+9, Amazon Linux 2023, Debian 11 and Ubuntu 20.04: servers, where a
+terminal program is most at home.
+
+Both Linux targets are built inside the `manylinux_2_28` images
+(AlmaLinux 8, GCC 14 with the system's older C++ library), as DuckDB's
+own Linux binaries are. In `dist-workspace.toml` each Linux runner gets
+a `container`; `release.yml` already runs a job in its container when
+it has one. The installer takes its minimum from the machine that built
+the binary, so it follows to 2.28 without a setting.
+
+This changes how a release is built, so it is tried before it is
+trusted: a draft pull request with the change and `pr-run-mode =
+"upload"`, which builds every archive and publishes nothing.
+
+Done when, from the archives that run uploads:
+
+- the highest versions the two binaries ask for are at most
+  `GLIBC_2.28` and the C++ library of GCC 8 (`GLIBCXX_3.4.25`), on
+  x86_64 and arm64;
+- `tablecli --version`, SQL piped in against a SQLite file, and a query
+  on a DuckDB file through the plugin run in containers of Rocky Linux 8
+  and 9, Amazon Linux 2023, Debian 11 and Ubuntu 20.04, on both
+  architectures, and still on Ubuntu 22.04 and 24.04;
+- the installer script checks for glibc 2.28;
+- the macOS and Windows jobs build as before.
+
+Still left out, and said so in the README: Amazon Linux 2 (glibc 2.26),
+Ubuntu 18.04, CentOS 7. Going below 2.28 means leaving the workflow
+`dist` generates.
+
+## 2. Linux binaries built against glibc 2.28: on `main`
+
+The same change with `pr-run-mode` back at `"plan"`, the README's line
+on which Linux it runs on, and the changelog entry. The pull request is
+closed, not merged: it carried the trial's setting.
+
+## 3. MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone
+
+With a row limit (the default), the MySQL adapter sets the session's
+`sql_select_limit` before a statement whose cap differs from the last
+one (ADR 0019). That `SET` is a statement of its own: it resets
+`ROW_COUNT()` to 0 and, on MySQL, clears the warnings. So after an
+`UPDATE`, the user's `SHOW WARNINGS` can list nothing (it runs without
+a cap, and the read before the update had one), and `SELECT
+ROW_COUNT()` can say 0.
+
+Statements that ask about the statement before them run at the
+session's current cap, whatever it is, with no `SET` before them:
+`SHOW WARNINGS`, `SHOW ERRORS` (and their `COUNT(*)` forms), `GET
+DIAGNOSTICS`, and a read of `ROW_COUNT()`, `FOUND_ROWS()`,
+`@@warning_count` or `@@error_count`. The cap has no effect on any of
+them (one row, or a `SHOW`).
+
+Done when: on MySQL 8.4 and MariaDB 11, with a row limit, an `UPDATE`
+that warns is followed by a `SHOW WARNINGS` that lists its warnings and
+a `SELECT ROW_COUNT()` that gives its count, whatever ran before the
+update (a capped read, a statement that lifted the cap, nothing); tests
+on both servers fail without the change; ADR 0019 says so.
+
+## 4 to 7. The version, the tag, the checks, the record
+
+As for 0.2.1 ([release-0.2.1.md](release-0.2.1.md)). The tag is pushed
+when the project's author asks for the release. The check of what was
+published adds the installer in Rocky Linux 8 and Debian 11 containers.
+
+## Not in this release
+
+- New features: this release is the two fixes above.

@@ -243,6 +243,14 @@ Milestone 32 as a patch version: see
 left for 0.2.1, waits for its trial run and goes into the release after
 it. Published on 2026-12-06.
 
+## Release 0.2.2
+
+Linux binaries that run on older distributions (glibc 2.28: RHEL 8 and
+9, Amazon Linux 2023, Debian 11, Ubuntu 20.04), tried in a pull request
+that builds the archives before the release build is changed, and a
+MySQL fault where a row limit reset `ROW_COUNT()` and cleared the
+warnings: see [release-0.2.2.md](release-0.2.2.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
