@@ -252,6 +252,14 @@ MySQL fault where a row limit reset `ROW_COUNT()` and cleared the
 warnings: see [release-0.2.2.md](release-0.2.2.md). Published on
 2026-12-07.
 
+## Milestone 37
+
+The terminal is told what tablecli is doing, through the Program Status
+Protocol (OSC 7501): a query running, finished or failed in a pane the
+user has left, a confirmation waiting. Small, and done before MongoDB
+(milestones 34 to 36), which was planned first: see
+[milestone-37.md](milestone-37.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -316,6 +324,11 @@ After release 0.2.2; each gets its own plan when its turn comes.
 - **Result shapes:** a hint from non-SQL adapters (documents, key-values)
   and a renderer for each; tabs without an editor; the cell viewer's JSON
   tree as a pane view (milestone 17 makes room for them).
+- **Program Resume Protocol** (OSC 7577): tell the terminal the command
+  that reopens tablecli on the same connection after the terminal
+  restarts (milestone 37 does the status protocol only). The command
+  must never hold a password from a URL, and a terminal resumes only
+  programs it has a rule for.
 - **ER diagram:** labels or cardinality on the lines, a DOT export
   (milestone 15 draws it; milestone 16 limits it to some tables).
 - **Customisation:** more `settings.toml` keys, more themes (keymaps: see the roadmap above).

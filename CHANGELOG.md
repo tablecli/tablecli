@@ -225,6 +225,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — Milestone 37 is planned: the terminal is told what tablecli is doing
+
+Terminals and multiplexers have begun to show what the program in each
+pane is doing, from a sequence the program writes (the Program Status
+Protocol, OSC 7501): working, done, failed, waiting for the user.
+tablecli will write it: a statement that has run for two seconds is
+`working`, then `done` or `error`; a confirmation a run waits for is
+`blocked`. It costs little, because a terminal ignores a sequence it
+does not know and the protocol lets a program report without asking
+first, so nothing has to be read back from the keyboard's input. The
+message never holds a statement's text, which the terminal would show
+outside the pane. The protocol that lets a terminal reopen a program
+after a restart (OSC 7577) is left in the backlog. Done before MongoDB
+because it is small. The plan is
+[docs/plans/milestone-37.md](docs/plans/milestone-37.md).
+
 ### 2026-12-07 — Release 0.2.2 is out
 
 0.2.2 is published: binaries for five targets, the two installers and
