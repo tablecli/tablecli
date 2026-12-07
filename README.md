@@ -125,6 +125,10 @@ until its quarantine mark is removed (`xattr -d com.apple.quarantine
 tablecli tablecli-duckdb`); Homebrew and the installer script don't set
 that mark.
 
+The Linux binaries need glibc 2.28 or later: RHEL, Rocky and AlmaLinux 8
+and 9, Amazon Linux 2023, Debian 11, Ubuntu 20.04 and anything newer.
+Amazon Linux 2, Ubuntu 18.04 and CentOS 7 are older than that.
+
 **Windows is a preview.** A build is published with every release and
 passes the automated tests, but nobody has used it by hand yet. To try
 it:

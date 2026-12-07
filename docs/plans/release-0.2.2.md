@@ -7,8 +7,8 @@ out, and a fault on MySQL that a row limit causes. A patch: nothing a
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Linux binaries built against glibc 2.28: a trial run | To do |
-| 2 | Linux binaries built against glibc 2.28: on `main` | To do |
+| 1 | Linux binaries built against glibc 2.28: a trial run | Done |
+| 2 | Linux binaries built against glibc 2.28: on `main` | Done |
 | 3 | MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone | Done |
 | 4 | Set the version, with its release notes | To do |
 | 5 | Tag, and watch the release build | To do |
@@ -50,11 +50,35 @@ Still left out, and said so in the README: Amazon Linux 2 (glibc 2.26),
 Ubuntu 18.04, CentOS 7. Going below 2.28 means leaving the workflow
 `dist` generates.
 
+Done on 2026-12-07, in a draft pull request (#1) whose release run
+built all five targets and both installers and published nothing. From
+the archives it uploaded, on x86_64 and arm64:
+
+- `tablecli` asks for `GLIBC_2.28` at most; `tablecli-duckdb` for
+  `GLIBC_2.28`, `GLIBCXX_3.4.22` and `CXXABI_1.3.11`, older than the
+  target;
+- the version, SQL piped in against a SQLite file and a query on a
+  DuckDB file through the plugin ran in containers of Rocky Linux 8.10
+  and 9.9, Amazon Linux 2023, Debian 11, Ubuntu 20.04, 22.04 and 24.04:
+  fourteen runs, all right;
+- the installer script checks for glibc 2.28 on both architectures;
+- the macOS and Windows jobs built as before.
+
+The same steps with the published 0.2.1 (arm64) fail where they should:
+on Rocky Linux 8 the binary does not start (`GLIBC_2.29` to `2.34` not
+found), and on Rocky Linux 9 it starts but the DuckDB plugin does not
+load. The Linux jobs took 28 minutes (x86_64) and 20 (arm64), about
+four more than on the runner itself.
+
 ## 2. Linux binaries built against glibc 2.28: on `main`
 
 The same change with `pr-run-mode` back at `"plan"`, the README's line
 on which Linux it runs on, and the changelog entry. The pull request is
 closed, not merged: it carried the trial's setting.
+
+Done on 2026-12-07: `dist-workspace.toml` on `main` differs from what
+was tried only by `pr-run-mode`, and `dist generate --check` finds
+`release.yml` as it should be.
 
 ## 3. MySQL: a row limit leaves `ROW_COUNT()` and the warnings alone
 

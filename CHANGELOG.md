@@ -206,6 +206,31 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-07 — Linux binaries are built against glibc 2.28
+
+The Linux binaries were built on Ubuntu 22.04: the installer refused
+any glibc older than 2.35, the binaries themselves needed 2.34, and the
+DuckDB plugin the C++ library of GCC 12. That left out RHEL, Rocky and
+AlmaLinux 8 and 9, Amazon Linux 2023, Debian 11 and Ubuntu 20.04. Both
+Linux targets are now built inside the `manylinux_2_28` images
+(AlmaLinux 8 with GCC 14, which links the system's older C++ library),
+the way DuckDB builds its own Linux binaries; in `dist-workspace.toml`
+each Linux runner gets a `container`, and `release.yml` is unchanged.
+The installer takes its minimum from the machine that built the binary,
+so it now asks for 2.28.
+
+Tried before `main` was changed, in a draft pull request that built
+every archive and published nothing: on x86_64 and arm64 the binaries
+ask for `GLIBC_2.28` at most and ran (version, a SQLite file, a DuckDB
+file through the plugin) in containers of Rocky Linux 8 and 9, Amazon
+Linux 2023, Debian 11 and Ubuntu 20.04, 22.04 and 24.04, where the
+published 0.2.1 does not start on Rocky Linux 8 and cannot load its
+plugin on Rocky Linux 9. The Linux jobs take about four minutes longer.
+Not lower than 2.28 (Amazon Linux 2, Ubuntu 18.04, CentOS 7): that
+means leaving the workflow `dist` generates. The README says which
+Linux it runs on. Steps 1 and 2 of
+[docs/plans/release-0.2.2.md](docs/plans/release-0.2.2.md).
+
 ### 2026-12-07 — serde_json 1.0.157, for two advisories
 
 `cargo deny` in CI began to fail on `main` and on the trial pull request
