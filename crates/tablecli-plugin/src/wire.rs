@@ -470,6 +470,7 @@ const DIALECTS: &[(Dialect, &str)] = &[
     (Dialect::DuckDb, "duckdb"),
     (Dialect::SqlServer, "sqlserver"),
     (Dialect::ClickHouse, "clickhouse"),
+    (Dialect::MongoDb, "mongodb"),
 ];
 
 /// Describes an adapter for the `hello` result.

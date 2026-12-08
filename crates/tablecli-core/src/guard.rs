@@ -289,6 +289,9 @@ fn tsql_statement(sql: &str, tokens: &[Token]) -> Option<String> {
 /// in the database, can't be seen here; the database's own read-only mode
 /// catches those where it has one.
 pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
+    if dialect == Dialect::MongoDb {
+        return crate::mongo::read_only_violation(sql);
+    }
     let all = tokenize(sql, dialect);
     let refuse = |word: &str| {
         Some(format!(
@@ -406,6 +409,9 @@ pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
 /// (`ON DUPLICATE KEY UPDATE`, `ON CONFLICT … DO UPDATE`) isn't one. Used to ask before running on connections
 /// that want confirmation.
 pub fn destructive(sql: &str, dialect: Dialect) -> Option<String> {
+    if dialect == Dialect::MongoDb {
+        return crate::mongo::destructive(sql);
+    }
     let mut depth = 0usize;
     // (word, parenthesis depth)
     let mut words: Vec<(String, usize)> = Vec::new();

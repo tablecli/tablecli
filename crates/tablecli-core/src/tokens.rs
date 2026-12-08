@@ -392,6 +392,9 @@ fn is_ident_byte(b: u8) -> bool {
 
 /// Classifies every byte of `sql`. Adjacent tokens cover the input exactly.
 pub fn tokenize(sql: &str, dialect: Dialect) -> Vec<Token> {
+    if dialect == Dialect::MongoDb {
+        return crate::mongo::tokenize(sql);
+    }
     let bytes = sql.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

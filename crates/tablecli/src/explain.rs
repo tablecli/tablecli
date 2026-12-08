@@ -404,6 +404,13 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<Stri
         // `SET SHOWPLAN_XML ON` (or `STATISTICS XML`) must be a batch of
         // its own around the statement: the adapter does that.
         (Dialect::SqlServer, _) => return Ok(None),
+        // Drawn as a tree in task 34.6; the server's document meanwhile.
+        (Dialect::MongoDb, _) => {
+            return Err(
+                "MongoDB plans aren't drawn yet: add .explain() to the statement for the server's own"
+                    .into(),
+            );
+        }
     }))
 }
 

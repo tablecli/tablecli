@@ -82,7 +82,9 @@ fn contains(dialect: Dialect, col: &str, needle: &str) -> Result<String, UnsafeL
         // Case-insensitive with the default (`_CI_`) collations.
         Dialect::SqlServer => format!("CAST({col} AS NVARCHAR(MAX)) LIKE {pattern}"),
         Dialect::ClickHouse => format!("toString({col}) ILIKE {pattern}"),
-        Dialect::Ansi => format!("LOWER(CAST({col} AS VARCHAR)) LIKE {pattern}"),
+        // MongoDB's filters are documents (task 34.4); until then the
+        // generic form, which the server refuses.
+        Dialect::Ansi | Dialect::MongoDb => format!("LOWER(CAST({col} AS VARCHAR)) LIKE {pattern}"),
     })
 }
 

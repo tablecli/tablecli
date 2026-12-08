@@ -197,6 +197,11 @@ fn list_has_comma(words: &[(TokenKind, String)], start: usize) -> bool {
 
 /// Formats `sql`. Statements are separated by a blank line.
 pub fn format_sql(sql: &str, dialect: Dialect) -> String {
+    // Not SQL: left as written (a formatter for the shell's syntax is
+    // for later).
+    if dialect == Dialect::MongoDb {
+        return sql.to_owned();
+    }
     let tokens = tokenize(sql, dialect);
     // `(` written apart from a name (`INSERT INTO t (a)`) stays apart.
     let mut spaced_parens = Vec::new();

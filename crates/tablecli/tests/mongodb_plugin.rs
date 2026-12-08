@@ -101,6 +101,13 @@ fn describes_itself_as_the_adapter_does() {
     assert!(theirs.secrets.contains_key("password"));
     assert_eq!(p.describe(&theirs.values), ours.describe(&theirs.values));
     assert!(p.parse_target("postgres://x").is_none());
+    // The statement that opens a collection comes from the dialect, whose
+    // name crosses the protocol: the same on both sides.
+    let path = ObjectPath::root()
+        .child(ObjectKind::Database, "shop")
+        .child(ObjectKind::Collection, "orders");
+    assert_eq!(p.preview_sql(&path, 100), ours.preview_sql(&path, 100));
+    assert!(p.preview_sql(&path, 100).is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]

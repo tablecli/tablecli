@@ -97,7 +97,7 @@ describes the adapter:
   "adapter": {
     "id": "csv",                       // lowercase letters, digits, - and _ (≤ 32)
     "name": "CSV files",
-    "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb | sqlserver | clickhouse: quoting and statement splitting
+    "dialect": "sqlite",               // ansi | postgres | mysql | sqlite | duckdb | sqlserver | clickhouse | mongodb: quoting and statement splitting
     "capabilities": {"cancel": true, "ddl": true, "transactions": true,
                      "dashboard": false, "dashboard_own_connection": false,
                      "diagram": true},

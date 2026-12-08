@@ -489,7 +489,7 @@ fn extras_sql(dialect: Dialect, path: &ObjectPath) -> Option<[Option<String>; 3]
                 )),
             ]
         }
-        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => return None,
+        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse | Dialect::MongoDb => return None,
     })
 }
 
@@ -752,6 +752,8 @@ async fn base_info(
                 rowid: false,
             }))
         }
+        // A collection's structure comes from a sample (task 34.5).
+        Dialect::MongoDb => Ok(None),
         Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
             information_schema(conn, dialect, path, &rel.name)
                 .await
@@ -846,6 +848,8 @@ pub async fn referencing(
     let q = |s: &str| quote_literal(dialect, s);
     let table = q(&rel.name)?;
     let sql = match dialect {
+        // No keys between collections.
+        Dialect::MongoDb => return Ok(Vec::new()),
         Dialect::SqlServer => {
             let Some((sys, object)) = sql_server_object(path) else {
                 return Ok(Vec::new());

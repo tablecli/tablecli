@@ -30,6 +30,11 @@ pub enum Dialect {
     /// ClickHouse: `` `ident` `` and `"ident"`, backslash escapes in strings
     /// and in quoted names.
     ClickHouse,
+    /// MongoDB: statements in the shell's syntax (`db.orders.find({…})`,
+    /// `show dbs`) and command documents (`{find: "orders"}`), not SQL.
+    /// Statements end at `;` or a line break outside brackets (see
+    /// [`crate::mongo`]); a collection opens with `find`.
+    MongoDb,
 }
 
 impl Dialect {
@@ -88,6 +93,9 @@ impl Dialect {
     /// `SELECT * … LIMIT n` (`SELECT TOP n * …` on SQL Server) for the
     /// relation at `path`.
     pub fn preview_sql(self, path: &ObjectPath, limit: u64) -> Option<String> {
+        if self == Self::MongoDb {
+            return crate::mongo::preview(path);
+        }
         let name = self.qualified_name(path)?;
         Some(self.limited_select(&format!("* FROM {name}"), limit))
     }
@@ -150,7 +158,8 @@ impl Statement {
 const GO_MAX_COUNT: usize = 9999;
 
 /// Splits `sql` into statements on top-level `;`, skipping chunks that contain
-/// only whitespace and comments.
+/// only whitespace and comments. (MongoDB's statements are split by their
+/// own rules, see [`crate::mongo`].)
 ///
 /// In a statement that creates a trigger, procedure, function or event
 /// (`CREATE [OR REPLACE] [TEMP] [DEFINER = …] TRIGGER …`), a `;` inside its
@@ -172,6 +181,9 @@ const GO_MAX_COUNT: usize = 9999;
 /// any `GO` line, statements split on `;` as in every other dialect, so
 /// ordinary scripts behave the same everywhere.
 pub fn split_statements(sql: &str, dialect: Dialect) -> Vec<Statement> {
+    if dialect == Dialect::MongoDb {
+        return crate::mongo::split(sql);
+    }
     let bytes = sql.as_bytes();
     let batches = dialect == Dialect::SqlServer;
     let mut out = Vec::new();

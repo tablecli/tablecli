@@ -235,6 +235,34 @@ yet and the adapter fell back to the driver's own text, a dump of the
 topology it saw. With no reason the message now says how long was
 waited (`no server answered at 127.0.0.1:1 within 1.5 s`), on every
 system; the test accepts either form and refuses the topology.
+### 2026-12-08 — MongoDB has a dialect: statements, colours, and what reads (34.2)
+
+The MongoDB adapter used the ANSI dialect, so the editor split its
+statements as SQL (a `'` in a `//` comment opened a string that hid
+every `;` after it), and `--read-only` refused every statement as SQL it
+didn't know. `Dialect::MongoDb` (`tablecli_core::mongo`) knows the
+shell's syntax: strings in both quotes, `//` and `/* */` comments,
+regular expressions between slashes, and `{}`, `[]` and `()`. A
+statement ends at a `;` or a line break outside them, unless the next
+line starts with `.` (a chained `.sort(…)`) or the line ends with `.` or
+`,`; a document over several lines is one statement. Its name crosses
+the plugin protocol (`mongodb`), and the statement that opens a
+collection is now the dialect's, so a plugin's is the same as the
+built-in adapter's.
+
+Whether a statement reads is told from its shape: a collection's method
+known to read followed by cursor methods only, a command known to read
+(an `aggregate` without `$out` or `$merge`, an `explain` of a read), or
+`show` and `use`; anything else, an unknown command included, is a
+write, refused in read-only mode and confirmed on a production
+connection as an unknown SQL statement is. Dropping and deleting are
+destructive, for staging's confirmation. The lists live in core, and
+the adapter's own read-only check now uses them for the commands it
+sends, with a test that the app's guard is never less careful than the
+adapter. [ADR 0022](docs/decisions/0022-mongodb-reads-and-writes.md).
+The SQL formatter leaves MongoDB statements as written, and `X` says
+plans aren't drawn yet (34.6).
+
 ### 2026-12-08 — The MongoDB plugin binary, and a transport through the protocol
 
 `tablecli-mongodb` is built as DuckDB's and ODBC's plugins are: a

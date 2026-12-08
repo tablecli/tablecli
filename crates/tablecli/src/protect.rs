@@ -166,4 +166,26 @@ mod tests {
         assert!(needs_confirmation(&values("none", Some("all")), d, &insert).is_some());
         assert!(needs_confirmation(&values("prod", None), d, &stmts(&["select 1"])).is_none());
     }
+
+    /// MongoDB's statements are read by their dialect (ADR 0022): a read
+    /// is never confirmed, a write command is on production, and one that
+    /// drops is on staging too.
+    #[test]
+    fn mongodb_statements_by_their_dialect() {
+        let stmts = |s: &[&str]| s.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let d = Dialect::MongoDb;
+        let reads = stmts(&[
+            "db.orders.find({status: 'open'}).sort({at: -1})",
+            "{count: 'orders'}",
+            "show dbs",
+        ]);
+        let insert = stmts(&["db.runCommand({insert: 'orders', documents: [{}]})"]);
+        let drop = stmts(&["db.runCommand({drop: 'orders'})"]);
+        assert!(needs_confirmation(&values("prod", None), d, &reads).is_none());
+        let why = needs_confirmation(&values("prod", None), d, &insert).expect("asks");
+        assert!(why.contains("writes: db.runCommand({insert"), "{why}");
+        assert!(needs_confirmation(&values("staging", None), d, &insert).is_none());
+        let why = needs_confirmation(&values("staging", None), d, &drop).expect("asks");
+        assert!(why.contains("drop: db.runCommand"), "{why}");
+    }
 }

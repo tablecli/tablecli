@@ -12,6 +12,7 @@
 //! - [`split_statements`] / [`statement_at`]: dialect-aware statement splitting.
 //! - [`format_sql`]: SQL formatting that never changes literals or comments.
 //! - [`read_only_violation`]: which statements a read-only connection refuses.
+//! - [`mongo`]: MongoDB's statements (shell syntax): splitting, and what reads.
 //! - [`dashboard`]: the pages of a connection's dashboard, as data.
 //! - [`ServerUrl`]: parses `scheme://user:pass@host:port/db?k=v` targets.
 //!
@@ -26,6 +27,7 @@ pub mod erd;
 mod error;
 mod format;
 mod guard;
+pub mod mongo;
 mod options;
 mod sink;
 mod structure;

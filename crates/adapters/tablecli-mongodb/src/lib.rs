@@ -32,9 +32,9 @@ use mongodb::options::{ClientOptions, SelectionCriteria, ServerAddress, Tls};
 use mongodb::{Client, ClientSession};
 use tablecli_core::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, CatalogEntry, Column, ConnectConfig,
-    Connection, Dialect, Encryption, Error, ExecSummary, Message, ObjectKind, ObjectPath,
-    OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, RowSink, Transport, Value,
-    async_trait, secrecy::SecretString,
+    Connection, Dialect, Encryption, Error, ExecSummary, Message, ObjectPath, OptionKind,
+    OptionSpec, OptionValues, ParsedTarget, Result, RowSink, Transport, Value, async_trait,
+    secrecy::SecretString,
 };
 use tokio::sync::Notify;
 
@@ -45,9 +45,9 @@ pub struct MongoAdapter;
 static INFO: AdapterInfo = AdapterInfo {
     id: "mongodb",
     name: "MongoDB",
-    // Statements are command documents; the dialect only splits them (on
-    // `;`) and quotes nothing. Task 34.2 gives MongoDB a dialect of its own.
-    dialect: Dialect::Ansi,
+    // Splits statements as the shell writes them, says which only read,
+    // and writes the statement that opens a collection.
+    dialect: Dialect::MongoDb,
     capabilities: Capabilities {
         cancel: true,
         ddl: false,
@@ -293,20 +293,6 @@ impl Adapter for MongoAdapter {
         let user = get(USER).map(|u| format!("{u}@")).unwrap_or_default();
         let db = get(DATABASE).unwrap_or(DEFAULT_DATABASE);
         format!("{user}{place}/{db}")
-    }
-
-    /// `{find: "orders", $db: "shop"}`: the row limit is the app's, so the
-    /// command has none.
-    fn preview_sql(&self, path: &ObjectPath, _limit: u64) -> Option<String> {
-        let db = path.find(ObjectKind::Database)?;
-        let rel = path
-            .find(ObjectKind::Collection)
-            .or_else(|| path.find(ObjectKind::View))?;
-        Some(format!(
-            "{{find: {}, $db: {}}}",
-            convert::json(&Bson::String(rel.to_owned())),
-            convert::json(&Bson::String(db.to_owned()))
-        ))
     }
 
     async fn connect(&self, config: ConnectConfig) -> Result<Arc<dyn Connection>> {
@@ -610,56 +596,34 @@ fn new_comment() -> Bson {
     Bson::String(format!("tablecli {}-{n}", std::process::id()))
 }
 
-/// Commands that only read, which a read-only connection runs.
-const READS: &[&str] = &[
-    "aggregate",
-    "buildinfo",
-    "collstats",
-    "connectionstatus",
-    "count",
-    "currentop",
-    "datasize",
-    "dbhash",
-    "dbstats",
-    "distinct",
-    "explain",
-    "find",
-    "getcmdlineopts",
-    "getlog",
-    "getmore",
-    "getparameter",
-    "hello",
-    "hostinfo",
-    "ismaster",
-    "listcollections",
-    "listcommands",
-    "listdatabases",
-    "listindexes",
-    "listsearchindexes",
-    "lockinfo",
-    "ping",
-    "replsetgetconfig",
-    "replsetgetstatus",
-    "rolesinfo",
-    "serverstatus",
-    "top",
-    "usersinfo",
-    "whatsmyuri",
-];
-
 /// Why a read-only connection refuses `cmd`, if it does: a command not
-/// known to only read, or an `aggregate` that writes (`$out`, `$merge`).
-fn read_only_refusal(name: &str, cmd: &Document) -> Option<String> {
-    let lower = name.to_ascii_lowercase();
-    if !READS.contains(&lower.as_str()) {
+/// known to only read, an `aggregate` with a stage that writes (`$out`,
+/// `$merge`), or an `explain` of such a command. The lists are core's
+/// ([`tablecli_core::mongo`]), which the app's guard reads statements
+/// with, so the two can't disagree on a name.
+fn read_only_refusal(cmd: &Document) -> Option<String> {
+    let Some(name) = cmd.keys().next() else {
+        return Some("this connection is read-only, and the command is empty".into());
+    };
+    if name.eq_ignore_ascii_case("explain") {
+        return match cmd.get(name) {
+            Some(Bson::Document(inner)) => {
+                read_only_refusal(inner).map(|why| format!("{why} (explained by `{name}`)"))
+            }
+            _ => Some(format!(
+                "this connection is read-only, and `{name}` explains a command: a document"
+            )),
+        };
+    }
+    if !tablecli_core::mongo::command_reads(name) {
         return Some(format!(
             "this connection is read-only, and `{name}` isn't among the commands known to only read"
         ));
     }
-    if lower == "aggregate"
+    if name.eq_ignore_ascii_case("aggregate")
         && let Ok(pipeline) = cmd.get_array("pipeline")
         && pipeline.iter().any(|stage| {
-            matches!(stage, Bson::Document(s) if s.contains_key("$out") || s.contains_key("$merge"))
+            matches!(stage, Bson::Document(s) if s.keys().any(|k| tablecli_core::mongo::stage_writes(k)))
         })
     {
         return Some("this connection is read-only, and the pipeline writes ($out or $merge)".into());
@@ -796,13 +760,13 @@ impl MongoConnection {
             Some(Bson::String(db)) if !db.is_empty() => db,
             Some(_) => return Err(Error::Query("$db names a database: a string".into())),
         };
-        let Some(name) = cmd.keys().next().cloned() else {
+        if cmd.is_empty() {
             return Err(Error::Query(
                 "a command document names its command first: {find: \"orders\"}".into(),
             ));
-        };
+        }
         if self.read_only
-            && let Some(why) = read_only_refusal(&name, &cmd)
+            && let Some(why) = read_only_refusal(&cmd)
         {
             return Err(Error::Query(why));
         }
@@ -1059,6 +1023,7 @@ async fn operations(admin: &mongodb::Database, comment: &Bson) -> Result<Vec<Bso
 mod tests {
     use super::*;
     use mongodb::options::TlsOptions;
+    use tablecli_core::ObjectKind;
 
     fn target(url: &str) -> ParsedTarget {
         MongoAdapter.parse_target(url).expect("a MongoDB URL")
@@ -1206,25 +1171,65 @@ mod tests {
 
     #[test]
     fn read_only_refuses_writes() {
-        let cmd = |s: &str| parse::parse_document(s).expect("command");
-        assert!(read_only_refusal("find", &cmd("{find: 'a'}")).is_none());
-        assert!(read_only_refusal("dbStats", &cmd("{dbStats: 1}")).is_none());
-        assert!(read_only_refusal("insert", &cmd("{insert: 'a', documents: [{}]}")).is_some());
-        assert!(read_only_refusal("drop", &cmd("{drop: 'a'}")).is_some());
-        assert!(
-            read_only_refusal(
-                "aggregate",
-                &cmd("{aggregate: 'a', pipeline: [{$match: {}}, {$out: 'b'}], cursor: {}}")
-            )
-            .is_some()
-        );
-        assert!(
-            read_only_refusal(
-                "aggregate",
-                &cmd("{aggregate: 'a', pipeline: [], cursor: {}}")
-            )
-            .is_none()
-        );
+        let refused = |s: &str| read_only_refusal(&parse::parse_document(s).expect("command"));
+        for s in [
+            "{find: 'a'}",
+            "{dbStats: 1}",
+            "{aggregate: 'a', pipeline: [], cursor: {}}",
+            "{explain: {find: 'a'}, verbosity: 'executionStats'}",
+        ] {
+            assert!(refused(s).is_none(), "{s}");
+        }
+        for s in [
+            "{insert: 'a', documents: [{}]}",
+            "{drop: 'a'}",
+            "{aggregate: 'a', pipeline: [{$match: {}}, {$out: 'b'}], cursor: {}}",
+            "{explain: {delete: 'a', deletes: []}}",
+            "{explain: 'find'}",
+            "{noSuchCommand: 1}",
+        ] {
+            assert!(refused(s).is_some(), "{s}");
+        }
+    }
+
+    /// Statements to check the app's guard (core, by shape) against what
+    /// the adapter sends (ADR 0022).
+    pub(crate) const GUARDED: &[&str] = &[
+        "{find: 'a'}",
+        "{$db: 'x', find: 'a', filter: {drop: 1}}",
+        "{dbStats: 1}",
+        "{aggregate: 'a', pipeline: [], cursor: {}}",
+        "{aggregate: 'a', pipeline: [{$out: 'b'}], cursor: {}}",
+        "{aggregate: 'a', pipeline: [{'$merge': {into: 'b'}}], cursor: {}}",
+        "{aggregate: 'a', pipeline: [{$match: {x: '$out'}}], cursor: {}}",
+        "{explain: {find: 'a'}, verbosity: 'executionStats'}",
+        "{explain: {update: 'a', updates: []}}",
+        "{insert: 'a', documents: [{}]}",
+        "{'drop': 'a'}",
+        "{\"find\": 'a', comment: 'x'}",
+        "{noSuchCommand: 1}",
+        "{ping: 1};",
+        "{listCollections: 1, nameOnly: true}",
+        "{killOp: 1, op: 5}",
+    ];
+
+    /// Whenever the adapter would send a command that writes, the app's
+    /// guard said the statement writes: the guard may be more careful
+    /// than the adapter, never less.
+    #[test]
+    fn the_apps_guard_is_never_less_careful() {
+        for s in GUARDED {
+            let core = tablecli_core::read_only_violation(s, Dialect::MongoDb);
+            // As `prepare` sends it: without `$db`.
+            let ours = parse::parse_document(s).ok().and_then(|mut c| {
+                c.remove("$db");
+                read_only_refusal(&c)
+            });
+            assert!(
+                ours.is_none() || core.is_some(),
+                "{s}: the adapter refuses ({ours:?}), the app's guard lets it through"
+            );
+        }
     }
 
     #[test]
