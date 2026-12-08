@@ -1194,4 +1194,38 @@ async fn a_collections_structure() {
         ),
         "{page}"
     );
+
+    // `s`: the statements that would create the collection again, shown
+    // in the shell's colours; nothing runs.
+    select_in_catalog(&mut app, &mut rx, session, &people).await;
+    app.overlay = None;
+    app.set_focus(Focus::Catalog);
+    key(&mut app, KeyCode::Char('s'));
+    until(&mut app, &mut rx, "the statements", |a| {
+        matches!(&a.overlay, Some(Overlay::Cell { title, .. }) if title == "people")
+            || matches!(a.status, Some(Outcome::Error(_)))
+    })
+    .await;
+    let Some(Overlay::Cell { text, kind, .. }) = &app.overlay else {
+        panic!("no statements: {:?}", app.status)
+    };
+    eprintln!("{text}");
+    assert_eq!(
+        text,
+        &format!(
+            "use {db}\n\
+             db.createCollection(\"people\", {{\n  validator: {{age: {{$exists: true}}}},\n  \
+             validationAction: \"warn\"\n}})\n\
+             db.people.createIndex({{age: 1, nick: -1}}, {{\n  \
+             name: \"age_nick\",\n  unique: true,\n  partialFilterExpression: {{age: {{$gt: 5}}}}\n}})\n\
+             db.people.createIndex({{nick: \"hashed\"}}, {{name: \"nick_hashed\"}})"
+        )
+    );
+    assert!(
+        matches!(
+            kind,
+            crate::app::CellKind::Sql(tablecli_core::Dialect::MongoDb)
+        ),
+        "{kind:?}"
+    );
 }

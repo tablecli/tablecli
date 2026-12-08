@@ -314,9 +314,167 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// The widest a value is written on one line by [`shell`] before it is
+/// laid out over several.
+const SHELL_WIDTH: usize = 76;
+
+/// A value in the shell's syntax, as the adapter's parser and `mongosh`
+/// read it back as the same value and type: keys bare where they are
+/// names, `ObjectId("…")`, `ISODate("…")`, `NumberLong("…")`,
+/// `NumberDecimal("…")`, `UUID("…")`, `BinData(…)`, `/re/i`. On one line
+/// when it fits from column `at` within [`SHELL_WIDTH`], else one field
+/// or element a line, indented by `indent` and two more for each level.
+pub(crate) fn shell(v: &Bson, indent: usize, at: usize) -> String {
+    let flat = shell_line(v);
+    if at + flat.chars().count() <= SHELL_WIDTH {
+        return flat;
+    }
+    let pad = " ".repeat(indent + 2);
+    let (open, close, lines): (&str, &str, Vec<String>) = match v {
+        Bson::Array(items) if !items.is_empty() => (
+            "[",
+            "]",
+            items
+                .iter()
+                .map(|i| format!("{pad}{}", shell(i, indent + 2, indent + 2)))
+                .collect(),
+        ),
+        Bson::Document(d) if !d.is_empty() => (
+            "{",
+            "}",
+            d.iter()
+                .map(|(k, v)| {
+                    let key = shell_key(k);
+                    let at = indent + 2 + key.chars().count() + 2;
+                    format!("{pad}{key}: {}", shell(v, indent + 2, at))
+                })
+                .collect(),
+        ),
+        _ => return flat,
+    };
+    format!(
+        "{open}\n{}\n{}{close}",
+        lines.join(",\n"),
+        " ".repeat(indent)
+    )
+}
+
+/// A key as the shell writes it: bare when it is a name, else quoted.
+pub(crate) fn shell_key(k: &str) -> String {
+    let mut chars = k.chars();
+    let bare = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if bare {
+        k.to_owned()
+    } else {
+        let mut out = String::new();
+        string(k, &mut out);
+        out
+    }
+}
+
+/// [`shell`] on one line.
+fn shell_line(v: &Bson) -> String {
+    let quoted = |s: &str| {
+        let mut out = String::new();
+        string(s, &mut out);
+        out
+    };
+    match v {
+        Bson::Document(d) if d.is_empty() => "{}".to_owned(),
+        Bson::Document(d) => {
+            let fields: Vec<String> = d
+                .iter()
+                .map(|(k, v)| format!("{}: {}", shell_key(k), shell_line(v)))
+                .collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+        Bson::Array(items) => {
+            let items: Vec<String> = items.iter().map(shell_line).collect();
+            format!("[{}]", items.join(", "))
+        }
+        Bson::String(s) => quoted(s),
+        Bson::Int32(i) => i.to_string(),
+        Bson::Int64(i) => format!("NumberLong(\"{i}\")"),
+        Bson::Double(f) if f.is_finite() => format!("{f:?}"),
+        Bson::Double(f) if f.is_nan() => "NaN".to_owned(),
+        Bson::Double(f) if *f > 0.0 => "Infinity".to_owned(),
+        Bson::Double(_) => "-Infinity".to_owned(),
+        Bson::Boolean(b) => b.to_string(),
+        Bson::Null => "null".to_owned(),
+        Bson::ObjectId(oid) => format!("ObjectId(\"{}\")", oid.to_hex()),
+        Bson::DateTime(d) => match d.try_to_rfc3339_string() {
+            Ok(iso) if (0..253_402_300_800_000).contains(&d.timestamp_millis()) => {
+                format!("ISODate(\"{iso}\")")
+            }
+            _ => format!("new Date({})", d.timestamp_millis()),
+        },
+        Bson::Decimal128(d) => format!("NumberDecimal(\"{d}\")"),
+        Bson::Binary(b) => match uuid(b) {
+            Some(u) => format!("UUID(\"{u}\")"),
+            None => format!("BinData({}, \"{}\")", u8::from(b.subtype), base64(&b.bytes)),
+        },
+        Bson::RegularExpression(r) => {
+            // A slash ends the expression unless escaped.
+            let mut pattern = String::new();
+            let mut escaped = false;
+            for c in r.pattern.as_str().chars() {
+                if c == '/' && !escaped {
+                    pattern.push('\\');
+                }
+                escaped = c == '\\' && !escaped;
+                pattern.push(c);
+            }
+            format!("/{pattern}/{}", r.options)
+        }
+        Bson::Timestamp(t) => format!("Timestamp({}, {})", t.time, t.increment),
+        Bson::MinKey => "MinKey".to_owned(),
+        Bson::MaxKey => "MaxKey".to_owned(),
+        // No form of their own in what the parser reads: Extended JSON.
+        other => json(other),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_in_the_shells_syntax_read_back_the_same() {
+        let v = Bson::Document(doc! {
+            "a": 1, "b.c": 5_i64, "$gt": 1.5, "whole": 2.0,
+            "id": mongodb::bson::oid::ObjectId::parse_str("0123456789abcdef01234567").expect("oid"),
+            "at": mongodb::bson::DateTime::from_millis(0),
+            "d": "1.10".parse::<mongodb::bson::Decimal128>().expect("decimal"),
+            "re": mongodb::bson::Regex { pattern: "^a.b".try_into().expect("a pattern"), options: "i".try_into().expect("options") },
+            "s": "x\"y", "n": null, "list": [1, "two"],
+        });
+        let text = shell(&v, 0, 0);
+        assert!(text.contains("\"b.c\": NumberLong(\"5\")"), "{text}");
+        assert!(text.contains("$gt: 1.5"), "{text}");
+        assert!(text.contains("whole: 2.0"), "{text}");
+        assert!(text.contains("ISODate(\"1970-01-01T00:00:00Z\")"), "{text}");
+        assert!(text.contains("NumberDecimal(\"1.10\")"), "{text}");
+        let back = crate::parse::parse_value(&text).expect("read back");
+        assert_eq!(back, v, "{text}");
+        // A slash in an expression is escaped, once.
+        let re = |p: &str| {
+            shell_line(&Bson::RegularExpression(mongodb::bson::Regex {
+                pattern: p.try_into().expect("a pattern"),
+                options: "".try_into().expect("options"),
+            }))
+        };
+        assert_eq!(re("a/b"), r"/a\/b/");
+        assert_eq!(re(r"a\/b"), r"/a\/b/");
+        // Laid out over lines when long.
+        let long = Bson::Document(doc! {"k": "x".repeat(70), "l": [1, 2]});
+        assert_eq!(
+            shell(&long, 0, 0),
+            format!("{{\n  k: \"{}\",\n  l: [1, 2]\n}}", "x".repeat(70))
+        );
+    }
     use crate::parse::parse_value;
     use mongodb::bson::doc;
 

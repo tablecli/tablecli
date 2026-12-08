@@ -80,7 +80,7 @@ async fn databases(client: &Client, default_db: &str) -> Result<Vec<CatalogEntry
 }
 
 /// Every document of a cursor command's result.
-async fn all(db: &Database, command: Document) -> Result<Vec<Document>> {
+pub(crate) async fn all(db: &Database, command: Document) -> Result<Vec<Document>> {
     let mut cursor = db
         .run_cursor_command(command)
         .await

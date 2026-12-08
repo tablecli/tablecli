@@ -21,6 +21,7 @@
 
 mod catalog;
 mod convert;
+mod ddl;
 pub mod parse;
 pub mod shell;
 
@@ -51,7 +52,7 @@ static INFO: AdapterInfo = AdapterInfo {
     dialect: Dialect::MongoDb,
     capabilities: Capabilities {
         cancel: true,
-        ddl: false,
+        ddl: true,
         transactions: false,
         dashboard: tablecli_core::DashboardSupport::None,
         diagram: false,
@@ -1009,6 +1010,10 @@ impl Connection for MongoConnection {
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
         catalog::children(&self.client, &self.current_database(), parent).await
+    }
+
+    async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {
+        ddl::ddl(&self.client, path).await
     }
 
     fn canceller(&self) -> Option<Canceller> {

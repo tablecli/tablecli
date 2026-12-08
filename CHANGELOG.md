@@ -237,6 +237,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — `s` on a collection shows the statements that would create it again
+
+The MongoDB adapter now provides definitions (`capabilities.ddl`), so `s`
+on a collection or view in the catalog shows, in the shell's syntax its
+parser reads: `use <database>`, then `db.createCollection("name", {…})`
+with every option `listCollections` reports (validator, level and action,
+capped size and max, time series, expiry, collation, clustered index), or
+`db.createView("name", "source", [pipeline], {…})` for a view, then a
+`db.name.createIndex({keys}, {options})` for each index but `_id_` (and
+but a clustered collection's own). Options are given as the server reports
+them, rather than picked one by one, so that nothing is lost; the few
+fields `createIndex` does not take back (`v`, `key`, `ns`) are dropped,
+and a text index's keys are written again from its weights. Values keep
+their types (`NumberLong("…")`, `ISODate("…")`, …), and a statement too
+long for one line is laid out a field a line. These are writes: they are
+shown, and the adapter refuses to run them, as it refuses every write in
+this version. The statements were replayed in `mongosh` against MongoDB 6
+and 7 and recreated the same options and indexes. The diagram stays off
+(`capabilities.diagram` is false, through the plugin too). Tested in the adapter (MongoDB 6, 7, 8), through the plugin
+(the same text as built in) and through the app.
+
 ### 2026-12-09 — The catalog lists a collection's fields, from the same sample
 
 Expanding a MongoDB collection now lists its top-level fields before its

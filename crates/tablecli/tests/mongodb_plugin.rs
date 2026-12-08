@@ -97,6 +97,8 @@ fn describes_itself_as_the_adapter_does() {
     assert_eq!(p.info().dialect, ours.info().dialect);
     assert_eq!(p.info().url_schemes, ["mongodb", "mongodb+srv"]);
     assert!(p.info().capabilities.cancel);
+    assert!(p.info().capabilities.ddl, "s shows the statements");
+    assert!(!p.info().capabilities.diagram);
     assert_eq!(
         p.options().iter().map(|o| o.key).collect::<Vec<_>>(),
         ours.options().iter().map(|o| o.key).collect::<Vec<_>>()
@@ -352,6 +354,13 @@ async fn through_the_plugin() {
         .expect("in process")
         .expect("a collection's");
     assert_eq!(ours.sample, info.sample);
+    // `s`: the statements that would create it again, the same.
+    let theirs = conn.ddl(&path).await.expect("ddl").expect("statements");
+    assert_eq!(Some(theirs.clone()), local.ddl(&path).await.expect("ddl"));
+    assert!(
+        theirs.contains(".createIndex({ok: 1, n: -1}, {name: \"ok_n\"})"),
+        "{theirs}"
+    );
     assert_eq!(
         ours.indexes.iter().map(|i| &i.spec).collect::<Vec<_>>(),
         info.indexes.iter().map(|i| &i.spec).collect::<Vec<_>>()

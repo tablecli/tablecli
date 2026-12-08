@@ -204,7 +204,7 @@ pub fn quote(s: &str) -> String {
 
 /// The collection's name as the shell writes it after `db`:
 /// `.orders`, `.system.profile`, or `.getCollection("my orders")`.
-fn collection_part(name: &str) -> String {
+pub fn collection_part(name: &str) -> String {
     let plain = name.split('.').all(|part| {
         let mut chars = part.chars();
         chars

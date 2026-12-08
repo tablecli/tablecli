@@ -1110,6 +1110,66 @@ async fn structure(url: &str, tag: &str) {
         .expect("under empty");
     assert_eq!(names_of(&nothing), ["Indexes"]);
 
+    // `s`: the statements that would create each again.
+    let ddl = |kind: ObjectKind, name: &str| {
+        let conn = conn.clone();
+        let path = dbp.child(kind, name);
+        async move {
+            conn.ddl(&path)
+                .await
+                .unwrap_or_else(|e| panic!("{path}: {e}"))
+                .unwrap_or_else(|| panic!("{path}: no statements"))
+        }
+    };
+    let people_ddl = ddl(ObjectKind::Collection, "people").await;
+    eprintln!("{tag}:\n{people_ddl}");
+    assert!(
+        people_ddl.starts_with(&format!("use {db}\ndb.createCollection(\"people\")\n")),
+        "{people_ddl}"
+    );
+    for wanted in [
+        "db.people.createIndex({name: 1, age: -1}, {name: \"name_age\", unique: true})",
+        "db.people.createIndex({nickname: 1}, {name: \"nickname_1\", sparse: true})",
+        "db.people.createIndex({age: 1}, {\n  name: \"adults\",\n  \
+         partialFilterExpression: {age: {$gt: 18}}\n})",
+        "db.people.createIndex({createdAt: 1}, {\n  name: \"ttl\",\n  expireAfterSeconds: 3600\n})",
+        "db.people.createIndex({email: 1}, {name: \"email_1\", hidden: true})",
+        "db.people.createIndex({bio: \"text\", title: \"text\"}, {",
+        "db.people.createIndex({loc: \"2dsphere\"}, {",
+        "db.people.createIndex({email: \"hashed\"}, {name: \"email_hashed\"})",
+    ] {
+        assert!(people_ddl.contains(wanted), "{wanted} in\n{people_ddl}");
+    }
+    assert!(!people_ddl.contains("_id_"), "{people_ddl}");
+    let validated_ddl = ddl(ObjectKind::Collection, "validated").await;
+    assert!(
+        validated_ddl.contains("validationLevel: \"moderate\""),
+        "{validated_ddl}"
+    );
+    let log_ddl = ddl(ObjectKind::Collection, "log").await;
+    assert!(log_ddl.contains("capped: true"), "{log_ddl}");
+    let metrics_ddl = ddl(ObjectKind::Collection, "metrics").await;
+    eprintln!("{tag}:\n{metrics_ddl}");
+    assert!(metrics_ddl.contains("timeField: \"ts\""), "{metrics_ddl}");
+    let clustered_ddl = ddl(ObjectKind::Collection, "clustered").await;
+    assert!(
+        clustered_ddl.contains("clusteredIndex:") && !clustered_ddl.contains("createIndex"),
+        "{clustered_ddl}"
+    );
+    let view_ddl = ddl(ObjectKind::View, "adults_view").await;
+    let french_ddl = ddl(ObjectKind::Collection, "french").await;
+    assert!(
+        french_ddl.contains("collation: {") && french_ddl.contains("locale: \"fr\""),
+        "{french_ddl}"
+    );
+    assert_eq!(
+        view_ddl,
+        format!(
+            "use {db}\ndb.createView(\"adults_view\", \"people\", [\n  \
+             {{$match: {{age: {{$gte: 30}}}}}},\n  {{$project: {{name: 1, age: 1}}}}\n])"
+        )
+    );
+
     // A user who may read but not see index sizes or uses: the rest is
     // there, and what isn't says why.
     let _ = run(&conn, "{dropUser: 'structure_reader', $db: 'admin'}", None).await;
