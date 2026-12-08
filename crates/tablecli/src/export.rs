@@ -371,12 +371,18 @@ fn is_valid_json(s: &str) -> bool {
     serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
 }
 
-/// Whether `sql` only reads, so re-running it for a full export is safe.
-/// Conservative: the first keyword must be a read, and no data-changing
-/// keyword may appear anywhere (which also rules out `WITH … DELETE` and
-/// `… RETURNING`). Words inside strings count too; that only means a safe
-/// query is not re-run.
-pub(crate) fn is_read_only(sql: &str) -> bool {
+/// Whether `sql`, in `dialect`, only reads, so re-running it for a full
+/// export is safe. A MongoDB statement is read by its shape, as the
+/// read-only guard reads it (ADR 0022). SQL is read conservatively: the
+/// first keyword must be a read, and no data-changing keyword may appear
+/// anywhere (which also rules out `WITH … DELETE` and `… RETURNING`).
+/// Words inside strings count too; that only means a safe query is not
+/// re-run.
+pub(crate) fn is_read_only(sql: &str, dialect: tablecli_core::Dialect) -> bool {
+    if dialect == tablecli_core::Dialect::MongoDb {
+        return !sql.trim().is_empty()
+            && tablecli_core::read_only_violation(sql, dialect).is_none();
+    }
     let lower = sql.to_ascii_lowercase();
     let mut words = lower
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -564,11 +570,14 @@ impl App {
         let conn = session
             .and_then(|id| self.sessions.get(id))
             .and_then(|s| s.conn.clone());
+        let dialect = session
+            .and_then(|id| self.sessions.get(id))
+            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
         let rerun = conn.is_some()
             && truncated
             && !set.is_viewed()
             && set.pending().count() == 0
-            && is_read_only(&set.sql);
+            && is_read_only(&set.sql, dialect);
         // Running the statement again takes the connection's turn: not in
         // the middle of another tab's run.
         if rerun && let Some(why) = session.and_then(|id| self.busy_with(id)) {
@@ -1301,6 +1310,7 @@ mod tests {
 
     #[test]
     fn only_plain_reads_are_rerun() {
+        let is_read_only = |sql: &str| is_read_only(sql, tablecli_core::Dialect::Postgres);
         assert!(is_read_only("select * from users"));
         assert!(is_read_only("  WITH t AS (select 1) SELECT * FROM t"));
         assert!(is_read_only("values (1), (2)"));
@@ -1312,6 +1322,35 @@ mod tests {
         assert!(!is_read_only("select * into new_table from t"));
         assert!(!is_read_only("call refresh()"));
         assert!(!is_read_only(""));
+    }
+
+    /// A MongoDB statement is re-run when it only reads, by its shape (as
+    /// the read-only guard reads it); SQL words mean nothing to it.
+    #[test]
+    fn mongodb_reads_are_rerun() {
+        let reads = |s: &str| is_read_only(s, tablecli_core::Dialect::MongoDb);
+        for read in [
+            "db.orders.find({status: 'open'}).sort({_id: 1})",
+            "db.orders.aggregate([{$match: {n: {$gt: 1}}}])",
+            "db.getCollection('order items').find()",
+            "{find: 'orders', filter: {}}",
+            "db.runCommand({aggregate: 'orders', pipeline: [], cursor: {}})",
+            "db.orders.find({note: 'insert into t select 1'})",
+        ] {
+            assert!(reads(read), "{read}");
+        }
+        for write in [
+            "db.orders.insertOne({_id: 1})",
+            "db.orders.aggregate([{$out: 'copy'}])",
+            "db.orders.aggregate([{$merge: {into: 'copy'}}])",
+            "{delete: 'orders', deletes: [{q: {}, limit: 0}]}",
+            "db.orders.drop()",
+            "var x = 1",
+            "",
+        ] {
+            assert!(!reads(write), "{write}");
+        }
+        assert!(!is_read_only("select 1", tablecli_core::Dialect::MongoDb));
     }
 
     /// A connected app on a temp SQLite file holding `t(n)` with 1000 rows,

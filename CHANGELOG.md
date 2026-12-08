@@ -234,6 +234,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — A full export re-runs a MongoDB statement that only reads (34.3)
+
+Exporting a result cut at the row limit runs its statement again, with
+no limit, when the statement only reads; otherwise it writes the rows
+loaded and says why. That check read SQL words, so a MongoDB statement
+was never re-run. It now goes through the dialect, as the read-only
+guard does (ADR 0022): a MongoDB statement is re-run when its shape is
+one known to read (`find`, `aggregate` without `$out` or `$merge`, a
+reading command), and SQL is read as before.
+
 ### 2026-12-08 — The JSON tree reads MongoDB's Extended JSON in the shell's syntax (34.3)
 
 A nested document or array of a MongoDB result is a JSON cell in
