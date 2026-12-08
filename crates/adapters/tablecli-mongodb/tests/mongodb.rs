@@ -433,8 +433,15 @@ async fn unreachable_host_is_a_readable_error() {
     .map(|_| ())
     .expect_err("nothing listens on port 1");
     let text = err.to_string();
-    assert!(text.contains("127.0.0.1:1"), "{text}");
-    assert!(text.to_lowercase().contains("refused"), "{text}");
+    assert!(text.contains("no server answered at 127.0.0.1:1"), "{text}");
+    // The reason when the driver has one in time (a refusal is known at
+    // once on Linux and macOS, later than this wait on Windows), else
+    // how long was waited; never the driver's topology.
+    assert!(
+        text.to_lowercase().contains("refused") || text.contains("within 1.5 s"),
+        "{text}"
+    );
+    assert!(!text.contains("Topology"), "{text}");
     assert!(!text.contains("secret-word"), "{text}");
     assert!(started.elapsed() < Duration::from_secs(10));
     eprintln!("{text}");

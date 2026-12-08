@@ -315,6 +315,7 @@ impl Adapter for MongoAdapter {
             .await
             .map_err(|e| Error::Connect(driver_message(&e)))?;
         settings.apply(&mut options, config.secret_str(PASSWORD));
+        let waited = options.server_selection_timeout.unwrap_or_default();
         let transport = transport(options.tls.as_ref());
         let pins = Arc::new(Pins::default());
         let seen = pins.clone();
@@ -329,7 +330,7 @@ impl Adapter for MongoAdapter {
             .database("admin")
             .run_command(doc! {"ping": 1})
             .await
-            .map_err(|e| Error::Connect(connect_message(&e, &settings)))?;
+            .map_err(|e| Error::Connect(connect_message(&e, &settings, waited)))?;
         Ok(Arc::new(MongoConnection {
             client,
             database: settings.database,
@@ -503,22 +504,11 @@ fn driver_message(e: &mongodb::error::Error) -> String {
 /// Why connecting failed. A server that doesn't answer is reported by
 /// the driver with the whole topology it saw; the reason for each server
 /// is what matters.
-fn connect_message(e: &mongodb::error::Error, settings: &Settings) -> String {
+fn connect_message(e: &mongodb::error::Error, settings: &Settings, waited: Duration) -> String {
     use mongodb::error::ErrorKind;
     match e.kind.as_ref() {
         ErrorKind::ServerSelection { message, .. } => {
-            let reasons: Vec<&str> = message
-                .split("Error: ")
-                .skip(1)
-                .filter_map(|r| r.split(", labels").next())
-                .map(|r| r.trim_start_matches("Kind: ").trim())
-                .collect();
-            let what = if reasons.is_empty() {
-                message.as_str().to_owned()
-            } else {
-                reasons.join("; ")
-            };
-            format!("no server answered at {}: {what}", settings.host_list())
+            no_server_message(message, &settings.host_list(), waited)
         }
         ErrorKind::Authentication { message, .. } => {
             let user = settings.user.as_deref().unwrap_or("");
@@ -526,6 +516,27 @@ fn connect_message(e: &mongodb::error::Error, settings: &Settings) -> String {
             format!("{message} (user {user}, authentication database {source})")
         }
         _ => driver_message(e),
+    }
+}
+
+/// The driver's "no available servers" `message` for a person: the reason
+/// it has for each server, or, when it has none yet (on Windows a refused
+/// connection takes longer to be known than a short wait), how long was
+/// `waited`; never the topology it prints.
+fn no_server_message(message: &str, hosts: &str, waited: Duration) -> String {
+    let reasons: Vec<&str> = message
+        .split("Error: ")
+        .skip(1)
+        .filter_map(|r| r.split(", labels").next())
+        .map(|r| r.trim_start_matches("Kind: ").trim())
+        .collect();
+    if reasons.is_empty() {
+        format!(
+            "no server answered at {hosts} within {} s",
+            waited.as_secs_f32()
+        )
+    } else {
+        format!("no server answered at {hosts}: {}", reasons.join("; "))
     }
 }
 
@@ -1213,6 +1224,25 @@ mod tests {
                 &cmd("{aggregate: 'a', pipeline: [], cursor: {}}")
             )
             .is_none()
+        );
+    }
+
+    #[test]
+    fn no_server_says_why_or_how_long() {
+        let refused = "Server selection timeout: No available servers. Topology: { Type: \
+            Single, Servers: [ { Address: 127.0.0.1:1, Type: Unknown, Error: Kind: I/O \
+            error: Connection refused (os error 61), labels: {} } ] }";
+        assert_eq!(
+            no_server_message(refused, "127.0.0.1:1", Duration::from_secs(10)),
+            "no server answered at 127.0.0.1:1: I/O error: Connection refused (os error 61)"
+        );
+        // No reason known yet (as on Windows after a short wait): the
+        // time, not the driver's topology.
+        let unknown = "Server selection timeout: No available servers. Topology: { Type: \
+            Single, Servers: [ { Address: 127.0.0.1:1, Type: Unknown } ] }";
+        assert_eq!(
+            no_server_message(unknown, "127.0.0.1:1", Duration::from_millis(1500)),
+            "no server answered at 127.0.0.1:1 within 1.5 s"
         );
     }
 

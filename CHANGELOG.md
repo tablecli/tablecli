@@ -225,6 +225,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB: a server that does not answer is never reported as the driver's topology
+
+CI's Windows job failed on the test of an unreachable host. The message
+is built from the reason the driver has for each server ("Connection
+refused"); on Windows a refused connection takes about two seconds to be
+known, longer than the test's wait of 1.5 s, so the driver had no reason
+yet and the adapter fell back to the driver's own text, a dump of the
+topology it saw. With no reason the message now says how long was
+waited (`no server answered at 127.0.0.1:1 within 1.5 s`), on every
+system; the test accepts either form and refuses the topology.
+
 ### 2026-12-08 — MongoDB ships as a plugin, by its size (34.1)
 
 Measured as the plan asked, the release build of `tablecli` with the
