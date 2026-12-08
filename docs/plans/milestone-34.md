@@ -18,7 +18,7 @@ database also brings readers that another SQL feature would not.
 | 34.1 | The adapter: connect, the catalog, a command | Done |
 | 34.2 | Queries in the shell's syntax, without JavaScript | Done |
 | 34.3 | Documents in the grid | Done |
-| 34.4 | A collection is browsed: filter, sort, count | To do |
+| 34.4 | A collection is browsed: filter, sort, count | Done |
 | 34.5 | Structure: fields from a sample, indexes, validation | To do |
 | 34.6 | A query's plan as a tree | To do |
 | 34.7 | Completion, documentation, CI | To do |
@@ -251,6 +251,41 @@ Opening a collection from the catalog writes and runs
 Done when: tests through the app (keys pressed, the statement that is
 run, the rows shown) cover each of these on a real server, with fields
 of each type and a field that some documents lack.
+
+Done: the statements that browse a relation are written by the
+dialect's `Browser` in core (ADR 0025); the SQL dialects write exactly
+what they wrote before (compared on 34,944 combinations), MongoDB writes
+shell statements the adapter parses, built in or through the plugin.
+Opening a collection runs `db.orders.find({}).limit(1001)`
+(`getCollection("…")` for an odd name, `getSiblingDB("…")` for another
+database than the session's, which the app follows through `use`). `/`
+reads `field = v`, `!=`/`<>`, `<`, `<=`, `>`, `>=`, `~` (contains), `is
+null`, `is not null` and a bare word; values are written as the field's
+type in the documents shown (`NumberLong`, `NumberDecimal`, `ISODate`,
+`ObjectId`, numbers, booleans, else text), contains as an escaped
+case-insensitive regex, a dotted name as a path; `{…}` is the filter
+itself, refused if anything follows its closing brace, and the parser's
+error is shown with a caret under its place. `is null` is `{f: null}`,
+which also matches documents without the field, as in the shell. `s`,
+`#` and the estimate (`estimatedDocumentCount`) work as on a table; more
+rows re-run the statement with a doubled limit (`.limit(2001)`, …), as
+SQL does: each load reads the earlier documents again (at most about
+twice the documents finally shown in all), and a sort on a field with
+ties may order the ties differently between runs; `skip` would cost the
+same on the server. `_id` is marked `PK` and each field leading an
+index `IX`, from `getIndexes()`, which `table_info` now reads (`I` shows
+the indexes; fields are 34.5). Editing is refused: this version reads
+MongoDB only. `mongodb_tests::a_collection_is_browsed` covers each case
+on a real server, and the plugin's test runs the dialect's statements
+and `table_info` through the plugin. Driving the binary through the
+plugin against MongoDB 7 showed the statements in the editor, the marks,
+`~2.5k` then the exact count, the caret under a bad filter, and the
+refusal on `e`, `a` and `d`; it also showed a bare word searching a
+field of nested documents (now left out) and an empty result showing
+the first hint (now "No rows match the filter"). Left: an exported
+document's fields still follow the column order (noted in 34.3); a
+filter's value is typed from the documents loaded, so a field whose
+type differs in documents not shown is matched as typed.
 
 ## 34.5 Structure: fields from a sample, indexes, validation
 

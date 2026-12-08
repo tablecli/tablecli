@@ -234,6 +234,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — 34.4 done: a collection is browsed with filter, sort and count
+
+The plan's 34.4 is marked done, with what was built and what driving
+the binary through the plugin against MongoDB 7 showed (two things it
+found are fixed in the entries below this one). Left for later: an
+exported document's fields follow the column order, and a filter's
+value is typed from the documents loaded.
+
 ### 2026-12-08 — A browsed collection that no document matches says so
 
 A `find` that returns no document has no fields, so no columns, and the
