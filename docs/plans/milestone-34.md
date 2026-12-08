@@ -17,7 +17,7 @@ database also brings readers that another SQL feature would not.
 |---|---|---|
 | 34.1 | The adapter: connect, the catalog, a command | Done |
 | 34.2 | Queries in the shell's syntax, without JavaScript | Done |
-| 34.3 | Documents in the grid | To do |
+| 34.3 | Documents in the grid | Done |
 | 34.4 | A collection is browsed: filter, sort, count | To do |
 | 34.5 | Structure: fields from a sample, indexes, validation | To do |
 | 34.6 | A query's plan as a tree | To do |
@@ -201,6 +201,34 @@ Done when: a collection whose documents differ (fields missing, nested
 documents, arrays, every BSON type) shows without loss in the grid and
 the JSON tree, and exports to JSON Lines that `mongoimport` reads back
 as the same documents.
+
+Done: the grid takes a column after rows (ADR 0023): core has
+`Value::Absent` and `ResultEvent::ColumnsAdded` (`RowSink::add_columns`),
+the grid, export, headless output and dashboards pad the rows already
+held, and the plugin protocol carries both behind a `documents` flag in
+`hello` (an older host gets the first columns, null for absent, and a
+warning naming the fields left out). MongoDB and DynamoDB both add the
+fields of a later batch or page as columns; an absent cell is a dimmed
+`·`, NULL stays NULL, the row view leaves absent fields out and a JSON
+export leaves them out of the document. Values whose plain JSON would
+lose their type carry their Extended JSON (`Value::Exact`, ADR 0024),
+which JSON and JSON Lines exports write; CSV and the grid keep the text
+shown. The JSON tree reads Extended JSON in the shell's syntax for a
+MongoDB connection, and a full export re-runs a MongoDB statement that
+only reads, through the dialect. A test through the app
+(`mongodb_tests::documents_that_differ`) covers the late column, absent
+against null, the tree on a nested value and on `serverStatus`, CSV and
+JSON Lines exports of a result re-run past the row limit, and imports
+the JSON Lines with `mongoimport` in the container: canonical Extended
+JSON of both collections from `mongosh` (with `promoteValues: false`, or
+a whole double reads as an int) is identical. Driving the binary against
+MongoDB 8 showed the late columns, the absent marks, the message on an
+absent cell, and nested documents and server replies in the tree, with
+`y` copying `NumberLong("5")`. Left: an exported document's fields
+follow the column order, not each document's own; `mongoimport` gives
+the same values but a document whose fields came in another order is
+not byte for byte the same (noted for 34.4, where a collection is
+browsed).
 
 ## 34.4 A collection is browsed: filter, sort, count
 

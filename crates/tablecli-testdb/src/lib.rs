@@ -35,6 +35,41 @@ pub struct TestDb {
     _container: Option<ContainerAsync<GenericImage>>,
 }
 
+impl TestDb {
+    /// Runs `cmd` inside the server's container (the image's own tools,
+    /// such as `mongoimport`) and returns what it printed on stdout.
+    /// `None` when the server isn't a container this test started (a URL
+    /// from the environment); panics if the command fails.
+    pub async fn exec(&self, cmd: &[&str]) -> Option<String> {
+        let container = self._container.as_ref()?;
+        let mut result = container
+            .exec(testcontainers::core::ExecCommand::new(
+                cmd.iter().map(|s| (*s).to_owned()),
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("could not run {cmd:?} in the container: {e}"));
+        let out = result.stdout_to_vec().await.unwrap_or_default();
+        let err = result.stderr_to_vec().await.unwrap_or_default();
+        // Known once Docker has seen the process end, a moment after its
+        // output closes.
+        let mut code = None;
+        for _ in 0..100 {
+            code = result.exit_code().await.ok().flatten();
+            if code.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            code,
+            Some(0),
+            "{cmd:?} failed in the container: {}",
+            String::from_utf8_lossy(&err)
+        );
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Off,

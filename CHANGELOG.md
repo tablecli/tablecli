@@ -234,6 +234,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — Documents that differ tested through the app, with a mongoimport round trip; 34.3 done
+
+One test through the app runs a collection whose documents differ
+(fields missing, null against absent, nested documents and arrays, a
+value of each BSON type `mongoimport` reads) and checks the late
+columns, the absent cells, the JSON tree on a nested value and on a
+server's reply, and CSV and JSON Lines exports of a result re-run past
+the row limit. It then imports the JSON Lines with `mongoimport` inside
+the test's container and compares the two collections as canonical
+Extended JSON from `mongosh`, read with `promoteValues: false`: without
+it the shell turns a whole double into a number and the comparison
+cannot tell `2.0` from `2`. For that the test servers gain
+`TestDb::exec`, which runs a command in the server's container (`None`
+for a server given by URL, where the round trip is skipped).
+
 ### 2026-12-08 — A full export re-runs a MongoDB statement that only reads (34.3)
 
 Exporting a result cut at the row limit runs its statement again, with

@@ -135,6 +135,15 @@ async fn server(db: &str) -> Option<tablecli_testdb::TestDb> {
 /// An app connected to `url` given on the command line, with the extra
 /// option values `extra` (the environment, read-only).
 async fn app_on(url: &str, extra: &[(&str, &str)]) -> (App, UnboundedReceiver<Msg>) {
+    app_with_limit(url, extra, None).await
+}
+
+/// [`app_on`] with the row limit `limit`.
+async fn app_with_limit(
+    url: &str,
+    extra: &[(&str, &str)],
+    limit: Option<u64>,
+) -> (App, UnboundedReceiver<Msg>) {
     let adapter = crate::registry::by_id("mongodb").expect("built in");
     let mut parsed = adapter.parse_target(url).expect("a URL");
     for (k, v) in extra {
@@ -143,7 +152,7 @@ async fn app_on(url: &str, extra: &[(&str, &str)]) -> (App, UnboundedReceiver<Ms
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(
         tx,
-        None,
+        limit,
         None,
         Arc::new(tablecli_store::MemoryStore::default()),
     );
@@ -311,4 +320,295 @@ async fn production_confirms_writes_only() {
     assert_eq!(error(&app), "");
     run_at(&mut app, &mut rx, "db.orders.countDocuments({})", 0).await;
     assert_eq!(first_column(&app), ["6"], "confirmed: it ran");
+}
+
+/// Documents that differ, with a value of every BSON type that has a
+/// form `mongoimport` reads: the 2nd lacks most fields, `nul` is null in
+/// the 1st and absent in the 2nd, `late` and `flag` are first seen in the
+/// second batch. Each document's fields come in the order of the result's
+/// columns, so that a round trip can be compared field order and all.
+const DOCS: &str = "[\
+    {_id: 1, name: 'f\u{ef}rst \"q\"', n32: 1, n64: NumberLong(2), dbl: 1.5, whole: 2.0, \
+     inf: -Infinity, dec: NumberDecimal('1.10'), at: ISODate('2026-12-08T10:30:00.123Z'), \
+     old: new Date(-1), oid: ObjectId('65a1b2c3d4e5f60718293a4b'), \
+     uuid: UUID('123e4567-e89b-12d3-a456-426614174000'), bin: BinData(128, 'aGk='), \
+     re: /^a.b/i, ts: Timestamp(1700000000, 3), lo: MinKey, hi: MaxKey, \
+     nested: {a: NumberLong(5), b: [1, 2.0, 'x', {c: ISODate('2020-01-01T00:00:00Z')}], \
+              d: ObjectId('65a1b2c3d4e5f60718293a4c')}, \
+     arr: [NumberDecimal('2.5'), null, true], empty: {}, none: [], nul: null}, \
+    {_id: 2, name: 'second', n32: -7}, \
+    {_id: 3, name: 'third', n64: NumberLong('9007199254740993'), \
+     late: {deep: {deeper: [NumberLong(1)]}}, flag: false}, \
+    {_id: 4, name: 'fourth', flag: true}]";
+
+/// The columns `DOCS` gives, in order.
+const DOC_COLUMNS: [&str; 22] = [
+    "_id", "name", "n32", "n64", "dbl", "whole", "inf", "dec", "at", "old", "oid", "uuid", "bin",
+    "re", "ts", "lo", "hi", "nested", "arr", "empty", "none", "nul",
+];
+
+/// Waits for the running export to end; its status line.
+async fn exported(app: &mut App, rx: &mut UnboundedReceiver<Msg>) -> String {
+    until(app, rx, "the export", |a| a.export.is_none()).await;
+    match &app.status {
+        Some(Outcome::Info(m)) => m.clone(),
+        other => panic!("export failed: {other:?}"),
+    }
+}
+
+/// A collection whose documents differ, through the app: a column added
+/// when a later batch brings a field, absent told from null, a nested
+/// value in the JSON tree, a server's reply in the tree, and exports: a
+/// result cut at the row limit is re-run (the late fields cross the
+/// streamed export too), and the JSON Lines file, imported with
+/// `mongoimport` into another collection, gives the same documents,
+/// compared as canonical Extended JSON on the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_that_differ() {
+    let db = "tablecli_app_documents";
+    let Some(server) = server(db).await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let parsed = adapter.parse_target(&server.url).expect("a URL");
+    let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
+    let conn = adapter
+        .connect(config.expect("config"))
+        .await
+        .expect("connect");
+    exec(
+        &*conn,
+        &format!("{{insert: 'docs', $db: '{db}', documents: {DOCS}}}"),
+    )
+    .await;
+
+    // The row limit, 3, cuts the 4 documents; batches of 2, so the 3rd
+    // document comes in the second batch with `late` and `flag`.
+    let (mut app, mut rx) = app_with_limit(&server.url, &[], Some(3)).await;
+    run_at(&mut app, &mut rx, &format!("use {db}"), 0).await;
+    let find = "db.runCommand({find: 'docs', sort: {_id: 1}, batchSize: 2})";
+    run_at(&mut app, &mut rx, find, 0).await;
+    assert_eq!(error(&app), "");
+    let set = app.tabs[app.tab].results();
+    let names: Vec<String> = set.columns().iter().map(|c| c.name.clone()).collect();
+    let mut want = DOC_COLUMNS.to_vec();
+    want.extend(["late", "flag"]);
+    assert_eq!(names, want);
+    assert_eq!(set.row_count(), 3);
+    assert!(set.summary.as_ref().is_some_and(|s| s.truncated));
+    let col = |name: &str| names.iter().position(|n| *n == name).expect(name);
+    let text = |row: usize, name: &str| set.shown_value(row, col(name)).to_string();
+    // Absent is not null: `nul` is null in the 1st, absent in the 2nd;
+    // the documents before the late column lack it.
+    assert_eq!(set.shown_value(0, col("nul")), &tablecli_core::Value::Null);
+    assert_eq!(
+        set.shown_value(1, col("nul")),
+        &tablecli_core::Value::Absent
+    );
+    assert_eq!(
+        set.shown_value(0, col("late")),
+        &tablecli_core::Value::Absent
+    );
+    assert_eq!(
+        set.shown_value(2, col("n32")),
+        &tablecli_core::Value::Absent
+    );
+    assert_eq!(text(2, "flag"), "false");
+    // Types keep their meaning in the grid.
+    assert_eq!(text(0, "oid"), "65a1b2c3d4e5f60718293a4b");
+    assert_eq!(text(0, "at"), "2026-12-08 10:30:00.123+00");
+    assert_eq!(text(0, "dec"), "1.10");
+    assert_eq!(text(0, "n64"), "2");
+    assert_eq!(text(2, "n64"), "9007199254740993");
+    assert_eq!(text(0, "uuid"), "123e4567-e89b-12d3-a456-426614174000");
+    assert_eq!(text(0, "re"), "/^a.b/i");
+    assert_eq!(text(0, "ts"), "Timestamp(1700000000, 3)");
+    assert_eq!(text(0, "lo"), "MinKey");
+    assert!(set.shown_value(0, col("n64")).is_numeric());
+    let types: Vec<&str> = ["oid", "at", "dec", "n64", "late"]
+        .iter()
+        .map(|n| set.columns()[col(n)].type_name.as_str())
+        .collect();
+    assert_eq!(types, ["objectId", "date", "decimal", "long", "object"]);
+    // Drawn: NULL, and the absent mark.
+    let nul = col("nul");
+    {
+        let r = app.tabs[app.tab].streaming();
+        for c in (0..nul).chain([nul + 1]) {
+            r.set_hidden(c, true);
+        }
+        let area = ratatui::layout::Rect::new(0, 0, 30, 5);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        r.render(area, &mut buf, &crate::ui::theme::Theme::default());
+        let line = |y: u16| -> String {
+            (0..30)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(line(0), "nul   flag");
+        assert_eq!(line(2), "NULL  ·");
+        assert_eq!(line(3), "·     ·");
+        assert_eq!(line(4), "·     false");
+        for c in (0..nul).chain([nul + 1]) {
+            r.set_hidden(c, false);
+        }
+    }
+    // The row view lists the fields the 2nd document has, not the others.
+    app.tabs[app.tab].streaming().jump_row(1);
+    app.view_row();
+    let Some(Overlay::Cell { text, .. }) = &app.overlay else {
+        panic!("the row view");
+    };
+    let fields: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    assert_eq!(fields, ["_id", "name", "n32"]);
+    app.dismiss_overlays();
+
+    // A nested document in the JSON tree: its Extended JSON values read
+    // in the shell's syntax; a sub-value is copied as shown.
+    {
+        let r = app.tabs[app.tab].streaming();
+        r.jump_row(0);
+        r.jump_col(col("nested"));
+    }
+    app.view_cell();
+    let Some(Overlay::Cell {
+        tree: Some(tree), ..
+    }) = &mut app.overlay
+    else {
+        panic!("a JSON tree for the nested document");
+    };
+    let mut copied = Vec::new();
+    for _ in 0..9 {
+        tree.on_key(KeyCode::Down);
+        if let crate::ui::json_tree::TreeAction::Copy(v, _) = tree.on_key(KeyCode::Char('y')) {
+            copied.push((tree.selected_path(), v));
+        }
+    }
+    let at = |path: &str| {
+        copied
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(at(".a"), Some("NumberLong(\"5\")"), "{copied:?}");
+    assert_eq!(at(".b[1]"), Some("2.0"));
+    assert_eq!(at(".b[3].c"), Some("ISODate(\"2020-01-01T00:00:00Z\")"));
+    assert_eq!(at(".d"), Some("ObjectId(\"65a1b2c3d4e5f60718293a4c\")"));
+    app.dismiss_overlays();
+
+    // A command's reply is one row; its nested counters read as values.
+    run_at(&mut app, &mut rx, "db.runCommand({serverStatus: 1})", 0).await;
+    assert_eq!(app.tabs[app.tab].results().row_count(), 1);
+    let ops = app.tabs[app.tab]
+        .results()
+        .columns()
+        .iter()
+        .position(|c| c.name == "opcounters")
+        .expect("opcounters");
+    app.tabs[app.tab].streaming().jump_col(ops);
+    app.view_cell();
+    let Some(Overlay::Cell {
+        tree: Some(tree), ..
+    }) = &mut app.overlay
+    else {
+        panic!("a JSON tree for opcounters");
+    };
+    tree.on_key(KeyCode::Down);
+    assert_eq!(tree.selected_path(), ".insert");
+    let crate::ui::json_tree::TreeAction::Copy(insert, _) = tree.on_key(KeyCode::Char('y')) else {
+        panic!("copied");
+    };
+    assert!(insert.starts_with("NumberLong(\""), "{insert}");
+    app.dismiss_overlays();
+
+    // Exports of the result cut at the limit: re-run, every document.
+    run_at(&mut app, &mut rx, find, 0).await;
+    let dir = std::env::temp_dir().join(format!(
+        "tablecli-mongodb-export-{}-{}",
+        std::process::id(),
+        tablecli_store::new_profile_id()
+    ));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let jsonl = dir.join("docs.jsonl");
+    app.start_export(&jsonl.display().to_string(), crate::export::Format::Jsonl);
+    let said = exported(&mut app, &mut rx).await;
+    assert!(said.contains("Exported 4 rows"), "{said}");
+    let lines = std::fs::read_to_string(&jsonl).expect("the export");
+    let lines: Vec<&str> = lines.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[1], r#"{"_id":2,"name":"second","n32":-7}"#);
+    assert_eq!(lines[3], r#"{"_id":4,"name":"fourth","flag":true}"#);
+    assert!(
+        lines[0].contains(r#""n64":{"$numberLong": "2"}"#)
+            && lines[0].contains(r#""whole":2.0"#)
+            && lines[0].ends_with(r#""nul":null}"#),
+        "{}",
+        lines[0]
+    );
+    let csv = dir.join("docs.csv");
+    app.start_export(&csv.display().to_string(), crate::export::Format::Csv);
+    exported(&mut app, &mut rx).await;
+    let csv = std::fs::read_to_string(&csv).expect("the export");
+    let mut csv = csv.lines();
+    assert_eq!(
+        csv.next(),
+        Some(want.join(",").as_str()),
+        "the header, with the late fields"
+    );
+    assert!(
+        csv.next()
+            .is_some_and(|l| l.starts_with("1,\"f\u{ef}rst \"\"q\"\"\",1,2,1.5,2,-inf,1.10,")),
+        "the text shown"
+    );
+    // Its batch came before the late columns did, but was still in the
+    // sink's buffer: it has a cell for each.
+    assert_eq!(csv.next(), Some(&*format!("2,second,-7{}", ",".repeat(21))));
+    let _ = csv.next();
+    assert_eq!(
+        csv.next(),
+        Some(&*format!("4,fourth{}true", ",".repeat(22)))
+    );
+
+    // `mongoimport` reads the JSON Lines back as the same documents.
+    let uri = format!(
+        "mongodb://{0}:{0}@localhost:27017/?authSource=admin",
+        tablecli_testdb::MONGODB_USER
+    );
+    let b64 = crate::terminal::base64(&std::fs::read(&jsonl).expect("the export"));
+    let import = format!(
+        "echo {b64} | base64 -d | mongoimport --quiet --uri '{uri}' --db {db} --collection back"
+    );
+    if server.exec(&["bash", "-c", &import]).await.is_some() {
+        // Canonical Extended JSON of each collection, as the server holds
+        // it: without `promoteValues: false` the shell turns a double
+        // that is whole into a number, written back as `$numberInt`.
+        let canonical = |c: &str| {
+            format!(
+                "EJSON.stringify(db.getSiblingDB('{db}').{c}.find({{}}, {{}}, \
+                 {{promoteValues: false}}).sort({{_id: 1}}).toArray(), {{relaxed: false}})"
+            )
+        };
+        let theirs = server
+            .exec(&["mongosh", "--quiet", &uri, "--eval", &canonical("docs")])
+            .await
+            .expect("mongosh");
+        let back = server
+            .exec(&["mongosh", "--quiet", &uri, "--eval", &canonical("back")])
+            .await
+            .expect("mongosh");
+        assert!(
+            theirs.contains(r#""whole":{"$numberDouble":"2.0"}"#)
+                && theirs.contains(r#""n32":{"$numberInt":"1"}"#)
+                && theirs.contains(r#""n64":{"$numberLong":"2"}"#)
+                && theirs.contains("$oid"),
+            "{theirs}"
+        );
+        assert_eq!(back, theirs, "the documents, types and all");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
