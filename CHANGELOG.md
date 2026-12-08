@@ -237,6 +237,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — 34.5 done: a collection's structure
+
+`I` on a MongoDB collection shows its fields from a sample counted on the
+server, its indexes with every option, size and uses, its validation rule
+and options, or what a view is a view of; the catalog lists its fields
+with their types, and `s` the statements that would create it again.
+Tried through the plugin against MongoDB 7 and tested on 6, 7 and 8; the
+plan's "Done:" paragraph says what trying it showed and what is left.
+
 ### 2026-12-09 — A collection's indexes read as columns; an array's element types each with a share
 
 Trying the structure page on a collection with nine indexes showed each

@@ -19,7 +19,7 @@ database also brings readers that another SQL feature would not.
 | 34.2 | Queries in the shell's syntax, without JavaScript | Done |
 | 34.3 | Documents in the grid | Done |
 | 34.4 | A collection is browsed: filter, sort, count | Done |
-| 34.5 | Structure: fields from a sample, indexes, validation | To do |
+| 34.5 | Structure: fields from a sample, indexes, validation | Done |
 | 34.6 | A query's plan as a tree | To do |
 | 34.7 | Completion, documentation, CI | To do |
 
@@ -302,6 +302,51 @@ when the collection is expanded and kept.
 Done when: tested on a real server against collections built for it; a
 sample of an empty collection, and of one whose documents share no
 field, show something sensible.
+
+Done: the server counts the sample (ADR 0026). Core's
+`mongo::fields_statement` is one `aggregate`, a read the guards let
+through: `$sample` of 1,000 documents (as Compass; quick on a large
+collection, where it is a random cursor), five levels of nested
+documents and of documents in arrays (the fields of an array's first
+hundred elements, the types of all of them), each (path, type) counted
+once per document, `maxTimeMS` 20 s. Its rows, a few hundred at most,
+become a `Sample` in core, which keeps the 200 most common fields and
+counts the rest; the plugin protocol is unchanged, as the statement goes
+through `execute`. `table_info` also reads `listCollections` (the
+options, as Extended JSON), `getIndexes()` (each index's whole spec),
+`$collStats` (sizes) and `$indexStats` (uses and since when), and an
+estimate; when sizes or uses are refused, a "Not read" line says what
+and why (`not authorized on shop (the user lacks the indexStats
+privilege)`) and the rest shows. `TableInfo` gained `sample`,
+`collection_options` and `unread`, and `IndexInfo` `spec`, `size` and
+`uses`, which the SQL adapters leave empty. The page lists the fields
+(path with dots, share of documents, types with their shares, arrays as
+`array of …`), the indexes as columns (keys with `text`, `2dsphere`,
+`hashed`; size; uses, their start said once; unique, sparse, partial
+with its filter, TTL, hidden, weights), what a view is a view of and its
+pipeline, the validation rule with its level and action, and every other
+option. The catalog lists a collection's or view's top-level fields with
+their type (or `mixed`) from the same statement, run by the adapter when
+it is expanded and kept until `r`. `s` (the adapter's `ddl`, now a
+capability) shows `use`, `db.createCollection("name", {…})` with the
+options as listed, or `db.createView(…)`, and a `createIndex` for each
+index but `_id_`, in the shell's syntax with each value's type; they are
+shown and refused if run. Tested on MongoDB 6, 7 and 8 in the adapter
+(mixed, nested and array fields, fields some documents lack, each index
+kind and option, validation, capped, time-series, clustered, collated,
+a view, an empty collection, one with no shared field, and a user
+without the privileges), through the plugin (the same sample and
+statements as built in) and through the app. The statements `s` shows
+were replayed in `mongosh` on MongoDB 6 and 7 and recreated the same
+options and indexes. Driving the binary through the plugin against
+MongoDB 7 showed every page as tested, and two things now changed: each
+index row repeated the same "since" time and wrapped, and an array's
+element types gave a share only to the rarer ones. On the way, `s` `s`
+on a browsed table's column sorted the first column on the second press
+(the cursor went back to it on the re-run): the cursor now stays on its
+column by name, on SQL tables and collections alike. Left: a field's
+share is rounded down, so the types of a mixed field can add up to
+99 %; the catalog lists top-level fields only (nested ones are on `I`).
 
 ## 34.6 A query's plan as a tree
 
