@@ -53,13 +53,17 @@ pub enum Kind {
     /// MongoDB's ObjectId.
     ObjectId,
     Text,
+    /// A nested document (not an array, whose elements a comparison
+    /// reaches): a regular expression never matches it.
+    Document,
 }
 
 impl Kind {
     /// The kind of `value`: a [`Value::Exact`] by its JSON
     /// (`{"$oid": …}` is an ObjectId, `{"$numberLong": …}` a long,
     /// `{"$numberDecimal": …}` a decimal, `{"$date": …}` a date), else
-    /// by its variant. Null, absent, JSON and the rest are `Unknown`.
+    /// by its variant; JSON holding an object is a document. Null,
+    /// absent, other JSON and the rest are `Unknown`.
     pub fn of_value(value: &Value) -> Self {
         match value {
             Value::Exact(e) => match extended_json_key(&e.json) {
@@ -76,13 +80,15 @@ impl Kind {
             Value::Bool(_) => Self::Bool,
             Value::Text(_) => Self::Text,
             Value::Date(_) | Value::Timestamp(_) | Value::TimestampTz(_) => Self::Date,
+            Value::Json(j) if j.trim_start().starts_with('{') => Self::Document,
             _ => Self::Unknown,
         }
     }
 
     /// The kind of a column whose type is named so, as MongoDB's `$type`
     /// names them (the MongoDB adapter's column types): `int`, `long`,
-    /// `double`, `decimal`, `bool`, `date`, `objectId`, `string`.
+    /// `double`, `decimal`, `bool`, `date`, `objectId`, `string`,
+    /// `object`.
     pub fn of_type_name(name: &str) -> Self {
         match name {
             "int" => Self::Int,
@@ -93,6 +99,7 @@ impl Kind {
             "date" => Self::Date,
             "objectId" => Self::ObjectId,
             "string" => Self::Text,
+            "object" => Self::Document,
             _ => Self::Unknown,
         }
     }
@@ -537,6 +544,11 @@ mod tests {
         let whole = Value::exact(Value::Float(2.0), "2.0");
         assert_eq!(Kind::of_value(&whole), Kind::Double);
         assert_eq!(Kind::of_type_name("objectId"), Kind::ObjectId);
-        assert_eq!(Kind::of_type_name("object"), Kind::Unknown);
+        assert_eq!(Kind::of_type_name("object"), Kind::Document);
+        assert_eq!(
+            Kind::of_value(&Value::Json(r#"{"a": 1}"#.into())),
+            Kind::Document
+        );
+        assert_eq!(Kind::of_value(&Value::Json("[1]".into())), Kind::Unknown);
     }
 }

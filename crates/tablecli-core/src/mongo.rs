@@ -1520,6 +1520,7 @@ mod tests {
                 field("name", Kind::Text),
                 field("n", Kind::Int),
                 field("note", Kind::Unknown),
+                field("customer", Kind::Document),
             ],
             needle: "ada (x)".into(),
         };

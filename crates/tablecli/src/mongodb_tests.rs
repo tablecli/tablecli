@@ -873,6 +873,8 @@ async fn a_collection_is_browsed() {
         text.starts_with("db.orders.find({$or: [{status: /lovelace/i}, {name: /lovelace/i}"),
         "{text}"
     );
+    // Not in a nested document, which a regular expression never matches.
+    assert!(!text.contains("customer"), "{text}");
     assert_eq!(first_column(&app), ["7"]);
 
     // A filter document with an error: the adapter's parser says where,

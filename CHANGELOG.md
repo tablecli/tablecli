@@ -234,6 +234,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB: a bare word in the filter leaves nested documents out
+
+Trying 34.4 showed `/` with a bare word writing `{customer: /linus/i}`
+for a field holding nested documents, where a regular expression never
+matches. Core's `Kind` has `Document` (a JSON object cell, or a column
+of type `object`), and "contains" across fields leaves such fields out;
+arrays stay in, since a regular expression matches an array holding a
+matching string. A dotted name (`customer.name ~ linus`) reaches inside.
+
 ### 2026-12-08 — A collection's structure page lists its indexes without an empty column list
 
 Since `table_info` reads a MongoDB collection's indexes (for the

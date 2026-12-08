@@ -273,7 +273,7 @@ fn node_kind(node: &crate::ui::json_tree::Node, path: &[&str]) -> Kind {
             Some("\"$numberDecimal\"") => Kind::Decimal,
             Some("\"$date\"") => Kind::Date,
             Some("\"$numberDouble\"") => Kind::Double,
-            _ => Kind::Unknown,
+            _ => Kind::Document,
         },
         (Node::Scalar(s), None) => match s.as_str() {
             "null" => Kind::Unknown,
