@@ -15,7 +15,7 @@ database also brings readers that another SQL feature would not.
 
 | # | Task | Status |
 |---|---|---|
-| 34.1 | The adapter: connect, the catalog, a command | To do |
+| 34.1 | The adapter: connect, the catalog, a command | Done |
 | 34.2 | Queries in the shell's syntax, without JavaScript | To do |
 | 34.3 | Documents in the grid | To do |
 | 34.4 | A collection is browsed: filter, sort, count | To do |
@@ -106,6 +106,27 @@ list the catalog, run `find` and `aggregate` commands past the first
 batch, stop at the row limit without reading the rest, and cancel a
 slow operation; the binary's size is measured with and without the
 driver and the built-in or plugin decision is recorded.
+
+Done: `crates/adapters/tablecli-mongodb` (driver 3.10, bson 3, rustls
+with ring, hickory for `mongodb+srv://`): the value parser
+(`parse.rs`, tested on every prefix and suffix of valid commands and
+20,000 random strings), connecting by URL or saved connection, the
+catalog (databases, collections, views and time-series collections
+marked, `system.` left out, indexes; fields from a sample wait for
+34.5), command documents run in the connection's database or the one
+`$db` names, cursors followed with `getMore` up to the row limit and
+closed with `killCursors`, cancel by `killOp` on the statement's
+`comment`. The feature `mongodb` builds it in (not default). Tried on
+MongoDB 6.0 and 7.0 standalone and an 8.0 single-member replica set,
+all with authentication: a `find` limited to 25 read 26 documents and
+left no cursor on the server; a sleeping `find` and `aggregate` ended
+on the server less than 10 ms after cancel on each version. Trying it
+with `-e` showed that the app's read-only check refuses command
+documents as SQL it doesn't know; 34.2's dialect fixes that. The driver
+adds 2.7 MB to the release binary (16,158,592 to 18,890,560 bytes), so
+MongoDB ships as a plugin
+([ADR 0021](../decisions/0021-mongodb-as-a-plugin.md)); the plugin
+binary and its packaging are a separate step.
 
 ## 34.2 Queries in the shell's syntax, without JavaScript
 

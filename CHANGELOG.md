@@ -225,6 +225,22 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB ships as a plugin, by its size (34.1)
+
+Measured as the plan asked, the release build of `tablecli` with the
+default features is 16,158,592 bytes, and 18,890,560 with `mongodb`
+added (aarch64-apple-darwin, the release profile, one target directory):
+the driver adds 2,731,968 bytes (2.6 MiB, 17 %), past the 1.5 MB the
+plan set. So MongoDB ships beside the binary as a plugin, as DuckDB
+does, and the `mongodb` feature stays for a build with it inside. The
+plugin binary and its place in the release archives are a separate
+step. 34.1 is done; the plan says what trying it showed. Also in
+`docs/adapters.md`, two things adding this adapter found missing: the
+`host` and `port` option names are what give a connection an SSH
+tunnel (and a driver that follows a server to other hosts should not
+then), and a new adapter's schemes go in the registry's `KNOWN` list.
+[ADR 0021](docs/decisions/0021-mongodb-as-a-plugin.md).
+
 ### 2026-12-08 — MongoDB in the binary behind a feature (34.1)
 
 `cargo build --features mongodb` builds the adapter into `tablecli`

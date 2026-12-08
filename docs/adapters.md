@@ -42,6 +42,13 @@ static OPTIONS: &[OptionSpec] = &[
 Options drive the connection form, validation and secret storage. Anything
 marked `OptionKind::Secret` goes to the OS keychain and is never written to disk.
 
+A server reached over TCP should name its options `host` and `port`
+(`OptionKind::Port`): the app then offers an SSH tunnel and a
+before-connect command for it, and connects the adapter to `127.0.0.1`
+and the forwarded port. A driver that would otherwise follow the server
+to other hosts (a replica set's members) should connect to the one host
+it is given in that case.
+
 ## 3. Implement `Adapter`
 
 ```rust
@@ -208,6 +215,10 @@ In `crates/tablecli/src/registry.rs` add one line:
 #[cfg(feature = "mydb")]
 &tablecli_mydb::MyAdapter,
 ```
+
+and, if it has URL schemes or file extensions, its entry in `KNOWN` in
+the same file, so that a build without it says which adapter a target
+needs.
 
 ### …or ship it as a plugin
 

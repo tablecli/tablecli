@@ -30,3 +30,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0018](0018-transport-security-defaults.md) | Encryption follows each database's own default; connections report their transport and remote ones that aren't encrypted or verified get a warning; MySQL `prefer` falls back only when TLS fails | Accepted |
 | [0019](0019-row-limit-on-the-server.md) | A row limit stops the query on MySQL (`sql_select_limit`); SQL Server keeps reading the rest, because `SET ROWCOUNT` changes answers (amends 0012) | Accepted |
 | [0020](0020-dashboard.md) | The dashboard: pages as data from the adapter, a connection of its own on a server (same tunnel, same secrets), nothing polled in the background | Accepted |
+| [0021](0021-mongodb-as-a-plugin.md) | MongoDB ships as a plugin: its driver adds 2.7 MB (17 %) to the release binary, past the 1.5 MB the plan set | Accepted |
