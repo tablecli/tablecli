@@ -31,6 +31,7 @@ mod format;
 mod guard;
 pub mod mongo;
 mod options;
+mod sample;
 mod sink;
 mod structure;
 pub mod temporal;
@@ -53,13 +54,14 @@ pub use error::{Error, Result};
 pub use format::format_sql;
 pub use guard::{READ_ONLY_OPTION, destructive, read_only_violation, transaction_effect};
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
+pub use sample::{MAX_FIELDS, PATH_SEPARATOR, Sample, SampledField};
 pub use sink::{
     BlockingRowSink, DEFAULT_BATCH_SIZE, DEFAULT_CHANNEL_CAPACITY, ExecSummary, MAX_MESSAGE_BYTES,
     MAX_MESSAGES, Message, MessageBudget, ResultEvent, RowSink,
 };
 pub use structure::{
-    ColumnInfo, ForeignKey, IncomingKey, IndexInfo, TableInfo, UnsafeLiteral, collect_rows,
-    quote_literal, referencing, sql_literal, table_info,
+    ColumnInfo, ForeignKey, IncomingKey, IndexInfo, IndexUses, TableInfo, UnsafeLiteral,
+    collect_rows, quote_literal, referencing, sql_literal, table_info,
 };
 pub use tokens::{Token, TokenKind, is_bare_identifier, keywords, tokenize, type_names};
 pub use url::ServerUrl;

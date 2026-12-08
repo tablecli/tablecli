@@ -237,6 +237,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A collection's structure is read: fields from a sample, indexes in full, settings
+
+Plan 34.5. `table_info` on a MongoDB collection or view now reads, besides
+its indexes: its fields from a sample of 1,000 documents (each path, its
+types with the documents that have each, the documents that have it,
+an array's element types; how many were sampled and the collection's
+estimate), counted on the server by an `aggregate` that core writes
+(`mongo::fields_statement`), so the documents never travel and the
+plugin protocol stays as it is; each index's description from
+`listIndexes`, its size (`$collStats`) and its uses since the server
+started (`$indexStats`); and the collection's options from
+`listCollections` (validation, capped, time series, collation, clustered
+index, a view's source and pipeline). `TableInfo` gains `sample`,
+`collection_options` and `unread`, `IndexInfo` gains `spec`, `size` and
+`uses`; the SQL adapters fill none of them. A part the server refuses
+(`$collStats` and `$indexStats` need privileges a reader may lack) is a
+line in `unread` naming the privilege, and the rest is read. The
+trade-offs (the server counts, settings stay Extended JSON for the page
+to show) are in [ADR 0026](docs/decisions/0026-a-collections-structure.md).
+Tested on MongoDB 6, 7 and 8 with collections built for it, and a user
+without either privilege. The page shows none of it yet (next entries).
+
 ### 2026-12-09 — The cursor stays on its column when a browsed table runs again
 
 On a browsed table, `s` on the third column sorted by it, but the rows

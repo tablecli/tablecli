@@ -734,6 +734,379 @@ async fn shell_forms(url: &str, db: &str) {
     assert!(e.contains("isn't a database's name"), "{e}");
 }
 
+/// `url` with the user and password `user:password` instead of its own.
+fn as_user(url: &str, user: &str) -> String {
+    let (scheme, rest) = url.split_once("://").expect("a URL");
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    format!("{scheme}://{user}@{rest}")
+}
+
+/// A collection's structure (`I`), from collections built for it: fields
+/// of mixed types, nested documents, arrays, fields some documents lack;
+/// an index of each kind and option; a validation rule; a capped, a
+/// time-series, a clustered collection, one with a collation, a view; an
+/// empty collection and one whose documents share no field; and a user
+/// without the privileges for `$collStats` and `$indexStats`.
+async fn structure(url: &str, tag: &str) {
+    use tablecli_core::{Dialect, Sample, TableInfo, table_info};
+    let conn = tablecli_testdb::eventually(|| connect_with(url, &[])).await;
+    let db = format!("tablecli_structure_{tag}");
+    let at = |sql: &str| sql.replacen('{', &format!("{{$db: '{db}', "), 1);
+    ok(&conn, &at("{dropDatabase: 1}")).await;
+    // 40 people: `age` an int in three quarters and a string in the rest,
+    // `nickname` in one in four, `note` null in one in five, `address`
+    // nested two levels, `tags` an array of strings and ints, `items` an
+    // array of documents, `loc` a point.
+    let people: Vec<String> = (0..40)
+        .map(|i| {
+            let age = if i % 4 == 3 {
+                format!("'{}'", 20 + i)
+            } else {
+                (20 + i).to_string()
+            };
+            let mut doc = format!(
+                "{{_id: {i}, name: 'p{i}', email: 'p{i}@example.com', age: {age}, \
+                 address: {{city: 'C{}', geo: {{lat: {i}.5, lng: 1}}}}, \
+                 tags: ['a', {i}], items: [{{sku: 's{i}', qty: {}}}, {{sku: 't'}}], \
+                 bio: 'about p{i}', title: 'T', createdAt: ISODate('2026-12-01T00:00:00Z'), \
+                 loc: {{type: 'Point', coordinates: [{i}, 1]}}",
+                i % 3,
+                if i % 2 == 0 { "NumberInt(1)" } else { "1.5" }
+            );
+            if i % 4 == 0 {
+                doc.push_str(", nickname: 'n'");
+            }
+            if i % 5 == 0 {
+                doc.push_str(", note: null");
+            }
+            doc.push('}');
+            doc
+        })
+        .collect();
+    ok(
+        &conn,
+        &at(&format!(
+            "{{insert: 'people', documents: [{}]}}",
+            people.join(", ")
+        )),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{createIndexes: 'people', indexes: [\
+             {key: {name: 1, age: -1}, name: 'name_age', unique: true}, \
+             {key: {nickname: 1}, name: 'nickname_1', sparse: true}, \
+             {key: {age: 1}, name: 'adults', partialFilterExpression: {age: {$gt: 18}}}, \
+             {key: {createdAt: 1}, name: 'ttl', expireAfterSeconds: 3600}, \
+             {key: {email: 1}, name: 'email_1', hidden: true}, \
+             {key: {bio: 'text', title: 'text'}, name: 'words', weights: {title: 5}}, \
+             {key: {loc: '2dsphere'}, name: 'loc_2dsphere'}, \
+             {key: {email: 'hashed'}, name: 'email_hashed'}]}"),
+    )
+    .await;
+    // Use an index, so that it has a count.
+    ok(
+        &conn,
+        &at("{find: 'people', filter: {name: 'p1'}, hint: 'name_age'}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at(
+            "{create: 'validated', validator: {$jsonSchema: {bsonType: 'object', \
+             required: ['name'], properties: {name: {bsonType: 'string'}}}}, \
+             validationLevel: 'moderate', validationAction: 'warn'}",
+        ),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{insert: 'validated', documents: [{name: 'ok'}]}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{create: 'log', capped: true, size: 1048576, max: 100}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{insert: 'log', documents: [{m: 'one'}, {m: 'two'}]}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at(
+            "{create: 'metrics', timeseries: {timeField: 'ts', metaField: 'sensor', \
+             granularity: 'minutes'}, expireAfterSeconds: 86400}",
+        ),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{insert: 'metrics', documents: [\
+             {ts: ISODate('2026-12-01T00:00:00Z'), sensor: {id: 1}, v: 1.5}, \
+             {ts: ISODate('2026-12-01T00:01:00Z'), sensor: {id: 2}, v: 2}]}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{create: 'clustered', clusteredIndex: {key: {_id: 1}, unique: true}}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{create: 'french', collation: {locale: 'fr', strength: 2}}"),
+    )
+    .await;
+    ok(
+        &conn,
+        &at("{create: 'adults_view', viewOn: 'people', \
+             pipeline: [{$match: {age: {$gte: 30}}}, {$project: {name: 1, age: 1}}]}"),
+    )
+    .await;
+    ok(&conn, &at("{create: 'empty'}")).await;
+    ok(
+        &conn,
+        &at("{insert: 'loose', documents: [{_id: 1, a: 1}, {_id: 2, b: 'x'}, {_id: 3, c: [1]}]}"),
+    )
+    .await;
+
+    let dbp = ObjectPath::root().child(ObjectKind::Database, &db);
+    let info = |conn: Arc<dyn Connection>, kind: ObjectKind, name: &str| {
+        let path = dbp.child(kind, name);
+        async move {
+            table_info(conn.as_ref(), Dialect::MongoDb, &path)
+                .await
+                .unwrap_or_else(|e| panic!("{path}: {e}"))
+                .unwrap_or_else(|| panic!("{path}: no structure"))
+        }
+    };
+    let sample = |info: &TableInfo| -> Sample { *info.sample.clone().expect("a sample") };
+    let field = |s: &Sample, name: &str| {
+        s.fields
+            .iter()
+            .find(|f| f.name() == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no field {name} in {:?}", s.fields))
+    };
+    let index = |info: &TableInfo, name: &str| {
+        info.indexes
+            .iter()
+            .find(|i| i.name == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no index {name} in {:?}", info.indexes))
+    };
+    let pairs = |list: &[(String, u64)]| -> Vec<(String, u64)> { list.to_vec() };
+    let owned = |list: &[(&str, u64)]| -> Vec<(String, u64)> {
+        list.iter().map(|(t, n)| ((*t).to_owned(), *n)).collect()
+    };
+
+    // Fields: all 40 documents sampled, of 40.
+    let p = info(conn.clone(), ObjectKind::Collection, "people").await;
+    assert!(p.unread.is_empty(), "{:?}", p.unread);
+    let s = sample(&p);
+    assert_eq!((s.documents, s.estimate), (40, Some(40)));
+    assert_eq!(s.fields[0].name(), "_id");
+    let age = field(&s, "age");
+    assert_eq!(age.documents, 40);
+    assert_eq!(pairs(&age.types), owned(&[("int", 30), ("string", 10)]));
+    assert_eq!(age.type_label(), "mixed");
+    assert_eq!(field(&s, "nickname").documents, 10);
+    assert_eq!(pairs(&field(&s, "note").types), owned(&[("null", 8)]));
+    assert_eq!(field(&s, "address.geo.lat").types[0].0, "double");
+    assert_eq!(field(&s, "address.geo").type_label(), "object");
+    let tags = field(&s, "tags");
+    assert_eq!(tags.type_label(), "array");
+    assert_eq!(pairs(&tags.elements), owned(&[("int", 40), ("string", 40)]));
+    assert_eq!(
+        pairs(&field(&s, "items").elements),
+        owned(&[("object", 40)])
+    );
+    // A field of the documents in an array: in all 40, a double in half
+    // of them and an int in the other half.
+    assert_eq!(
+        pairs(&field(&s, "items.qty").types),
+        owned(&[("double", 20), ("int", 20)])
+    );
+    assert_eq!(field(&s, "items.sku").documents, 40);
+    // Nested past nothing: geo's fields are listed, the sample's depth
+    // isn't reached.
+    assert!(s.fields.iter().all(|f| f.path.len() <= 3), "{:?}", s.fields);
+
+    // Indexes: each kind and option, with sizes and uses.
+    assert_eq!(p.indexes.len(), 9, "{:?}", p.indexes);
+    let id = index(&p, "_id_");
+    assert!(id.primary && id.size.is_some_and(|n| n > 0), "{id:?}");
+    let name_age = index(&p, "name_age");
+    assert!(name_age.unique);
+    assert_eq!(name_age.columns, ["name", "age"]);
+    assert!(
+        name_age
+            .uses
+            .as_ref()
+            .is_some_and(|u| u.ops >= 1 && u.since.is_some()),
+        "{name_age:?}"
+    );
+    let spec = |name: &str| index(&p, name).spec.unwrap_or_default();
+    assert!(
+        spec("nickname_1").contains(r#""sparse": true"#),
+        "{}",
+        spec("nickname_1")
+    );
+    assert!(
+        spec("adults").contains(r#""partialFilterExpression": {"age": {"$gt": 18}}"#),
+        "{}",
+        spec("adults")
+    );
+    assert!(
+        spec("ttl").contains(r#""expireAfterSeconds": 3600"#),
+        "{}",
+        spec("ttl")
+    );
+    assert!(
+        spec("email_1").contains(r#""hidden": true"#),
+        "{}",
+        spec("email_1")
+    );
+    assert!(
+        spec("words").contains(r#""weights": {"#),
+        "{}",
+        spec("words")
+    );
+    assert!(
+        spec("loc_2dsphere").contains(r#""loc": "2dsphere""#),
+        "{}",
+        spec("loc_2dsphere")
+    );
+    assert!(
+        spec("email_hashed").contains(r#""email": "hashed""#),
+        "{}",
+        spec("email_hashed")
+    );
+    assert_eq!(p.collection_options, None, "no options");
+
+    // Validation.
+    let v = info(conn.clone(), ObjectKind::Collection, "validated").await;
+    let options = v.collection_options.clone().unwrap_or_default();
+    assert!(options.contains(r#""$jsonSchema""#), "{options}");
+    assert!(
+        options.contains(r#""validationLevel": "moderate""#),
+        "{options}"
+    );
+    assert!(
+        options.contains(r#""validationAction": "warn""#),
+        "{options}"
+    );
+
+    // Capped, time series, clustered, collation.
+    let log = info(conn.clone(), ObjectKind::Collection, "log").await;
+    let options = log.collection_options.clone().unwrap_or_default();
+    assert!(options.contains(r#""capped": true"#), "{options}");
+    assert!(options.contains(r#""max": 100"#), "{options}");
+    assert_eq!(sample(&log).documents, 2);
+    let metrics = info(conn.clone(), ObjectKind::Collection, "metrics").await;
+    let options = metrics.collection_options.clone().unwrap_or_default();
+    assert!(options.contains(r#""timeField": "ts""#), "{options}");
+    assert!(options.contains(r#""granularity": "minutes""#), "{options}");
+    let m = sample(&metrics);
+    assert_eq!(m.documents, 2, "{:?} {:?}", m, metrics.unread);
+    assert_eq!(field(&m, "sensor.id").documents, 2);
+    eprintln!("{tag}: time series unread: {:?}", metrics.unread);
+    let clustered = info(conn.clone(), ObjectKind::Collection, "clustered").await;
+    let options = clustered.collection_options.clone().unwrap_or_default();
+    assert!(options.contains(r#""clusteredIndex""#), "{options}");
+    let french = info(conn.clone(), ObjectKind::Collection, "french").await;
+    let options = french.collection_options.clone().unwrap_or_default();
+    assert!(options.contains(r#""locale": "fr""#), "{options}");
+
+    // A view: what it is a view of and its pipeline, its fields; no
+    // indexes.
+    let view = info(conn.clone(), ObjectKind::View, "adults_view").await;
+    let options = view.collection_options.clone().unwrap_or_default();
+    assert!(options.contains(r#""viewOn": "people""#), "{options}");
+    assert!(options.contains(r#""pipeline""#), "{options}");
+    assert!(view.indexes.is_empty());
+    assert!(view.unread.is_empty(), "{:?}", view.unread);
+    let vs = sample(&view);
+    assert_eq!(vs.documents, 22, "int ages from 30: strings compare apart");
+    assert_eq!(
+        vs.fields.iter().map(|f| f.name()).collect::<Vec<_>>(),
+        ["_id", "age", "name"]
+    );
+
+    // Empty, and documents that share no field.
+    let empty = info(conn.clone(), ObjectKind::Collection, "empty").await;
+    assert_eq!(
+        sample(&empty),
+        Sample {
+            estimate: Some(0),
+            ..Sample::default()
+        }
+    );
+    assert_eq!(empty.indexes.len(), 1);
+    let loose = info(conn.clone(), ObjectKind::Collection, "loose").await;
+    let l = sample(&loose);
+    assert_eq!(
+        l.fields
+            .iter()
+            .map(|f| (f.name(), f.documents))
+            .collect::<Vec<_>>(),
+        [
+            ("_id".to_owned(), 3),
+            ("a".to_owned(), 1),
+            ("b".to_owned(), 1),
+            ("c".to_owned(), 1)
+        ]
+    );
+
+    // A user who may read but not see index sizes or uses: the rest is
+    // there, and what isn't says why.
+    let _ = run(&conn, "{dropUser: 'structure_reader', $db: 'admin'}", None).await;
+    let _ = run(&conn, "{dropRole: 'structure_reading', $db: 'admin'}", None).await;
+    ok(
+        &conn,
+        &format!(
+            "{{createRole: 'structure_reading', $db: 'admin', roles: [], privileges: [\
+             {{resource: {{db: '{db}', collection: ''}}, \
+             actions: ['find', 'listCollections', 'listIndexes']}}]}}"
+        ),
+    )
+    .await;
+    ok(
+        &conn,
+        "{createUser: 'structure_reader', $db: 'admin', pwd: 'reading', roles: ['structure_reading']}",
+    )
+    .await;
+    let reader = connect_with(&as_user(url, "structure_reader:reading"), &[])
+        .await
+        .expect("the reader connects");
+    let r = info(reader.clone(), ObjectKind::Collection, "people").await;
+    assert_eq!(r.indexes.len(), 9);
+    assert!(
+        r.indexes
+            .iter()
+            .all(|i| i.size.is_none() && i.uses.is_none())
+    );
+    assert_eq!(sample(&r).documents, 40);
+    assert_eq!(r.unread.len(), 2, "{:?}", r.unread);
+    assert!(
+        r.unread[0].starts_with("Index sizes ($collStats): "),
+        "{:?}",
+        r.unread
+    );
+    assert!(
+        r.unread[1].starts_with("Index uses ($indexStats): "),
+        "{:?}",
+        r.unread
+    );
+    assert!(r.unread.iter().all(|u| !u.contains('{')), "{:?}", r.unread);
+    eprintln!("{tag}: {:?}", r.unread);
+    ok(&conn, "{dropUser: 'structure_reader', $db: 'admin'}").await;
+    ok(&conn, "{dropRole: 'structure_reading', $db: 'admin'}").await;
+    ok(&conn, &at("{dropDatabase: 1}")).await;
+}
+
 fn names_of(entries: &[tablecli_core::CatalogEntry]) -> Vec<&str> {
     entries.iter().map(|e| e.name.as_str()).collect()
 }
@@ -744,6 +1117,7 @@ async fn mongodb_6() {
         return;
     };
     scenario(&server.url, "v6").await;
+    structure(&server.url, "v6").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -752,6 +1126,7 @@ async fn mongodb_7() {
         return;
     };
     scenario(&server.url, "v7").await;
+    structure(&server.url, "v7").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -764,6 +1139,7 @@ async fn mongodb_8_replica_set() {
             || std::env::var("TABLECLI_TEST_MONGODB_REPLICA_SET_URL").is_ok()
     );
     scenario(&server.url, "v8rs").await;
+    structure(&server.url, "v8rs").await;
     // Connected as a set: the driver found the member from the server's
     // own list, and it is the primary.
     let conn = connect_with(&server.url, &[]).await.expect("connect");

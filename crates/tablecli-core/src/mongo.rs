@@ -264,6 +264,153 @@ pub(crate) fn indexes_statement(path: &crate::catalog::ObjectPath) -> Option<Str
     ))
 }
 
+/// The collection or view at `path` as the shell names it in its
+/// database: `db.getSiblingDB("shop").orders`.
+fn collection_target(path: &crate::catalog::ObjectPath) -> Option<String> {
+    use crate::catalog::ObjectKind;
+    let db = path.find(ObjectKind::Database)?;
+    let name = path
+        .find(ObjectKind::Collection)
+        .or_else(|| path.find(ObjectKind::View))?;
+    Some(format!(
+        "db.getSiblingDB({}){}",
+        quote(db),
+        collection_part(name)
+    ))
+}
+
+/// Documents a collection's fields are read from ([`fields_statement`]).
+/// Compass samples as many. `$sample` picks them with a random cursor
+/// when they are fewer than 5 % of the collection (a thousand random
+/// reads, whatever its size), and otherwise reads the collection, which
+/// is then under 20,000 documents: quick either way.
+pub const SAMPLE_SIZE: u64 = 1000;
+
+/// Levels of nested documents a sample describes: `a.b.c.d.e` is listed,
+/// the fields inside `e` are not (`e` is an `object`).
+pub const SAMPLE_DEPTH: usize = 5;
+
+/// Elements of an array whose documents' fields a sample describes; the
+/// types of the elements are those of all of them.
+const SAMPLE_ELEMENTS: usize = 100;
+
+/// How long the server may take over a sample, in milliseconds: a view
+/// computes its documents first.
+const SAMPLE_TIME_MS: u64 = 20_000;
+
+/// The statement that describes the fields of the collection or view at
+/// `path` from [`SAMPLE_SIZE`] documents picked at random: an `aggregate`
+/// (a read) whose rows are `path`, `type`, `n` as
+/// [`crate::Sample::from_rows`] reads them. The server does the counting,
+/// so a thousand documents never travel, and a plugin's connection answers
+/// it as any other.
+///
+/// Each document becomes a list of (path, value) still to look at, and a
+/// list of (path, type) seen; each of [`SAMPLE_DEPTH`] passes types the
+/// values and puts the fields of documents (and of documents in arrays)
+/// in the list to look at. The pairs a document has are counted once per
+/// document.
+pub fn fields_statement(path: &crate::catalog::ObjectPath) -> Option<String> {
+    let target = collection_target(path)?;
+    let sep = quote(&crate::sample::PATH_SEPARATOR.to_string());
+    // The fields of the document `doc` as (path, value) under `$$p`.
+    let fields_of = |doc: &str| {
+        format!(
+            r#"{{"$map": {{"input": {{"$objectToArray": {doc}}}, "as": "c", "in": {{"p": {{"$concat": ["$$p", {sep}, "$$c.k"]}}, "v": "$$c.v"}}}}}}"#
+        )
+    };
+    let object = fields_of(r#""$$v""#);
+    let element = fields_of(r#""$$this""#);
+    // Each value typed, each field marked present, and an array's elements
+    // typed (all of them) and marked present.
+    let seen = r#"{"$concatArrays": ["$o",
+      {"$map": {"input": "$q", "in": {"p": "$$this.p", "t": {"$type": "$$this.v"}}}},
+      {"$map": {"input": "$q", "in": {"p": "$$this.p", "t": ""}}},
+      {"$reduce": {"input": "$q", "initialValue": [], "in": {"$concatArrays": ["$$value",
+        {"$cond": [{"$isArray": "$$this.v"},
+          {"$let": {"vars": {"p": "$$this.p", "ts": {"$setUnion": [{"$map": {"input": "$$this.v", "in": {"$type": "$$this"}}}]}},
+            "in": {"$concatArrays": [
+              {"$cond": [{"$gt": [{"$size": "$$ts"}, 0]}, [{"p": "$$p", "t": "[]"}], []]},
+              {"$map": {"input": "$$ts", "in": {"p": "$$p", "t": {"$concat": ["[]", "$$this"]}}}}]}}},
+          []]}]}}}]}"#;
+    // The fields of each document, and of the documents in each array.
+    let next = format!(
+        r#"{{"$reduce": {{"input": "$q", "initialValue": [], "in": {{"$concatArrays": ["$$value",
+      {{"$let": {{"vars": {{"p": "$$this.p", "v": "$$this.v"}}, "in": {{"$switch": {{"branches": [
+        {{"case": {{"$eq": [{{"$type": "$$v"}}, "object"]}}, "then": {object}}},
+        {{"case": {{"$isArray": "$$v"}}, "then": {{"$reduce": {{"input": {{"$slice": ["$$v", {SAMPLE_ELEMENTS}]}}, "initialValue": [], "in": {{"$concatArrays": ["$$value",
+          {{"$cond": [{{"$eq": [{{"$type": "$$this"}}, "object"]}}, {element}, []]}}]}}}}}}}}],
+        "default": []}}}}}}}}]}}}}}}"#
+    );
+    let pass = format!(r#"{{"$set": {{"o": {seen}, "q": {next}}}}}"#);
+    let passes = vec![pass; SAMPLE_DEPTH].join(",\n  ");
+    // Spaces left by the layout above go (none is in a string of it).
+    let compact = |s: String| {
+        let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        s.replace("[ ", "[").replace(" ]", "]")
+    };
+    let pipeline = compact(format!(
+        r##"[
+  {{"$sample": {{"size": {SAMPLE_SIZE}}}}},
+  {{"$project": {{"_id": 0, "q": {{"$map": {{"input": {{"$objectToArray": "$$ROOT"}}, "in": {{"p": "$$this.k", "v": "$$this.v"}}}}}}, "o": {{"$literal": [{{"p": "", "t": "#"}}]}}}}}},
+  {passes},
+  {{"$project": {{"o": {{"$setUnion": ["$o"]}}}}}},
+  {{"$unwind": "$o"}},
+  {{"$group": {{"_id": "$o", "n": {{"$sum": 1}}}}}},
+  {{"$project": {{"_id": 0, "path": "$_id.p", "type": "$_id.t", "n": "$n"}}}}
+]"##
+    ));
+    Some(format!(
+        "{target}.aggregate({pipeline}, {{maxTimeMS: {SAMPLE_TIME_MS}}})"
+    ))
+}
+
+/// The statement counting the documents of the collection or view at
+/// `path` as the collection's own metadata says (quick, an estimate).
+pub(crate) fn estimate_statement(path: &crate::catalog::ObjectPath) -> Option<String> {
+    Some(format!(
+        "{}.estimatedDocumentCount()",
+        collection_target(path)?
+    ))
+}
+
+/// The statement reading the collection's settings at `path` (options,
+/// validation, what a view is a view of): one row of `listCollections`.
+pub(crate) fn options_statement(path: &crate::catalog::ObjectPath) -> Option<String> {
+    use crate::catalog::ObjectKind;
+    let db = path.find(ObjectKind::Database)?;
+    let name = path
+        .find(ObjectKind::Collection)
+        .or_else(|| path.find(ObjectKind::View))?;
+    Some(format!(
+        "db.getSiblingDB({}).runCommand({{listCollections: 1, filter: {{name: {}}}}})",
+        quote(db),
+        quote(name)
+    ))
+}
+
+/// The statement reading each index's size on disk (`$collStats`): rows
+/// of `_id` (the index's name) and `size` in bytes, summed over shards.
+pub(crate) fn index_sizes_statement(path: &crate::catalog::ObjectPath) -> Option<String> {
+    Some(format!(
+        "{}.aggregate([{{$collStats: {{storageStats: {{}}}}}}, \
+         {{$project: {{_id: 0, s: {{$objectToArray: \"$storageStats.indexSizes\"}}}}}}, \
+         {{$unwind: \"$s\"}}, {{$group: {{_id: \"$s.k\", size: {{$sum: \"$s.v\"}}}}}}])",
+        collection_target(path)?
+    ))
+}
+
+/// The statement reading how often each index was used since its server
+/// started (`$indexStats`): rows of `_id` (the index's name), `ops` and
+/// `since`, summed over the servers that answer.
+pub(crate) fn index_uses_statement(path: &crate::catalog::ObjectPath) -> Option<String> {
+    Some(format!(
+        "{}.aggregate([{{$indexStats: {{}}}}, {{$group: {{_id: \"$name\", \
+         ops: {{$sum: \"$accesses.ops\"}}, since: {{$min: \"$accesses.since\"}}}}}}])",
+        collection_target(path)?
+    ))
+}
+
 /// The top-level keys of the document `json` (JSON or the shell's
 /// syntax), in order: an index's fields from its `key`. A key with an
 /// escape in it is left out.
@@ -1578,6 +1725,49 @@ mod tests {
         assert_eq!(
             indexes_statement(&collection("shop", "my orders")).as_deref(),
             Some("db.getSiblingDB(\"shop\").getCollection(\"my orders\").getIndexes()")
+        );
+    }
+
+    /// The structure's statements read, and only read: the app's guard
+    /// lets each through on a read-only connection.
+    #[test]
+    fn structure_statements_read() {
+        let odd = collection("shop", "my  orders");
+        let fields = fields_statement(&odd).expect("a statement");
+        assert!(
+            fields.starts_with(
+                "db.getSiblingDB(\"shop\").getCollection(\"my  orders\").aggregate([{\"$sample\": {\"size\": 1000}}"
+            ),
+            "{fields}"
+        );
+        assert!(fields.ends_with("], {maxTimeMS: 20000})"), "{fields}");
+        assert!(
+            fields.contains(r#""\u0000""#),
+            "the path separator, escaped"
+        );
+        let view = crate::catalog::ObjectPath::root()
+            .child(crate::catalog::ObjectKind::Database, "shop")
+            .child(crate::catalog::ObjectKind::View, "open");
+        assert!(
+            fields_statement(&view)
+                .is_some_and(|s| s.starts_with("db.getSiblingDB(\"shop\").open.aggregate("))
+        );
+        assert_eq!(indexes_statement(&view), None, "a view has no indexes");
+        for statement in [
+            fields,
+            estimate_statement(&odd).expect("estimate"),
+            options_statement(&odd).expect("options"),
+            index_sizes_statement(&odd).expect("sizes"),
+            index_uses_statement(&odd).expect("uses"),
+        ] {
+            assert_eq!(read_only_violation(&statement), None, "{statement}");
+            assert_eq!(split(&statement).len(), 1, "{statement}");
+        }
+        assert_eq!(
+            options_statement(&odd).as_deref(),
+            Some(
+                "db.getSiblingDB(\"shop\").runCommand({listCollections: 1, filter: {name: \"my  orders\"}})"
+            )
         );
     }
 

@@ -492,6 +492,7 @@ mod tests {
                 columns: vec!["_id".into()],
                 unique: true,
                 primary: true,
+                ..Default::default()
             }],
             ..Default::default()
         };

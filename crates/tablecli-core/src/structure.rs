@@ -28,7 +28,7 @@ pub struct ColumnInfo {
 }
 
 /// An index.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexInfo {
     pub name: String,
     /// Column names (or expressions), in index order.
@@ -36,6 +36,26 @@ pub struct IndexInfo {
     pub unique: bool,
     /// The primary key's index.
     pub primary: bool,
+    /// The index as its database describes it, as relaxed Extended JSON
+    /// (MongoDB: a document of `listIndexes`, with its keys and their
+    /// kinds, and options such as `sparse`, `partialFilterExpression`,
+    /// `expireAfterSeconds`, `hidden`), for the structure page to show.
+    pub spec: Option<String>,
+    /// Its size on disk in bytes, when the database says.
+    pub size: Option<u64>,
+    /// How often it was used since its server started, when the database
+    /// says (MongoDB's `$indexStats`).
+    pub uses: Option<IndexUses>,
+}
+
+/// How often an index was used ([`IndexInfo::uses`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct IndexUses {
+    /// Operations that used it.
+    pub ops: u64,
+    /// Since when they are counted (the server's start, or the index's
+    /// creation), as the database writes the time.
+    pub since: Option<String>,
 }
 
 /// A foreign key: `columns` reference `ref_columns` of another table.
@@ -82,6 +102,17 @@ pub struct TableInfo {
     /// Facts about where the rows live, as (label, value): for a data file
     /// its format, rows, row groups and compression.
     pub properties: Vec<(String, String)>,
+    /// A collection's fields from a sample of its documents (MongoDB),
+    /// where it has no columns.
+    pub sample: Option<Box<crate::sample::Sample>>,
+    /// A collection's settings as its database describes them, as relaxed
+    /// Extended JSON (MongoDB: `listCollections`' `options`, with its
+    /// validation rule, capped size, time series, collation, clustered
+    /// index, or what a view is a view of and its pipeline).
+    pub collection_options: Option<String>,
+    /// Parts that could not be read, a line each saying what and why (a
+    /// privilege the user lacks): the rest of the structure is shown.
+    pub unread: Vec<String>,
 }
 
 impl TableInfo {
@@ -280,6 +311,7 @@ fn group_indexes(rows: &[Vec<Value>]) -> Vec<IndexInfo> {
                 columns: vec![column],
                 unique: truthy(r.get(1)),
                 primary: truthy(r.get(2)),
+                ..IndexInfo::default()
             }),
         }
     }
@@ -612,6 +644,7 @@ async fn base_info(
                             .to_ascii_uppercase()
                             .contains("WITHOUT ROWID")
                 }),
+                ..TableInfo::default()
             };
             // Primary keys of the columns, in key order (pk is 1-based).
             let mut pk: Vec<(i64, String)> = columns
@@ -630,6 +663,7 @@ async fn base_info(
                         columns: pk.into_iter().map(|(_, n)| n).collect(),
                         unique: true,
                         primary: true,
+                        ..IndexInfo::default()
                     },
                 );
             }
@@ -714,6 +748,7 @@ async fn base_info(
                 indexes: group_indexes(&indexes),
                 foreign_keys: group_foreign_keys(&fks, Some(schema)),
                 rowid: false,
+                ..TableInfo::default()
             }))
         }
         Dialect::MySql => {
@@ -769,40 +804,12 @@ async fn base_info(
                 indexes: group_indexes(&indexes),
                 foreign_keys: group_foreign_keys(&fks, db),
                 rowid: false,
-            }))
-        }
-        // A collection's indexes (its fields, from a sample, are task
-        // 34.5): the header marks the fields that lead one.
-        Dialect::MongoDb => {
-            let Some(sql) = crate::mongo::indexes_statement(path) else {
-                return Ok(None);
-            };
-            let (names, specs) = columns_and_rows(conn, &sql).await?;
-            let at = |row: &[Value], name: &str| {
-                names
-                    .iter()
-                    .position(|n| n == name)
-                    .and_then(|i| row.get(i))
-                    .cloned()
-            };
-            let indexes = specs
-                .iter()
-                .filter_map(|spec| {
-                    let name = text(at(spec, "name").as_ref())?;
-                    let key = at(spec, "key")?;
-                    Some(IndexInfo {
-                        primary: name == "_id_",
-                        columns: crate::mongo::document_keys(&key.to_string()),
-                        unique: matches!(at(spec, "unique"), Some(Value::Bool(true))),
-                        name,
-                    })
-                })
-                .collect();
-            Ok(Some(TableInfo {
-                indexes,
                 ..TableInfo::default()
             }))
         }
+        // A collection: its fields from a sample, its indexes (the header
+        // marks the fields that lead one), its settings.
+        Dialect::MongoDb => collection_info(conn, path).await,
         Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
             information_schema(conn, dialect, path, &rel.name)
                 .await
@@ -877,9 +884,182 @@ async fn base_info(
                 indexes: group_indexes(&indexes),
                 foreign_keys: group_foreign_keys(&fks, path.find(ObjectKind::Schema)),
                 rowid: false,
+                ..TableInfo::default()
             }))
         }
     }
+}
+
+/// A cell as one JSON value: an exact value's Extended JSON, a JSON cell
+/// as it is, text quoted; `None` for an absent one.
+fn json_of(v: &Value) -> Option<String> {
+    Some(match v {
+        Value::Absent => return None,
+        Value::Exact(e) => e.json.to_string(),
+        Value::Null => "null".into(),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(i) => i.to_string(),
+        Value::UInt(u) => u.to_string(),
+        Value::Float(f) if f.is_finite() => {
+            let s = f.to_string();
+            if s.contains(['.', 'e', 'E']) {
+                s
+            } else {
+                format!("{s}.0")
+            }
+        }
+        Value::Json(j) => j.to_string(),
+        other => crate::mongo::quote(&other.to_string()),
+    })
+}
+
+/// A row of named cells as one JSON document, its absent cells left out.
+fn document_of(names: &[String], row: &[Value]) -> String {
+    let fields: Vec<String> = names
+        .iter()
+        .zip(row)
+        .filter_map(|(n, v)| Some(format!("{}: {}", crate::mongo::quote(n), json_of(v)?)))
+        .collect();
+    format!("{{{}}}", fields.join(", "))
+}
+
+/// A count in a cell, as a number.
+fn count(v: Option<&Value>) -> Option<u64> {
+    match v?.plain() {
+        Value::Int(i) => u64::try_from(*i).ok(),
+        Value::UInt(u) => Some(*u),
+        Value::Float(f) if *f >= 0.0 => Some(*f as u64),
+        other => other.to_string().parse().ok(),
+    }
+}
+
+/// Why a part of a collection's structure wasn't read, in a line: the
+/// server's message without the command it quotes back (`not authorized
+/// on shop to execute command { aggregate: … }`).
+fn reason(e: &crate::Error) -> String {
+    let text = e.to_string();
+    let text = text.split(" to execute command").next().unwrap_or(&text);
+    let text = text.split(" {").next().unwrap_or(text);
+    text.trim().trim_end_matches([':', ',']).to_owned()
+}
+
+/// The line saying that `what` wasn't read because of `e`, naming the
+/// privilege `action` when the server refused it for want of one.
+fn unread(what: &str, action: &str, e: &crate::Error) -> String {
+    let why = reason(e);
+    if why.contains("not authorized") || why.contains("Unauthorized") {
+        format!("{what}: {why} (the user lacks the {action} privilege)")
+    } else {
+        format!("{what}: {why}")
+    }
+}
+
+/// The collection or view at `path` (MongoDB): its settings
+/// (`listCollections`), its indexes with their sizes (`$collStats`) and
+/// uses (`$indexStats`), and its fields from a sample of its documents
+/// ([`crate::mongo::fields_statement`]). Only the indexes are needed (the
+/// grid's header marks the fields that lead one): what else is refused,
+/// for want of a privilege or because the server doesn't do it for this
+/// kind of collection, is said in [`TableInfo::unread`].
+async fn collection_info(conn: &dyn Connection, path: &ObjectPath) -> Result<Option<TableInfo>> {
+    use crate::mongo;
+    let Some(options) = mongo::options_statement(path) else {
+        return Ok(None);
+    };
+    let mut info = TableInfo::default();
+    let mut view = path.relation().is_some_and(|r| r.kind == ObjectKind::View);
+    let column = |names: &[String], row: &[Value], name: &str| {
+        names
+            .iter()
+            .position(|n| n == name)
+            .and_then(|i| row.get(i))
+            .cloned()
+    };
+    match columns_and_rows(conn, &options).await {
+        Ok((names, rows)) => {
+            if let Some(row) = rows.first() {
+                view |= text(column(&names, row, "type").as_ref()).as_deref() == Some("view");
+                info.collection_options = column(&names, row, "options")
+                    .as_ref()
+                    .and_then(json_of)
+                    .filter(|o| o != "{}");
+            }
+        }
+        Err(e) => info.unread.push(unread("Options", "listCollections", &e)),
+    }
+    if !view && let Some(sql) = mongo::indexes_statement(path) {
+        let (names, specs) = columns_and_rows(conn, &sql).await?;
+        info.indexes = specs
+            .iter()
+            .filter_map(|spec| {
+                let name = text(column(&names, spec, "name").as_ref())?;
+                let key = column(&names, spec, "key")?;
+                Some(IndexInfo {
+                    primary: name == "_id_",
+                    columns: mongo::document_keys(&key.to_string()),
+                    unique: matches!(column(&names, spec, "unique"), Some(Value::Bool(true))),
+                    spec: Some(document_of(&names, spec)),
+                    name,
+                    ..IndexInfo::default()
+                })
+            })
+            .collect();
+        let by_name = |rows: &[Vec<Value>], name: &str| {
+            rows.iter()
+                .find(|r| r.first().map(Value::to_string).as_deref() == Some(name))
+                .cloned()
+        };
+        if let Some(sql) = mongo::index_sizes_statement(path) {
+            match rows(conn, &sql).await {
+                Ok(sizes) => {
+                    for index in &mut info.indexes {
+                        index.size = by_name(&sizes, &index.name).and_then(|r| count(r.get(1)));
+                    }
+                }
+                Err(e) => info
+                    .unread
+                    .push(unread("Index sizes ($collStats)", "collStats", &e)),
+            }
+        }
+        if let Some(sql) = mongo::index_uses_statement(path) {
+            match rows(conn, &sql).await {
+                Ok(uses) => {
+                    for index in &mut info.indexes {
+                        index.uses = by_name(&uses, &index.name).map(|r| IndexUses {
+                            ops: count(r.get(1)).unwrap_or(0),
+                            since: text(r.get(2).map(Value::plain)),
+                        });
+                    }
+                }
+                Err(e) => info
+                    .unread
+                    .push(unread("Index uses ($indexStats)", "indexStats", &e)),
+            }
+        }
+    }
+    if let Some(sql) = mongo::fields_statement(path) {
+        match columns_and_rows(conn, &sql).await {
+            Ok((names, found)) => {
+                let mut sample = crate::sample::Sample::from_rows(found.iter().map(|r| {
+                    let cell = |name: &str| column(&names, r, name);
+                    (
+                        text(cell("path").as_ref()).unwrap_or_default(),
+                        text(cell("type").as_ref()).unwrap_or_default(),
+                        count(cell("n").as_ref()).unwrap_or(0),
+                    )
+                }));
+                if let Some(sql) = mongo::estimate_statement(path) {
+                    sample.estimate = rows(conn, &sql)
+                        .await
+                        .ok()
+                        .and_then(|r| r.first().and_then(|r| count(r.first())));
+                }
+                info.sample = Some(Box::new(sample));
+            }
+            Err(e) => info.unread.push(unread("Fields", "find", &e)),
+        }
+    }
+    Ok(Some(info))
 }
 
 /// Foreign keys of other tables that reference the table at `path` ("who
@@ -1143,6 +1323,7 @@ async fn information_schema(
                 ],
                 unique: truthy(r.get(1)),
                 primary: false,
+                ..IndexInfo::default()
             })
         }));
     }
@@ -1172,6 +1353,7 @@ async fn information_schema(
         indexes: pk_index,
         foreign_keys: group_foreign_keys(&fks, schema),
         rowid: false,
+        ..TableInfo::default()
     })
 }
 
@@ -1317,6 +1499,45 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A refusal is said in a line, without the command the server
+    /// quotes back, naming the privilege.
+    #[test]
+    fn what_was_not_read_says_why_in_a_line() {
+        let e = crate::Error::Query(
+            "Command failed (Unauthorized): not authorized on shop to execute command \
+             { aggregate: \"orders\", pipeline: [ { $indexStats: {} } ] }"
+                .into(),
+        );
+        assert_eq!(
+            unread("Index uses ($indexStats)", "indexStats", &e),
+            "Index uses ($indexStats): Command failed (Unauthorized): not authorized on shop \
+             (the user lacks the indexStats privilege)"
+        );
+        let other = crate::Error::Query("Namespace shop.v is a view {x: 1}".into());
+        assert_eq!(
+            unread("Index sizes", "collStats", &other),
+            "Index sizes: Namespace shop.v is a view"
+        );
+        // Cells as JSON, absent ones left out.
+        let names = [
+            "a".to_owned(),
+            "b".to_owned(),
+            "c".to_owned(),
+            "d".to_owned(),
+        ];
+        let row = [
+            Value::Int(1),
+            Value::Absent,
+            Value::exact(Value::Int(2), r#"{"$numberLong": "2"}"#),
+            Value::text("x\"y"),
+        ];
+        assert_eq!(
+            document_of(&names, &row),
+            r#"{"a": 1, "c": {"$numberLong": "2"}, "d": "x\"y"}"#
+        );
+        assert_eq!(json_of(&Value::Float(2.0)).as_deref(), Some("2.0"));
     }
 
     #[test]
