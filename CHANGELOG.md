@@ -234,6 +234,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — A browsed collection that no document matches says so
+
+A `find` that returns no document has no fields, so no columns, and the
+results pane showed its first hint, "Run a query to see results here",
+after a filter matched nothing. On a browsed table or collection it now
+says "No rows match the filter: / changes it" (or "No rows." without a
+filter); `/` still opens on the filter in force.
+
 ### 2026-12-08 — MongoDB: a bare word in the filter leaves nested documents out
 
 Trying 34.4 showed `/` with a bare word writing `{customer: /linus/i}`

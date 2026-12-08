@@ -388,7 +388,17 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let hint = match &app.tabs[app.tab].running {
         Some(r) if r.waiting.is_some() => "Waiting for the connection…",
         Some(_) => "Running…",
-        None => "Run a query to see results here.",
+        // A browsed collection whose filter matched no document: a
+        // result of no documents has no fields, so no columns to show.
+        None => match app.tabs[app.tab]
+            .source
+            .as_ref()
+            .and_then(|s| s.browse.as_ref())
+        {
+            Some(b) if b.filter.trim().is_empty() => "No rows.",
+            Some(_) => "No rows match the filter: / changes it.",
+            None => "Run a query to see results here.",
+        },
     };
     frame.render_widget(
         Paragraph::new(hint)
