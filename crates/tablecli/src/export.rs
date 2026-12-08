@@ -276,6 +276,8 @@ fn rewrite_header(path: &Path, header: &str, old_len: u64) -> io::Result<()> {
 fn plain_text(v: &Value) -> String {
     match v {
         Value::Null => String::new(),
+        // CSV keeps the text shown (an ObjectId's 24 characters).
+        Value::Exact(e) => plain_text(&e.shown),
         Value::Bytes(b) => {
             let mut s = String::with_capacity(2 + b.len() * 2);
             s.push_str("\\x");
@@ -328,10 +330,16 @@ fn json_string(out: &mut String, s: &str) {
 
 /// A value as JSON: numbers and booleans as themselves (NaN and infinities
 /// as strings, which JSON can't represent), valid JSON documents embedded
-/// (on one line), lists as arrays, everything else as a string.
+/// (on one line), lists as arrays, a value with its source's own JSON
+/// (`Value::Exact`, from MongoDB: Extended JSON) as that JSON, everything
+/// else as a string.
 fn json_value(out: &mut String, v: &Value) {
     match v {
         Value::Null => out.push_str("null"),
+        Value::Exact(e) if is_valid_json(&e.json) => {
+            out.push_str(&e.json.trim().replace(['\n', '\r'], " "));
+        }
+        Value::Exact(e) => json_value(out, &e.shown),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Int(i) => out.push_str(&i.to_string()),
         Value::UInt(u) => out.push_str(&u.to_string()),
@@ -925,6 +933,39 @@ mod tests {
         assert_eq!(
             to_text(CopyFormat::Json, &cols(&["a", "b", "c"]), &rows[..1]),
             "[\n{\"a\":1,\"c\":null}\n]"
+        );
+    }
+
+    /// A value with its source's own JSON is written as that JSON to JSON
+    /// exports and copies (MongoDB's Extended JSON, which `mongoimport`
+    /// reads back as the same type), and as the text shown to CSV; JSON
+    /// that isn't valid falls back to the value shown.
+    #[test]
+    fn exact_values_write_their_own_json() {
+        let oid = "65a1b2c3d4e5f60718293a4b";
+        let rows: Vec<Row> = vec![
+            vec![
+                Value::exact(Value::Other(oid.into()), format!("{{\"$oid\": \"{oid}\"}}")),
+                Value::exact(Value::Int(5), "{\"$numberLong\": \"5\"}"),
+                Value::exact(Value::Float(2.0), "2.0"),
+                Value::exact(Value::Int(7), "{not json"),
+            ]
+            .into(),
+        ];
+        let names = ["_id", "n", "x", "bad"];
+        assert_eq!(
+            export_rows(Format::Jsonl, &names, &rows),
+            format!(
+                "{{\"_id\":{{\"$oid\": \"{oid}\"}},\"n\":{{\"$numberLong\": \"5\"}},\"x\":2.0,\"bad\":7}}\n"
+            )
+        );
+        assert_eq!(
+            export_rows(Format::Csv, &names, &rows),
+            format!("_id,n,x,bad\n{oid},5,2,7\n")
+        );
+        assert_eq!(
+            to_text(CopyFormat::Values, &cols(&names), &rows),
+            format!("{oid}\t5\t2\t7")
         );
     }
 

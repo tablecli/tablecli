@@ -234,6 +234,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB values keep their type in a JSON export (34.3)
+
+The grid shows an ObjectId as its 24 characters, a long as an integer, a
+date as a timestamp, a Decimal128 as a decimal; a JSON export of those
+cells wrote strings and numbers that `mongoimport` reads back as other
+types (an ObjectId as a string, a long holding 5 as an int, a double 2.0
+as an int). A cell can now carry its source's own JSON,
+`Value::Exact { shown, json }`: shown, sorted, filtered and written to
+CSV as `shown`, written to JSON and JSON Lines exports and JSON copies
+as `json`. The MongoDB adapter makes one only for the values plain JSON
+would lose (ObjectId, long, date, decimal, binary, regex, timestamp,
+MinKey, MaxKey, code, symbol, undefined, a double without a fraction);
+no other adapter makes one, so other exports are unchanged. The value
+carries it rather than the dialect or the column, because one field of
+documents that differ can hold an int in one and a long in the next.
+The plugin protocol sends `{"t": "exact", …}` to a host that takes
+documents, the value shown to others. See
+[ADR 0024](docs/decisions/0024-exact-values-for-export.md).
+
 ### 2026-12-08 — Rows that differ: absent cells, columns added after rows (34.3)
 
 Documents of one collection, and items of one DynamoDB table, may have

@@ -76,7 +76,8 @@ fn cell<'a>(ran: &'a Ran, row: usize, column: &str) -> &'a Value {
         .iter()
         .position(|c| c.name == column)
         .unwrap_or_else(|| panic!("no column {column}"));
-    &ran.rows[row][i]
+    // As shown (an exact value carries its Extended JSON too).
+    ran.rows[row][i].plain()
 }
 
 /// How many operations carrying `comment` the server is running.
@@ -189,6 +190,16 @@ async fn through_the_plugin() {
     assert_eq!(format!("{:?}", theirs.rows), format!("{:?}", ours.rows));
     assert_eq!(*cell(&theirs, 0, "total"), Value::Decimal("7.25".into()));
     assert!(matches!(cell(&theirs, 0, "id"), Value::Uuid(_)));
+    // With its Extended JSON, for an export `mongoimport` reads back.
+    let total = theirs.columns.iter().position(|c| c.name == "total");
+    assert!(
+        matches!(
+            total.map(|i| &theirs.rows[0][i]),
+            Some(Value::Exact(e)) if &*e.json == r#"{"$numberDecimal": "7.25"}"#
+        ),
+        "{:?}",
+        theirs.rows[0]
+    );
 
     // A find past the first batch (101), stopped by the row limit.
     let limited = run(&conn, &at("{find: 'orders', sort: {_id: 1}}"), Some(150))

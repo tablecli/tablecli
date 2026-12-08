@@ -2637,14 +2637,14 @@ impl App {
             } else {
                 v.to_string()
             };
-            let pretty = match v {
+            let pretty = match v.plain() {
                 tablecli_core::Value::Json(_) | tablecli_core::Value::Text(_) => {
                     crate::ui::json::pretty(&raw)
                 }
                 _ => None,
             };
             // Bytes holding readable text (a BLOB of JSON or UTF-8) as text.
-            let (raw, title) = match v {
+            let (raw, title) = match v.plain() {
                 tablecli_core::Value::Bytes(b)
                     if std::str::from_utf8(b).is_ok_and(|t| {
                         !t.chars().any(|c| c.is_control() && !c.is_whitespace())

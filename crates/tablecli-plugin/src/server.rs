@@ -415,12 +415,12 @@ async fn execute(state: &Arc<State>, params: &Json, id: u64) -> Result<Json, Err
 const LEFT_OUT_SHOWN: usize = 20;
 
 /// A row for a host that doesn't take documents: the columns it was sent,
-/// an absent cell as null.
+/// an absent cell as null, an exact value as the value shown.
 fn older_row(row: &[Value], width: usize) -> Json {
     Json::Array(
         row.iter()
             .take(width)
-            .map(|v| match v {
+            .map(|v| match v.plain() {
                 Value::Absent => Json::Null,
                 v => wire::value_to_json(v),
             })
@@ -513,7 +513,8 @@ mod tests {
             if sql == "documents" {
                 // Two documents that differ: `b` first seen in the second.
                 sink.set_columns(vec![tablecli_core::Column::new("a", "")]);
-                let _ = sink.push(vec![tablecli_core::Value::Int(1)]).await;
+                let one = tablecli_core::Value::exact(tablecli_core::Value::Int(1), "1.0");
+                let _ = sink.push(vec![one]).await;
                 // Sent before the column comes.
                 sink.message(tablecli_core::Message::new("NOTICE", "flush"))
                     .await;
@@ -522,7 +523,10 @@ mod tests {
                 let _ = sink
                     .push(vec![
                         tablecli_core::Value::Absent,
-                        tablecli_core::Value::Int(2),
+                        tablecli_core::Value::exact(
+                            tablecli_core::Value::Int(2),
+                            r#"{"$numberLong": "2"}"#,
+                        ),
                     ])
                     .await;
                 return Ok(sink.finish(None).await);
@@ -636,10 +640,13 @@ mod tests {
             shape(&r),
             [
                 json!(["columns", [{"name": "a", "type": ""}]]),
-                json!(["rows", [[1]]]),
+                json!(["rows", [[{"t": "exact", "v": 1, "json": "1.0"}]]]),
                 json!(["message", "flush"]),
                 json!(["columns_added", [{"name": "b", "type": ""}]]),
-                json!(["rows", [[{"t": "absent", "v": null}, 2]]]),
+                json!(["rows", [[
+                    {"t": "absent", "v": null},
+                    {"t": "exact", "v": 2, "json": "{\"$numberLong\": \"2\"}"},
+                ]]]),
                 json!("reply"),
             ]
         );

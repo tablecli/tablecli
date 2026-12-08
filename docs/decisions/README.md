@@ -33,3 +33,4 @@ a reversed decision gets a new record that supersedes the old one.
 | [0021](0021-mongodb-as-a-plugin.md) | MongoDB ships as a plugin: its driver adds 2.7 MB (17 %) to the release binary, past the 1.5 MB the plan set | Accepted |
 | [0022](0022-mongodb-reads-and-writes.md) | MongoDB statements are reads or writes by their shape, in core's dialect; the lists are core's and the adapter checks the commands it builds against them; anything unknown writes | Accepted |
 | [0023](0023-rows-that-differ.md) | Rows that differ: a cell can be absent (not null), a column can join a result after rows were sent (`ColumnsAdded`, `documents` in the plugin protocol) | Accepted |
+| [0024](0024-exact-values-for-export.md) | A cell can carry its source's own JSON (`Value::Exact`): MongoDB values that plain JSON would read back as another type export as Extended JSON, shown plainly | Accepted |

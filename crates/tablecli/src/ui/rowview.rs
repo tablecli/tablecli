@@ -173,7 +173,7 @@ fn is_number(v: &Value) -> bool {
 
 fn key(v: &Value, numeric: bool) -> Option<Key> {
     let number = |n: f64| if n.is_nan() { Key::NaN } else { Key::Num(n) };
-    match v {
+    match v.plain() {
         // An absent field sorts with the NULLs.
         Value::Null | Value::Absent => None,
         Value::Float(f) if numeric => Some(number(*f)),

@@ -60,7 +60,7 @@ pub use structure::{
 };
 pub use tokens::{Token, TokenKind, is_bare_identifier, keywords, tokenize, type_names};
 pub use url::ServerUrl;
-pub use value::{Column, Row, Value};
+pub use value::{Column, Exact, Row, Value};
 
 /// Re-exported so adapters use the same versions as core.
 pub use async_trait::async_trait;

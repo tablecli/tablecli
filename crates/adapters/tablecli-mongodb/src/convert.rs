@@ -8,7 +8,10 @@
 //! v2 so that no type is lost (`{"$oid": "…"}`, `{"$date": "…"}`, the
 //! form `mongoexport` writes and `mongoimport` reads), except that a long
 //! is written in the canonical form (`{"$numberLong": "2"}`), which keeps it
-//! a long.
+//! a long. A top-level value whose type the core variant doesn't keep in
+//! JSON (an ObjectId shown as its 24 characters, a long, a date, …) is a
+//! `Value::Exact` carrying that Extended JSON too, which a JSON export
+//! writes (ADR 0024).
 
 use std::fmt::Write as _;
 
@@ -72,8 +75,38 @@ pub(crate) fn type_name(v: &Bson) -> &'static str {
     }
 }
 
-/// A BSON value as a cell, in the core variant that keeps its meaning.
+/// A BSON value as a cell: the core variant that keeps its meaning, as a
+/// `Value::Exact` carrying its Extended JSON when plain JSON written from
+/// that variant would read back as another type (an ObjectId, a long, a
+/// date, a decimal, binary, a double without a fraction…), so that a JSON
+/// export is read back by `mongoimport` as the same value.
 pub(crate) fn value(v: &Bson) -> Value {
+    let cell = shown(v);
+    let plain_is_exact = match v {
+        Bson::String(_)
+        | Bson::Boolean(_)
+        | Bson::Null
+        | Bson::Int32(_)
+        | Bson::Array(_)
+        | Bson::Document(_)
+        // Deprecated, and its parts are private in the driver: written as
+        // its text either way.
+        | Bson::DbPointer(_) => true,
+        // A JSON export writes a float as Rust shows it: with a fraction
+        // it reads back as a double, without one (`2`, or a large number
+        // in full) as an integer.
+        Bson::Double(f) => f.is_finite() && f.to_string().contains('.'),
+        _ => false,
+    };
+    if plain_is_exact {
+        cell
+    } else {
+        Value::exact(cell, json(v))
+    }
+}
+
+/// What the grid shows for a BSON value.
+fn shown(v: &Bson) -> Value {
     match v {
         Bson::Double(f) => Value::Float(*f),
         Bson::String(s) | Bson::Symbol(s) => Value::Text(s.as_str().into()),
@@ -299,9 +332,57 @@ mod tests {
         assert!(new_fields(&columns, &[doc! {"a": 1}]).is_empty());
     }
 
+    /// Values that plain JSON would read back as another type carry their
+    /// Extended JSON; the others are plain.
+    #[test]
+    fn values_carry_their_extended_json_where_plain_json_would_lose_it() {
+        let json_of = |s: &str| match value(&parse_value(s).expect("value")) {
+            Value::Exact(e) => Some(e.json.to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            json_of("ObjectId('65a1b2c3d4e5f60718293a4b')").as_deref(),
+            Some(r#"{"$oid": "65a1b2c3d4e5f60718293a4b"}"#)
+        );
+        assert_eq!(
+            json_of("NumberLong(5)").as_deref(),
+            Some(r#"{"$numberLong": "5"}"#)
+        );
+        assert_eq!(json_of("2.0").as_deref(), Some("2.0"));
+        assert_eq!(json_of("1e300").as_deref(), Some("1e300"));
+        assert_eq!(
+            json_of("-Infinity").as_deref(),
+            Some(r#"{"$numberDouble": "-Infinity"}"#)
+        );
+        assert_eq!(
+            json_of("ISODate('2026-12-08T10:30:00Z')").as_deref(),
+            Some(r#"{"$date": "2026-12-08T10:30:00Z"}"#)
+        );
+        assert_eq!(
+            json_of("NumberDecimal('1.10')").as_deref(),
+            Some(r#"{"$numberDecimal": "1.10"}"#)
+        );
+        assert_eq!(json_of("MaxKey").as_deref(), Some(r#"{"$maxKey": 1}"#));
+        assert_eq!(
+            json_of("BinData(5, 'aGk=')").as_deref(),
+            Some(r#"{"$binary": {"base64": "aGk=", "subType": "05"}}"#)
+        );
+        for plain in [
+            "1.5",
+            "5",
+            "'x'",
+            "true",
+            "null",
+            "{a: NumberLong(1)}",
+            "[1]",
+        ] {
+            assert_eq!(json_of(plain), None, "{plain}");
+        }
+    }
+
     #[test]
     fn values_keep_their_meaning() {
-        let v = |s: &str| value(&parse_value(s).expect("value"));
+        let v = |s: &str| value(&parse_value(s).expect("value")).plain().clone();
         assert_eq!(
             v("ObjectId('65a1b2c3d4e5f60718293a4b')"),
             Value::Other("65a1b2c3d4e5f60718293a4b".into())

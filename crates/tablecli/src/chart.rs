@@ -48,7 +48,7 @@ pub(crate) fn kind_of<'a>(values: impl IntoIterator<Item = &'a Value>, type_name
     let mut kind = None;
     let mut all_iso = true;
     for v in values {
-        let k = match v {
+        let k = match v.plain() {
             Value::Null | Value::Absent => continue,
             Value::Int(_) | Value::UInt(_) | Value::Float(_) | Value::Decimal(_) => Kind::Number,
             Value::Date(_) | Value::Timestamp(_) | Value::TimestampTz(_) => Kind::Time,
@@ -367,7 +367,7 @@ pub(crate) fn axis_value(v: f64, span: f64) -> f64 {
 /// becomes a float for drawing only). `None` for null and anything else;
 /// NaN and infinities come back as they are, for the caller to count.
 pub(crate) fn number(v: &Value) -> Option<f64> {
-    match v {
+    match v.plain() {
         Value::Int(i) => Some(*i as f64),
         Value::UInt(u) => Some(*u as f64),
         Value::Float(f) => Some(*f),
@@ -387,7 +387,7 @@ pub(crate) fn number(v: &Value) -> Option<f64> {
 /// A date or timestamp as seconds since 1970-01-01 UTC; a value with a
 /// zone is placed by its instant.
 pub(crate) fn instant(v: &Value) -> Option<f64> {
-    match v {
+    match v.plain() {
         Value::Date(s) | Value::Timestamp(s) | Value::TimestampTz(s) => parse_time(s),
         // Text that counts as time (see `kind_of`).
         Value::Text(s) => iso_text(s),

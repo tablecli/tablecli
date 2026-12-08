@@ -91,7 +91,7 @@ speak that version, reply with a `config` error. `messages` says the
 host takes `message` events during `execute` (see there); a host that
 doesn't send it (tablecli 0.1.0) must get none. `documents` says the
 host takes results whose rows differ, as documents do: `columns_added`
-events and `absent` cells (see `execute`); a host that doesn't send it
+events, `absent` cells and `exact` values (see `execute`); a host that doesn't send it
 (0.2.2 and earlier) must get neither. Both were added to version 1 in that
 order, so a plugin that ignores them works as before. The result
 describes the adapter:
@@ -220,9 +220,20 @@ the user wants, or `null` for no limit. Stream the result:
 
   A field a row doesn't have is `{"t": "absent", "v": null}`, which is
   not a null: tablecli shows it blank and leaves it out of a JSON
-  export. To a host that didn't say `documents`, plugins built on
+  export. A value whose type the tags below don't keep in a JSON export
+  is sent with its exact form in the source's own JSON, which tablecli
+  writes in its place in a JSON or JSON Lines export (MongoDB's Extended
+  JSON, so `mongoimport` reads it back as the same type); `v` is what is
+  shown, in the usual encoding:
+
+  ```json
+  {"t": "exact", "v": {"t": "other", "v": "65a1b2c3d4e5f60718293a4b"}, "json": "{\"$oid\": \"65a1b2c3d4e5f60718293a4b\"}"}
+  ```
+
+  To a host that didn't say `documents`, plugins built on
   `tablecli_plugin::server` send the columns of `columns` only, a null
-  for an absent cell, and a `message` naming the fields not shown.
+  for an absent cell, an exact value's `v`, and a `message` naming the
+  fields not shown.
 - You don't need flow control: when tablecli stops reading, your writes
   block.
 - **Values:**
@@ -237,7 +248,8 @@ the user wants, or `null` for no limit. Stream the result:
   Tags: `decimal`, `date`, `time`, `timestamp`, `timestamptz`, `interval`,
   `uuid`, `json` and `other` take a text value. `bytes` takes base64. `list`
   takes an array of values. `float` takes `"NaN"` or `"inf"`. `absent`
-  (with `"v": null`) is a field the row doesn't have, sent only to a host
+  (with `"v": null`) is a field the row doesn't have, and `exact` (with
+  `"json"`) a value with its source's own JSON, both sent only to a host
   that takes documents. Unknown tags display as text.
 
 #### `stop` (notification)

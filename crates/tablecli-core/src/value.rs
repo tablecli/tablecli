@@ -49,6 +49,25 @@ pub enum Value {
     List(Box<[Value]>),
     /// Any other type, formatted by the driver.
     Other(Box<str>),
+    /// A value of a type the other variants don't keep exactly (a MongoDB
+    /// ObjectId, long or date), with its form in the source's own JSON:
+    /// shown, sorted and written to CSV as [`Exact::shown`], written to a
+    /// JSON export as [`Exact::json`]. See [`Value::plain`].
+    Exact(Box<Exact>),
+}
+
+/// A value and its exact form in its source's own JSON (see
+/// [`Value::Exact`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exact {
+    /// What the grid shows, sorts and filters by, and what CSV and plain
+    /// copies write: never itself a [`Value::Exact`].
+    pub shown: Value,
+    /// The value as one JSON value in the source's own terms (for
+    /// MongoDB, Extended JSON: `{"$oid": "…"}`, `{"$numberLong": "5"}`),
+    /// written in its place in a JSON or JSON Lines export so that the
+    /// source reads it back as the same value and type.
+    pub json: Box<str>,
 }
 
 impl Value {
@@ -57,10 +76,28 @@ impl Value {
         Self::Text(s.into())
     }
 
+    /// A [`Value::Exact`] showing `shown`, written to JSON as `json`.
+    pub fn exact(shown: Value, json: impl Into<Box<str>>) -> Self {
+        Self::Exact(Box::new(Exact {
+            shown: shown.plain().clone(),
+            json: json.into(),
+        }))
+    }
+
+    /// The value as shown: [`Exact::shown`] for a [`Value::Exact`], else
+    /// the value itself. Code that looks at what kind of value a cell
+    /// holds (a number, a date) looks at this.
+    pub fn plain(&self) -> &Value {
+        match self {
+            Self::Exact(e) => &e.shown,
+            v => v,
+        }
+    }
+
     /// `true` for a cell without a value: SQL `NULL`, or a field the row
     /// doesn't have ([`Value::Absent`]).
     pub fn is_null(&self) -> bool {
-        matches!(self, Self::Null | Self::Absent)
+        matches!(self.plain(), Self::Null | Self::Absent)
     }
 
     /// `true` for a field the row doesn't have ([`Value::Absent`]).
@@ -84,6 +121,7 @@ impl Value {
             | Self::Other(s) => s.len(),
             Self::Bytes(b) => b.len(),
             Self::List(items) => items.iter().map(Self::heap_size).sum(),
+            Self::Exact(e) => std::mem::size_of::<Exact>() + e.shown.heap_size() + e.json.len(),
             _ => 0,
         };
         std::mem::size_of::<Self>() + payload
@@ -92,7 +130,7 @@ impl Value {
     /// `true` for numeric kinds, which the UI right-aligns.
     pub fn is_numeric(&self) -> bool {
         matches!(
-            self,
+            self.plain(),
             Self::Int(_) | Self::UInt(_) | Self::Float(_) | Self::Decimal(_)
         )
     }
@@ -145,6 +183,7 @@ impl fmt::Display for Value {
         match self {
             Self::Null => f.write_str("NULL"),
             Self::Absent => Ok(()),
+            Self::Exact(e) => e.shown.fmt(f),
             Self::Bool(b) => write!(f, "{b}"),
             Self::Int(i) => write!(f, "{i}"),
             Self::UInt(u) => write!(f, "{u}"),
@@ -226,6 +265,13 @@ mod tests {
         assert_eq!(Value::Absent.to_string(), "");
         assert!(Value::Absent.is_null() && Value::Absent.is_absent());
         assert!(!Value::Null.is_absent());
+        let long = Value::exact(Value::Int(5), r#"{"$numberLong": "5"}"#);
+        assert_eq!(long.to_string(), "5");
+        assert!(long.is_numeric() && !long.is_null());
+        assert_eq!(long.plain(), &Value::Int(5));
+        // Never nested.
+        assert_eq!(Value::exact(long.clone(), "5").plain(), &Value::Int(5));
+        assert!(Value::exact(Value::Null, r#"{"$undefined": true}"#).is_null());
     }
 
     #[test]

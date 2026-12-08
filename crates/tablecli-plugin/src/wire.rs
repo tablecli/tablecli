@@ -52,6 +52,11 @@ pub fn value_to_json(v: &Value) -> Json {
         Value::Other(s) => tagged("other", json!(s.as_ref())),
         Value::Bytes(b) => tagged("bytes", json!(base64_encode(b))),
         Value::List(items) => tagged("list", items.iter().map(value_to_json).collect()),
+        // Only to a host that takes documents; the server sends others
+        // the value shown.
+        Value::Exact(e) => {
+            json!({ "t": "exact", "v": value_to_json(&e.shown), "json": e.json.as_ref() })
+        }
     }
 }
 
@@ -85,6 +90,12 @@ pub fn value_from_json(j: &Json) -> Result<Value, String> {
             };
             match t {
                 "absent" => Value::Absent,
+                "exact" => Value::exact(
+                    value_from_json(v)?,
+                    o.get("json")
+                        .and_then(Json::as_str)
+                        .ok_or("\"exact\" value without \"json\" text")?,
+                ),
                 "float" => {
                     Value::Float(v.as_str().and_then(|s| s.parse().ok()).ok_or("bad float")?)
                 }
@@ -842,6 +853,15 @@ mod tests {
             Value::from(Vec::<u8>::new()),
             Value::List(vec![Value::Int(1), Value::Null, Value::text("x")].into()),
             Value::Absent,
+            Value::exact(
+                Value::Other("65a1b2c3d4e5f60718293a4b".into()),
+                r#"{"$oid": "65a1b2c3d4e5f60718293a4b"}"#,
+            ),
+            Value::exact(Value::Int(5), r#"{"$numberLong": "5"}"#),
+            Value::exact(
+                Value::Float(f64::INFINITY),
+                r#"{"$numberDouble": "Infinity"}"#,
+            ),
         ] {
             round_trip(v);
         }

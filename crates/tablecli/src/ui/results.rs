@@ -939,7 +939,7 @@ impl Results {
             for &(i, x, w) in &visible {
                 let changed = self.pending.changed.get(&(raw, i));
                 let value = changed.or_else(|| row.get(i)).unwrap_or(&Value::Null);
-                let mut style = match value {
+                let mut style = match value.plain() {
                     Value::Null => theme.null,
                     Value::Absent => theme.dim,
                     v if v.is_numeric() => theme.number,

@@ -80,7 +80,8 @@ fn cell<'a>(ran: &'a Ran, row: usize, column: &str) -> &'a Value {
         .iter()
         .position(|c| c.name == column)
         .unwrap_or_else(|| panic!("no column {column} in {:?}", names(&ran.columns)));
-    &ran.rows[row][i]
+    // As shown (an exact value carries its Extended JSON too).
+    ran.rows[row][i].plain()
 }
 
 fn int(v: &Value) -> i64 {
