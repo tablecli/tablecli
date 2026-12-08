@@ -4,9 +4,13 @@
 //! What is read: `db.<collection>.<method>(…)` with the methods that read
 //! (`find`, `findOne`, `aggregate`, `countDocuments`,
 //! `estimatedDocumentCount`, `distinct`, `getIndexes`, `stats`), `find`
-//! followed by `sort`, `limit`, `skip`, `projection`, `hint`,
-//! `collation`, `maxTimeMS`, `explain` (or `count`), `aggregate` by
-//! `explain`; `db.getCollection("…")`, `db.getSiblingDB("…")`,
+//! followed by the cursor methods that are a field of the `find` command
+//! (`sort`, `limit`, `skip`, `projection`, `hint`, `collation`,
+//! `maxTimeMS`, `batchSize`, `comment`, `allowDiskUse`, `min`, `max`,
+//! `returnKey`, `showRecordId`, `noCursorTimeout`, `readConcern`), by
+//! `explain` or `count`, `aggregate` by `batchSize`, `maxTimeMS` or
+//! `explain` (core's `CURSOR_METHODS` and `AGGREGATE_CURSOR_METHODS`);
+//! `db.getCollection("…")`,`db.getSiblingDB("…")`,
 //! `db.runCommand({…})`, `db.adminCommand({…})`, `db.aggregate([…])`;
 //! `show dbs`, `show collections`, `use <database>`; and a command
 //! document (`{find: "orders"}`). Habits of the shell that change
@@ -18,7 +22,7 @@
 //! column, that says what is read and that `mongosh` runs JavaScript.
 
 use mongodb::bson::{Bson, Document, doc};
-use tablecli_core::mongo::{READ_METHODS, WRITE_METHODS};
+use tablecli_core::mongo::{AGGREGATE_CURSOR_METHODS, CURSOR_METHODS, READ_METHODS, WRITE_METHODS};
 
 use crate::parse::{ParseError, Parser, integer_arg, is_ident_start};
 
@@ -504,6 +508,22 @@ fn simple(p: &Parser, collection: Bson, call: &Call) -> Result<(Document, Shape)
     })
 }
 
+/// The error for a method that isn't read after `after(…)`: which are.
+fn not_after(p: &Parser, name: &str, at: usize, after: &str, read: &[&str]) -> ParseError {
+    let hint = if after == "aggregate" {
+        "; a sort or a limit is a stage of the pipeline"
+    } else {
+        "; JavaScript runs in mongosh"
+    };
+    p.error_at(
+        at,
+        format!(
+            "`{name}` isn't read after {after}(…) here ({} are){hint}",
+            read.join(", ")
+        ),
+    )
+}
+
 /// `find(filter, projection, options)` and what follows it.
 fn find(
     p: &mut Parser,
@@ -524,16 +544,7 @@ fn find(
     // them (without skip and limit, unless asked).
     let mut count: Option<bool> = None;
     let check = |p: &Parser, name: &str, at: usize| {
-        (!tablecli_core::mongo::CURSOR_METHODS.contains(&name)).then(|| {
-            p.error_at(
-                at,
-                format!(
-                    "`{name}` isn't read after find(…) here (sort, limit, skip, projection, \
-                     hint, collation, maxTimeMS, explain, count, toArray and pretty are); \
-                     JavaScript runs in mongosh"
-                ),
-            )
-        })
+        (!CURSOR_METHODS.contains(&name)).then(|| not_after(p, name, at, "find", CURSOR_METHODS))
     };
     while let Some((name, at, args)) = next_part(p, &check)? {
         let Some(args) = args else {
@@ -596,22 +607,56 @@ fn find(
                     ));
                 }
             },
-            "toArray" | "pretty" if m.args.is_empty() => {}
-            _ => {
-                return Err(p.error_at(
-                    at,
-                    format!(
-                        "`{name}` isn't read after find(…) here (sort, limit, skip, projection, \
-                         hint, collation, maxTimeMS, explain, count, toArray and pretty are); \
-                         JavaScript runs in mongosh"
-                    ),
-                ));
+            "batchSize" => {
+                cmd.insert("batchSize", number_arg(p, &m, 0)?);
             }
+            "comment" => match m.args.as_slice() {
+                [c] => {
+                    cmd.insert("comment", c.clone());
+                }
+                _ => return Err(p.error_at(at, "comment(…) takes one value")),
+            },
+            "min" | "max" => match m.args.as_slice() {
+                [Bson::Document(d)] => {
+                    cmd.insert(name, d.clone());
+                }
+                _ => {
+                    return Err(
+                        p.error_at(at, format!("{name}(…) takes an index's bound, a document"))
+                    );
+                }
+            },
+            // `allowDiskUse()` is `allowDiskUse(true)`, as in the shell.
+            "allowDiskUse" | "returnKey" | "showRecordId" | "noCursorTimeout" => {
+                let on = match m.args.as_slice() {
+                    [] => true,
+                    [Bson::Boolean(b)] => *b,
+                    _ => {
+                        return Err(
+                            p.error_at(at, format!("{name}(…) takes true, false or nothing"))
+                        );
+                    }
+                };
+                cmd.insert(name, on);
+            }
+            "readConcern" => match m.args.as_slice() {
+                [Bson::String(level)] => {
+                    cmd.insert("readConcern", doc! {"level": level.as_str()});
+                }
+                _ => {
+                    return Err(p.error_at(
+                        at,
+                        "readConcern(…) takes a level: \"local\", \"majority\", …",
+                    ));
+                }
+            },
+            "toArray" | "pretty" if m.args.is_empty() => {}
+            _ => return Err(not_after(p, name, at, "find", CURSOR_METHODS)),
         }
     }
     if let Some(with_skip_limit) = count {
         let mut c = doc! {"count": collection, "query": filter};
-        let mut keep = vec!["hint", "collation", "maxTimeMS"];
+        let mut keep = vec!["hint", "collation", "maxTimeMS", "comment", "readConcern"];
         if with_skip_limit {
             keep.extend(["skip", "limit"]);
         }
@@ -658,15 +703,8 @@ fn aggregate(
     }
     cmd.insert("cursor", cursor);
     let check = |p: &Parser, name: &str, at: usize| {
-        (!matches!(name, "explain" | "toArray" | "pretty")).then(|| {
-            p.error_at(
-                at,
-                format!(
-                    "`{name}` isn't read after aggregate(…) here (explain, toArray and pretty \
-                     are; a sort or a limit is a stage of the pipeline)"
-                ),
-            )
-        })
+        (!AGGREGATE_CURSOR_METHODS.contains(&name))
+            .then(|| not_after(p, name, at, "aggregate", AGGREGATE_CURSOR_METHODS))
     };
     while let Some((name, at, args)) = next_part(p, &check)? {
         let Some(args) = args else {
@@ -675,14 +713,23 @@ fn aggregate(
         let m = Call { name, at, args };
         match name {
             "explain" if explain.is_none() => explain = Some(verbosity(p, &m)?),
+            "batchSize" => {
+                let n = number_arg(p, &m, 0)?;
+                if let Ok(c) = cmd.get_document_mut("cursor") {
+                    c.insert("batchSize", n);
+                }
+            }
+            "maxTimeMS" => {
+                cmd.insert("maxTimeMS", number_arg(p, &m, 0)?);
+            }
             "toArray" | "pretty" if m.args.is_empty() => {}
             _ => {
-                return Err(p.error_at(
+                return Err(not_after(
+                    p,
+                    name,
                     at,
-                    format!(
-                        "`{name}` isn't read after aggregate(…) here (explain, toArray and pretty \
-                         are; a sort or a limit is a stage of the pipeline)"
-                    ),
+                    "aggregate",
+                    AGGREGATE_CURSOR_METHODS,
                 ));
             }
         }
@@ -746,6 +793,94 @@ mod tests {
             run("db.orders.find({}).projection({a: 0}).pretty()").command,
             doc! {"find": "orders", "filter": {}, "projection": {"a": 0}}
         );
+    }
+
+    /// Sample arguments for each cursor method.
+    fn sample_args(method: &str) -> &'static str {
+        match method {
+            "sort" | "projection" | "hint" | "min" | "max" => "{a: 1}",
+            "collation" => "{locale: 'fr'}",
+            "limit" | "skip" | "maxTimeMS" | "batchSize" => "5",
+            "comment" | "readConcern" => "'local'",
+            "allowDiskUse" | "returnKey" | "showRecordId" => "true",
+            _ => "",
+        }
+    }
+
+    /// The parser reads exactly core's lists of cursor methods after
+    /// `find` and `aggregate`, which the app's guard reads (ADR 0022).
+    #[test]
+    fn cursor_methods_agree_with_the_guards_lists() {
+        let guard =
+            |s: &str| tablecli_core::read_only_violation(s, tablecli_core::Dialect::MongoDb);
+        for m in CURSOR_METHODS {
+            let src = format!("db.orders.find({{}}).{m}({})", sample_args(m));
+            assert!(parse(&src).is_ok(), "{src}: {:?}", parse(&src).err());
+            assert!(guard(&src).is_none(), "{src}");
+        }
+        for m in AGGREGATE_CURSOR_METHODS {
+            let src = format!("db.orders.aggregate([]).{m}({})", sample_args(m));
+            assert!(parse(&src).is_ok(), "{src}: {:?}", parse(&src).err());
+            assert!(guard(&src).is_none(), "{src}");
+        }
+        // Not in a list: refused by both, named in the parser's error.
+        for src in [
+            "db.orders.find().forEach(printjson)",
+            "db.orders.find().readPref('secondary')",
+            "db.orders.aggregate([]).sort({a: 1})",
+            "db.orders.aggregate([]).comment('x')",
+        ] {
+            let e = err(src);
+            assert!(e.message.contains("isn't read after"), "{src}: {e}");
+            assert!(guard(src).is_some(), "{src}");
+        }
+    }
+
+    #[test]
+    fn reads_the_cursor_methods_that_shape_a_read() {
+        assert_eq!(
+            run(
+                "db.orders.find({}).batchSize(50).comment('report').allowDiskUse()\
+                 .hint({a: 1}).min({a: 2}).max({a: 9}).returnKey(true).showRecordId()\
+                 .noCursorTimeout().readConcern('majority')"
+            )
+            .command,
+            doc! {
+                "find": "orders", "filter": {}, "batchSize": 50_i64, "comment": "report",
+                "allowDiskUse": true, "hint": {"a": 1}, "min": {"a": 2}, "max": {"a": 9},
+                "returnKey": true, "showRecordId": true, "noCursorTimeout": true,
+                "readConcern": {"level": "majority"},
+            }
+        );
+        assert_eq!(
+            run("db.orders.find({}).allowDiskUse(false)").command,
+            doc! {"find": "orders", "filter": {}, "allowDiskUse": false}
+        );
+        assert_eq!(
+            run("db.orders.aggregate([{$match: {}}]).batchSize(10).maxTimeMS(100)").command,
+            doc! {
+                "aggregate": "orders", "pipeline": [{"$match": {}}],
+                "cursor": {"batchSize": 10_i64}, "maxTimeMS": 100_i64,
+            }
+        );
+        // A count keeps the fields that apply to it.
+        assert_eq!(
+            run("db.orders.find({a: 1}).comment('c').batchSize(5).count()").command,
+            doc! {"count": "orders", "query": {"a": 1}, "comment": "c"}
+        );
+        for (src, says) in [
+            ("db.orders.find().batchSize(-1)", "whole number"),
+            ("db.orders.find().min(1)", "index's bound"),
+            ("db.orders.find().returnKey(1)", "true, false or nothing"),
+            (
+                "db.orders.find().readConcern({level: 'local'})",
+                "takes a level",
+            ),
+            ("db.orders.find().comment()", "one value"),
+        ] {
+            let e = err(src);
+            assert!(e.message.contains(says), "{src}: {e}");
+        }
     }
 
     #[test]

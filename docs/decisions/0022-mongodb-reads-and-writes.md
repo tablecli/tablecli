@@ -33,9 +33,15 @@ same lists.**
   document, `show …`, `use …`.
 - It reads when it is a method known to read (`find`, `findOne`,
   `aggregate`, `countDocuments`, `estimatedDocumentCount`, `distinct`,
-  `getIndexes`, `stats`) followed only by `sort`, `limit`, `skip`,
-  `projection`, `hint`, `collation`, `maxTimeMS`, `explain`, `toArray`,
-  `pretty` or `count`; a command whose name is in the list of commands
+  `getIndexes`, `stats`) followed only by the cursor methods in core's
+  `CURSOR_METHODS` (after `find`: `sort`, `limit`, `skip`, `projection`,
+  `hint`, `collation`, `maxTimeMS`, `batchSize`, `comment`,
+  `allowDiskUse`, `min`, `max`, `returnKey`, `showRecordId`,
+  `noCursorTimeout`, `readConcern`, `explain`, `toArray`, `pretty`,
+  `count`) or `AGGREGATE_CURSOR_METHODS` (after `aggregate`:
+  `batchSize`, `maxTimeMS`, `explain`, `toArray`, `pretty`), which the
+  adapter's parser accepts exactly (a test in its crate checks both
+  ways); a command whose name is in the list of commands
   known to read; an `explain` of a command that reads; or a helper.
   An `aggregate` with a `$out` or `$merge` key anywhere in it writes.
 - Everything else writes: a command the list doesn't know, a method

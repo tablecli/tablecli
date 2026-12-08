@@ -129,9 +129,10 @@ const DESTRUCTIVE_METHODS: &[&str] = &[
     "dropDatabase",
 ];
 
-/// Methods that may follow a cursor's method (`find(…).sort(…)`) and
-/// change nothing: options of the query, `explain`, and habits of the
-/// shell (`toArray`, `pretty`, `count`).
+/// Methods that may follow `find(…)` (`find(…).sort(…)`) and change
+/// nothing: options of the query, each a field of the `find` command,
+/// `explain`, and habits of the shell (`toArray`, `pretty`, `count`).
+/// The adapter's parser accepts exactly these after `find` (ADR 0022).
 pub const CURSOR_METHODS: &[&str] = &[
     "sort",
     "limit",
@@ -140,11 +141,28 @@ pub const CURSOR_METHODS: &[&str] = &[
     "hint",
     "collation",
     "maxTimeMS",
+    "batchSize",
+    "comment",
+    "allowDiskUse",
+    "min",
+    "max",
+    "returnKey",
+    "showRecordId",
+    "noCursorTimeout",
+    "readConcern",
     "explain",
     "toArray",
     "pretty",
     "count",
 ];
+
+/// Methods that may follow `aggregate(…)`: those of the shell's
+/// aggregation cursor that are a field of the `aggregate` command
+/// (`batchSize`, `maxTimeMS`; its other options are its second argument),
+/// `explain`, `toArray` and `pretty`. The adapter's parser accepts
+/// exactly these after `aggregate`.
+pub const AGGREGATE_CURSOR_METHODS: &[&str] =
+    &["batchSize", "maxTimeMS", "explain", "toArray", "pretty"];
 
 /// Whether the command `name` only reads (any case). `explain` isn't
 /// decided by its name: see the module's documentation.
@@ -724,8 +742,13 @@ fn shape<'s>(code: &Code<'s>) -> Shape<'s> {
     }
     // What may follow a cursor; what follows a method that writes doesn't
     // matter (it is refused for itself).
+    let follows = if name == "aggregate" {
+        AGGREGATE_CURSOR_METHODS
+    } else {
+        CURSOR_METHODS
+    };
     if !WRITE_METHODS.contains(&name)
-        && parts.any(|p| !matches!(p, Part::Call(m, _) if CURSOR_METHODS.contains(&m)))
+        && parts.any(|p| !matches!(p, Part::Call(m, _) if follows.contains(&m)))
     {
         return Shape::Unknown;
     }
@@ -905,6 +928,8 @@ mod tests {
             "db.orders.find().toArray()",
             "db.orders.find({}, {a: 1}).pretty()",
             "db.orders.find({}).count()",
+            "db.orders.find().batchSize(10).comment('x').allowDiskUse().readConcern('local')",
+            "db.orders.aggregate([]).batchSize(10).maxTimeMS(5).toArray()",
             "db.orders.findOne({_id: 1})",
             "db.orders.aggregate([{$match: {}}, {$group: {_id: '$s'}}])",
             "db.orders.countDocuments({})",
@@ -950,6 +975,8 @@ mod tests {
             "db.orders.aggregate([{$merge: {into: 'b'}}])",
             "db.orders.find().forEach(printjson)",
             "db.orders.find().map(d => d)",
+            "db.orders.aggregate([]).count()",
+            "db.orders.aggregate([]).sort({a: 1})",
             "db.orders.updateOne({}, {$set: {a: 1}})",
             "db.runCommand({insert: 'orders', documents: [{}]})",
             "db.adminCommand({shutdown: 1})",

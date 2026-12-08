@@ -438,6 +438,30 @@ async fn shell_forms(url: &str, db: &str) {
     assert_eq!(column_text(&r, "total"), ["3.50", "6.50"]);
     let e = fails(&conn, &s("orders.find().hint('no_such_index')")).await;
     assert!(e.contains("hint"), "{e}");
+    // The cursor methods that only shape how a read is done, past the
+    // first batch of 7; `min` and `max` with the index they bound.
+    let r = ok(
+        &conn,
+        &s(
+            "orders.find({status: 'open'}).sort({_id: 1}).batchSize(7).comment('report')\
+            .allowDiskUse().noCursorTimeout().readConcern('local').limit(20)",
+        ),
+    )
+    .await;
+    assert_eq!(r.rows.len(), 20);
+    let r = ok(
+        &conn,
+        &s("orders.find().hint({_id: 1}).min({_id: 5}).max({_id: 8}).returnKey()"),
+    )
+    .await;
+    assert_eq!(names(&r.columns), ["_id"]);
+    assert_eq!(column_text(&r, "_id"), ["5", "6", "7"]);
+    let r = ok(
+        &conn,
+        &s("orders.aggregate([{$match: {status: 'open'}}]).batchSize(3).maxTimeMS(5000)"),
+    )
+    .await;
+    assert!(r.rows.len() > 3);
     // Past the first batch, all of it; with the app's limit, cut.
     let all = ok(&conn, &s("orders.find({_id: {$lt: 1000}})")).await;
     assert_eq!(all.rows.len() as i64, ORDERS);

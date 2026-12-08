@@ -234,6 +234,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB: the cursor methods that only shape a read are accepted
+
+Trying 34.2's statements showed `.batchSize(n)` after `find` refused,
+and it is a common habit. `find` now also takes `batchSize`, `comment`,
+`allowDiskUse`, `min`, `max`, `returnKey`, `showRecordId`,
+`noCursorTimeout` and `readConcern`, each a field of the `find` command
+(`allowDiskUse()`, `returnKey()`, `showRecordId()` and
+`noCursorTimeout()` without an argument mean `true`, as in the shell);
+`aggregate` takes `batchSize` (into its `cursor`) and `maxTimeMS`, the
+methods of the shell's aggregation cursor that are fields of the
+command; its other options stay its second argument. A `count()` after
+`find` keeps `comment` and `readConcern`. None of them writes. Core
+keeps the two lists (`CURSOR_METHODS`, `AGGREGATE_CURSOR_METHODS`), the
+guard reads them, and the parser accepts exactly them and names them in
+its error; a test runs every method of each list through both, and
+methods outside the lists (`readPref`, `forEach`, a `sort` after
+`aggregate`) are refused by both ([ADR 0022](docs/decisions/0022-mongodb-reads-and-writes.md),
+updated). Before, core let any of `find`'s methods follow `aggregate`
+while the parser refused them; now both refuse.
+
 ### 2026-12-08 — Documents that differ tested through the app, with a mongoimport round trip; 34.3 done
 
 One test through the app runs a collection whose documents differ
