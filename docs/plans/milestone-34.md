@@ -16,7 +16,7 @@ database also brings readers that another SQL feature would not.
 | # | Task | Status |
 |---|---|---|
 | 34.1 | The adapter: connect, the catalog, a command | Done |
-| 34.2 | Queries in the shell's syntax, without JavaScript | To do |
+| 34.2 | Queries in the shell's syntax, without JavaScript | Done |
 | 34.3 | Documents in the grid | To do |
 | 34.4 | A collection is browsed: filter, sort, count | To do |
 | 34.5 | Structure: fields from a sample, indexes, validation | To do |
@@ -157,6 +157,32 @@ saying what is read and that `mongosh` runs JavaScript.
 Done when: each form above runs against a real server with the result
 `mongosh` gives for it; a test feeds the parser arbitrary text and it
 never panics; an error names the line and column.
+
+Done: the plugin binary first (`tablecli-mongodb`, feature
+`mongodb-plugin`, not default until 34.7; tested through the plugin host
+in CI), which brought the transport across the plugin protocol. Then
+`Dialect::MongoDb` in core (`mongo.rs`): the splitter (strings, both
+comments, regular expressions, brackets; a line starting or ending with
+`.` or `,` continues the statement), colours, the collection preview in
+the shell's syntax, and the read/write guard by the statement's shape
+with one list of reading commands and methods that the adapter's own
+read-only refusal uses too
+([ADR 0022](../decisions/0022-mongodb-reads-and-writes.md)). The
+statement parser (`tablecli-mongodb/src/shell.rs`) turns each form into
+one command; `use` changes the connection's database for every tab on
+it until a reconnect. Accepted habits: `.toArray()`, `.pretty()`,
+`find`'s projection and options arguments, a negative `limit`, and
+`.count()` after `find` (with `count(true)` honouring skip and limit).
+Tested on MongoDB 6, 7 and 8 with known answers, through the plugin,
+and through the app (statement under the cursor, statements over
+several lines, read-only mode, the production confirmation, `use`).
+Trying it: thirteen statements gave the same rows as `mongosh` 7 on the
+same data; error positions are counted in the statement, not the editor
+(as for SQL); a write method on a production connection is confirmed
+first and then refused by the adapter, since the guard only says
+"writes"; a full export doesn't re-run MongoDB statements, because
+`export::is_read_only` reads SQL (for 34.3); the editor's placeholder
+and some messages still say "SQL" (for 34.7).
 
 ## 34.3 Documents in the grid
 

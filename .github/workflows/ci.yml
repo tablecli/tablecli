@@ -78,6 +78,11 @@ jobs:
       - name: MongoDB plugin
         if: ${{ !cancelled() }}
         run: cargo test -p tablecli --features mongodb-plugin --test mongodb_plugin
+      # MongoDB statements through the app (keys, guards, `use`), with the
+      # adapter built in, which the default features don't do either.
+      - name: MongoDB in the app
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli --features mongodb --bin tablecli mongodb_tests
       - name: MariaDB
         if: ${{ !cancelled() }}
         run: cargo test -p tablecli-mysql --lib --test mysql --test dashboard --test maintenance --test warnings

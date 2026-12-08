@@ -235,6 +235,19 @@ yet and the adapter fell back to the driver's own text, a dump of the
 topology it saw. With no reason the message now says how long was
 waited (`no server answered at 127.0.0.1:1 within 1.5 s`), on every
 system; the test accepts either form and refuses the topology.
+### 2026-12-08 — MongoDB statements tested through the app; 34.2 done
+
+Tests that press keys in the app against a real MongoDB
+(`src/mongodb_tests.rs`, feature `mongodb`): the statement under the
+cursor among several on one line and on lines of their own, a statement
+over several lines with a comment holding a quote, `use` seen by a
+second tab, an error's line and column, read-only mode running a `find`
+and refusing a write command, a write method and a `$out` pipeline, and
+a production connection asking before a write command (declined:
+nothing runs; confirmed: it does) and never before a read. CI runs them
+in a step of their own, since the default features don't build the
+adapter in. The plan's 34.2 is done, with what trying it showed.
+
 ### 2026-12-08 — `use <database>` on a MongoDB connection (34.2)
 
 `use shop` changes the database that later statements of the

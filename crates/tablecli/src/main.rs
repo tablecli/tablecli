@@ -32,6 +32,8 @@ mod keys;
 mod logging;
 mod maintenance;
 mod messages;
+#[cfg(test)]
+mod mongodb_tests;
 mod program_status;
 mod project;
 mod protect;
