@@ -235,6 +235,308 @@ pub(crate) fn preview(path: &crate::catalog::ObjectPath) -> Option<String> {
     ))
 }
 
+/// The database a `use` statement switches to (`use shop` → `shop`), as
+/// the adapter reads it: the rest of the statement up to a space or a
+/// `;`.
+pub fn used_database(statement: &str) -> Option<&str> {
+    let rest = statement.trim_start().strip_prefix("use")?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let name = &rest[..rest
+        .find(|c: char| c.is_whitespace() || c == ';')
+        .unwrap_or(rest.len())];
+    (!name.is_empty()).then_some(name)
+}
+
+/// The statement listing the indexes of the collection at `path`:
+/// `db.getSiblingDB("shop").orders.getIndexes()` (`None` for a view,
+/// which has none).
+pub(crate) fn indexes_statement(path: &crate::catalog::ObjectPath) -> Option<String> {
+    use crate::catalog::ObjectKind;
+    let db = path.find(ObjectKind::Database)?;
+    let name = path.find(ObjectKind::Collection)?;
+    Some(format!(
+        "db.getSiblingDB({}){}.getIndexes()",
+        quote(db),
+        collection_part(name)
+    ))
+}
+
+/// The top-level keys of the document `json` (JSON or the shell's
+/// syntax), in order: an index's fields from its `key`. A key with an
+/// escape in it is left out.
+pub(crate) fn document_keys(json: &str) -> Vec<String> {
+    let code = Code::new(json);
+    if !code.is(0, "{") {
+        return Vec::new();
+    }
+    let mut keys = Vec::new();
+    let mut depth = 0usize;
+    for (i, (kind, text)) in code.items.iter().enumerate() {
+        if *kind != Lex::Punct {
+            continue;
+        }
+        match *text {
+            "{" | "[" | "(" => depth += 1,
+            "}" | "]" | ")" => depth = depth.saturating_sub(1),
+            ":" if depth == 1 => keys.extend(i.checked_sub(1).and_then(|k| code.key(k))),
+            _ => {}
+        }
+    }
+    keys
+}
+
+// ----- browsing ---------------------------------------------------------------------
+
+/// MongoDB's statements for browsing a collection ([`crate::browse`]):
+/// `db.orders.find({status: "open"}).sort({total: -1}).limit(1001)`,
+/// `countDocuments` with the same filter, and the collection's own
+/// `estimatedDocumentCount`. A collection in another database than the
+/// one statements run in is reached with `db.getSiblingDB("other")`, a
+/// name that isn't a plain identifier with `db.getCollection("…")`.
+pub(crate) struct Browse;
+
+/// A field's name as a key of a filter or sort document: bare when it
+/// is a plain identifier, else quoted (`"customer.name"`).
+fn key(name: &str) -> String {
+    let mut chars = name.chars();
+    let plain = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    if plain { name.to_owned() } else { quote(name) }
+}
+
+/// Whether `s` is a number as JSON writes one (`-12`, `3.5`, `1e9`).
+fn plain_number(s: &str) -> bool {
+    let b = s.strip_prefix('-').unwrap_or(s).as_bytes();
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let mut i = digits(0);
+    if i == 0 {
+        return false;
+    }
+    if b.get(i) == Some(&b'.') {
+        let n = digits(i + 1);
+        if n == 0 {
+            return false;
+        }
+        i += 1 + n;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let n = digits(i);
+        if n == 0 {
+            return false;
+        }
+        i += n;
+    }
+    i == b.len()
+}
+
+/// `value`, typed in a filter, written as the type `kind` its field has
+/// in the documents shown: a number, `NumberLong("…")`,
+/// `NumberDecimal("…")`, `true`/`false`, `ISODate("…")`,
+/// `ObjectId("…")`, else a string. A field of no known type takes a
+/// number or a boolean as one; text in double quotes is a string
+/// whatever the field holds.
+fn literal(kind: crate::browse::Kind, value: &str) -> String {
+    use crate::browse::Kind;
+    let v = value.trim();
+    if v.len() >= 2
+        && let Some(inner) = v.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+    {
+        return quote(inner);
+    }
+    let number = plain_number(v);
+    let integer = number
+        && v.trim_start_matches('-')
+            .bytes()
+            .all(|b| b.is_ascii_digit());
+    let boolean = v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("false");
+    let date = v.len() >= 4
+        && v.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+        && matches!(v.as_bytes().get(4), None | Some(b'-'));
+    let object_id = v.len() == 24 && v.bytes().all(|b| b.is_ascii_hexdigit());
+    match kind {
+        Kind::Long if integer => format!("NumberLong({})", quote(v)),
+        Kind::Decimal if number => format!("NumberDecimal({})", quote(v)),
+        Kind::Int | Kind::Double | Kind::Long | Kind::Decimal | Kind::Unknown if number => {
+            v.to_owned()
+        }
+        Kind::Bool | Kind::Unknown if boolean => v.to_ascii_lowercase(),
+        Kind::Date if date => format!("ISODate({})", quote(v)),
+        Kind::ObjectId if object_id => format!("ObjectId({})", quote(v)),
+        _ => quote(v),
+    }
+}
+
+/// `text` as a case-insensitive regular expression that matches it
+/// anywhere: `/a\.b/i`.
+fn contains_regex(text: &str) -> String {
+    if text.is_empty() {
+        return "/(?:)/i".into();
+    }
+    let mut out = String::from("/");
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => {
+                if "\\^$.|?*+()[]{}/".contains(c) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+        }
+    }
+    out.push_str("/i");
+    out
+}
+
+impl Browse {
+    /// `db.orders`, `db.getCollection("my orders")`, or
+    /// `db.getSiblingDB("other").orders` for a collection in another
+    /// database than `view.database`.
+    fn collection(view: &crate::browse::View) -> Option<String> {
+        use crate::catalog::ObjectKind;
+        let db = view.path.find(ObjectKind::Database)?;
+        let name = view
+            .path
+            .find(ObjectKind::Collection)
+            .or_else(|| view.path.find(ObjectKind::View))?;
+        let mut out = String::from("db");
+        if view.database != Some(db) {
+            out.push_str(&format!(".getSiblingDB({})", quote(db)));
+        }
+        out.push_str(&collection_part(name));
+        Some(out)
+    }
+
+    /// The filter document of `view` (`{}` for none); `None` for text
+    /// taken as a document that doesn't stay one (something after its
+    /// closing brace, or a `//` comment, which would end the statement).
+    fn filter(view: &crate::browse::View) -> Option<String> {
+        use crate::browse::{Condition, Kind, Op};
+        let Some(filter) = view.filter else {
+            return Some("{}".into());
+        };
+        Some(match filter {
+            Condition::Native(text) => {
+                let text = text.trim();
+                let lexemes = lex(text);
+                if lexemes
+                    .iter()
+                    .any(|l| l.kind == Lex::Comment && text[l.range.clone()].starts_with("//"))
+                {
+                    return None;
+                }
+                let code = Code::new(text);
+                if code.closing(0).is_some_and(|end| end < code.items.len()) {
+                    return None;
+                }
+                text.to_owned()
+            }
+            Condition::AnyContains { fields, needle } => {
+                // A regular expression matches strings only: the fields
+                // that hold text (or whose type isn't known).
+                let texts: Vec<_> = fields
+                    .iter()
+                    .filter(|f| matches!(f.kind, Kind::Text | Kind::Unknown))
+                    .collect();
+                let fields: Vec<_> = if texts.is_empty() {
+                    fields.iter().collect()
+                } else {
+                    texts
+                };
+                let re = contains_regex(needle);
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|f| format!("{{{}: {re}}}", key(&f.name)))
+                    .collect();
+                match parts.as_slice() {
+                    [] => "{}".into(),
+                    [one] => one.clone(),
+                    _ => format!("{{$or: [{}]}}", parts.join(", ")),
+                }
+            }
+            Condition::Null { field, negate } => {
+                if *negate {
+                    format!("{{{}: {{$ne: null}}}}", key(&field.name))
+                } else {
+                    format!("{{{}: null}}", key(&field.name))
+                }
+            }
+            Condition::Compare { field, op, value } => {
+                let k = key(&field.name);
+                let v = literal(field.kind, value);
+                match op {
+                    Op::Contains => format!("{{{k}: {}}}", contains_regex(value.trim())),
+                    Op::Eq => format!("{{{k}: {v}}}"),
+                    Op::Ne => format!("{{{k}: {{$ne: {v}}}}}"),
+                    Op::Lt => format!("{{{k}: {{$lt: {v}}}}}"),
+                    Op::Le => format!("{{{k}: {{$lte: {v}}}}}"),
+                    Op::Gt => format!("{{{k}: {{$gt: {v}}}}}"),
+                    Op::Ge => format!("{{{k}: {{$gte: {v}}}}}"),
+                }
+            }
+        })
+    }
+}
+
+impl crate::browse::Browser for Browse {
+    fn select(&self, view: &crate::browse::View) -> Option<String> {
+        let mut out = format!("{}.find({})", Self::collection(view)?, Self::filter(view)?);
+        if let Some((field, desc)) = view.sort {
+            out.push_str(&format!(
+                ".sort({{{}: {}}})",
+                key(field),
+                if desc { -1 } else { 1 }
+            ));
+        }
+        // One document more than shown says whether there are more.
+        out.push_str(&format!(".limit({})", view.limit.saturating_add(1)));
+        Some(out)
+    }
+
+    fn count(&self, view: &crate::browse::View) -> Option<String> {
+        Some(format!(
+            "{}.countDocuments({})",
+            Self::collection(view)?,
+            Self::filter(view)?
+        ))
+    }
+
+    fn quick_count(&self, view: &crate::browse::View) -> Option<crate::browse::QuickCount> {
+        // A view has no count of its own.
+        view.path.find(crate::catalog::ObjectKind::Collection)?;
+        Some(crate::browse::QuickCount {
+            statement: format!("{}.estimatedDocumentCount()", Self::collection(view)?),
+            exact: false,
+        })
+    }
+
+    fn native_filter(&self, text: &str) -> bool {
+        text.trim_start().starts_with('{')
+    }
+
+    fn nested_fields(&self) -> bool {
+        true
+    }
+
+    fn marks_index_fields(&self) -> bool {
+        true
+    }
+
+    fn edits_rows(&self) -> bool {
+        false
+    }
+}
+
 // ----- lexing -----------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1003,6 +1305,279 @@ mod tests {
         assert!(why.contains("`insertOne`"), "{why}");
         let why = read_only_violation("{insert: 'o', documents: []}").expect("refused");
         assert!(why.contains("`insert`"), "{why}");
+    }
+
+    fn collection(db: &str, name: &str) -> crate::catalog::ObjectPath {
+        use crate::catalog::{ObjectKind, ObjectPath};
+        ObjectPath::root()
+            .child(ObjectKind::Database, db)
+            .child(ObjectKind::Collection, name)
+    }
+
+    fn field(name: &str, kind: crate::browse::Kind) -> crate::browse::Field {
+        crate::browse::Field {
+            kind,
+            ..crate::browse::Field::new(name)
+        }
+    }
+
+    /// The statement for a filter on `orders` in `shop`, statements
+    /// running in `shop`.
+    fn filtered(c: &crate::browse::Condition) -> String {
+        let p = collection("shop", "orders");
+        let view = crate::browse::View {
+            database: Some("shop"),
+            filter: Some(c),
+            ..crate::browse::View::new(&p, 1000)
+        };
+        crate::Dialect::MongoDb
+            .browser()
+            .select(&view)
+            .expect("a statement")
+    }
+
+    #[test]
+    fn reads_the_database_a_use_switches_to() {
+        assert_eq!(used_database("use shop"), Some("shop"));
+        assert_eq!(used_database("  use  shop ;"), Some("shop"));
+        assert_eq!(used_database("use shop;\n"), Some("shop"));
+        assert_eq!(used_database("use"), None);
+        assert_eq!(used_database("users.find()"), None);
+        assert_eq!(used_database("db.use.find()"), None);
+    }
+
+    #[test]
+    fn browses_a_collection() {
+        use crate::browse::{Condition, Kind, Op, View};
+        let b = crate::Dialect::MongoDb.browser();
+        let p = collection("shop", "orders");
+        let here = View {
+            database: Some("shop"),
+            ..View::new(&p, 1000)
+        };
+        assert_eq!(
+            b.select(&here).as_deref(),
+            Some("db.orders.find({}).limit(1001)")
+        );
+        // Another database, or none known: named.
+        let elsewhere = View {
+            database: Some("test"),
+            ..View::new(&p, 1000)
+        };
+        assert_eq!(
+            b.select(&elsewhere).as_deref(),
+            Some("db.getSiblingDB(\"shop\").orders.find({}).limit(1001)")
+        );
+        assert_eq!(
+            b.select(&View::new(&p, 10)).as_deref(),
+            Some("db.getSiblingDB(\"shop\").orders.find({}).limit(11)")
+        );
+        let odd = collection("shop", "my orders");
+        let view = View {
+            database: Some("shop"),
+            sort: Some(("customer name", true)),
+            ..View::new(&odd, 2000)
+        };
+        assert_eq!(
+            b.select(&view).as_deref(),
+            Some(
+                "db.getCollection(\"my orders\").find({}).sort({\"customer name\": -1}).limit(2001)"
+            )
+        );
+        let view = View {
+            sort: Some(("total", false)),
+            ..here
+        };
+        assert_eq!(
+            b.select(&view).as_deref(),
+            Some("db.orders.find({}).sort({total: 1}).limit(1001)")
+        );
+        // Counts.
+        let open = Condition::Compare {
+            field: field("status", Kind::Text),
+            op: Op::Eq,
+            value: "open".into(),
+        };
+        let view = View {
+            filter: Some(&open),
+            ..here
+        };
+        assert_eq!(
+            b.count(&view).as_deref(),
+            Some("db.orders.countDocuments({status: \"open\"})")
+        );
+        assert_eq!(
+            b.quick_count(&here).map(|q| (q.statement, q.exact)),
+            Some(("db.orders.estimatedDocumentCount()".into(), false))
+        );
+        let v = crate::catalog::ObjectPath::root()
+            .child(crate::catalog::ObjectKind::Database, "shop")
+            .child(crate::catalog::ObjectKind::View, "open_orders");
+        assert_eq!(
+            b.quick_count(&View::new(&v, 10)),
+            None,
+            "a view has no count"
+        );
+        assert!(b.select(&View::new(&v, 10)).is_some());
+        // Every statement reads, by the guard, and reads back as one
+        // statement.
+        for view in [here, elsewhere, View::new(&odd, 5)] {
+            for s in [b.select(&view), b.count(&view)].into_iter().flatten() {
+                assert!(read_only_violation(&s).is_none(), "{s}");
+                assert_eq!(split(&s).len(), 1, "{s}");
+            }
+        }
+    }
+
+    #[test]
+    fn filters_write_values_as_the_fields_type() {
+        use crate::browse::{Condition, Kind, Op};
+        let cmp = |name: &str, kind: Kind, op: Op, value: &str| {
+            filtered(&Condition::Compare {
+                field: field(name, kind),
+                op,
+                value: value.into(),
+            })
+        };
+        let find = |filter: &str| format!("db.orders.find({filter}).limit(1001)");
+        assert_eq!(
+            cmp("total", Kind::Double, Op::Gt, "100"),
+            find("{total: {$gt: 100}}")
+        );
+        assert_eq!(
+            cmp("n", Kind::Int, Op::Le, "-2.5"),
+            find("{n: {$lte: -2.5}}")
+        );
+        assert_eq!(
+            cmp("big", Kind::Long, Op::Eq, "9007199254740993"),
+            find("{big: NumberLong(\"9007199254740993\")}")
+        );
+        assert_eq!(
+            cmp("price", Kind::Decimal, Op::Ge, "1.10"),
+            find("{price: {$gte: NumberDecimal(\"1.10\")}}")
+        );
+        assert_eq!(
+            cmp("paid", Kind::Bool, Op::Eq, "TRUE"),
+            find("{paid: true}")
+        );
+        assert_eq!(
+            cmp("at", Kind::Date, Op::Lt, "2026-12-08 10:30:00.123+00"),
+            find("{at: {$lt: ISODate(\"2026-12-08 10:30:00.123+00\")}}")
+        );
+        assert_eq!(
+            cmp("_id", Kind::ObjectId, Op::Eq, "65a1b2c3d4e5f60718293a4b"),
+            find("{_id: ObjectId(\"65a1b2c3d4e5f60718293a4b\")}")
+        );
+        assert_eq!(
+            cmp("status", Kind::Text, Op::Ne, "12"),
+            find("{status: {$ne: \"12\"}}"),
+            "a number typed for a text field is text"
+        );
+        assert_eq!(
+            cmp("total", Kind::Double, Op::Eq, "lots"),
+            find("{total: \"lots\"}"),
+            "text typed for a number field is text"
+        );
+        assert_eq!(
+            cmp("missing", Kind::Unknown, Op::Eq, "3"),
+            find("{missing: 3}")
+        );
+        assert_eq!(
+            cmp("missing", Kind::Unknown, Op::Eq, "false"),
+            find("{missing: false}")
+        );
+        assert_eq!(
+            cmp("n", Kind::Int, Op::Eq, "\"5\""),
+            find("{n: \"5\"}"),
+            "quoted: text"
+        );
+        assert_eq!(
+            cmp("customer.name", Kind::Text, Op::Eq, "Ada \"L\""),
+            find("{\"customer.name\": \"Ada \\\"L\\\"\"}")
+        );
+        assert_eq!(
+            cmp("name", Kind::Text, Op::Contains, "a.b/c"),
+            find("{name: /a\\.b\\/c/i}")
+        );
+        assert_eq!(
+            filtered(&Condition::Null {
+                field: field("flag", Kind::Bool),
+                negate: false
+            }),
+            find("{flag: null}")
+        );
+        assert_eq!(
+            filtered(&Condition::Null {
+                field: field("flag", Kind::Bool),
+                negate: true
+            }),
+            find("{flag: {$ne: null}}")
+        );
+        // Contains, in the fields that hold text.
+        let any = Condition::AnyContains {
+            fields: vec![
+                field("_id", Kind::ObjectId),
+                field("name", Kind::Text),
+                field("n", Kind::Int),
+                field("note", Kind::Unknown),
+            ],
+            needle: "ada (x)".into(),
+        };
+        assert_eq!(
+            filtered(&any),
+            find("{$or: [{name: /ada \\(x\\)/i}, {note: /ada \\(x\\)/i}]}")
+        );
+        let one = Condition::AnyContains {
+            fields: vec![field("n", Kind::Int)],
+            needle: "7".into(),
+        };
+        assert_eq!(filtered(&one), find("{n: /7/i}"));
+        // The filter document as typed; one that doesn't stay one isn't
+        // written.
+        let native = |t: &str| {
+            let c = Condition::Native(t.into());
+            let p = collection("shop", "orders");
+            crate::Dialect::MongoDb
+                .browser()
+                .select(&crate::browse::View {
+                    database: Some("shop"),
+                    filter: Some(&c),
+                    ..crate::browse::View::new(&p, 1000)
+                })
+        };
+        assert_eq!(
+            native(" {status: 'open', n: {$gt: 1}} ").as_deref(),
+            Some("db.orders.find({status: 'open', n: {$gt: 1}}).limit(1001)")
+        );
+        assert_eq!(
+            native("{status: x}").as_deref(),
+            Some("db.orders.find({status: x}).limit(1001)"),
+            "an error is the adapter's to say"
+        );
+        assert!(native("{a: 1").is_some(), "unclosed: the adapter says");
+        assert_eq!(native("{}).skip(5"), None);
+        assert_eq!(native("{}); db.orders.drop("), None);
+        assert_eq!(native("{a: 1} // x"), None);
+        assert!(native("{a: 1} /* x */").is_some());
+        assert!(crate::Dialect::MongoDb.browser().native_filter("  {a: 1}"));
+        assert!(!crate::Dialect::MongoDb.browser().native_filter("a = 1"));
+    }
+
+    #[test]
+    fn index_keys_in_order() {
+        assert_eq!(
+            document_keys(r#"{"status": 1, "created": -1}"#),
+            ["status", "created"]
+        );
+        assert_eq!(
+            document_keys(r#"{"a.b": 1, "c": {"$numberLong": "1"}, "t": "text"}"#),
+            ["a.b", "c", "t"]
+        );
+        assert!(document_keys("[1]").is_empty());
+        assert_eq!(
+            indexes_statement(&collection("shop", "my orders")).as_deref(),
+            Some("db.getSiblingDB(\"shop\").getCollection(\"my orders\").getIndexes()")
+        );
     }
 
     #[test]

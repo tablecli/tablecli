@@ -234,6 +234,41 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — A MongoDB collection is browsed as a table: the dialect writes the statements
+
+Plan 34.4. The statements that browse a relation (open, filter, sort,
+more rows, count, estimate) are now written by the connection's dialect
+through a `Browser` in core (`Dialect::browser()`), instead of by the
+binary in SQL with branches per dialect, so that MongoDB, and Redis
+later, answer the same questions
+([ADR 0025](docs/decisions/0025-the-dialect-writes-browsing-statements.md)).
+The SQL statements moved to core unchanged: their tests pass as they
+were, and the old and new functions were compared on 34,944
+combinations of dialect, path, columns, filter, sort and limit.
+
+A collection opened from the catalog runs
+`db.orders.find({}).limit(1001)` (`db.getCollection("odd name")` for a
+name that isn't an identifier, `db.getSiblingDB("other")` for a
+database other than the session's: the connection's, or the last `use`
+that succeeded). `/` turns each form the filter bar reads into a filter
+document, the value written as the type the field has in the documents
+shown (`NumberLong("…")`, `NumberDecimal("…")`, `ISODate("…")`,
+`ObjectId("…")`, a number, `true`, else text), "contains" as a
+case-insensitive regular expression with the text escaped, and a dotted
+name as a path into nested documents; text starting with `{` is the
+filter document itself, checked by the adapter's parser, whose error is
+shown with a caret under its place in the filter (the bar opens again
+on it). `s` writes `.sort({total: -1})`, `#` `countDocuments` with the
+filter, and the estimate shown at once is `estimatedDocumentCount`.
+More rows re-run the statement with a larger limit, as for SQL. The
+header marks `_id` (`PK`) and each field leading an index (`IX`), from
+the collection's `getIndexes()`, which `table_info` now reads for
+MongoDB. The edit, add and delete keys on a collection say that this
+version reads MongoDB only (they said the table's keys were still
+loading, and with the indexes now read would have gone on to write SQL).
+Tests through the app on a real server, and the plugin's test, cover
+them.
+
 ### 2026-12-08 — MongoDB: the cursor methods that only shape a read are accepted
 
 Trying 34.2's statements showed `.batchSize(n)` after `find` refused,

@@ -266,6 +266,56 @@ async fn through_the_plugin() {
     };
     assert!(e.contains("reads only"), "{e}");
 
+    // Browsing: the statements the dialect writes run through the plugin,
+    // and the collection's indexes (the header's marks) are read with it.
+    let path = ObjectPath::root()
+        .child(ObjectKind::Database, db)
+        .child(ObjectKind::Collection, "orders");
+    let browser = tablecli_core::Dialect::MongoDb.browser();
+    let paid = tablecli_core::Condition::Compare {
+        field: tablecli_core::Field {
+            kind: tablecli_core::Kind::Bool,
+            ..tablecli_core::Field::new("ok")
+        },
+        op: tablecli_core::Op::Eq,
+        value: "true".into(),
+    };
+    let view = tablecli_core::View {
+        filter: Some(&paid),
+        sort: Some(("n", true)),
+        ..tablecli_core::View::new(&path, 100)
+    };
+    let select = browser.select(&view).expect("a statement");
+    assert_eq!(
+        select,
+        format!("db.getSiblingDB(\"{db}\").orders.find({{ok: true}}).sort({{n: -1}}).limit(101)")
+    );
+    let r = ok(&conn, &select).await;
+    assert_eq!(r.rows.len(), 101);
+    assert_eq!(*cell(&r, 0, "_id"), Value::Int(300));
+    let count = browser.count(&view).expect("a count");
+    let r = ok(&conn, &count).await;
+    assert_eq!(*cell(&r, 0, "count"), Value::Int(150));
+    let estimate = browser.quick_count(&view).expect("an estimate");
+    let r = ok(&conn, &estimate.statement).await;
+    assert_eq!(*cell(&r, 0, "count"), Value::Int(301));
+    ok(
+        &conn,
+        &at("{createIndexes: 'orders', indexes: [{key: {ok: 1, n: -1}, name: 'ok_n'}]}"),
+    )
+    .await;
+    let info = tablecli_core::table_info(conn.as_ref(), tablecli_core::Dialect::MongoDb, &path)
+        .await
+        .expect("indexes")
+        .expect("a collection's");
+    assert_eq!(info.primary_key(), ["_id"]);
+    let ok_n = info
+        .indexes
+        .iter()
+        .find(|i| i.name == "ok_n")
+        .expect("ok_n");
+    assert_eq!(ok_n.columns, ["ok", "n"]);
+
     // Errors cross with their place.
     let Err(Error::Query(e)) = run(&conn, "{find: 'orders', filter: {a: }}", None).await else {
         panic!("a parse error")

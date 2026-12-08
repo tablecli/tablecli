@@ -10,16 +10,9 @@ use std::cmp::Ordering;
 
 use tablecli_core::{Column, Row, Value};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Op {
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    Contains,
-}
+/// A filter's comparison: the same as a filter written on the server
+/// (`browse.rs`).
+pub(crate) use tablecli_core::Op;
 
 /// A parsed filter.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,25 +61,12 @@ impl Filter {
             let rest = strip_prefix_ci(text, &format!("\"{name}\""))
                 .or_else(|| strip_prefix_ci(text, name));
             let Some(rest) = rest else { continue };
-            let rest = rest.trim_start();
-            let lower = rest.to_ascii_lowercase();
-            if lower == "is null" || lower == "is not null" {
-                return Some(Self::Null {
-                    col,
-                    negate: lower.contains("not"),
-                });
-            }
-            if let Some((op_text, op)) = OPS.iter().find(|(t, _)| rest.starts_with(t)) {
-                let value = rest[op_text.len()..].trim();
-                let value = value
-                    .strip_prefix('\'')
-                    .and_then(|v| v.strip_suffix('\''))
-                    .unwrap_or(value);
-                return Some(Self::Compare {
-                    col,
-                    op: *op,
-                    value: value.to_owned(),
-                });
+            match comparison(rest) {
+                Some(Comparison::Null { negate }) => return Some(Self::Null { col, negate }),
+                Some(Comparison::Compare { op, value }) => {
+                    return Some(Self::Compare { col, op, value });
+                }
+                None => {}
             }
         }
         Some(Self::Text(text.to_lowercase()))
@@ -125,6 +105,37 @@ impl Filter {
             }
         }
     }
+}
+
+/// What follows a field's name in a filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    /// `is null`, `is not null`.
+    Null { negate: bool },
+    /// An operator and a value (single quotes around it taken off).
+    Compare { op: Op, value: String },
+}
+
+/// Reads `rest`, the text after a field's name: `is [not] null`, or an
+/// operator and a value; `None` for anything else.
+pub(crate) fn comparison(rest: &str) -> Option<Comparison> {
+    let rest = rest.trim_start();
+    let lower = rest.to_ascii_lowercase();
+    if lower == "is null" || lower == "is not null" {
+        return Some(Comparison::Null {
+            negate: lower.contains("not"),
+        });
+    }
+    let (op_text, op) = OPS.iter().find(|(t, _)| rest.starts_with(t))?;
+    let value = rest[op_text.len()..].trim();
+    let value = value
+        .strip_prefix('\'')
+        .and_then(|v| v.strip_suffix('\''))
+        .unwrap_or(value);
+    Some(Comparison::Compare {
+        op: *op,
+        value: value.to_owned(),
+    })
 }
 
 fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {

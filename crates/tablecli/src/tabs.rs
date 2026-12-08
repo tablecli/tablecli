@@ -64,6 +64,9 @@ pub(crate) struct Tab {
     pub(crate) file: Option<std::path::PathBuf>,
     /// The table its results come from, for keys (see `structure.rs`).
     pub(crate) source: Option<crate::structure::Source>,
+    /// The latest run was `source`'s browse statement, and it failed (a
+    /// filter document with an error): `/` still changes its filter.
+    pub(crate) browse_failed: bool,
     /// Where to put the cursor once the running query's rows are in.
     pub(crate) restore_cursor: Option<(usize, usize)>,
     /// The next run isn't recorded in history (a browse page).
@@ -129,6 +132,7 @@ impl Tab {
     /// Takes [`Tab::next`] into the tab if it is for `statements`, as their
     /// run starts; drops it in any case.
     pub(crate) fn start_next(&mut self, statements: &[String]) {
+        self.browse_failed = false;
         let Some(next) = self.next.take() else {
             return;
         };
@@ -166,6 +170,7 @@ impl Tab {
             run_id: 0,
             file: None,
             source: None,
+            browse_failed: false,
             restore_cursor: None,
             quiet: false,
             next: None,

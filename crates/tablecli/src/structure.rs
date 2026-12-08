@@ -106,18 +106,31 @@ impl App {
             return Vec::new();
         };
         let pk = info.primary_key();
+        // A field that leads an index (MongoDB): a filter or a sort on it
+        // is answered from the index.
+        let indexed = self
+            .sessions
+            .get(src.session)
+            .is_some_and(|s| s.adapter.info().dialect.browser().marks_index_fields());
+        let leads_index = |name: &str| {
+            indexed
+                && info
+                    .indexes
+                    .iter()
+                    .any(|i| i.columns.first().is_some_and(|c| c == name))
+        };
         self.tabs[self.tab]
             .results()
             .columns()
             .iter()
             .map(|c| {
+                let label = crate::ui::results::type_label(&c.type_name);
                 if let Some(fk) = info.foreign_key_of(&c.name) {
                     Some(key_mark(fk))
                 } else if pk.contains(&c.name.as_str()) {
-                    Some(format!(
-                        "PK {}",
-                        crate::ui::results::type_label(&c.type_name)
-                    ))
+                    Some(format!("PK {label}"))
+                } else if leads_index(&c.name) {
+                    Some(format!("IX {label}"))
                 } else {
                     None
                 }

@@ -12,6 +12,7 @@
 //! - [`split_statements`] / [`statement_at`]: dialect-aware statement splitting.
 //! - [`format_sql`]: SQL formatting that never changes literals or comments.
 //! - [`read_only_violation`]: which statements a read-only connection refuses.
+//! - [`Browser`]: the statements that browse a relation, as each dialect writes them.
 //! - [`mongo`]: MongoDB's statements (shell syntax): splitting, and what reads.
 //! - [`dashboard`]: the pages of a connection's dashboard, as data.
 //! - [`ServerUrl`]: parses `scheme://user:pass@host:port/db?k=v` targets.
@@ -20,6 +21,7 @@
 
 mod adapter;
 mod blocking;
+mod browse;
 mod catalog;
 pub mod dashboard;
 mod dialect;
@@ -41,6 +43,7 @@ pub use adapter::{
     TransactionFlag, Transport,
 };
 pub use blocking::{BlockingConnection, spawn_blocking_connection};
+pub use browse::{Browser, Condition, Field, Kind, Op, QuickCount, View};
 pub use catalog::{
     CatalogEntry, DASHBOARD, DIAGRAM, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment,
 };

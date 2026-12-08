@@ -167,8 +167,11 @@ the same answers on where strings, comments and statements end.
 `SqlServer`, `ClickHouse`). Besides lexing and quoting, core holds what the application
 needs to ask a SQL database about itself, per dialect: the queries behind the
 table structure view (`structure.rs`), and the read-only and destructive
-statement checks (`guard.rs`). The binary branches on the dialect for
-browsing, importing, editing and `EXPLAIN`. So an adapter for a database that
+statement checks (`guard.rs`), and the statements that browse a relation
+(`browse.rs`: `Dialect::browser()` returns a `Browser` that writes the
+statement to open, filter, sort, load more, count and estimate, ADR 0025;
+`MongoDb` answers with shell statements, from `mongo.rs`). The binary
+branches on the dialect for importing, editing and `EXPLAIN`. So an adapter for a database that
 speaks one of these dialects is one crate, one feature and one registry line;
 a new SQL dialect also means a new `Dialect` variant and its branches in
 those places.

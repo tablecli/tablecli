@@ -1,18 +1,30 @@
 //! Browsing a table on the server. A tab opened on a table (from the
-//! catalog) keeps what it shows as a [`Browse`]: `/` becomes a `WHERE`, `s`
-//! an `ORDER BY`, and moving past the last loaded row runs the query again
-//! with twice the limit (the cursor stays put). The row count says when it
-//! is only a lower bound; `#` counts exactly, and Postgres and MySQL show
-//! the catalog's estimate at once.
+//! catalog) keeps what it shows as a [`Browse`]: `/` becomes a filter
+//! (`WHERE`), `s` a sort (`ORDER BY`), and moving past the last loaded
+//! row runs the query again with twice the limit (the cursor stays put).
+//! The row count says when it is only a lower bound; `#` counts exactly,
+//! and Postgres, MySQL, SQL Server and MongoDB show an estimate at once.
 //!
-//! Each run is a plain `SELECT … WHERE … ORDER BY … LIMIT n`, written to
-//! the editor so it is visible and editable; results of hand-written
-//! queries keep the in-memory sort and filter.
+//! The statements are the connection's dialect's
+//! ([`tablecli_core::Browser`], ADR 0025): a plain `SELECT … WHERE … ORDER
+//! BY … LIMIT n` for SQL, `db.orders.find({…}).sort({…}).limit(n)` for
+//! MongoDB. This module reads the filter typed into a
+//! [`tablecli_core::Condition`], with the type each field's values have in
+//! the rows shown, and asks the dialect for the statement; each one is
+//! written to the editor so it is visible and editable. Results of
+//! hand-written queries keep the in-memory sort and filter.
 
-use tablecli_core::{Column, Dialect, ObjectKind, ObjectPath, UnsafeLiteral, quote_literal};
+use tablecli_core::{
+    Browser, Column, Condition, Dialect, Field, Kind, ObjectPath, UnsafeLiteral, View,
+};
+
+#[cfg(test)]
+use tablecli_core::ObjectKind;
 
 use crate::app::{App, Msg, Outcome};
-use crate::ui::rowview::{Filter, Op};
+use crate::ui::catalog::SessionId;
+use crate::ui::results::Results;
+use crate::ui::rowview::{Comparison, Filter};
 
 /// Rows of the first page.
 pub(crate) const PAGE: u64 = 1000;
@@ -27,6 +39,9 @@ pub(crate) struct Browse {
     pub(crate) limit: u64,
     /// A row count and the filter it was taken with.
     pub(crate) count: Option<(String, Count)>,
+    /// The columns shown when it last ran: a filter typed after a run
+    /// that failed (no columns shown) is read against them.
+    pub(crate) columns: Vec<Column>,
 }
 
 impl Browse {
@@ -41,6 +56,7 @@ impl Browse {
             sort: None,
             limit,
             count: None,
+            columns: Vec::new(),
         }
     }
 
@@ -70,179 +86,282 @@ pub(crate) fn short(n: u64) -> String {
     }
 }
 
-/// `col` contains `needle` (lower case), ignoring case.
-fn contains(dialect: Dialect, col: &str, needle: &str) -> Result<String, UnsafeLiteral> {
-    let pattern = quote_literal(dialect, &format!("%{needle}%"))?;
-    Ok(match dialect {
-        Dialect::Postgres => format!("{col}::text ILIKE {pattern}"),
-        Dialect::DuckDb => format!("CAST({col} AS VARCHAR) ILIKE {pattern}"),
-        // Case-insensitive with the default collations.
-        Dialect::MySql => format!("CAST({col} AS CHAR) LIKE {pattern}"),
-        Dialect::Sqlite => format!("CAST({col} AS TEXT) LIKE {pattern}"),
-        // Case-insensitive with the default (`_CI_`) collations.
-        Dialect::SqlServer => format!("CAST({col} AS NVARCHAR(MAX)) LIKE {pattern}"),
-        Dialect::ClickHouse => format!("toString({col}) ILIKE {pattern}"),
-        // MongoDB's filters are documents (task 34.4); until then the
-        // generic form, which the server refuses.
-        Dialect::Ansi | Dialect::MongoDb => format!("LOWER(CAST({col} AS VARCHAR)) LIKE {pattern}"),
-    })
+/// Rows looked at for the type of a field's values.
+const SAMPLE: usize = 200;
+
+/// A browsed table as the statements about it need it: where it is, and
+/// what is shown of it.
+pub(crate) struct Target<'a> {
+    pub(crate) dialect: Dialect,
+    pub(crate) path: &'a ObjectPath,
+    /// The database statements run in when they don't name one (see
+    /// `App::statement_database`).
+    pub(crate) database: Option<&'a str>,
+    pub(crate) columns: &'a [Column],
+    /// The rows shown, which say what type a field's values have.
+    pub(crate) results: Option<&'a Results>,
 }
 
-/// The `WHERE` condition for `filter` (`None`: it names a column that
-/// isn't there). Fails when a text of the filter can't be written as a
-/// literal for the dialect.
-fn condition(
-    dialect: Dialect,
-    filter: &Filter,
-    columns: &[Column],
-) -> Result<Option<String>, UnsafeLiteral> {
-    let col = |i: usize| columns.get(i).map(|c| dialect.quote_ident(&c.name));
-    Ok(Some(match filter {
-        Filter::Text(needle) => {
-            let parts = columns
-                .iter()
-                .map(|c| contains(dialect, &dialect.quote_ident(&c.name), needle))
-                .collect::<Result<Vec<String>, _>>()?;
-            if parts.is_empty() {
-                return Ok(None);
-            }
-            format!("({})", parts.join(" OR "))
-        }
-        Filter::Null { col: i, negate } => {
-            let Some(name) = col(*i) else {
-                return Ok(None);
-            };
-            format!("{name} IS {}NULL", if *negate { "NOT " } else { "" })
-        }
-        Filter::Compare { col: i, op, value } => {
-            let Some(name) = col(*i) else {
-                return Ok(None);
-            };
-            if *op == Op::Contains {
-                return contains(dialect, &name, &value.to_lowercase()).map(Some);
-            }
-            let numeric = columns
-                .get(*i)
-                .is_some_and(|c| crate::ui::results::is_numeric_type(&c.type_name));
-            let literal = if numeric && value.parse::<f64>().is_ok() {
-                value.clone()
-            } else {
-                quote_literal(dialect, value)?
-            };
-            let op = match op {
-                Op::Eq => "=",
-                Op::Ne => "<>",
-                Op::Lt => "<",
-                Op::Le => "<=",
-                Op::Gt => ">",
-                Op::Ge => ">=",
-                Op::Contains => unreachable!("handled above"),
-            };
-            format!("{name} {op} {literal}")
-        }
-    }))
-}
+impl Target<'_> {
+    /// The type of the values of column `col` in the rows shown, else as
+    /// its type's name says.
+    fn column_kind(&self, col: usize) -> Kind {
+        let shown = self.results.into_iter().flat_map(|r| {
+            (0..r.loaded_rows().min(SAMPLE)).filter_map(move |i| r.original(i)?.get(col))
+        });
+        shown
+            .filter(|v| !v.is_null())
+            .map(Kind::of_value)
+            .find(|k| *k != Kind::Unknown)
+            .unwrap_or_else(|| {
+                self.columns
+                    .get(col)
+                    .map_or(Kind::Unknown, |c| Kind::of_type_name(&c.type_name))
+            })
+    }
 
-/// `FROM … [WHERE …]` for `browse`.
-fn from_where(
-    dialect: Dialect,
-    path: &ObjectPath,
-    browse: &Browse,
-    columns: &[Column],
-) -> Option<String> {
-    let table = dialect.qualified_name(path)?;
-    let mut sql = format!("FROM {table}");
-    if let Some(filter) = Filter::parse(&browse.filter, columns) {
-        // A filter that can't be written safely gives no query at all:
-        // showing every row as if they matched would be worse.
-        if let Some(cond) = condition(dialect, &filter, columns).ok()? {
-            sql.push_str(&format!(" WHERE {cond}"));
+    /// Column `col` as a field of a filter.
+    fn column_field(&self, col: usize) -> Option<Field> {
+        let c = self.columns.get(col)?;
+        Some(Field {
+            name: c.name.clone(),
+            numeric: crate::ui::results::is_numeric_type(&c.type_name),
+            kind: self.column_kind(col),
+        })
+    }
+
+    /// The field at `path` (`customer.name`): the type of its values in
+    /// the nested documents shown.
+    fn path_field(&self, path: &str) -> Field {
+        let mut kind = Kind::Unknown;
+        if let Some((top, rest)) = path.split_once('.')
+            && let Some(col) = self.columns.iter().position(|c| c.name == top)
+            && let Some(r) = self.results
+        {
+            let segments: Vec<&str> = rest.split('.').collect();
+            kind = (0..r.loaded_rows().min(SAMPLE))
+                .filter_map(|i| r.original(i)?.get(col))
+                .filter_map(|v| match v {
+                    tablecli_core::Value::Json(text) => crate::ui::json_tree::parse(text),
+                    _ => None,
+                })
+                .map(|node| node_kind(&node, &segments))
+                .find(|k| *k != Kind::Unknown)
+                .unwrap_or(Kind::Unknown);
+        }
+        Field {
+            kind,
+            ..Field::new(path)
         }
     }
-    Some(sql)
+
+    /// The condition for the filter typed as `text` (`None`: no filter,
+    /// or it names a column that isn't there).
+    fn condition(&self, text: &str) -> Option<Condition> {
+        let browser = self.dialect.browser();
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if browser.native_filter(text) {
+            return Some(Condition::Native(text.to_owned()));
+        }
+        Some(match Filter::parse(text, self.columns)? {
+            Filter::Text(needle) => {
+                if browser.nested_fields()
+                    && let Some(c) = self.path_condition(text)
+                {
+                    return Some(c);
+                }
+                Condition::AnyContains {
+                    fields: (0..self.columns.len())
+                        .filter_map(|i| self.column_field(i))
+                        .collect(),
+                    needle,
+                }
+            }
+            Filter::Null { col, negate } => Condition::Null {
+                field: self.column_field(col)?,
+                negate,
+            },
+            Filter::Compare { col, op, value } => Condition::Compare {
+                field: self.column_field(col)?,
+                op,
+                value,
+            },
+        })
+    }
+
+    /// `customer.name = Ada`, or a comparison on a field no column shown
+    /// is (`missing is null`): a name, with dots between the names of
+    /// nested fields, or in double quotes, then a comparison.
+    fn path_condition(&self, text: &str) -> Option<Condition> {
+        let (path, rest) = if let Some(quoted) = text.strip_prefix('"') {
+            let end = quoted.find('"')?;
+            (&quoted[..end], &quoted[end + 1..])
+        } else {
+            let end = text
+                .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.')))
+                .unwrap_or(text.len());
+            (&text[..end], &text[end..])
+        };
+        if path.is_empty() || path.starts_with('.') || path.ends_with('.') {
+            return None;
+        }
+        Some(match crate::ui::rowview::comparison(rest)? {
+            Comparison::Null { negate } => Condition::Null {
+                field: self.path_field(path),
+                negate,
+            },
+            Comparison::Compare { op, value } => Condition::Compare {
+                field: self.path_field(path),
+                op,
+                value,
+            },
+        })
+    }
+
+    /// Asks the dialect, with `browse`'s filter, sort and limit.
+    fn ask<T>(&self, browse: &Browse, question: impl Fn(&dyn Browser, &View) -> T) -> T {
+        let filter = self.condition(&browse.filter);
+        let view = View {
+            path: self.path,
+            database: self.database,
+            filter: filter.as_ref(),
+            sort: browse.sort.as_ref().map(|(c, d)| (c.as_str(), *d)),
+            limit: browse.limit,
+        };
+        question(self.dialect.browser(), &view)
+    }
+
+    /// The statement showing `browse`.
+    pub(crate) fn select(&self, browse: &Browse) -> Option<String> {
+        self.ask(browse, |b, v| b.select(v))
+    }
+
+    /// The statement counting the rows `browse`'s filter keeps.
+    pub(crate) fn count(&self, browse: &Browse) -> Option<String> {
+        self.ask(browse, |b, v| b.count(v))
+    }
+
+    /// A count that reads no rows, and whether it is exact.
+    fn quick_count(&self) -> Option<tablecli_core::QuickCount> {
+        self.ask(&Browse::new(0), |b, v| b.quick_count(v))
+    }
 }
 
-/// The query showing `browse` of the table at `path`.
+/// The type of the value at `path` in a nested document, looking into
+/// arrays as MongoDB's paths do.
+fn node_kind(node: &crate::ui::json_tree::Node, path: &[&str]) -> Kind {
+    use crate::ui::json_tree::Node;
+    match (node, path.split_first()) {
+        (Node::Array(items), _) => items
+            .iter()
+            .map(|n| node_kind(n, path))
+            .find(|k| *k != Kind::Unknown)
+            .unwrap_or(Kind::Unknown),
+        (Node::Object(fields), Some((first, rest))) => {
+            let key = format!("\"{first}\"");
+            fields
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(Kind::Unknown, |(_, n)| node_kind(n, rest))
+        }
+        (Node::Object(fields), None) => match fields.first().map(|(k, _)| k.as_str()) {
+            Some("\"$oid\"") => Kind::ObjectId,
+            Some("\"$numberLong\"") => Kind::Long,
+            Some("\"$numberDecimal\"") => Kind::Decimal,
+            Some("\"$date\"") => Kind::Date,
+            Some("\"$numberDouble\"") => Kind::Double,
+            _ => Kind::Unknown,
+        },
+        (Node::Scalar(s), None) => match s.as_str() {
+            "null" => Kind::Unknown,
+            "true" | "false" => Kind::Bool,
+            s if s.starts_with('"') => Kind::Text,
+            s if s.contains(['.', 'e', 'E']) => Kind::Double,
+            _ => Kind::Int,
+        },
+        _ => Kind::Unknown,
+    }
+}
+
+/// Where an error at `line 1, column N` of `statement`, written from the
+/// filter `filter`, falls in that filter: the filter with a caret under
+/// the place (`None` when it falls elsewhere, or the error has no place).
+pub(crate) fn point_at_filter(statement: &str, filter: &str, error: &str) -> Option<String> {
+    let filter = filter.trim();
+    if filter.is_empty() || statement.contains('\n') {
+        return None;
+    }
+    const AT: &str = "line 1, column ";
+    let at = error.find(AT)? + AT.len();
+    let column: usize = error[at..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()?;
+    // In the call's arguments (`….find({…})`), not in a name before it.
+    let call = statement.find(".find(").map_or(0, |i| i + ".find(".len());
+    let start = statement[..call + statement[call..].find(filter)?]
+        .chars()
+        .count();
+    let offset = column.checked_sub(1)?.checked_sub(start)?;
+    (offset <= filter.chars().count())
+        .then(|| format!("In the filter:\n{filter}\n{}^", " ".repeat(offset)))
+}
+
+#[cfg(test)]
+/// The query showing `browse` of the table at `path`, from its columns
+/// alone (no rows shown, no database in use known).
 pub(crate) fn browse_sql(
     dialect: Dialect,
     path: &ObjectPath,
     browse: &Browse,
     columns: &[Column],
 ) -> Option<String> {
-    let mut body = format!("* {}", from_where(dialect, path, browse, columns)?);
-    if let Some((col, desc)) = &browse.sort {
-        body.push_str(&format!(
-            " ORDER BY {}{}",
-            dialect.quote_ident(col),
-            if *desc { " DESC" } else { "" }
-        ));
+    Target {
+        dialect,
+        path,
+        database: None,
+        columns,
+        results: None,
     }
-    // One row more than shown says whether there are more.
-    Some(dialect.limited_select(&body, browse.limit + 1))
+    .select(browse)
 }
 
+#[cfg(test)]
 fn count_sql(
     dialect: Dialect,
     path: &ObjectPath,
     browse: &Browse,
     columns: &[Column],
 ) -> Option<String> {
-    Some(format!(
-        "SELECT COUNT(*) {}",
-        from_where(dialect, path, browse, columns)?
-    ))
+    Target {
+        dialect,
+        path,
+        database: None,
+        columns,
+        results: None,
+    }
+    .count(browse)
 }
 
 /// The exact row count of a Parquet file (or glob of them) from its
 /// metadata.
+#[cfg(test)]
 fn parquet_count_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
-    let file = path.relation().filter(|r| r.kind == ObjectKind::File)?;
-    if !file.name.to_ascii_lowercase().ends_with(".parquet") {
-        return None;
+    Target {
+        dialect,
+        path,
+        database: None,
+        columns: &[],
+        results: None,
     }
-    Some(format!(
-        "SELECT sum(num_rows) FROM parquet_file_metadata({})",
-        dialect.qualified_name(path)?
-    ))
-}
-
-/// The catalog's row estimate for a table, where there is a cheap one.
-fn estimate_sql(dialect: Dialect, path: &ObjectPath) -> Option<String> {
-    let table = path.relation()?;
-    match dialect {
-        Dialect::Postgres => {
-            let qualified = dialect.qualified_name(path)?;
-            Some(format!(
-                "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE oid = to_regclass({})",
-                quote_literal(dialect, &qualified).ok()?
-            ))
-        }
-        Dialect::MySql => {
-            let db = path.find(ObjectKind::Database).map_or_else(
-                || Some("DATABASE()".to_owned()),
-                |d| quote_literal(dialect, d).ok(),
-            )?;
-            Some(format!(
-                "SELECT TABLE_ROWS FROM information_schema.TABLES \
-                 WHERE TABLE_SCHEMA = {db} AND TABLE_NAME = {}",
-                quote_literal(dialect, &table.name).ok()?
-            ))
-        }
-        Dialect::SqlServer => {
-            // Rows of the heap or clustered index, from the partition stats.
-            let qualified = dialect.qualified_name(path)?;
-            let sys = path.find(ObjectKind::Database).map_or_else(
-                || "sys".to_owned(),
-                |d| format!("{}.sys", dialect.quote_ident(d)),
-            );
-            Some(format!(
-                "SELECT CAST(SUM(rows) AS bigint) FROM {sys}.partitions \
-                 WHERE object_id = OBJECT_ID({}) AND index_id IN (0, 1)",
-                quote_literal(dialect, &qualified).ok()?
-            ))
-        }
-        _ => None,
-    }
+    .quick_count()
+    .filter(|q| q.exact)
+    .map(|q| q.statement)
 }
 
 /// What a browsed table restored at start says until Enter loads it.
@@ -260,6 +379,18 @@ pub(crate) fn placeholder(state: &crate::view::BrowseState) -> String {
     }
     text.push_str(": Enter loads them");
     text
+}
+
+/// Why the statement for a browse with the filter `filter` couldn't be
+/// written.
+fn why_not_written(dialect: Dialect, filter: &str) -> String {
+    if dialect.browser().native_filter(filter) {
+        "a filter that starts with { is one document, with nothing after its closing } and no \
+         // comment"
+            .into()
+    } else {
+        UnsafeLiteral.to_string()
+    }
 }
 
 impl App {
@@ -296,7 +427,15 @@ impl App {
         let mut browse = Browse::new(self.browse_limit());
         browse.filter = state.filter;
         browse.sort = state.sort;
-        let Some(sql) = browse_sql(dialect, &state.path, &browse, &state.columns) else {
+        let database = self.statement_database(id);
+        let target = Target {
+            dialect,
+            path: &state.path,
+            database: database.as_deref(),
+            columns: &state.columns,
+            results: None,
+        };
+        let Some(sql) = target.select(&browse) else {
             self.status = Some(Outcome::Error(
                 "This connection can't browse that table".into(),
             ));
@@ -312,27 +451,45 @@ impl App {
         self.browse_estimate();
     }
 
-    /// The browse state of the shown result, if it is a browsed table.
+    /// The browse state of the shown result, if it is a browsed table (or
+    /// the table whose browse statement just failed, whose filter can
+    /// still be changed).
     pub(crate) fn browsing(&self) -> Option<&Browse> {
-        self.result_source().and_then(|s| s.browse.as_ref())
+        self.browse_source().and_then(|s| s.browse.as_ref())
+    }
+
+    /// The browsed table of the current tab: the shown result's source,
+    /// or the source whose browse statement was the latest run and failed.
+    fn browse_source(&self) -> Option<&crate::structure::Source> {
+        let tab = &self.tabs[self.tab];
+        self.result_source()
+            .filter(|s| s.browse.is_some())
+            .or_else(|| {
+                tab.source
+                    .as_ref()
+                    .filter(|s| tab.browse_failed && s.browse.is_some())
+            })
     }
 
     /// Runs the current tab's table again as `browse`; `keep_cursor` puts
     /// the cursor back where it is once the rows arrive.
-    fn browse_run(&mut self, browse: Browse, keep_cursor: bool) {
-        let Some(src) = self.result_source().cloned() else {
+    fn browse_run(&mut self, mut browse: Browse, keep_cursor: bool) {
+        let Some(src) = self.browse_source().cloned() else {
             return;
         };
+        let shown = self.tabs[self.tab].results().columns();
+        if !shown.is_empty() {
+            browse.columns = shown.to_vec();
+        }
         let Some(session) = self.sessions.get(src.session) else {
             return;
         };
         let dialect = session.adapter.info().dialect;
-        let columns = self.tabs[self.tab].results().columns().to_vec();
-        let Some(sql) = browse_sql(dialect, &src.path, &browse, &columns) else {
+        let Some(sql) = self.browse_target(&src, dialect, &browse).select(&browse) else {
             // The table was browsed a moment ago, so it is the filter.
             self.status = Some(Outcome::Error(format!(
                 "Filter not applied: {}",
-                UnsafeLiteral
+                why_not_written(dialect, &browse.filter)
             )));
             return;
         };
@@ -432,8 +589,11 @@ impl App {
             return;
         };
         let dialect = session.adapter.info().dialect;
-        let columns = self.tabs[self.tab].results().columns().to_vec();
-        let Some(sql) = count_sql(dialect, &src.path, &b, &columns) else {
+        let Some(sql) = self.browse_target(&src, dialect, &b).count(&b) else {
+            self.status = Some(Outcome::Error(format!(
+                "Not counted: {}",
+                why_not_written(dialect, &b.filter)
+            )));
             return;
         };
         if let Some(s) = self.tabs[self.tab]
@@ -446,25 +606,101 @@ impl App {
         self.spawn_count(sql, b.filter, true);
     }
 
-    /// The catalog's estimate for a table just opened (Postgres, MySQL).
+    /// The estimate for a table just opened (Postgres, MySQL, SQL Server,
+    /// MongoDB), or a Parquet file's exact count from its metadata.
     pub(crate) fn browse_estimate(&mut self) {
-        let Some(src) = self.result_source().cloned() else {
+        // The table's run has just started: its rows aren't shown yet.
+        let Some(src) = self.tabs[self.tab]
+            .source
+            .clone()
+            .filter(|s| s.browse.is_some())
+        else {
             return;
         };
         let Some(session) = self.sessions.get(src.session) else {
             return;
         };
         let dialect = session.adapter.info().dialect;
-        if let Some(sql) = parquet_count_sql(dialect, &src.path) {
-            // Exact, from the files' metadata: no rows are read.
-            self.spawn_count(sql, String::new(), true);
-        } else if let Some(sql) = estimate_sql(dialect, &src.path) {
-            self.spawn_count(sql, String::new(), false);
+        let all = Browse::new(0);
+        if let Some(q) = self.browse_target(&src, dialect, &all).quick_count() {
+            self.spawn_count(q.statement, String::new(), q.exact);
+        }
+    }
+
+    /// The browsed table of `src` as the current tab shows it, or, when it
+    /// shows no rows (its browse statement failed), with the columns
+    /// `browse` last showed.
+    fn browse_target<'a>(
+        &'a self,
+        src: &'a crate::structure::Source,
+        dialect: Dialect,
+        browse: &'a Browse,
+    ) -> Target<'a> {
+        let r = self.tabs[self.tab].results();
+        let shown = r.has_result_set() && !r.columns().is_empty();
+        Target {
+            dialect,
+            path: &src.path,
+            database: self
+                .used_databases
+                .get(&src.session)
+                .map(String::as_str)
+                .or_else(|| self.configured_database(src.session)),
+            columns: if shown { r.columns() } else { &browse.columns },
+            results: shown.then_some(r),
+        }
+    }
+
+    /// The database the statements of session `id` run in when they don't
+    /// name one: the one a `use` switched to, else the connection's own.
+    pub(crate) fn statement_database(&self, id: SessionId) -> Option<String> {
+        self.used_databases
+            .get(&id)
+            .map(String::as_str)
+            .or_else(|| self.configured_database(id))
+            .map(str::to_owned)
+    }
+
+    /// The database a connection was opened on: its `database` option,
+    /// else that option's default (MongoDB's `test`).
+    fn configured_database(&self, id: SessionId) -> Option<&str> {
+        let s = self.sessions.get(id)?;
+        s.values
+            .get("database")
+            .map(String::as_str)
+            .filter(|d| !d.is_empty())
+            .or_else(|| {
+                s.adapter
+                    .options()
+                    .iter()
+                    .find(|o| o.key == "database")
+                    .and_then(|o| o.default)
+            })
+    }
+
+    /// Remembers the database a MongoDB `use` that ran switched session
+    /// `id` to, as the adapter does: browsing statements then name the
+    /// database of a collection elsewhere.
+    pub(crate) fn track_database(
+        &mut self,
+        id: SessionId,
+        sql: &str,
+        result: &Result<tablecli_core::ExecSummary, tablecli_core::Error>,
+    ) {
+        let mongo = self
+            .sessions
+            .get(id)
+            .is_some_and(|s| s.adapter.info().dialect == Dialect::MongoDb);
+        if mongo
+            && result.is_ok()
+            && let Some(db) = tablecli_core::mongo::used_database(sql)
+        {
+            self.used_databases.insert(id, db.to_owned());
         }
     }
 
     fn spawn_count(&mut self, sql: String, filter: String, exact: bool) {
-        let Some(src) = self.result_source().cloned() else {
+        let Some(src) = self.tabs[self.tab].source.clone() else {
             return;
         };
         let Some(conn) = self.sessions.get(src.session).and_then(|s| s.conn.clone()) else {

@@ -2,7 +2,8 @@
 //! 7.0 in a container, or `TABLECLI_TEST_MONGODB_URL`; skipped without
 //! either): keys pressed in the editor, and what ran. The statement under
 //! the cursor among several, a statement over several lines, `use`,
-//! read-only mode, and the confirmation on a production connection.
+//! read-only mode, the confirmation on a production connection, documents
+//! that differ, and a collection browsed as a table (filter, sort, count).
 //! Needs the `mongodb` feature (the adapter built in):
 //! `cargo test -p tablecli --features mongodb --bin tablecli mongodb_tests`.
 
@@ -611,4 +612,356 @@ async fn documents_that_differ() {
         assert_eq!(back, theirs, "the documents, types and all");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Documents of `orders` for the browsing test: `_id` 1 to 2500, a field
+/// of each type, a nested document, `flag` only on every fifth and
+/// `note` null on every seventh.
+fn browse_docs() -> String {
+    let docs: Vec<String> = (1..=BROWSED)
+        .map(|i| {
+            let name = if i == 7 {
+                "Ada. Lovelace/1".to_owned()
+            } else {
+                format!("Order #{i}")
+            };
+            let mut doc = format!(
+                "{{_id: {i}, n: {}, total: {}.5, big: NumberLong('{}'), \
+                 price: NumberDecimal('{}.10'), paid: {}, at: ISODate('2026-01-{:02}T00:00:00Z'), \
+                 ref: ObjectId('{i:024x}'), status: '{}', name: '{name}', \
+                 customer: {{name: '{}', city: 'X'}}",
+                i % 100,
+                i % 50,
+                9_007_199_254_740_000_u64 + i,
+                i % 10,
+                i % 2 == 0,
+                i % 28 + 1,
+                ["open", "closed", "late"][(i % 3) as usize],
+                ["Ada", "Grace", "Linus"][(i % 3) as usize],
+            );
+            if i % 5 == 0 {
+                doc.push_str(", flag: true");
+            }
+            if i % 7 == 0 {
+                doc.push_str(", note: null");
+            }
+            doc.push('}');
+            doc
+        })
+        .collect();
+    format!("[{}]", docs.join(", "))
+}
+
+/// Documents in `orders`.
+const BROWSED: u64 = 2500;
+
+/// How many of `orders`' documents `keep` keeps (`_id` from 1).
+fn kept(keep: impl Fn(u64) -> bool) -> usize {
+    (1..=BROWSED).filter(|i| keep(*i)).count()
+}
+
+/// Types `text` into the filter bar (`/`) and presses Enter.
+fn filter(app: &mut App, text: &str) {
+    app.set_focus(Focus::Results);
+    key(app, KeyCode::Char('/'));
+    // The bar opens on the filter in force: erased first.
+    let before = match &app.overlay {
+        Some(Overlay::Filter { text, .. }) => text.chars().count(),
+        other => panic!("the filter bar, not {other:?}"),
+    };
+    for _ in 0..before {
+        key(app, KeyCode::Backspace);
+    }
+    for c in text.chars() {
+        key(app, KeyCode::Char(c));
+    }
+    key(app, KeyCode::Enter);
+}
+
+/// The editor's text, as the app wrote it.
+fn editor(app: &App) -> String {
+    app.tabs[app.tab].editor.text()
+}
+
+/// The index of the column `name` in the result.
+fn column(app: &App, name: &str) -> usize {
+    app.tabs[app.tab]
+        .results()
+        .columns()
+        .iter()
+        .position(|c| c.name == name)
+        .unwrap_or_else(|| panic!("no column {name}"))
+}
+
+/// A collection browsed as a table: opened from the catalog, more rows
+/// past the last, the header's marks from its indexes, the estimate, `/`
+/// with each form of filter and a value of each type (and a field some
+/// documents lack, a nested field, a field no document has, a filter
+/// document typed as it is and one with an error), `s` then `/` then
+/// `#` together, a collection with an odd name in another database, the
+/// database a `use` switched to, and the edit key refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collection_is_browsed() {
+    let db = "tablecli_app_browse";
+    let other = "tablecli_app_browse_other";
+    let Some(server) = server(db).await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let parsed = adapter.parse_target(&server.url).expect("a URL");
+    let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
+    let conn = adapter
+        .connect(config.expect("config"))
+        .await
+        .expect("connect");
+    exec(&*conn, &format!("{{dropDatabase: 1, $db: '{other}'}}")).await;
+    exec(&*conn, &format!("{{drop: 'orders', $db: '{db}'}}")).await;
+    exec(
+        &*conn,
+        &format!(
+            "{{insert: 'orders', $db: '{db}', documents: {}}}",
+            browse_docs()
+        ),
+    )
+    .await;
+    exec(
+        &*conn,
+        &format!(
+            "{{createIndexes: 'orders', $db: '{db}', indexes: [\
+             {{key: {{status: 1}}, name: 'status_1'}}, \
+             {{key: {{total: -1, n: 1}}, name: 'total_n'}}, \
+             {{key: {{'customer.name': 1}}, name: 'customer_name'}}]}}"
+        ),
+    )
+    .await;
+    exec(
+        &*conn,
+        &format!(
+            "{{insert: 'my orders', $db: '{other}', documents: \
+             [{{_id: 1, n: 1}}, {{_id: 2, n: 2}}, {{_id: 3, n: 2}}]}}"
+        ),
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&server.url, &[("database", db)]).await;
+    let session = app.active.expect("connected");
+    let rows = |app: &App| app.tabs[app.tab].results().row_count();
+    let collection = |db: &str, name: &str| {
+        tablecli_core::ObjectPath::root()
+            .child(tablecli_core::ObjectKind::Database, db)
+            .child(tablecli_core::ObjectKind::Collection, name)
+    };
+
+    // Opened from the catalog: the first page and one more document,
+    // which says there are more.
+    app.open_path_in_tab(session, collection(db, "orders"), "orders".into());
+    idle(&mut app, &mut rx).await;
+    assert_eq!(error(&app), "");
+    assert_eq!(editor(&app), "db.orders.find({}).limit(1001);");
+    assert_eq!(rows(&app), 1001);
+    assert!(app.browsing().is_some_and(|b| b.has_more(1001)));
+    // The collection's own estimate, and its indexes in the header: `_id`
+    // and the fields that lead an index, not `n` (second in one) nor
+    // `customer` (its index is on `customer.name`).
+    until(&mut app, &mut rx, "the estimate and the indexes", |a| {
+        a.browsing().and_then(crate::browse::Browse::current_count)
+            == Some(crate::browse::Count::Estimate(BROWSED))
+            && a.column_marks().iter().any(Option::is_some)
+    })
+    .await;
+    let marks = app.column_marks();
+    let mark = |name: &str| marks[column(&app, name)].clone();
+    assert_eq!(mark("_id").as_deref(), Some("PK int"));
+    assert!(
+        mark("status").is_some_and(|m| m.starts_with("IX ")),
+        "{marks:?}"
+    );
+    assert!(
+        mark("total").is_some_and(|m| m.starts_with("IX ")),
+        "{marks:?}"
+    );
+    assert_eq!(
+        (mark("n"), mark("customer"), mark("paid")),
+        (None, None, None)
+    );
+
+    // Past the last row: more, the cursor where it was.
+    app.set_focus(Focus::Results);
+    key(&mut app, KeyCode::Char('G'));
+    idle(&mut app, &mut rx).await;
+    assert_eq!(rows(&app), 2001);
+    assert_eq!(app.tabs[app.tab].results().cursor_row(), 1000);
+    assert_eq!(editor(&app), "db.orders.find({}).limit(2001);");
+    key(&mut app, KeyCode::Char('G'));
+    idle(&mut app, &mut rx).await;
+    assert_eq!(rows(&app), BROWSED as usize, "all of it");
+    assert!(!app.browsing().is_some_and(|b| b.has_more(rows(&app))));
+
+    // `/` with a value of each type, written as the field holds it.
+    let cases: Vec<(&str, &str, usize)> = vec![
+        ("status = open", "{status: \"open\"}", kept(|i| i % 3 == 0)),
+        ("n > 97", "{n: {$gt: 97}}", kept(|i| i % 100 > 97)),
+        ("total >= 49", "{total: {$gte: 49}}", kept(|i| i % 50 == 49)),
+        // A double would also match ...992: the long is exact.
+        (
+            "big = 9007199254740993",
+            "{big: NumberLong(\"9007199254740993\")}",
+            1,
+        ),
+        (
+            "price = 3.10",
+            "{price: NumberDecimal(\"3.10\")}",
+            kept(|i| i % 10 == 3),
+        ),
+        ("paid = true", "{paid: true}", kept(|i| i % 2 == 0)),
+        (
+            "at < 2026-01-03",
+            "{at: {$lt: ISODate(\"2026-01-03\")}}",
+            kept(|i| i % 28 < 2),
+        ),
+        (
+            "ref = 0000000000000000000003e8",
+            "{ref: ObjectId(\"0000000000000000000003e8\")}",
+            1,
+        ),
+        ("n != 5", "{n: {$ne: 5}}", kept(|i| i % 100 != 5)),
+        ("n <= 1", "{n: {$lte: 1}}", kept(|i| i % 100 <= 1)),
+        ("n < 1", "{n: {$lt: 1}}", kept(|i| i % 100 < 1)),
+        // Contains: a regular expression, the text escaped.
+        ("name ~ a. love", "{name: /a\\. love/i}", 1),
+        ("name ~ e/1", "{name: /e\\/1/i}", 1),
+        // A field some documents lack.
+        ("flag = true", "{flag: true}", kept(|i| i % 5 == 0)),
+        ("flag is null", "{flag: null}", kept(|i| i % 5 != 0)),
+        (
+            "flag is not null",
+            "{flag: {$ne: null}}",
+            kept(|i| i % 5 == 0),
+        ),
+        // Null and absent are both null to MongoDB.
+        ("note is not null", "{note: {$ne: null}}", 0),
+        // A nested field, and one no document has.
+        (
+            "customer.name = Grace",
+            "{\"customer.name\": \"Grace\"}",
+            kept(|i| i % 3 == 1),
+        ),
+        ("nosuch = 3", "{nosuch: 3}", 0),
+        ("nosuch is null", "{nosuch: null}", BROWSED as usize),
+        // The filter document as typed.
+        (
+            "{n: {$lt: 2}, paid: false}",
+            "{n: {$lt: 2}, paid: false}",
+            kept(|i| i % 100 == 1),
+        ),
+    ];
+    for (typed, written, want) in &cases {
+        filter(&mut app, typed);
+        idle(&mut app, &mut rx).await;
+        assert_eq!(error(&app), "", "{typed}");
+        assert_eq!(
+            editor(&app),
+            format!("db.orders.find({written}).limit(1001);"),
+            "{typed}"
+        );
+        assert_eq!(rows(&app), (*want).min(1001), "{typed}");
+    }
+    // A bare word: in any field that holds text.
+    filter(&mut app, "lovelace");
+    idle(&mut app, &mut rx).await;
+    let text = editor(&app);
+    assert!(
+        text.starts_with("db.orders.find({$or: [{status: /lovelace/i}, {name: /lovelace/i}"),
+        "{text}"
+    );
+    assert_eq!(first_column(&app), ["7"]);
+
+    // A filter document with an error: the adapter's parser says where,
+    // before anything reaches the server; `/` gives the text back to
+    // correct.
+    filter(&mut app, "{n: {$lt: x}}");
+    idle(&mut app, &mut rx).await;
+    let said = pane_message(&app);
+    assert!(said.contains("line 1, column 26"), "{said}");
+    assert!(said.contains("{n: {$lt: x}}\n          ^"), "{said}");
+    filter(&mut app, "");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(rows(&app), 1001, "the filter's gone: {}", error(&app));
+
+    // Sort, then filter, then count: together.
+    let total = column(&app, "total");
+    app.tabs[app.tab].streaming().jump_col(total);
+    key(&mut app, KeyCode::Char('s'));
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        "db.orders.find({}).sort({total: 1}).limit(1001);"
+    );
+    // The rows came again, the cursor on the first column: back to total.
+    app.tabs[app.tab].streaming().jump_col(total);
+    key(&mut app, KeyCode::Char('s'));
+    idle(&mut app, &mut rx).await;
+    filter(&mut app, "status = late");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        "db.orders.find({status: \"late\"}).sort({total: -1}).limit(1001);"
+    );
+    let set = app.tabs[app.tab].results();
+    assert_eq!(
+        set.shown_value(0, column(&app, "total")).to_string(),
+        "49.5"
+    );
+    assert_eq!(rows(&app), kept(|i| i % 3 == 2));
+    key(&mut app, KeyCode::Char('#'));
+    until(&mut app, &mut rx, "the count", |a| {
+        a.browsing().and_then(crate::browse::Browse::current_count)
+            == Some(crate::browse::Count::Exact(kept(|i| i % 3 == 2) as u64))
+    })
+    .await;
+
+    // Editing is refused, saying why; nothing is written.
+    key(&mut app, KeyCode::Char('e'));
+    assert!(
+        error(&app).contains("reads MongoDB only"),
+        "{}",
+        error(&app)
+    );
+    assert!(app.overlay.is_none());
+
+    // An odd name in another database.
+    app.open_path_in_tab(session, collection(other, "my orders"), "my orders".into());
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        format!(
+            "db.getSiblingDB(\"{other}\").getCollection(\"my orders\").find({{}}).limit(1001);"
+        )
+    );
+    assert_eq!(first_column(&app), ["1", "2", "3"]);
+    filter(&mut app, "n = 2");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(first_column(&app), ["2", "3"]);
+    key(&mut app, KeyCode::Char('#'));
+    until(&mut app, &mut rx, "the count", |a| {
+        a.browsing().and_then(crate::browse::Browse::current_count)
+            == Some(crate::browse::Count::Exact(2))
+    })
+    .await;
+
+    // After `use`, the connection's statements run elsewhere: a
+    // collection of the first database names it.
+    run_at(&mut app, &mut rx, &format!("use {other}"), 0).await;
+    app.open_path_in_tab(session, collection(other, "my orders"), "again".into());
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        "db.getCollection(\"my orders\").find({}).limit(1001);"
+    );
+    app.open_path_in_tab(session, collection(db, "orders"), "orders".into());
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        format!("db.getSiblingDB(\"{db}\").orders.find({{}}).limit(1001);")
+    );
+    assert_eq!(rows(&app), 1001);
 }

@@ -545,6 +545,8 @@ impl App {
                 if let Some(tx) = self.transactions.get_mut(&id) {
                     tx.open = false;
                 }
+                // Nor a database a `use` switched to.
+                self.used_databases.remove(&id);
                 if let Some(state) = &self.state {
                     let recent = tablecli_store::RecentConnection {
                         profile_id: s.profile_id.clone(),

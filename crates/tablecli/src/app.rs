@@ -697,6 +697,9 @@ pub(crate) struct App {
     pub(crate) keymap: crate::keymap::Keymap,
     /// Transaction mode and state per connection.
     pub(crate) transactions: HashMap<SessionId, crate::transactions::TxState>,
+    /// The database a MongoDB `use` switched each connection to, until
+    /// it reconnects: where its statements run when they don't name one.
+    pub(crate) used_databases: HashMap<SessionId, String>,
     /// Connections already warned about an unencrypted or unverified
     /// transport this run (said once, not at every reconnect).
     pub(crate) transport_warned: std::collections::HashSet<SessionId>,
@@ -779,6 +782,7 @@ impl App {
             read_only: false,
             query_timeout: None,
             transactions: HashMap::new(),
+            used_databases: HashMap::new(),
             transport_warned: std::collections::HashSet::new(),
             structures: HashMap::new(),
             keymap: crate::keymap::Keymap::default(),
@@ -1151,6 +1155,30 @@ impl App {
                 let message = format!("{prefix}{e}");
                 // What the server said before the error, under it.
                 let mut page = message.clone();
+                // The browse statement of the tab's table: its filter can
+                // still be changed (`/`), and an error in a filter
+                // document is pointed at in it.
+                let statement = self.tabs[ti]
+                    .running
+                    .as_ref()
+                    .and_then(|r| r.statements.get(index).cloned())
+                    .unwrap_or_default();
+                if let Some(src) = &self.tabs[ti].source
+                    && let Some(b) = &src.browse
+                    && statement.trim() == src.sql
+                {
+                    let native = self.sessions.get(src.session).is_some_and(|s| {
+                        s.adapter.info().dialect.browser().native_filter(&b.filter)
+                    });
+                    let at = native
+                        .then(|| crate::browse::point_at_filter(&statement, &b.filter, &message))
+                        .flatten();
+                    self.tabs[ti].browse_failed = true;
+                    if let Some(at) = at {
+                        page.push_str("\n\n");
+                        page.push_str(&at);
+                    }
+                }
                 if !messages.is_empty() {
                     page.push_str("\n\n");
                     page.push_str(&crate::messages::lines(&messages, 0));
@@ -1321,6 +1349,7 @@ impl App {
                     .as_ref()
                     .and_then(|r| Some((r.session, r.statements.get(index)?.clone())))
                     .and_then(|(session, sql)| {
+                        self.track_database(session, &sql, &result);
                         self.track_transaction(session, &sql, &result, transaction)
                     });
                 let before = self.status.take();
@@ -2791,7 +2820,9 @@ impl App {
     /// `/` in results: filter the loaded rows.
     pub(crate) fn open_filter(&mut self) {
         let r = self.tabs[self.tab].results();
-        if !r.has_result_set() {
+        // A browsed table whose filter failed shows no rows, and still
+        // takes another filter.
+        if !r.has_result_set() && self.browsing().is_none() {
             return;
         }
         let before = match self.browsing() {
@@ -3646,14 +3677,25 @@ impl App {
         let Some(sql) = s.adapter.preview_sql(&path, limit) else {
             return;
         };
-        // Plain SQL tables browse on the server (`browse.rs`); adapters with
-        // their own preview (DynamoDB) don't.
+        // Tables and collections browse on the server, in the statements
+        // of their dialect (`browse.rs`); adapters with their own preview
+        // (DynamoDB) don't.
         let dialect = s.adapter.info().dialect;
         let browse = (dialect.preview_sql(&path, limit).as_deref() == Some(sql.as_str()))
             .then(|| crate::browse::Browse::new(limit));
+        let database = self.statement_database(session);
         let sql = browse
             .as_ref()
-            .and_then(|b| crate::browse::browse_sql(dialect, &path, b, &[]))
+            .and_then(|b| {
+                crate::browse::Target {
+                    dialect,
+                    path: &path,
+                    database: database.as_deref(),
+                    columns: &[],
+                    results: None,
+                }
+                .select(b)
+            })
             .unwrap_or(sql);
         self.active = Some(session);
         self.new_tab(Some(name));

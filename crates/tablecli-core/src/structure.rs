@@ -189,16 +189,35 @@ pub async fn collect_rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Va
 
 /// Runs `sql` and collects every row.
 async fn rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Value>>> {
+    Ok(columns_and_rows(conn, sql).await?.1)
+}
+
+/// Runs `sql` and collects its column names and every row, each as long
+/// as the columns (a row sent before a column was added lacks it:
+/// [`Value::Absent`]).
+async fn columns_and_rows(
+    conn: &dyn Connection,
+    sql: &str,
+) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
     let (sink, mut rx) = RowSink::channel(None);
     let exec = pin!(conn.execute(sql, sink));
     let collect = pin!(async move {
-        let mut out = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut out: Vec<Vec<Value>> = Vec::new();
         while let Some(ev) = rx.recv().await {
-            if let ResultEvent::Rows(batch) = ev {
-                out.extend(batch.into_iter().map(|r| r.into_vec()));
+            match ev {
+                ResultEvent::Columns(cols) => names = cols.into_iter().map(|c| c.name).collect(),
+                ResultEvent::ColumnsAdded(cols) => names.extend(cols.into_iter().map(|c| c.name)),
+                ResultEvent::Rows(batch) => out.extend(batch.into_iter().map(|r| r.into_vec())),
+                ResultEvent::Message(_) => {}
             }
         }
-        out
+        for row in &mut out {
+            if row.len() < names.len() {
+                row.resize(names.len(), Value::Absent);
+            }
+        }
+        (names, out)
     });
     // Both at once: the channel is bounded, so rows must be drained while
     // the statement runs.
@@ -752,8 +771,38 @@ async fn base_info(
                 rowid: false,
             }))
         }
-        // A collection's structure comes from a sample (task 34.5).
-        Dialect::MongoDb => Ok(None),
+        // A collection's indexes (its fields, from a sample, are task
+        // 34.5): the header marks the fields that lead one.
+        Dialect::MongoDb => {
+            let Some(sql) = crate::mongo::indexes_statement(path) else {
+                return Ok(None);
+            };
+            let (names, specs) = columns_and_rows(conn, &sql).await?;
+            let at = |row: &[Value], name: &str| {
+                names
+                    .iter()
+                    .position(|n| n == name)
+                    .and_then(|i| row.get(i))
+                    .cloned()
+            };
+            let indexes = specs
+                .iter()
+                .filter_map(|spec| {
+                    let name = text(at(spec, "name").as_ref())?;
+                    let key = at(spec, "key")?;
+                    Some(IndexInfo {
+                        primary: name == "_id_",
+                        columns: crate::mongo::document_keys(&key.to_string()),
+                        unique: matches!(at(spec, "unique"), Some(Value::Bool(true))),
+                        name,
+                    })
+                })
+                .collect();
+            Ok(Some(TableInfo {
+                indexes,
+                ..TableInfo::default()
+            }))
+        }
         Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
             information_schema(conn, dialect, path, &rel.name)
                 .await

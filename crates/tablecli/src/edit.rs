@@ -34,6 +34,14 @@ impl App {
                 .unwrap_or_else(|| "Edit a table's rows: preview or open a table first".into())
         })?;
         let session = self.sessions.get(src.session).ok_or("Not connected")?;
+        let dialect = session.adapter.info().dialect;
+        if !dialect.browser().edits_rows() {
+            return Err(format!(
+                "This version of tablecli reads {} only: documents can't be edited, added or \
+                 deleted here yet",
+                session.adapter.info().name
+            ));
+        }
         if self.read_only || session.read_only_option() {
             return Err("Read-only connection: rows can't be edited".into());
         }
@@ -43,7 +51,6 @@ impl App {
         let info = self
             .structure(src.session, &src.path)
             .ok_or("Still loading the table's keys; try again")?;
-        let dialect = session.adapter.info().dialect;
         let table = dialect.qualified_name(&src.path).ok_or("Not a table")?;
         if src
             .path
