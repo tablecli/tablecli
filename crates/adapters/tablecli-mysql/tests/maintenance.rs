@@ -33,7 +33,7 @@ async fn run(conn: &Arc<dyn Connection>, sql: &str) -> (Vec<String>, Vec<Vec<Val
             match ev {
                 ResultEvent::Columns(c) => columns = c.into_iter().map(|c| c.name).collect(),
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(|r| r.into_vec())),
-                ResultEvent::Message(_) => {}
+                ResultEvent::ColumnsAdded(_) | ResultEvent::Message(_) => {}
             }
         }
         (columns, rows)

@@ -43,7 +43,7 @@ async fn run(
         let mut got = Got::default();
         while let Some(ev) = rx.recv().await {
             match ev {
-                ResultEvent::Columns(_) => got.order.push('C'),
+                ResultEvent::Columns(_) | ResultEvent::ColumnsAdded(_) => got.order.push('C'),
                 ResultEvent::Rows(r) => got.order.extend(r.iter().map(|_| 'R')),
                 ResultEvent::Message(m) => {
                     got.order.push('M');

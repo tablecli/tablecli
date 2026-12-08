@@ -28,6 +28,9 @@ const MIN_COL_WIDTH: u16 = 3;
 const COL_GAP: u16 = 2;
 /// Header lines: name, type.
 const HEADER_HEIGHT: u16 = 2;
+/// Drawn, dimmed, for a field the row's document doesn't have
+/// ([`Value::Absent`]), told apart from a `NULL` and from empty text.
+pub(crate) const ABSENT_MARK: &str = "·";
 
 /// What the results pane currently shows.
 #[derive(Debug, Default)]
@@ -398,7 +401,9 @@ impl Results {
         self.row = self.row.min(self.shown().saturating_sub(1));
     }
 
-    pub(crate) fn append(&mut self, rows: Vec<Row>) {
+    pub(crate) fn append(&mut self, mut rows: Vec<Row>) {
+        // Every loaded row has a cell for each column, whatever was sent.
+        widen(&mut rows, self.columns.len());
         let sample = WIDTH_SAMPLE_ROWS
             .saturating_sub(self.rows.len())
             .min(rows.len());
@@ -418,6 +423,35 @@ impl Results {
         if self.index.is_some() {
             self.rebuild_view();
         }
+        self.sync_chart_kinds();
+    }
+
+    /// Columns that join the result after rows came (a field first seen
+    /// in a later document): shown after the others, absent from the
+    /// rows already loaded. Sort, filter, hidden columns and the order
+    /// chosen stay.
+    pub(crate) fn add_columns(&mut self, columns: Vec<Column>) {
+        if columns.is_empty() {
+            return;
+        }
+        for c in &columns {
+            let w = c.name.width().max(type_label(&c.type_name).width());
+            self.widths.push(clamp_width(w));
+            self.order.push(self.columns.len());
+            self.columns.push(c.clone());
+        }
+        let n = self.columns.len();
+        for v in [
+            &mut self.numeric,
+            &mut self.hidden,
+            &mut self.sized,
+            &mut self.fitted,
+        ] {
+            v.resize(n, false);
+        }
+        widen(&mut self.rows, n);
+        self.measured = Measured::default();
+        self.touch();
         self.sync_chart_kinds();
     }
 
@@ -907,6 +941,7 @@ impl Results {
                 let value = changed.or_else(|| row.get(i)).unwrap_or(&Value::Null);
                 let mut style = match value {
                     Value::Null => theme.null,
+                    Value::Absent => theme.dim,
                     v if v.is_numeric() => theme.number,
                     Value::Bool(_) => theme.boolean,
                     _ => Style::default(),
@@ -928,7 +963,10 @@ impl Results {
                 if row_selected && i == self.col {
                     style = style.patch(theme.cursor_cell);
                 }
-                let text = value.to_string();
+                let text = match value {
+                    Value::Absent => ABSENT_MARK.to_owned(),
+                    v => v.to_string(),
+                };
                 put(buf, x, y, &text, w, style, self.numeric[i]);
             }
         }
@@ -1354,6 +1392,17 @@ fn to_u16(w: usize) -> u16 {
 /// Width of a value as the grid draws it (see [`put`]), measured no further
 /// than `bound` cells: anything wider is reported as `bound + 1` or so, and
 /// a value of megabytes costs no more than one as wide as the pane.
+/// Gives every row of `rows` narrower than `width` cells the cells it
+/// lacks, as [`Value::Absent`]: the rows that came before a column was
+/// added (`ResultEvent::ColumnsAdded`).
+pub(crate) fn widen(rows: &mut [Row], width: usize) {
+    for row in rows.iter_mut().filter(|r| r.len() < width) {
+        let mut cells = std::mem::take(row).into_vec();
+        cells.resize(width, Value::Absent);
+        *row = cells.into_boxed_slice();
+    }
+}
+
 fn display_width(v: &Value, bound: usize) -> usize {
     measure(v, bound).0
 }
@@ -1698,6 +1747,42 @@ mod tests {
         assert_eq!(line(&buf, 1), "integer  text");
         assert_eq!(line(&buf, 2), "      0  name-0");
         assert_eq!(line(&buf, 4), "      2  name-2");
+    }
+
+    /// A column added after rows came is shown after the others; the rows
+    /// already loaded lack it, drawn as the absent mark, apart from NULL.
+    /// The sort and the hidden columns chosen stay.
+    #[test]
+    fn a_column_added_late_is_absent_from_earlier_rows() {
+        let mut r = Results::default();
+        r.set_columns(vec![Column::new("a", ""), Column::new("x", "")]);
+        r.append(vec![
+            vec![Value::Int(2), Value::Null].into(),
+            vec![Value::Int(1), Value::Absent].into(),
+        ]);
+        r.sort_column(0);
+        r.set_hidden(1, true);
+        r.add_columns(vec![Column::new("b", "")]);
+        // A short row, as sent before the column came, gets the cell too.
+        r.append(vec![
+            vec![Value::Int(3), Value::Null, Value::text("y")].into(),
+        ]);
+        r.append(vec![vec![Value::Int(0)].into()]);
+        assert_eq!(r.columns().len(), 3);
+        assert_eq!(r.sort, Some((0, false)));
+        assert_eq!(r.hidden_names(), ["x"]);
+        assert_eq!(r.shown_value(0, 0), &Value::Int(0));
+        assert_eq!(r.shown_value(1, 2), &Value::Absent);
+        assert_eq!(r.shown_value(3, 2), &Value::text("y"));
+        r.set_hidden(1, false);
+        let area = Rect::new(0, 0, 20, 6);
+        let mut buf = Buffer::empty(area);
+        r.render(area, &mut buf, &Theme::default());
+        assert_eq!(line(&buf, 0), "a ▲  x     b");
+        assert_eq!(line(&buf, 2), "  0  ·     ·");
+        assert_eq!(line(&buf, 3), "  1  ·     ·");
+        assert_eq!(line(&buf, 4), "  2  NULL  ·");
+        assert_eq!(line(&buf, 5), "  3  NULL  y");
     }
 
     #[test]

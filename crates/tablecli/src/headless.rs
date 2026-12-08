@@ -302,6 +302,21 @@ impl Printer {
                 }
                 self.columns = cols;
             }
+            ResultEvent::ColumnsAdded(cols) => {
+                if let Some(w) = &mut self.writer {
+                    w.add_columns(&cols);
+                    // The header printed can't take them back.
+                    if w.header_after_added_columns().is_some() {
+                        let names: Vec<&str> = cols.iter().map(|c| c.name.as_str()).collect();
+                        eprintln!(
+                            "tablecli: columns added after the header, at the end of the rows that follow: {}",
+                            printable(&names.join(", "))
+                        );
+                    }
+                }
+                self.columns.extend(cols);
+                crate::ui::results::widen(&mut self.rows, self.columns.len());
+            }
             ResultEvent::Rows(rows) => match &mut self.writer {
                 Some(w) => {
                     w.write_rows(&rows).map_err(|e| e.to_string())?;

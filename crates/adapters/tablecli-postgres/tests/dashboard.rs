@@ -61,7 +61,7 @@ async fn try_read(
             match ev {
                 ResultEvent::Columns(c) => columns = c,
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(|r| r.into_vec())),
-                ResultEvent::Message(_) => {}
+                ResultEvent::ColumnsAdded(_) | ResultEvent::Message(_) => {}
             }
         }
         (columns, rows)

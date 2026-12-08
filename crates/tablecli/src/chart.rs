@@ -49,7 +49,7 @@ pub(crate) fn kind_of<'a>(values: impl IntoIterator<Item = &'a Value>, type_name
     let mut all_iso = true;
     for v in values {
         let k = match v {
-            Value::Null => continue,
+            Value::Null | Value::Absent => continue,
             Value::Int(_) | Value::UInt(_) | Value::Float(_) | Value::Decimal(_) => Kind::Number,
             Value::Date(_) | Value::Timestamp(_) | Value::TimestampTz(_) => Kind::Time,
             Value::Text(s) => {

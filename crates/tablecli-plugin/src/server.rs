@@ -15,6 +15,7 @@ use serde_json::{Value as Json, json};
 use tablecli_core::secrecy::SecretString;
 use tablecli_core::{
     Adapter, ConnectConfig, Connection, DEFAULT_CHANNEL_CAPACITY, Error, ResultEvent, RowSink,
+    Value,
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -76,6 +77,11 @@ struct State {
     /// The host takes `message` events (it said so in `hello`); a host
     /// that doesn't (0.1.0) gets none.
     messages: AtomicBool,
+    /// The host takes results of documents (it said so in `hello`):
+    /// `columns_added` events and `absent` cells. A host that doesn't
+    /// gets the columns of the first `columns` event only, a null for an
+    /// absent cell, and a warning naming the fields left out.
+    documents: AtomicBool,
     out: mpsc::UnboundedSender<Json>,
 }
 
@@ -145,6 +151,7 @@ where
         conn: Mutex::new(None),
         streams: Mutex::new(HashMap::new()),
         messages: AtomicBool::new(false),
+        documents: AtomicBool::new(false),
         out,
     });
 
@@ -241,6 +248,10 @@ fn handle(state: &Arc<State>, method: &str, params: Json, id: Option<u64>) {
                     state
                         .messages
                         .store(messages == Some(true), Ordering::SeqCst);
+                    let documents = params.get("documents").and_then(Json::as_bool);
+                    state
+                        .documents
+                        .store(documents == Some(true), Ordering::SeqCst);
                     let describe =
                         |a: &&'static dyn Adapter| wire::describe_adapter(a.info(), a.options());
                     let mut reply = json!({
@@ -342,18 +353,38 @@ async fn execute(state: &Arc<State>, params: &Json, id: u64) -> Result<Json, Err
     let (tx, mut rx) = mpsc::channel(DEFAULT_CHANNEL_CAPACITY);
     let sink = RowSink::new(tx, limit);
     let task = tokio::spawn(async move { conn.execute(&sql, sink).await });
+    let documents = state.documents.load(Ordering::SeqCst);
+    // For a host that doesn't take documents: how many columns it was
+    // sent, and the fields it isn't.
+    let mut width = usize::MAX;
+    let mut left_out: Vec<String> = Vec::new();
     while let Some(event) = rx.recv().await {
         if stop.load(Ordering::SeqCst) {
             break;
         }
         state.send(match event {
             ResultEvent::Columns(cols) => {
+                width = cols.len();
                 json!({ "id": id, "event": "columns", "columns": wire::columns_to_json(&cols) })
             }
-            ResultEvent::Rows(rows) => json!({
+            ResultEvent::ColumnsAdded(cols) if documents => json!({
+                "id": id,
+                "event": "columns_added",
+                "columns": wire::columns_to_json(&cols),
+            }),
+            ResultEvent::ColumnsAdded(cols) => {
+                left_out.extend(cols.into_iter().map(|c| c.name));
+                continue;
+            }
+            ResultEvent::Rows(rows) if documents => json!({
                 "id": id,
                 "event": "rows",
                 "rows": rows.iter().map(|r| wire::row_to_json(r)).collect::<Vec<_>>(),
+            }),
+            ResultEvent::Rows(rows) => json!({
+                "id": id,
+                "event": "rows",
+                "rows": rows.iter().map(|r| older_row(r, width)).collect::<Vec<_>>(),
             }),
             ResultEvent::Message(m) if state.messages.load(Ordering::SeqCst) => json!({
                 "id": id,
@@ -369,7 +400,43 @@ async fn execute(state: &Arc<State>, params: &Json, id: u64) -> Result<Json, Err
         .await
         .map_err(|e| Error::Query(format!("plugin task failed: {e}")))?;
     lock(&state.streams).remove(&id);
+    if !left_out.is_empty() && state.messages.load(Ordering::SeqCst) {
+        state.send(json!({
+            "id": id,
+            "event": "message",
+            "severity": "warning",
+            "text": left_out_warning(&left_out),
+        }));
+    }
     result.map(|s| wire::summary_to_json(&s))
+}
+
+/// How many field names the warning about fields left out lists.
+const LEFT_OUT_SHOWN: usize = 20;
+
+/// A row for a host that doesn't take documents: the columns it was sent,
+/// an absent cell as null.
+fn older_row(row: &[Value], width: usize) -> Json {
+    Json::Array(
+        row.iter()
+            .take(width)
+            .map(|v| match v {
+                Value::Absent => Json::Null,
+                v => wire::value_to_json(v),
+            })
+            .collect(),
+    )
+}
+
+/// The warning a host that doesn't take documents gets for the columns it
+/// wasn't sent.
+fn left_out_warning(names: &[String]) -> String {
+    let shown = names.len().min(LEFT_OUT_SHOWN);
+    let mut list = names[..shown].join(", ");
+    if names.len() > shown {
+        list.push_str(&format!(" and {} more", names.len() - shown));
+    }
+    format!("fields first seen after the first rows are not shown as columns: {list}")
 }
 
 #[cfg(test)]
@@ -443,6 +510,23 @@ mod tests {
             sql: &str,
             mut sink: RowSink,
         ) -> tablecli_core::Result<tablecli_core::ExecSummary> {
+            if sql == "documents" {
+                // Two documents that differ: `b` first seen in the second.
+                sink.set_columns(vec![tablecli_core::Column::new("a", "")]);
+                let _ = sink.push(vec![tablecli_core::Value::Int(1)]).await;
+                // Sent before the column comes.
+                sink.message(tablecli_core::Message::new("NOTICE", "flush"))
+                    .await;
+                sink.add_columns(vec![tablecli_core::Column::new("b", "")])
+                    .await;
+                let _ = sink
+                    .push(vec![
+                        tablecli_core::Value::Absent,
+                        tablecli_core::Value::Int(2),
+                    ])
+                    .await;
+                return Ok(sink.finish(None).await);
+            }
             for i in 0..sql.parse::<usize>().unwrap_or(0) {
                 sink.message(tablecli_core::Message::new("NOTICE", format!("n {i}")))
                     .await;
@@ -516,6 +600,66 @@ mod tests {
         assert_eq!(events(&r).len(), tablecli_core::MAX_MESSAGES);
         let reply = r.iter().find(|r| r.get("result").is_some() && r["id"] == 3);
         assert_eq!(reply.expect("the reply")["result"]["messages_dropped"], 3);
+    }
+
+    /// A host that takes documents gets the column added late and the
+    /// absent cell; one that doesn't (before this) gets the first columns,
+    /// a null, and a warning naming the field it isn't shown.
+    #[tokio::test]
+    async fn documents_go_as_the_host_takes_them() {
+        static TALKER: [&dyn Adapter; 1] = [&Talker];
+        let lines = |documents: Option<bool>| {
+            let mut params = json!({ "protocol": PROTOCOL, "messages": true });
+            if let Some(d) = documents {
+                params["documents"] = json!(d);
+            }
+            vec![
+                json!({ "id": 1, "method": "hello", "params": params }),
+                json!({ "id": 2, "method": "connect", "params": {} }),
+                json!({ "id": 3, "method": "execute", "params": { "sql": "documents" } }),
+            ]
+        };
+        let shape = |replies: &[Json]| -> Vec<Json> {
+            replies
+                .iter()
+                .filter(|r| r["id"] == 3)
+                .map(|r| match r["event"].as_str() {
+                    Some("columns" | "columns_added") => json!([r["event"], r["columns"]]),
+                    Some("rows") => json!([r["event"], r["rows"]]),
+                    Some("message") => json!([r["event"], r["text"]]),
+                    _ => json!("reply"),
+                })
+                .collect()
+        };
+        let r = session(&TALKER, &lines(Some(true))).await;
+        assert_eq!(
+            shape(&r),
+            [
+                json!(["columns", [{"name": "a", "type": ""}]]),
+                json!(["rows", [[1]]]),
+                json!(["message", "flush"]),
+                json!(["columns_added", [{"name": "b", "type": ""}]]),
+                json!(["rows", [[{"t": "absent", "v": null}, 2]]]),
+                json!("reply"),
+            ]
+        );
+        for documents in [None, Some(false)] {
+            let r = session(&TALKER, &lines(documents)).await;
+            assert_eq!(
+                shape(&r),
+                [
+                    json!(["columns", [{"name": "a", "type": ""}]]),
+                    json!(["rows", [[1]]]),
+                    json!(["message", "flush"]),
+                    json!(["rows", [[null]]]),
+                    json!([
+                        "message",
+                        "fields first seen after the first rows are not shown as columns: b"
+                    ]),
+                    json!("reply"),
+                ]
+            );
+        }
     }
 
     /// `dashboard` answers the connection's pages as JSON.

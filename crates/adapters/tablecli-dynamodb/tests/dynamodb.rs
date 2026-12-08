@@ -57,9 +57,14 @@ async fn run(
         while let Some(ev) = rx.recv().await {
             match ev {
                 ResultEvent::Columns(c) => cols = c,
+                ResultEvent::ColumnsAdded(c) => cols.extend(c),
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
                 ResultEvent::Message(_) => {}
             }
+        }
+        // Rows sent before a column was added lack it, as the grid reads.
+        for row in &mut rows {
+            row.resize(cols.len(), Value::Absent);
         }
         (cols, rows)
     });

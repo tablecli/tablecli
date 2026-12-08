@@ -43,9 +43,14 @@ async fn run(conn: &Arc<dyn Connection>, sql: &str, limit: Option<u64>) -> Resul
         while let Some(ev) = rx.recv().await {
             match ev {
                 ResultEvent::Columns(c) => columns = c,
+                ResultEvent::ColumnsAdded(c) => columns.extend(c),
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
                 ResultEvent::Message(m) => messages.push(m),
             }
+        }
+        // Rows sent before a column was added lack it, as the grid reads.
+        for row in &mut rows {
+            row.resize(columns.len(), Value::Absent);
         }
         (columns, rows, messages)
     });
@@ -214,14 +219,18 @@ async fn scenario(url: &str, tag: &str) {
     );
     assert!(!all.summary.truncated);
 
-    // A field first seen after the first batch is said, not lost silently.
+    // A field first seen after the first batch joins the columns then:
+    // the documents before it lack it, the one that has it shows it.
     let late = ok(&conn, &at("{find: 'orders', sort: {_id: 1}}")).await;
     assert_eq!(late.rows.len() as i64, ORDERS + 1);
-    assert!(
-        late.messages.iter().any(|m| m.text.contains("extra")),
-        "{:?}",
-        late.messages
+    assert_eq!(names(&late.columns).last(), Some(&"extra"));
+    assert_eq!(*cell(&late, 0, "extra"), Value::Absent);
+    assert_eq!(*cell(&late, ORDERS as usize, "extra"), Value::Bool(true));
+    assert_eq!(
+        late.columns.last().map(|c| c.type_name.as_str()),
+        Some("bool")
     );
+    assert!(late.messages.is_empty(), "{:?}", late.messages);
 
     // aggregate, past the first batch.
     let agg = ok(

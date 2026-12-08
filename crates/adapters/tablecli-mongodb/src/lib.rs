@@ -689,9 +689,6 @@ impl Reply {
     }
 }
 
-/// How many field names a warning about fields left out lists.
-const LATE_FIELDS_SHOWN: usize = 20;
-
 impl MongoConnection {
     /// Where statements run that don't say.
     fn current_database(&self) -> String {
@@ -852,7 +849,7 @@ impl MongoConnection {
                 for d in &docs {
                     let row = columns
                         .iter()
-                        .map(|c| d.get(c).map_or(Value::Null, convert::value))
+                        .map(|c| d.get(c).map_or(Value::Absent, convert::value))
                         .collect();
                     if sink.push(row).await.is_break() {
                         break;
@@ -867,7 +864,7 @@ impl MongoConnection {
                 sink.set_columns(columns_with_types(&columns, std::slice::from_ref(&reply)));
                 let row = columns
                     .iter()
-                    .map(|c| reply.get(c).map_or(Value::Null, convert::value))
+                    .map(|c| reply.get(c).map_or(Value::Absent, convert::value))
                     .collect();
                 let _ = sink.push(row).await;
                 return Ok(sink.finish(None).await);
@@ -879,9 +876,6 @@ impl MongoConnection {
             } => (id, collection, batch),
         };
         let mut columns: Option<Vec<String>> = None;
-        // Fields of later batches that aren't columns (task 34.3 lets the
-        // grid take a column late; until then they are named in a warning).
-        let mut late: Vec<String> = Vec::new();
         let mut pushed: u64 = 0;
         let mut stopped = false;
         let outcome: Result<()> = async {
@@ -890,17 +884,20 @@ impl MongoConnection {
                     let cols = convert::columns_of(&batch);
                     sink.set_columns(columns_with_types(&cols, &batch));
                     columns = Some(cols);
+                } else if let Some(cols) = &mut columns {
+                    // Fields no earlier document had join the columns, in
+                    // the order first seen; the rows already sent lack them.
+                    let new = convert::new_fields(cols, &batch);
+                    if !new.is_empty() {
+                        sink.add_columns(columns_with_types(&new, &batch)).await;
+                        cols.extend(new);
+                    }
                 }
                 if let Some(cols) = &columns {
                     for doc in &batch {
-                        for key in doc.keys() {
-                            if !cols.contains(key) && !late.contains(key) {
-                                late.push(key.clone());
-                            }
-                        }
                         let row = cols
                             .iter()
-                            .map(|c| doc.get(c).map_or(Value::Null, convert::value))
+                            .map(|c| doc.get(c).map_or(Value::Absent, convert::value))
                             .collect();
                         pushed += 1;
                         if sink.push(row).await.is_break() {
@@ -944,20 +941,6 @@ impl MongoConnection {
         outcome?;
         if columns.is_none() {
             sink.set_columns(Vec::new());
-        }
-        if !late.is_empty() {
-            let shown = late.len().min(LATE_FIELDS_SHOWN);
-            let mut names = late[..shown].join(", ");
-            if late.len() > shown {
-                names.push_str(&format!(" and {} more", late.len() - shown));
-            }
-            sink.message(Message::new(
-                "warning",
-                format!(
-                    "fields first seen after the first batch of documents are not shown as columns: {names}"
-                ),
-            ))
-            .await;
         }
         Ok(sink.finish(None).await)
     }

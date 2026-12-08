@@ -1,7 +1,9 @@
 //! Documents as rows: BSON values as cells, nested values as JSON.
 //!
-//! Kept simple in this version (task 34.3 refines the grid): the columns
-//! are `_id`, then the top-level fields in the order first seen; a nested
+//! The columns are `_id`, then the top-level fields of the first batch in
+//! the order first seen; a field first seen in a later batch is added then
+//! (`RowSink::add_columns`), and a field a document doesn't have is
+//! `Value::Absent`, not null (ADR 0023). A nested
 //! document or an array is a JSON cell, written as relaxed Extended JSON
 //! v2 so that no type is lost (`{"$oid": "…"}`, `{"$date": "…"}`, the
 //! form `mongoexport` writes and `mongoimport` reads), except that a long
@@ -26,6 +28,18 @@ pub(crate) fn columns_of(docs: &[Document]) -> Vec<String> {
             if !out.iter().any(|c| c == key) {
                 out.push(key.clone());
             }
+        }
+    }
+    out
+}
+
+/// The top-level fields of `docs` that aren't among `columns`, in the
+/// order first seen.
+pub(crate) fn new_fields(columns: &[String], docs: &[Document]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for key in docs.iter().flat_map(Document::keys) {
+        if !columns.contains(key) && !out.contains(key) {
+            out.push(key.clone());
         }
     }
     out
@@ -279,6 +293,10 @@ mod tests {
         assert_eq!(columns_of(&docs), ["_id", "a", "b"]);
         assert_eq!(columns_of(&[doc! {"ok": 1}]), ["ok"]);
         assert!(columns_of(&[]).is_empty());
+        let columns = ["_id".to_owned(), "a".to_owned()];
+        let later = [doc! {"_id": 2, "c": 1}, doc! {"b": 1, "c": 2}];
+        assert_eq!(new_fields(&columns, &later), ["c", "b"]);
+        assert!(new_fields(&columns, &[doc! {"a": 1}]).is_empty());
     }
 
     #[test]

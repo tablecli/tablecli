@@ -94,7 +94,9 @@ pub trait Connection: Send + Sync {
 `execute` pushes results into a `RowSink` rather than returning a materialised
 result. The sink:
 
-- receives column metadata first (`set_columns`),
+- receives column metadata first (`set_columns`); columns first seen in a
+  later row (documents that differ) follow with `add_columns`, and a field
+  a row doesn't have is `Value::Absent` ([ADR 0023](decisions/0023-rows-that-differ.md)),
 - buffers rows into batches (default 512) and sends them over a bounded channel,
 - enforces the row limit with a `limit + 1` probe and reports truncation,
 - returns `ControlFlow::Break` when the limit is hit or the consumer is gone, so
@@ -105,7 +107,7 @@ result. The sink:
 `BlockingRowSink` with a synchronous `push` for drivers on their own
 threads. The summary of a statement (rows, truncation) exists only as the
 return value of `finish`, so an adapter can't forget to flush. The UI
-receives `ResultEvent::{Columns, Rows, Message}` and renders progressively;
+receives `ResultEvent::{Columns, ColumnsAdded, Rows, Message}` and renders progressively;
 the end of a statement, or its error, is what `execute` returns. A
 `Message` is what the server said while the statement ran (a notice, a
 warning), sent with `RowSink::message` after the rows pushed before it, so

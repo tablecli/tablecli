@@ -73,18 +73,24 @@ pub(crate) struct Writer<W: Write> {
     format: Format,
     columns: Vec<String>,
     rows: u64,
+    /// CSV and TSV: the bytes of the header line written, and whether
+    /// columns were added after it (it then lacks them: see
+    /// [`Writer::add_columns`]).
+    header_len: u64,
+    header_short: bool,
 }
 
 impl<W: Write> Writer<W> {
     /// Starts the file: the header line for CSV/TSV, `[` for JSON.
     pub(crate) fn new(mut out: W, format: Format, columns: &[Column]) -> io::Result<Self> {
         let columns: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
+        let mut header_len = 0;
         let columns = match format {
             Format::Csv | Format::Tsv => {
                 // A header may repeat a name; nothing collides in CSV.
-                let sep = if format == Format::Csv { "," } else { "\t" };
-                let header: Vec<String> = columns.iter().map(|c| field(c, format)).collect();
-                writeln!(out, "{}", header.join(sep))?;
+                let header = header_line(&columns, format);
+                out.write_all(header.as_bytes())?;
+                header_len = header.len() as u64;
                 columns
             }
             Format::Json | Format::Jsonl | Format::Parquet => {
@@ -100,7 +106,35 @@ impl<W: Write> Writer<W> {
             format,
             columns,
             rows: 0,
+            header_len,
+            header_short: false,
         })
+    }
+
+    /// Columns that joined the result after rows were written (a field
+    /// first seen in a later document). JSON keys are named for them
+    /// (made distinct from those taken); the rows written before simply
+    /// lack them. A CSV or TSV header already written lacks them too:
+    /// [`Writer::header_after_added_columns`] gives the header to put in
+    /// its place, where the output can be rewritten.
+    pub(crate) fn add_columns(&mut self, columns: &[Column]) {
+        for c in columns {
+            let name = match self.format {
+                Format::Csv | Format::Tsv => c.name.clone(),
+                _ => distinct_name(&c.name, &self.columns),
+            };
+            self.columns.push(name);
+        }
+        if !columns.is_empty() && matches!(self.format, Format::Csv | Format::Tsv) {
+            self.header_short = true;
+        }
+    }
+
+    /// For CSV and TSV after [`Writer::add_columns`]: the header line for
+    /// every column, and the length in bytes of the one written.
+    pub(crate) fn header_after_added_columns(&self) -> Option<(String, u64)> {
+        self.header_short
+            .then(|| (header_line(&self.columns, self.format), self.header_len))
     }
 
     pub(crate) fn write_rows(&mut self, rows: &[Row]) -> io::Result<()> {
@@ -124,7 +158,10 @@ impl<W: Write> Writer<W> {
                             .write_all(if self.rows == 0 { b"\n" } else { b",\n" })?;
                     }
                     let mut obj = String::from("{");
-                    for (i, (name, value)) in self.columns.iter().zip(row.iter()).enumerate() {
+                    // A field the row's document doesn't have is left out
+                    // (a null one is written as null).
+                    let fields = self.columns.iter().zip(row.iter());
+                    for (i, (name, value)) in fields.filter(|(_, v)| !v.is_absent()).enumerate() {
                         if i > 0 {
                             obj.push(',');
                         }
@@ -190,6 +227,48 @@ fn unique_names(names: Vec<String>) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// A name for a column added after the others: its own, or with `_2`,
+/// `_3`… when a column already has that key.
+fn distinct_name(name: &str, taken: &[String]) -> String {
+    if !taken.iter().any(|t| t == name) {
+        return name.to_owned();
+    }
+    (2u64..)
+        .map(|n| format!("{name}_{n}"))
+        .find(|candidate| !taken.contains(candidate))
+        .unwrap_or_else(|| name.to_owned())
+}
+
+/// The header line of a CSV or TSV file, ended by a line break.
+fn header_line(columns: &[String], format: Format) -> String {
+    let sep = if format == Format::Csv { "," } else { "\t" };
+    let header: Vec<String> = columns.iter().map(|c| field(c, format)).collect();
+    format!("{}\n", header.join(sep))
+}
+
+/// Replaces the header line of the file at `path` (its first `old_len`
+/// bytes) with `header`, through a file beside it renamed over it.
+fn rewrite_header(path: &Path, header: &str, old_len: u64) -> io::Result<()> {
+    use std::io::Seek;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tablecli-tmp");
+    let tmp = path.with_file_name(name);
+    let result = (|| {
+        let mut from = std::fs::File::open(path)?;
+        from.seek(io::SeekFrom::Start(old_len))?;
+        let mut to = create(&tmp)?;
+        to.write_all(header.as_bytes())?;
+        io::copy(&mut from, &mut to)?;
+        to.flush()?;
+        drop(to);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// A value as text for CSV/TSV: NULL is empty, bytes are full hex, a list
@@ -751,6 +830,11 @@ async fn stream_inner(
                 created.store(true, std::sync::atomic::Ordering::Relaxed);
                 *writer = Some(Writer::new(out, format, &cols).map_err(|e| e.to_string())?);
             }
+            ResultEvent::ColumnsAdded(cols) => {
+                if let Some(w) = writer.as_mut() {
+                    w.add_columns(&cols);
+                }
+            }
             ResultEvent::Rows(rows) => {
                 if let Some(w) = writer.as_mut() {
                     w.write_rows(&rows).map_err(|e| e.to_string())?;
@@ -772,10 +856,17 @@ async fn stream_inner(
         handle(event, &mut writer)?;
     }
     result.map_err(|e| e.to_string())?;
-    match writer {
-        Some(w) => w.finish().map_err(|e| e.to_string()),
-        None => Err("the statement returned no result set".into()),
+    let Some(w) = writer else {
+        return Err("the statement returned no result set".into());
+    };
+    // Columns came after the CSV header was written: it is written again
+    // with them (the rows before them are shorter, which readers fill).
+    let header = w.header_after_added_columns();
+    let rows = w.finish().map_err(|e| e.to_string())?;
+    if let Some((header, old_len)) = header {
+        rewrite_header(path, &header, old_len).map_err(|e| e.to_string())?;
     }
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -813,6 +904,72 @@ mod tests {
         w.write_rows(&r[1..]).expect("rows");
         assert_eq!(w.finish().expect("finish"), 2);
         String::from_utf8(out).expect("utf8")
+    }
+
+    /// A field a document doesn't have is left out of its JSON object; a
+    /// null one is written as null. CSV can't tell them apart: both empty.
+    #[test]
+    fn absent_fields_are_left_out_of_json() {
+        let rows: Vec<Row> = vec![
+            vec![Value::Int(1), Value::Absent, Value::Null].into(),
+            vec![Value::Absent, Value::text("x"), Value::Absent].into(),
+        ];
+        let jsonl = export_rows(Format::Jsonl, &["a", "b", "c"], &rows);
+        assert_eq!(jsonl, "{\"a\":1,\"c\":null}\n{\"b\":\"x\"}\n");
+        let json = export_rows(Format::Json, &["a", "b", "c"], &rows);
+        assert_eq!(json, "[\n{\"a\":1,\"c\":null},\n{\"b\":\"x\"}\n]\n");
+        let csv = export_rows(Format::Csv, &["a", "b", "c"], &rows);
+        assert_eq!(csv, "a,b,c\n1,,\n,x,\n");
+        let all_absent: Vec<Row> = vec![vec![Value::Absent].into()];
+        assert_eq!(export_rows(Format::Jsonl, &["a"], &all_absent), "{}\n");
+        assert_eq!(
+            to_text(CopyFormat::Json, &cols(&["a", "b", "c"]), &rows[..1]),
+            "[\n{\"a\":1,\"c\":null}\n]"
+        );
+    }
+
+    /// Columns added after rows were written: JSON keys for them (distinct
+    /// from those taken), and for CSV the header to write in place of the
+    /// one written, which `rewrite_header` puts in the file.
+    #[test]
+    fn columns_added_while_writing() {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out, Format::Jsonl, &cols(&["a", "b_2"])).expect("w");
+        w.write_rows(&[vec![Value::Int(1), Value::Int(2)].into()])
+            .expect("rows");
+        w.add_columns(&cols(&["b", "a"]));
+        assert!(w.header_after_added_columns().is_none());
+        w.write_rows(&[vec![Value::Absent, Value::Absent, Value::Int(3), Value::Int(4)].into()])
+            .expect("rows");
+        w.finish().expect("finish");
+        assert_eq!(
+            String::from_utf8(out).expect("utf8"),
+            "{\"a\":1,\"b_2\":2}\n{\"b\":3,\"a_2\":4}\n"
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-export-header-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("out.csv");
+        let mut w =
+            Writer::new(create(&path).expect("file"), Format::Csv, &cols(&["a"])).expect("w");
+        w.write_rows(&[vec![Value::Int(1)].into()]).expect("rows");
+        w.add_columns(&cols(&["b, c"]));
+        w.write_rows(&[vec![Value::Int(2), Value::Int(3)].into()])
+            .expect("rows");
+        let (header, old) = w.header_after_added_columns().expect("a new header");
+        assert_eq!((header.as_str(), old), ("a,\"b, c\"\n", 2));
+        w.finish().expect("finish");
+        rewrite_header(&path, &header, old).expect("rewritten");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "a,\"b, c\"\n1\n2,3\n"
+        );
+        assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

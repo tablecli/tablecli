@@ -382,9 +382,10 @@ fn probe_session_with(
 }
 
 /// `hello`'s parameters: the protocol, that this host takes `message`
-/// events, and the adapter wanted when the plugin serves several.
+/// events and results of documents (`columns_added`, absent cells), and
+/// the adapter wanted when the plugin serves several.
 fn hello_params(select: Option<&str>) -> Json {
-    let mut params = json!({ "protocol": PROTOCOL, "messages": true });
+    let mut params = json!({ "protocol": PROTOCOL, "messages": true, "documents": true });
     if let Some(id) = select {
         params["adapter"] = json!(id);
     }
@@ -618,6 +619,10 @@ impl Connection for PluginConnection {
                 Some("columns") if !stopped => {
                     let cols = wire::columns_from_json(&msg["columns"]).map_err(protocol_error)?;
                     sink.set_columns(cols);
+                }
+                Some("columns_added") if !stopped => {
+                    let cols = wire::columns_from_json(&msg["columns"]).map_err(protocol_error)?;
+                    sink.add_columns(cols).await;
                 }
                 Some("rows") if !stopped => {
                     for row in msg["rows"].as_array().into_iter().flatten() {

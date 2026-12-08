@@ -43,9 +43,14 @@ async fn run(conn: &Arc<dyn Connection>, sql: &str, limit: Option<u64>) -> Resul
         while let Some(ev) = rx.recv().await {
             match ev {
                 ResultEvent::Columns(c) => columns = c,
+                ResultEvent::ColumnsAdded(c) => columns.extend(c),
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
                 ResultEvent::Message(m) => messages.push(m),
             }
+        }
+        // Rows sent before a column was added lack it, as the grid reads.
+        for row in &mut rows {
+            row.resize(columns.len(), Value::Absent);
         }
         (columns, rows, messages)
     });
@@ -192,14 +197,16 @@ async fn through_the_plugin() {
     assert_eq!(limited.rows.len(), 150);
     assert!(limited.summary.truncated);
     assert_eq!(*cell(&limited, 149, "_id"), Value::Int(150));
-    // All of it, with the warning about the late field.
+    // All of it: the field first seen in the last document crosses the
+    // protocol as a column added late, absent from the documents before.
     let all = ok(&conn, &at("{find: 'orders', sort: {_id: 1}}")).await;
     assert_eq!(all.rows.len(), 301);
-    assert!(
-        all.messages.iter().any(|m| m.text.contains("late")),
-        "{:?}",
-        all.messages
-    );
+    assert_eq!(all.columns.last().map(|c| c.name.as_str()), Some("late"));
+    assert_eq!(*cell(&all, 0, "late"), Value::Absent);
+    assert_eq!(*cell(&all, 0, "total"), Value::Decimal("1.25".into()));
+    assert_eq!(*cell(&all, 300, "late"), Value::Bool(true));
+    assert_eq!(*cell(&all, 300, "total"), Value::Absent);
+    assert!(all.messages.is_empty(), "{:?}", all.messages);
 
     // Cancel ends a slow operation on the server.
     let watcher = connect(p, &server.url).await.expect("a second connection");

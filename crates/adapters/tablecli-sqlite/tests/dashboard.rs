@@ -60,7 +60,7 @@ async fn read(conn: &Arc<dyn Connection>, sql: &str) -> (Vec<Column>, Vec<Vec<Va
             match ev {
                 ResultEvent::Columns(c) => columns = c,
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(|r| r.into_vec())),
-                ResultEvent::Message(_) => {}
+                ResultEvent::ColumnsAdded(_) | ResultEvent::Message(_) => {}
             }
         }
         (columns, rows)

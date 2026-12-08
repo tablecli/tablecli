@@ -97,7 +97,10 @@ Ok(sink.finish(rows_affected).await)  // the only way to build ExecSummary
 ```
 
 Decide "returns rows" from the driver's column metadata, never by parsing the
-SQL. Map driver errors with `Error::query(e)` and cancellation to
+SQL. A source whose rows differ (documents, items) declares the fields it
+has seen so far, adds the ones a later row brings with
+`sink.add_columns(…).await` before pushing that row, and gives a field a
+row doesn't have as `Value::Absent`, not `Value::Null`. Map driver errors with `Error::query(e)` and cancellation to
 `Error::Cancelled`.
 
 Messages the server sends while the statement runs (notices, warnings, the

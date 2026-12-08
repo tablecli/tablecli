@@ -11,6 +11,15 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+- **DynamoDB:** an attribute first seen on a later page of items becomes
+  a column then, instead of being left out; an attribute an item doesn't
+  have is shown as a dimmed `·`, apart from a NULL, and left out of a
+  JSON export.
+- **Plugin protocol** (still version 1): a host says `"documents": true`
+  in `hello` and then takes `columns_added` events and absent cells
+  (`docs/plugins.md`); plugins and hosts that don't know it work as
+  before.
+
 ## [0.2.2] - 2026-12-07
 
 - **Older Linux:** the Linux binaries need glibc 2.28 instead of 2.35,
@@ -224,6 +233,27 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-08 — Rows that differ: absent cells, columns added after rows (34.3)
+
+Documents of one collection, and items of one DynamoDB table, may have
+different fields. A field a document doesn't have is now
+`Value::Absent`, not NULL: drawn as a dimmed `·` in the grid, left out
+of the row view, and left out of a JSON or JSON Lines export, where a
+null field is still written `null`; CSV can't tell the two apart and
+leaves both empty. A field first seen after rows were sent becomes a
+column then (`RowSink::add_columns`, `ResultEvent::ColumnsAdded`): the
+grid shows it after the others, the rows already loaded lack it, and
+the sort, filter and hidden columns chosen stay. A streamed CSV export
+writes its header again at the end with the new columns; headless
+output says on stderr which columns follow. MongoDB no longer warns
+about fields it couldn't show, and DynamoDB no longer drops an
+attribute first seen on a later page. The plugin protocol stays
+version 1: a host says `"documents": true` in `hello` to get
+`columns_added` events and absent cells; an older host gets what it
+read before (the first columns, a null, and a warning naming the fields
+not shown), and an older plugin works as before. The SQL adapters send
+neither. See [ADR 0023](docs/decisions/0023-rows-that-differ.md).
 
 ### 2026-12-08 — MongoDB: a server that does not answer is never reported as the driver's topology
 

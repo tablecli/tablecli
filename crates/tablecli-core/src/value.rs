@@ -12,6 +12,11 @@ use std::fmt;
 pub enum Value {
     /// SQL `NULL`.
     Null,
+    /// No value at all: the row's document doesn't have this field (a
+    /// MongoDB document, a DynamoDB item), which is not the same as a field
+    /// that holds null. Shown blank, left out of a JSON export, empty in
+    /// CSV. [`Value::is_null`] is true for it too: it holds no value.
+    Absent,
     /// Boolean.
     Bool(bool),
     /// Signed integer (any width up to 64 bits).
@@ -52,9 +57,15 @@ impl Value {
         Self::Text(s.into())
     }
 
-    /// `true` for SQL `NULL`.
+    /// `true` for a cell without a value: SQL `NULL`, or a field the row
+    /// doesn't have ([`Value::Absent`]).
     pub fn is_null(&self) -> bool {
-        matches!(self, Self::Null)
+        matches!(self, Self::Null | Self::Absent)
+    }
+
+    /// `true` for a field the row doesn't have ([`Value::Absent`]).
+    pub fn is_absent(&self) -> bool {
+        matches!(self, Self::Absent)
     }
 
     /// Approximate memory this value uses, in bytes (the 24-byte value itself
@@ -128,10 +139,12 @@ const MAX_HEX_BYTES: usize = 64;
 
 impl fmt::Display for Value {
     /// Single-line display form used by the results grid and plain exports.
-    /// `NULL` renders as `NULL`; the UI styles it separately.
+    /// `NULL` renders as `NULL`; the UI styles it separately. An absent
+    /// field renders as nothing.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Null => f.write_str("NULL"),
+            Self::Absent => Ok(()),
             Self::Bool(b) => write!(f, "{b}"),
             Self::Int(i) => write!(f, "{i}"),
             Self::UInt(u) => write!(f, "{u}"),
@@ -210,6 +223,9 @@ mod tests {
         let list = Value::List(vec![Value::Int(1), Value::Null].into_boxed_slice());
         assert_eq!(list.to_string(), "[1, NULL]");
         assert_eq!(Value::from(None::<i64>), Value::Null);
+        assert_eq!(Value::Absent.to_string(), "");
+        assert!(Value::Absent.is_null() && Value::Absent.is_absent());
+        assert!(!Value::Null.is_absent());
     }
 
     #[test]

@@ -85,10 +85,15 @@ statement on the new session.
 
 #### `hello`
 
-The first request, always. `params`: `{"protocol": 1, "messages": true}`.
-If you don't speak that version, reply with a `config` error. `messages`
-says the host takes `message` events during `execute` (see there); a
-host that doesn't send it (tablecli 0.1.0) must get none. The result
+The first request, always. `params`:
+`{"protocol": 1, "messages": true, "documents": true}`. If you don't
+speak that version, reply with a `config` error. `messages` says the
+host takes `message` events during `execute` (see there); a host that
+doesn't send it (tablecli 0.1.0) must get none. `documents` says the
+host takes results whose rows differ, as documents do: `columns_added`
+events and `absent` cells (see `execute`); a host that doesn't send it
+(0.2.2 and earlier) must get neither. Both were added to version 1 in that
+order, so a plugin that ignores them works as before. The result
 describes the adapter:
 
 ```json
@@ -204,6 +209,20 @@ the user wants, or `null` for no limit. Stream the result:
   it are counted). A plugin that stops sending earlier may say
   how many more came with `"messages_dropped": n` in the result. Plugins
   built on `tablecli_plugin::server` do all of this themselves.
+- **Rows that differ** (documents, items of a key-value store), only if
+  `hello` said `"documents": true`. A field first seen after rows were
+  sent becomes a column then, in a `columns_added` event; the rows sent
+  before lack it, and the rows after have it, after the others:
+
+  ```json
+  {"id": 7, "event": "columns_added", "columns": [{"name": "extra", "type": "bool"}]}
+  ```
+
+  A field a row doesn't have is `{"t": "absent", "v": null}`, which is
+  not a null: tablecli shows it blank and leaves it out of a JSON
+  export. To a host that didn't say `documents`, plugins built on
+  `tablecli_plugin::server` send the columns of `columns` only, a null
+  for an absent cell, and a `message` naming the fields not shown.
 - You don't need flow control: when tablecli stops reading, your writes
   block.
 - **Values:**
@@ -217,8 +236,9 @@ the user wants, or `null` for no limit. Stream the result:
 
   Tags: `decimal`, `date`, `time`, `timestamp`, `timestamptz`, `interval`,
   `uuid`, `json` and `other` take a text value. `bytes` takes base64. `list`
-  takes an array of values. `float` takes `"NaN"` or `"inf"`. Unknown tags
-  display as text.
+  takes an array of values. `float` takes `"NaN"` or `"inf"`. `absent`
+  (with `"v": null`) is a field the row doesn't have, sent only to a host
+  that takes documents. Unknown tags display as text.
 
 #### `stop` (notification)
 

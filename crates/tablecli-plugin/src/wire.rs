@@ -29,6 +29,9 @@ pub fn value_to_json(v: &Value) -> Json {
     let tagged = |t: &str, v: Json| json!({ "t": t, "v": v });
     match v {
         Value::Null => Json::Null,
+        // Only to a host that takes it (`documents` in `hello`): the
+        // server sends others a null.
+        Value::Absent => tagged("absent", Json::Null),
         Value::Bool(b) => Json::Bool(*b),
         Value::Int(i) => json!(i),
         Value::UInt(u) => json!(u),
@@ -81,6 +84,7 @@ pub fn value_from_json(j: &Json) -> Result<Value, String> {
                     .ok_or_else(|| format!("\"{t}\" value must be a string"))
             };
             match t {
+                "absent" => Value::Absent,
                 "float" => {
                     Value::Float(v.as_str().and_then(|s| s.parse().ok()).ok_or("bad float")?)
                 }
@@ -837,6 +841,7 @@ mod tests {
             Value::from(vec![0u8, 1, 2, 250, 255]),
             Value::from(Vec::<u8>::new()),
             Value::List(vec![Value::Int(1), Value::Null, Value::text("x")].into()),
+            Value::Absent,
         ] {
             round_trip(v);
         }

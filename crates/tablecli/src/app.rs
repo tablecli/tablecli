@@ -1270,6 +1270,11 @@ impl App {
                 set.session = session;
                 self.apply_hidden(ti);
             }
+            QueryMsg::Event(ResultEvent::ColumnsAdded(cols)) => {
+                self.tabs[ti].streaming().add_columns(cols);
+                // A column hidden by name is hidden when it comes too.
+                self.apply_hidden(ti);
+            }
             QueryMsg::Event(ResultEvent::Rows(rows)) => self.tabs[ti].streaming().append(rows),
             // Bounded by the sink (`MAX_MESSAGES`); shown when the
             // statement ends.
@@ -2624,7 +2629,14 @@ impl App {
         let r = self.tabs[self.tab].results();
         if let (Some(v), Some(c)) = (r.selected_value(), r.selected_column()) {
             // JSON (typed, or stored as text) is shown indented.
-            let raw = v.to_string();
+            let raw = if v.is_absent() {
+                format!(
+                    "This row has no field {}: absent, which is not null.",
+                    c.name
+                )
+            } else {
+                v.to_string()
+            };
             let pretty = match v {
                 tablecli_core::Value::Json(_) | tablecli_core::Value::Text(_) => {
                     crate::ui::json::pretty(&raw)
@@ -2678,6 +2690,8 @@ impl App {
             .columns()
             .iter()
             .zip(row.iter())
+            // A field the document doesn't have isn't listed.
+            .filter(|(_, v)| !v.is_absent())
             .map(|(c, v)| {
                 let pad =
                     width.saturating_sub(unicode_width::UnicodeWidthStr::width(c.name.as_str()));

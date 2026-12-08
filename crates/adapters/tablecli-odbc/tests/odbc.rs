@@ -48,7 +48,7 @@ async fn run(
             match ev {
                 ResultEvent::Columns(c) => cols = c.into_iter().map(|c| c.name).collect(),
                 ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
-                ResultEvent::Message(_) => {}
+                ResultEvent::ColumnsAdded(_) | ResultEvent::Message(_) => {}
             }
         }
         (cols, rows)

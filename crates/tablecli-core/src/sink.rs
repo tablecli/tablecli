@@ -140,6 +140,12 @@ fn human_size(bytes: usize) -> String {
 pub enum ResultEvent {
     /// Column metadata; always sent before the first [`ResultEvent::Rows`].
     Columns(Vec<Column>),
+    /// Columns that join the result after rows were sent (a field first
+    /// seen in a later document), after those of [`ResultEvent::Columns`]
+    /// and any added before. The rows sent before lack them: a consumer
+    /// that keeps rows treats those cells as [`Value::Absent`]. Rows sent
+    /// after have them, at the end.
+    ColumnsAdded(Vec<Column>),
     /// A batch of rows.
     Rows(Vec<Row>),
     /// A message from the server, after the rows that came before it.
@@ -246,6 +252,39 @@ impl SinkState {
         }
     }
 
+    /// Adds `columns` at the end of the result's. Before any row is sent
+    /// they join the declared columns (the rows still buffered get
+    /// [`Value::Absent`] for them); after, the buffered rows are sent first
+    /// and the columns follow in a [`ResultEvent::ColumnsAdded`], which
+    /// this returns.
+    fn add_columns(&mut self, columns: Vec<Column>) -> Vec<ResultEvent> {
+        if columns.is_empty() {
+            return Vec::new();
+        }
+        if !self.columns_sent {
+            let n = columns.len();
+            self.columns.get_or_insert_with(Vec::new).extend(columns);
+            for row in &mut self.buffer {
+                let mut wider = std::mem::take(row).into_vec();
+                wider.resize(wider.len() + n, Value::Absent);
+                *row = wider.into_boxed_slice();
+            }
+            self.bytes += self.buffer.len() * n * std::mem::size_of::<Value>();
+            return Vec::new();
+        }
+        let mut events = self.take_pending();
+        // What the consumer adds to the rows it holds.
+        let sent = usize::try_from(self.rows).unwrap_or(usize::MAX);
+        self.bytes = self
+            .bytes
+            .saturating_add(sent.saturating_mul(columns.len() * std::mem::size_of::<Value>()));
+        if let Some(cols) = &mut self.columns {
+            cols.extend(columns.iter().cloned());
+        }
+        events.push(ResultEvent::ColumnsAdded(columns));
+        events
+    }
+
     /// Events to send for a flush, in order.
     fn take_pending(&mut self) -> Vec<ResultEvent> {
         let mut events = Vec::with_capacity(2);
@@ -331,6 +370,21 @@ impl RowSink {
         self.state.columns = Some(columns);
     }
 
+    /// Adds columns at the end of the result's, for a field first seen
+    /// after rows were pushed (documents differ). Rows pushed before lack
+    /// them (they read as [`Value::Absent`]); rows pushed after must have
+    /// them, at the end. Call [`RowSink::set_columns`] first.
+    pub async fn add_columns(&mut self, columns: Vec<Column>) {
+        for event in self.state.add_columns(columns) {
+            if self.state.disconnected {
+                break;
+            }
+            if self.state.tx.send(event).await.is_err() {
+                self.state.disconnected = true;
+            }
+        }
+    }
+
     /// Pushes a row. Returns [`ControlFlow::Break`] when the adapter should stop
     /// fetching (limit reached or the consumer went away).
     pub async fn push(&mut self, row: Vec<Value>) -> ControlFlow<()> {
@@ -405,6 +459,18 @@ impl BlockingRowSink {
         self.state.columns = Some(columns);
     }
 
+    /// See [`RowSink::add_columns`].
+    pub fn add_columns(&mut self, columns: Vec<Column>) {
+        for event in self.state.add_columns(columns) {
+            if self.state.disconnected {
+                break;
+            }
+            if self.state.tx.blocking_send(event).is_err() {
+                self.state.disconnected = true;
+            }
+        }
+    }
+
     /// See [`RowSink::push`].
     pub fn push(&mut self, row: Vec<Value>) -> ControlFlow<()> {
         let accept = self.state.accept(row);
@@ -476,10 +542,73 @@ mod tests {
                     Value::Int(i) => i,
                     _ => unreachable!(),
                 })),
-                ResultEvent::Message(_) => {}
+                ResultEvent::ColumnsAdded(_) | ResultEvent::Message(_) => {}
             }
         }
         (cols, values)
+    }
+
+    fn drain(rx: &mut mpsc::Receiver<ResultEvent>) -> Vec<ResultEvent> {
+        let mut events = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+        events
+    }
+
+    /// A column added before any row was sent joins the declared columns,
+    /// and the rows still buffered lack it.
+    #[tokio::test]
+    async fn columns_added_before_rows_are_sent_join_the_columns() {
+        let (tx, mut rx) = mpsc::channel(64);
+        let mut sink = RowSink::with_batch_size(tx, None, 10);
+        sink.set_columns(vec![Column::new("a", "int")]);
+        assert!(sink.push(row(1)).await.is_continue());
+        sink.add_columns(vec![Column::new("b", "int")]).await;
+        assert!(
+            sink.push(vec![Value::Int(2), Value::Int(3)])
+                .await
+                .is_continue()
+        );
+        sink.finish(None).await;
+        let events = drain(&mut rx);
+        assert_eq!(
+            events,
+            [
+                ResultEvent::Columns(vec![Column::new("a", "int"), Column::new("b", "int")]),
+                ResultEvent::Rows(vec![
+                    vec![Value::Int(1), Value::Absent].into(),
+                    vec![Value::Int(2), Value::Int(3)].into(),
+                ]),
+            ]
+        );
+    }
+
+    /// After rows were sent, they go first and the column follows in an
+    /// event of its own; the rows after it have it.
+    #[test]
+    fn columns_added_after_rows_are_sent_come_in_order() {
+        let (tx, mut rx) = mpsc::channel(64);
+        let mut sink = RowSink::with_batch_size(tx, None, 2).into_blocking();
+        sink.set_columns(vec![Column::new("a", "int")]);
+        for i in 0..3 {
+            assert!(sink.push(row(i)).is_continue());
+        }
+        sink.add_columns(vec![Column::new("b", "")]);
+        sink.add_columns(Vec::new());
+        assert!(sink.push(vec![Value::Int(3), Value::Int(4)]).is_continue());
+        let summary = sink.finish(None);
+        assert_eq!(summary.rows, 4);
+        assert_eq!(
+            drain(&mut rx),
+            [
+                ResultEvent::Columns(vec![Column::new("a", "int")]),
+                ResultEvent::Rows(vec![row(0).into(), row(1).into()]),
+                ResultEvent::Rows(vec![row(2).into()]),
+                ResultEvent::ColumnsAdded(vec![Column::new("b", "")]),
+                ResultEvent::Rows(vec![vec![Value::Int(3), Value::Int(4)].into()]),
+            ]
+        );
     }
 
     #[tokio::test]

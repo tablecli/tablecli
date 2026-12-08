@@ -174,7 +174,8 @@ fn is_number(v: &Value) -> bool {
 fn key(v: &Value, numeric: bool) -> Option<Key> {
     let number = |n: f64| if n.is_nan() { Key::NaN } else { Key::Num(n) };
     match v {
-        Value::Null => None,
+        // An absent field sorts with the NULLs.
+        Value::Null | Value::Absent => None,
         Value::Float(f) if numeric => Some(number(*f)),
         // A typed decimal may be `NaN` or `Infinity` (Postgres NUMERIC).
         Value::Decimal(d) if numeric => Some(d.trim().parse().map_or(Key::NaN, number)),

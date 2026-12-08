@@ -672,10 +672,12 @@ async fn read(
         while let Some(ev) = rx.recv().await {
             match ev {
                 ResultEvent::Columns(c) => columns = c,
+                ResultEvent::ColumnsAdded(c) => columns.extend(c),
                 ResultEvent::Rows(batch) => rows.extend(batch),
                 ResultEvent::Message(_) => {}
             }
         }
+        crate::ui::results::widen(&mut rows, columns.len());
         (columns, rows)
     };
     let work = async { tokio::join!(conn.execute(&sql, sink), collect) };

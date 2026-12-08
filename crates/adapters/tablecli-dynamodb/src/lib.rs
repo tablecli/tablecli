@@ -4,7 +4,9 @@
 //! (`SELECT * FROM "users" WHERE pk = 'a'`), run with `ExecuteStatement` and
 //! paginated until the row limit. Items are schemaless maps, so result columns
 //! are the table's key attributes first (from `DescribeTable`), then the other
-//! attributes of the first page that has items, alphabetically.
+//! attributes of the first page that has items, alphabetically; an attribute
+//! first seen on a later page joins them then (`RowSink::add_columns`). An
+//! attribute an item doesn't have is `Value::Absent`, not null.
 //!
 //! Credentials and region follow the standard AWS chain (environment,
 //! `~/.aws` profiles, SSO, process credentials, instance metadata) unless
@@ -318,11 +320,28 @@ where
             sink.set_columns(cols.iter().map(|c| Column::new(c, "")).collect());
             columns = Some(cols);
         }
+        // Attributes first seen on a later page join the columns, after
+        // the others (alphabetically among themselves); the rows already
+        // sent lack them.
+        if let Some(cols) = columns.as_mut() {
+            let new: BTreeSet<&String> = items
+                .iter()
+                .flat_map(|i| i.keys())
+                .filter(|k| !cols.contains(k))
+                .collect();
+            if !new.is_empty() {
+                let new: Vec<String> = new.into_iter().cloned().collect();
+                sink.add_columns(new.iter().map(|c| Column::new(c, "")).collect())
+                    .await;
+                cols.extend(new);
+            }
+        }
         let cols = columns.as_deref().unwrap_or(&[]);
         for item in &items {
+            // An attribute the item doesn't have is absent, not null.
             let row = cols
                 .iter()
-                .map(|c| item.get(c).map_or(Value::Null, convert))
+                .map(|c| item.get(c).map_or(Value::Absent, convert))
                 .collect();
             if sink.push(row).await.is_break() {
                 return Ok(sink.finish(None).await);
@@ -689,18 +708,35 @@ mod tests {
     ) -> (ExecSummary, Option<Vec<String>>, Vec<Vec<String>>, usize) {
         let (sink, mut rx) = RowSink::channel(None);
         let collector = tokio::spawn(async move {
-            let (mut cols, mut rows) = (None, Vec::new());
+            let (mut cols, mut rows): (Option<Vec<String>>, Vec<Vec<String>>) = (None, Vec::new());
             while let Some(ev) = rx.recv().await {
                 match ev {
                     tablecli_core::ResultEvent::Columns(c) => {
                         cols = Some(c.into_iter().map(|c| c.name).collect());
                     }
-                    tablecli_core::ResultEvent::Rows(r) => rows.extend(
-                        r.into_iter()
-                            .map(|row| row.iter().map(ToString::to_string).collect()),
-                    ),
+                    tablecli_core::ResultEvent::ColumnsAdded(c) => {
+                        if let Some(cols) = cols.as_mut() {
+                            cols.extend(c.into_iter().map(|c| c.name));
+                        }
+                    }
+                    tablecli_core::ResultEvent::Rows(r) => rows.extend(r.into_iter().map(|row| {
+                        row.iter()
+                            .map(|v| {
+                                if v.is_absent() {
+                                    "-".to_owned()
+                                } else {
+                                    v.to_string()
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })),
                     tablecli_core::ResultEvent::Message(_) => {}
                 }
+            }
+            // Rows sent before a column was added lack it.
+            let width = cols.as_ref().map_or(0, Vec::len);
+            for row in &mut rows {
+                row.resize(width, "-".to_owned());
             }
             (cols, rows)
         });
@@ -758,11 +794,13 @@ mod tests {
         )
         .await;
         assert!(summary.has_result_set);
+        // `other`, first seen on the last page, joins the columns then;
+        // a missing attribute is absent, not NULL.
         assert_eq!(
             cols.as_deref(),
-            Some(&["pk".to_owned(), "name".to_owned()][..])
+            Some(&["pk".to_owned(), "name".to_owned(), "other".to_owned()][..])
         );
-        assert_eq!(rows, [["a", "n"], ["b", "NULL"]]);
+        assert_eq!(rows, [["a", "n", "-"], ["b", "-", "o"]]);
         assert_eq!(asked, 1);
     }
 
