@@ -129,6 +129,14 @@ impl<'a> Parser<'a> {
         self.src
     }
 
+    /// Moves to byte offset `pos`, if it is in the text and on a
+    /// character's boundary (else stays).
+    pub fn seek(&mut self, pos: usize) {
+        if self.src.is_char_boundary(pos) {
+            self.pos = pos;
+        }
+    }
+
     /// Whether everything was read.
     pub fn at_end(&self) -> bool {
         self.pos >= self.src.len()
@@ -338,6 +346,13 @@ impl<'a> Parser<'a> {
             };
             match c {
                 c if c == quote => return Ok(out),
+                // As in JavaScript, and as the editor splits statements.
+                '\n' => {
+                    return Err(self.error_at(
+                        start,
+                        "string not closed on its line (a line break in a string is written \\n)",
+                    ));
+                }
                 '\\' => {
                     let at = self.pos - 1;
                     let Some(e) = self.bump() else {
@@ -517,7 +532,8 @@ impl<'a> Parser<'a> {
         Ok(Bson::Double(if negative { -v } else { v }))
     }
 
-    fn ident(&mut self) -> &'a str {
+    /// The letters, digits, `_` and `$` that come next (none: empty).
+    pub fn ident(&mut self) -> &'a str {
         let start = self.pos;
         while self.peek().is_some_and(is_ident_part) {
             self.bump();
@@ -578,7 +594,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Values between parentheses, separated by commas; the `(` is read.
-    fn arguments(&mut self) -> Result<Vec<Bson>, ParseError> {
+    pub fn arguments(&mut self) -> Result<Vec<Bson>, ParseError> {
         let start = self.pos;
         let mut args = Vec::new();
         loop {
@@ -603,7 +619,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn is_ident_start(c: char) -> bool {
+pub(crate) fn is_ident_start(c: char) -> bool {
     c.is_alphabetic() || c == '_' || c == '$'
 }
 
@@ -662,7 +678,7 @@ fn text_arg(args: &[Bson], i: usize) -> Option<String> {
     }
 }
 
-fn integer_arg(args: &[Bson], i: usize) -> Option<i64> {
+pub(crate) fn integer_arg(args: &[Bson], i: usize) -> Option<i64> {
     match args.get(i)? {
         Bson::Int32(v) => Some(i64::from(*v)),
         Bson::Int64(v) => Some(*v),
@@ -1246,6 +1262,10 @@ mod tests {
         let e = err("{a: 'x");
         assert_eq!((e.line, e.column), (1, 5));
         assert!(e.message.contains("string not closed"));
+        let e = err("{a: 'x\ny'}");
+        assert_eq!((e.line, e.column), (1, 5));
+        assert!(e.message.contains("on its line"), "{e}");
+        assert_eq!(v("'x\\\ny'"), Bson::String("xy".into()), "a continued line");
 
         let e = err("[1, 2");
         assert!(e.message.contains("array not closed"), "{e}");

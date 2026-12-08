@@ -235,6 +235,40 @@ yet and the adapter fell back to the driver's own text, a dump of the
 topology it saw. With no reason the message now says how long was
 waited (`no server answered at 127.0.0.1:1 within 1.5 s`), on every
 system; the test accepts either form and refuses the topology.
+### 2026-12-08 — MongoDB queries in the shell's syntax, without JavaScript (34.2)
+
+The MongoDB adapter reads statements as `mongosh` users type them
+(`src/shell.rs`, on the value parser of 34.1) and turns each into the
+one command it runs: `db.<collection>.find`, `findOne`, `aggregate`,
+`countDocuments`, `estimatedDocumentCount`, `distinct`, `getIndexes`
+and `stats`; `find` followed by `sort`, `limit`, `skip`, `projection`,
+`hint`, `collation`, `maxTimeMS` and `explain` (or `explain()` before
+the method); `db.getCollection`, `db.getSiblingDB`, `db.runCommand`,
+`db.adminCommand`, `db.aggregate`; `show dbs` and `show collections`. A
+bare command document works as before. Results: a cursor streams as
+before; `findOne` is one row or none; the counts one row, `count`;
+`distinct` one row per value; `getIndexes` one row per index; `show dbs`
+the databases with their sizes; `explain` the server's document as one
+row with the verbosity asked. The app's row limit and a `.limit(n)`
+stay apart: the server stops at `n`, the app at its limit, and the
+statement isn't rewritten. Opening a collection writes
+`db.getSiblingDB("shop").orders.find({})`.
+
+Habits of the shell that change nothing are taken: `.toArray()` and
+`.pretty()` after a cursor, `find`'s second argument as the projection
+and a third as options, the negative `limit` (one batch), and
+`.count()` after `find`, which counts as the shell does (`count` with
+the filter, skip and limit only with `count(true)`). Methods that write
+(`insertOne`, `updateMany`, `deleteOne`, `drop`, `createIndex`, … from
+core's list) are refused, saying that this version reads only and that
+`db.runCommand` runs the server's commands, which then meet the guards
+of ADR 0022. Anything else is an error where it starts, with its line
+and column, naming what is read and that `mongosh` runs JavaScript; a
+call that isn't read is named for itself, before its arguments are
+read. As in JavaScript, and as the editor splits statements, a string
+can't hold a raw line break. Tested on MongoDB 6, 7 and 8 against data
+whose answers are known, and through the plugin.
+
 ### 2026-12-08 — MongoDB has a dialect: statements, colours, and what reads (34.2)
 
 The MongoDB adapter used the ANSI dialect, so the editor split its

@@ -184,16 +184,37 @@ pub fn quote(s: &str) -> String {
     out
 }
 
+/// The collection's name as the shell writes it after `db`:
+/// `.orders`, `.system.profile`, or `.getCollection("my orders")`.
+fn collection_part(name: &str) -> String {
+    let plain = name.split('.').all(|part| {
+        let mut chars = part.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    if plain {
+        format!(".{name}")
+    } else {
+        format!(".getCollection({})", quote(name))
+    }
+}
+
 /// The statement that opens the collection or view at `path`: all of it,
 /// in its database (the row limit is the application's, so the statement
-/// has none): `{find: "orders", $db: "shop"}`.
+/// has none): `db.getSiblingDB("shop").orders.find({})`.
 pub(crate) fn preview(path: &crate::catalog::ObjectPath) -> Option<String> {
     use crate::catalog::ObjectKind;
     let db = path.find(ObjectKind::Database)?;
     let name = path
         .find(ObjectKind::Collection)
         .or_else(|| path.find(ObjectKind::View))?;
-    Some(format!("{{find: {}, $db: {}}}", quote(name), quote(db)))
+    Some(format!(
+        "db.getSiblingDB({}){}.find({{}})",
+        quote(db),
+        collection_part(name)
+    ))
 }
 
 // ----- lexing -----------------------------------------------------------------------

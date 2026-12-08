@@ -230,6 +230,24 @@ async fn through_the_plugin() {
     // The plugin's connection still works.
     ok(&conn, "{ping: 1}").await;
 
+    // The shell's syntax, and its refusal of a method that writes.
+    let shell = |s: &str| format!("db.getSiblingDB('{db}').{s}");
+    let r = ok(
+        &conn,
+        &shell("orders.find({ok: true})\n  .sort({_id: -1})\n  .limit(2)"),
+    )
+    .await;
+    assert_eq!(
+        r.rows.iter().map(|r| r[0].clone()).collect::<Vec<_>>(),
+        [Value::Int(300), Value::Int(298)]
+    );
+    let r = ok(&conn, &shell("orders.countDocuments({ok: true})")).await;
+    assert_eq!(*cell(&r, 0, "count"), Value::Int(150));
+    let Err(Error::Query(e)) = run(&conn, &shell("orders.insertOne({})"), None).await else {
+        panic!("refused")
+    };
+    assert!(e.contains("reads only"), "{e}");
+
     // Errors cross with their place.
     let Err(Error::Query(e)) = run(&conn, "{find: 'orders', filter: {a: }}", None).await else {
         panic!("a parse error")

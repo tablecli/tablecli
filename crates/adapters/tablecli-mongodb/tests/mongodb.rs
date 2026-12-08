@@ -356,6 +356,9 @@ async fn scenario(url: &str, tag: &str) {
     };
     assert!(e.contains("CommandNotFound"), "{e}");
 
+    // The shell's syntax.
+    shell_forms(url, &db).await;
+
     // A read-only connection refuses what writes.
     let ro = connect_with(url, &[(tablecli_core::READ_ONLY_OPTION, "true")])
         .await
@@ -382,6 +385,270 @@ async fn scenario(url: &str, tag: &str) {
 
     ok(&conn, &at("{dropDatabase: 1}")).await;
     eprintln!("{tag}: scenario took {:?}", started.elapsed());
+}
+
+/// The rows' values in `column`, as text.
+fn column_text(ran: &Ran, column: &str) -> Vec<String> {
+    (0..ran.rows.len())
+        .map(|i| cell(ran, i, column).to_string())
+        .collect()
+}
+
+async fn fails(conn: &Arc<dyn Connection>, sql: &str) -> String {
+    match run(conn, sql, None).await {
+        Err(Error::Query(e)) => e,
+        Err(other) => panic!("{sql}: {other:?}"),
+        Ok(_) => panic!("{sql}: ran"),
+    }
+}
+
+/// Every form of the shell's syntax, against the data of [`scenario`]:
+/// 300 orders (`_id` 1 to 300, `status` open for every third, `total`
+/// `i.50`, `at` on day `i % 9 + 1` of December 2026) and one late order
+/// (`_id` 1000), an index `status_at`, a view `open_orders`.
+async fn shell_forms(url: &str, db: &str) {
+    let conn = connect_with(url, &[]).await.expect("connect");
+    let s = |stmt: &str| format!("db.getSiblingDB('{db}').{stmt}");
+
+    // find, with its options chained, over several lines.
+    let r = ok(
+        &conn,
+        &s("orders.find({status: 'open'}, {status: 1})\n  .sort({_id: -1})\n  .skip(1)\n  .limit(3)"),
+    )
+    .await;
+    assert_eq!(names(&r.columns), ["_id", "status"]);
+    assert_eq!(column_text(&r, "_id"), ["297", "294", "291"]);
+    // `projection`, `hint`, `collation` and `maxTimeMS` are sent.
+    let r = ok(
+        &conn,
+        &s("orders.find({status: 'open'}).projection({total: 1, _id: 0}).hint('status_at').collation({locale: 'en'}).maxTimeMS(5000).sort({total: 1}).limit(2).toArray()"),
+    )
+    .await;
+    assert_eq!(names(&r.columns), ["total"]);
+    assert_eq!(column_text(&r, "total"), ["3.50", "6.50"]);
+    let e = fails(&conn, &s("orders.find().hint('no_such_index')")).await;
+    assert!(e.contains("hint"), "{e}");
+    // Past the first batch, all of it; with the app's limit, cut.
+    let all = ok(&conn, &s("orders.find({_id: {$lt: 1000}})")).await;
+    assert_eq!(all.rows.len() as i64, ORDERS);
+    let cut = run(&conn, &s("orders.find().sort({_id: 1})"), Some(150))
+        .await
+        .expect("limited");
+    assert_eq!((cut.rows.len(), cut.summary.truncated), (150, true));
+    // The statement's limit and the app's: the smaller wins.
+    let r = run(&conn, &s("orders.find().sort({_id: 1}).limit(10)"), Some(5))
+        .await
+        .expect("limited");
+    assert_eq!((r.rows.len(), r.summary.truncated), (5, true));
+    let r = run(
+        &conn,
+        &s("orders.find().sort({_id: 1}).limit(10)"),
+        Some(20),
+    )
+    .await
+    .expect("limited");
+    assert_eq!((r.rows.len(), r.summary.truncated), (10, false));
+    // Dates, regular expressions and the shell's constructors in filters.
+    let r = ok(
+        &conn,
+        &s("orders.find({at: {$gte: ISODate('2026-12-09T00:00:00Z')}}).count()"),
+    )
+    .await;
+    assert_eq!(names(&r.columns), ["count"]);
+    assert_eq!(int(cell(&r, 0, "count")), 33);
+    let r = ok(&conn, &s("orders.find({status: /^LA/i})")).await;
+    assert_eq!(column_text(&r, "_id"), ["1000"]);
+    let r = ok(
+        &conn,
+        &s("orders.find({total: {$gt: NumberDecimal('299')}, _id: {$lt: NumberLong(1000)}})"),
+    )
+    .await;
+    assert_eq!(column_text(&r, "_id"), ["299", "300"]);
+
+    // findOne: one row, or none.
+    let r = ok(&conn, &s("orders.findOne({_id: 7})")).await;
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(*cell(&r, 0, "status"), Value::Text("closed".into()));
+    assert!(
+        ok(&conn, &s("orders.findOne({_id: -1})"))
+            .await
+            .rows
+            .is_empty()
+    );
+
+    // aggregate, on a collection and on the database.
+    let r = ok(
+        &conn,
+        &s("orders.aggregate([\n  {$match: {status: 'open'}},\n  {$group: {_id: '$status', n: {$sum: 1}}},\n])"),
+    )
+    .await;
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(int(cell(&r, 0, "n")), ORDERS / 3);
+    let r = ok(&conn, &s("aggregate([{$documents: [{a: 1}, {a: 2}]}])")).await;
+    assert_eq!(column_text(&r, "a"), ["1", "2"]);
+    let r = run(
+        &conn,
+        &s("orders.aggregate([{$sort: {_id: 1}}])"),
+        Some(120),
+    )
+    .await
+    .expect("limited aggregate");
+    assert_eq!((r.rows.len(), r.summary.truncated), (120, true));
+
+    // Counts.
+    let count = |stmt: String| {
+        let conn = conn.clone();
+        async move { int(cell(&ok(&conn, &stmt).await, 0, "count")) }
+    };
+    assert_eq!(
+        count(s("orders.countDocuments({status: 'open'})")).await,
+        ORDERS / 3
+    );
+    assert_eq!(
+        count(s("orders.countDocuments({}, {skip: 1, limit: 10})")).await,
+        10
+    );
+    assert_eq!(count(s("orders.countDocuments({status: 'none'})")).await, 0);
+    assert_eq!(
+        count(s("orders.estimatedDocumentCount()")).await,
+        ORDERS + 1
+    );
+    assert_eq!(
+        count(s("orders.find({status: 'open'}).count()")).await,
+        ORDERS / 3
+    );
+    assert_eq!(
+        count(s(
+            "orders.find({status: 'open'}).skip(90).limit(50).count(true)"
+        ))
+        .await,
+        10
+    );
+
+    // distinct: one row per value.
+    let r = ok(&conn, &s("orders.distinct('status')")).await;
+    assert_eq!(names(&r.columns), ["status"]);
+    let mut values = column_text(&r, "status");
+    values.sort();
+    assert_eq!(values, ["closed", "late", "open"]);
+    let r = ok(&conn, &s("orders.distinct('status', {_id: {$lt: 3}})")).await;
+    assert_eq!(column_text(&r, "status"), ["closed"]);
+
+    // Indexes, statistics.
+    let r = ok(&conn, &s("orders.getIndexes()")).await;
+    let mut indexes = column_text(&r, "name");
+    indexes.sort();
+    assert_eq!(indexes, ["_id_", "status_at"]);
+    let r = ok(&conn, &s("orders.stats()")).await;
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(int(cell(&r, 0, "count")), ORDERS + 1);
+
+    // explain: the server's document as one row, with its verbosity.
+    let r = ok(
+        &conn,
+        &s("orders.find({status: 'open'}).explain('executionStats')"),
+    )
+    .await;
+    assert_eq!(r.rows.len(), 1);
+    let stats = cell(&r, 0, "executionStats").to_string();
+    assert!(stats.contains(r#""nReturned": 100"#), "{stats}");
+    let r = ok(&conn, &s("orders.explain().find({status: 'open'})")).await;
+    assert!(r.columns.iter().all(|c| c.name != "executionStats"));
+    assert!(
+        cell(&r, 0, "queryPlanner")
+            .to_string()
+            .contains("status_at")
+    );
+    let r = ok(
+        &conn,
+        &s("orders.aggregate([{$match: {status: 'open'}}]).explain()"),
+    )
+    .await;
+    assert_eq!(r.rows.len(), 1);
+
+    // Commands, and the helpers.
+    let r = ok(&conn, &s("runCommand({count: 'orders'})")).await;
+    assert_eq!(int(cell(&r, 0, "n")), ORDERS + 1);
+    let r = ok(&conn, "db.adminCommand({listDatabases: 1, nameOnly: true})").await;
+    assert!(cell(&r, 0, "databases").to_string().contains(db));
+    let r = ok(&conn, "show dbs").await;
+    assert_eq!(names(&r.columns), ["name", "sizeOnDisk", "empty"]);
+    assert!(column_text(&r, "name").iter().any(|n| n == db));
+    let in_db = connect_with(url, &[("database", db)])
+        .await
+        .expect("connect");
+    let r = ok(&in_db, "show collections").await;
+    let mut colls = column_text(&r, "name");
+    colls.sort();
+    assert!(
+        colls.contains(&"orders".to_owned()) && colls.contains(&"open_orders".to_owned()),
+        "{colls:?}"
+    );
+    assert_eq!(names(&r.columns), ["name", "type"]);
+    let r = ok(
+        &in_db,
+        "db.orders.find({_id: 3}); // in the connection's database",
+    )
+    .await;
+    assert_eq!(r.rows.len(), 1);
+
+    // A method that writes is refused, and nothing is written.
+    let e = fails(&conn, &s("orders.insertOne({_id: 5000})")).await;
+    assert!(
+        e.contains("reads only") && e.contains("db.runCommand"),
+        "{e}"
+    );
+    assert_eq!(
+        count(s("orders.estimatedDocumentCount()")).await,
+        ORDERS + 1
+    );
+    // An error names its line and column.
+    let e = fails(&conn, "db.orders.find({\n  status: open\n})").await;
+    assert!(e.starts_with("line 2, column 11"), "{e}");
+    let e = fails(&conn, "db.orders.find().forEach(printjson)").await;
+    assert!(
+        e.starts_with("line 1, column 18") && e.contains("mongosh"),
+        "{e}"
+    );
+
+    // Cancel ends a shell statement's operation on the server.
+    let watcher = connect_with(url, &[]).await.expect("a second connection");
+    let slow = s("orders.find({$where: 'sleep(100) || true'}, {}, {comment: 'slow-shell'})");
+    let canceller = conn.canceller().expect("cancel");
+    let runner = conn.clone();
+    let task = tokio::spawn(async move { run(&runner, &slow, None).await.map(|_| ()) });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while operations_with(&watcher, "slow-shell").await == 0 {
+        assert!(Instant::now() < deadline, "the slow find never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the statement ended")
+        .expect("task");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert_eq!(operations_with(&watcher, "slow-shell").await, 0);
+
+    // A read-only connection: reads in the shell's syntax run, commands
+    // and pipelines that write don't.
+    let ro = connect_with(url, &[(tablecli_core::READ_ONLY_OPTION, "true")])
+        .await
+        .expect("read-only");
+    ok(&ro, &s("orders.find().limit(1)")).await;
+    ok(&ro, &s("orders.countDocuments({})")).await;
+    for write in [
+        s("runCommand({insert: 'orders', documents: [{}]})"),
+        s("orders.aggregate([{$out: 'copy'}])"),
+        s("runCommand({explain: {delete: 'orders', deletes: [{q: {}, limit: 0}]}})"),
+    ] {
+        let e = fails(&ro, &write).await;
+        assert!(e.contains("read-only"), "{write}: {e}");
+    }
+    assert_eq!(
+        count(s("orders.estimatedDocumentCount()")).await,
+        ORDERS + 1
+    );
 }
 
 fn names_of(entries: &[tablecli_core::CatalogEntry]) -> Vec<&str> {

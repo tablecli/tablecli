@@ -1,14 +1,14 @@
 //! MongoDB adapter for tablecli, on the official `mongodb` driver.
 //!
-//! A statement is a command document, the server's own language:
-//! `{find: "orders", filter: {status: "open"}}`, `{aggregate: "orders",
-//! pipeline: […], cursor: {}}`, `{dbStats: 1}`. It is read by [`parse`]
-//! (values as the shell writes them), run in the connection's database
-//! (or the one a `$db` field names, as on the wire), and its result
-//! streamed as rows: a cursor's documents, followed with `getMore` until
-//! the row limit and closed with `killCursors` when the limit stops it
-//! early; any other reply as one row. Task 34.2 adds the shell's method
-//! syntax (`db.orders.find({…})`) on top.
+//! A statement is written as in the shell, `db.orders.find({status:
+//! "open"}).sort({at: -1})`, or as a command document, the server's own
+//! language: `{find: "orders", filter: {status: "open"}}`. It is read by
+//! [`shell`] into the command it runs (values as [`parse`] reads them),
+//! run in the connection's database (or the one `getSiblingDB` or a `$db`
+//! field names), and its result streamed as rows: a cursor's documents,
+//! followed with `getMore` until the row limit and closed with
+//! `killCursors` when the limit stops it early; a count as one row, the
+//! values of `distinct` one per row, any other reply as one row.
 //!
 //! Each statement carries a `comment` (unless it has one of its own), by
 //! which cancel finds its operation in `$currentOp` and ends it with
@@ -22,6 +22,7 @@
 mod catalog;
 mod convert;
 pub mod parse;
+pub mod shell;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -751,12 +752,12 @@ impl MongoConnection {
         })
     }
 
-    /// The command in `text`, the database it runs in, and the comment
-    /// it carries (its own, or a new one put on it).
-    fn prepare(&self, text: &str) -> Result<(String, Document, Bson)> {
-        let mut cmd = parse::parse_document(text).map_err(|e| Error::Query(e.to_string()))?;
+    /// The command of `run`, the database it runs in, and the comment it
+    /// carries (its own, or a new one put on it).
+    fn prepare(&self, run: shell::Run) -> Result<(String, Document, Bson)> {
+        let mut cmd = run.command;
         let db = match cmd.remove("$db") {
-            None => self.database.clone(),
+            None => run.database.unwrap_or_else(|| self.database.clone()),
             Some(Bson::String(db)) if !db.is_empty() => db,
             Some(_) => return Err(Error::Query("$db names a database: a string".into())),
         };
@@ -786,11 +787,68 @@ impl MongoConnection {
         running: &Running,
         db: String,
         cmd: Document,
+        shape: shell::Shape,
         mut sink: RowSink,
     ) -> Result<ExecSummary> {
         let comment = running.comment.clone();
         let mut session = self.client.start_session().await.ok();
         let first = self.command(running, &db, cmd, &mut session, false).await?;
+        match shape {
+            shell::Shape::Reply => {}
+            shell::Shape::Count => {
+                let n = match Reply::of(first) {
+                    Reply::One(reply) => count_of(reply.get("n")),
+                    Reply::Cursor {
+                        id,
+                        collection,
+                        batch,
+                    } => {
+                        if id != 0 {
+                            let kill = doc! {"killCursors": collection.as_str(), "cursors": [id], "comment": comment.clone()};
+                            let _ = self.command(running, &db, kill, &mut session, true).await;
+                        }
+                        batch
+                            .first()
+                            .map_or(Value::Int(0), |d| count_of(d.get("n")))
+                    }
+                };
+                sink.set_columns(vec![Column::new("count", "long")]);
+                let _ = sink.push(vec![n]).await;
+                return Ok(sink.finish(None).await);
+            }
+            shell::Shape::Values { column } => {
+                let values = match first.get("values") {
+                    Some(Bson::Array(values)) => values.as_slice(),
+                    _ => &[],
+                };
+                let ty = values
+                    .iter()
+                    .find(|v| !matches!(v, Bson::Null))
+                    .map_or("", convert::type_name);
+                sink.set_columns(vec![Column::new(&column, ty)]);
+                for v in values {
+                    if sink.push(vec![convert::value(v)]).await.is_break() {
+                        break;
+                    }
+                }
+                return Ok(sink.finish(None).await);
+            }
+            shell::Shape::Array { field } => {
+                let docs = documents(first.get(field));
+                let columns = convert::columns_of(&docs);
+                sink.set_columns(columns_with_types(&columns, &docs));
+                for d in &docs {
+                    let row = columns
+                        .iter()
+                        .map(|c| d.get(c).map_or(Value::Null, convert::value))
+                        .collect();
+                    if sink.push(row).await.is_break() {
+                        break;
+                    }
+                }
+                return Ok(sink.finish(None).await);
+            }
+        }
         let (mut id, collection, mut batch) = match Reply::of(first) {
             Reply::One(reply) => {
                 let columns = convert::columns_of(std::slice::from_ref(&reply));
@@ -893,6 +951,16 @@ impl MongoConnection {
     }
 }
 
+/// A count from a reply (`n`), as an integer.
+fn count_of(n: Option<&Bson>) -> Value {
+    match n {
+        Some(Bson::Int32(n)) => Value::Int(i64::from(*n)),
+        Some(Bson::Int64(n)) => Value::Int(*n),
+        Some(other) => convert::value(other),
+        None => Value::Int(0),
+    }
+}
+
 /// Columns named `names`, each with the type of its first value in `docs`.
 fn columns_with_types(names: &[String], docs: &[Document]) -> Vec<Column> {
     names
@@ -910,7 +978,14 @@ fn columns_with_types(names: &[String], docs: &[Document]) -> Vec<Column> {
 #[async_trait]
 impl Connection for MongoConnection {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
-        let (db, cmd, comment) = self.prepare(sql)?;
+        let run = match shell::parse(sql).map_err(|e| Error::Query(e.to_string()))? {
+            shell::Statement::Run(run) => run,
+            shell::Statement::Use(_) => {
+                return Err(Error::Unsupported("use <database> isn't read yet"));
+            }
+        };
+        let shape = run.shape.clone();
+        let (db, cmd, comment) = self.prepare(run)?;
         let running = Arc::new(Running {
             comment,
             cancelled: AtomicBool::new(false),
@@ -919,7 +994,7 @@ impl Connection for MongoConnection {
         });
         *self.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(running.clone());
         self.pins.watch(running.comment.clone());
-        let result = self.run(&running, db, cmd, sink).await;
+        let result = self.run(&running, db, cmd, shape, sink).await;
         running.done.store(true, Ordering::SeqCst);
         // Unless another statement has started since (the app runs one at
         // a time on a connection; this keeps the next one's if not).
@@ -1160,13 +1235,36 @@ mod tests {
 
     #[test]
     fn previews_name_the_database() {
-        let p = ObjectPath::root()
-            .child(ObjectKind::Database, "shop")
-            .child(ObjectKind::Collection, "or\"ders");
-        let sql = MongoAdapter.preview_sql(&p, 100).expect("preview");
-        assert_eq!(sql, r#"{find: "or\"ders", $db: "shop"}"#);
-        let cmd = parse::parse_document(&sql).expect("reads back");
-        assert_eq!(cmd.get_str("find").ok(), Some("or\"ders"));
+        let preview = |db: &str, coll: &str| {
+            let p = ObjectPath::root()
+                .child(ObjectKind::Database, db)
+                .child(ObjectKind::Collection, coll);
+            MongoAdapter.preview_sql(&p, 100).expect("preview")
+        };
+        assert_eq!(
+            preview("shop", "orders"),
+            r#"db.getSiblingDB("shop").orders.find({})"#
+        );
+        assert_eq!(
+            preview("shop", "system.profile"),
+            r#"db.getSiblingDB("shop").system.profile.find({})"#
+        );
+        for (db, coll) in [
+            ("shop", "or\"ders"),
+            ("my-db", "a b"),
+            ("x", "1st"),
+            ("x", "a..b"),
+            ("x", "é"),
+            ("x", "a\\b\n"),
+        ] {
+            let sql = preview(db, coll);
+            let Ok(shell::Statement::Run(run)) = shell::parse(&sql) else {
+                panic!("{sql} reads back");
+            };
+            assert_eq!(run.database.as_deref(), Some(db), "{sql}");
+            assert_eq!(run.command.get_str("find").ok(), Some(coll), "{sql}");
+            assert!(tablecli_core::read_only_violation(&sql, Dialect::MongoDb).is_none());
+        }
     }
 
     #[test]
@@ -1213,18 +1311,45 @@ mod tests {
         "{killOp: 1, op: 5}",
     ];
 
+    /// The same, in the shell's syntax.
+    const GUARDED_SHELL: &[&str] = &[
+        "db.orders.find({drop: 1}).sort({a: 1}).limit(2)",
+        "db.orders.find().explain('executionStats')",
+        "db.orders.explain().aggregate([{$out: 'x'}])",
+        "db.orders.aggregate([{$match: {}}, {$merge: {into: 'x'}}])",
+        "db.aggregate([{$currentOp: {}}])",
+        "db.orders.countDocuments({})",
+        "db.orders.estimatedDocumentCount()",
+        "db.orders.distinct('a')",
+        "db.orders.getIndexes()",
+        "db.orders.stats()",
+        "db.orders.findOne()",
+        "db.orders.find().count()",
+        "db.runCommand({insert: 'o', documents: []})",
+        "db.adminCommand({shutdown: 1})",
+        "db.getSiblingDB('x').runCommand({dropDatabase: 1})",
+        "db.getSiblingDB('x').getCollection('y').find()",
+        "db.runCommand({explain: {delete: 'o', deletes: []}})",
+        "db.runCommand({$db: 'x', find: 'o'})",
+        "show dbs",
+        "show collections",
+    ];
+
     /// Whenever the adapter would send a command that writes, the app's
     /// guard said the statement writes: the guard may be more careful
     /// than the adapter, never less.
     #[test]
     fn the_apps_guard_is_never_less_careful() {
-        for s in GUARDED {
+        for s in GUARDED.iter().chain(GUARDED_SHELL) {
             let core = tablecli_core::read_only_violation(s, Dialect::MongoDb);
             // As `prepare` sends it: without `$db`.
-            let ours = parse::parse_document(s).ok().and_then(|mut c| {
-                c.remove("$db");
-                read_only_refusal(&c)
-            });
+            let ours = match shell::parse(s) {
+                Ok(shell::Statement::Run(mut run)) => {
+                    run.command.remove("$db");
+                    read_only_refusal(&run.command)
+                }
+                _ => None,
+            };
             assert!(
                 ours.is_none() || core.is_some(),
                 "{s}: the adapter refuses ({ours:?}), the app's guard lets it through"
