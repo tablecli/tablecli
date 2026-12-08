@@ -1,14 +1,16 @@
 //! The catalog: databases, their collections and views, a collection's
-//! indexes.
+//! fields (from a sample of its documents) and indexes.
 //!
 //! `system.` collections are left out, as other adapters leave out system
 //! schemas (`system.profile`, `system.views`, a time-series collection's
-//! `system.buckets.…`). The fields of a collection, from a sample of its
-//! documents, come with task 34.5; for now a collection lists its indexes.
+//! `system.buckets.…`). A collection or view lists its top-level fields
+//! with their type, from the sample the structure page reads (core's
+//! `mongo::fields_statement`), when it is expanded; the application keeps
+//! them as it keeps a table's columns, until the catalog is refreshed.
 
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::{Client, Database};
-use tablecli_core::{CatalogEntry, Error, ObjectKind, ObjectPath, Result};
+use tablecli_core::{CatalogEntry, Error, ObjectKind, ObjectPath, Result, Sample};
 
 use crate::driver_message;
 
@@ -24,7 +26,12 @@ pub(crate) async fn children(
         [] => databases(client, default_db).await,
         [db] if db.kind == ObjectKind::Database => collections(&client.database(&db.name)).await,
         [db, c] if db.kind == ObjectKind::Database && c.kind == ObjectKind::Collection => {
-            Ok(vec![CatalogEntry::branch(ObjectKind::Folder, INDEXES)])
+            let mut out = fields(client, parent).await;
+            out.push(CatalogEntry::branch(ObjectKind::Folder, INDEXES));
+            Ok(out)
+        }
+        [db, v] if db.kind == ObjectKind::Database && v.kind == ObjectKind::View => {
+            Ok(fields(client, parent).await)
         }
         [db, c, f]
             if db.kind == ObjectKind::Database
@@ -106,7 +113,7 @@ async fn collections(db: &Database) -> Result<Vec<CatalogEntry>> {
     Ok(out
         .into_iter()
         .map(|(name, kind)| match kind {
-            "view" => CatalogEntry::leaf(ObjectKind::View, name).with_detail("view"),
+            "view" => CatalogEntry::branch(ObjectKind::View, name).with_detail("view"),
             "timeseries" => {
                 CatalogEntry::branch(ObjectKind::Collection, name).with_detail("time series")
             }
@@ -114,6 +121,52 @@ async fn collections(db: &Database) -> Result<Vec<CatalogEntry>> {
             other => CatalogEntry::branch(ObjectKind::Collection, name).with_detail(other),
         })
         .collect())
+}
+
+/// The top-level fields of the collection or view at `path`, each with
+/// its type (the only one besides null, else `mixed`), from a sample of
+/// its documents. When the server refuses the sample, one entry says
+/// why, and the collection's indexes are still listed.
+async fn fields(client: &Client, path: &ObjectPath) -> Vec<CatalogEntry> {
+    match sampled(client, path).await {
+        Ok(sample) => sample
+            .top_level()
+            .map(|f| CatalogEntry::leaf(ObjectKind::Column, f.leaf()).with_detail(f.type_label()))
+            .collect(),
+        Err(e) => vec![
+            CatalogEntry::leaf(ObjectKind::Other, "(fields not read)").with_detail(e.to_string()),
+        ],
+    }
+}
+
+/// The sample of the collection or view at `path`: core's statement, read
+/// and run as one typed in the editor would be.
+async fn sampled(client: &Client, path: &ObjectPath) -> Result<Sample> {
+    let Some(statement) = tablecli_core::mongo::fields_statement(path) else {
+        return Ok(Sample::default());
+    };
+    let run = match crate::shell::parse(&statement) {
+        Ok(crate::shell::Statement::Run(run)) => run,
+        Ok(crate::shell::Statement::Use(_)) => return Ok(Sample::default()),
+        Err(e) => return Err(Error::Query(format!("the sample's statement: {e}"))),
+    };
+    let db = run
+        .database
+        .or_else(|| path.find(ObjectKind::Database).map(str::to_owned))
+        .unwrap_or_default();
+    let rows = all(&client.database(&db), run.command).await?;
+    Ok(Sample::from_rows(rows.iter().map(|r| {
+        let n = match r.get("n") {
+            Some(Bson::Int32(n)) => u64::try_from(*n).unwrap_or(0),
+            Some(Bson::Int64(n)) => u64::try_from(*n).unwrap_or(0),
+            _ => 0,
+        };
+        (
+            r.get_str("path").unwrap_or_default().to_owned(),
+            r.get_str("type").unwrap_or_default().to_owned(),
+            n,
+        )
+    })))
 }
 
 /// A collection's indexes: name, then its keys and what is particular

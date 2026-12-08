@@ -184,7 +184,32 @@ async fn scenario(url: &str, tag: &str) {
     );
     let ordp = dbp.child(ObjectKind::Collection, "orders");
     let under = conn.children(&ordp).await.expect("under orders");
-    assert_eq!(names_of(&under), ["Indexes"]);
+    // Its top-level fields from the sample (all 301 documents here), each
+    // with its type, then its indexes.
+    assert_eq!(
+        under
+            .iter()
+            .map(|e| (e.name.as_str(), e.detail.as_deref().unwrap_or("")))
+            .collect::<Vec<_>>(),
+        [
+            ("_id", "int"),
+            ("at", "date"),
+            ("extra", "bool"),
+            ("status", "string"),
+            ("tags", "array"),
+            ("total", "decimal"),
+            ("Indexes", "")
+        ]
+    );
+    assert_eq!(under[0].kind, ObjectKind::Column);
+    assert!(!under[0].has_children);
+    // A view lists its fields, and has no indexes.
+    let in_view = conn
+        .children(&dbp.child(ObjectKind::View, "open_orders"))
+        .await
+        .expect("under the view");
+    assert_eq!(names_of(&in_view), ["_id", "at", "status", "tags", "total"]);
+    assert!(view.has_children);
     let indexes = conn
         .children(&ordp.child(ObjectKind::Folder, "Indexes"))
         .await
@@ -1059,6 +1084,31 @@ async fn structure(url: &str, tag: &str) {
             ("c".to_owned(), 1)
         ]
     );
+
+    // The catalog's fields come from the same sample: the top level, the
+    // type the only one besides null, else mixed.
+    let listed = conn
+        .children(&dbp.child(ObjectKind::Collection, "people"))
+        .await
+        .expect("under people");
+    let detail = |name: &str| {
+        listed
+            .iter()
+            .find(|e| e.name == name)
+            .and_then(|e| e.detail.clone())
+            .unwrap_or_else(|| panic!("no {name} in {listed:?}"))
+    };
+    assert_eq!(detail("age"), "mixed");
+    assert_eq!(detail("note"), "null");
+    assert_eq!(detail("address"), "object");
+    assert_eq!(detail("tags"), "array");
+    assert!(!listed.iter().any(|e| e.name.contains('.')), "{listed:?}");
+    assert_eq!(listed.last().map(|e| e.name.as_str()), Some("Indexes"));
+    let nothing = conn
+        .children(&dbp.child(ObjectKind::Collection, "empty"))
+        .await
+        .expect("under empty");
+    assert_eq!(names_of(&nothing), ["Indexes"]);
 
     // A user who may read but not see index sizes or uses: the rest is
     // there, and what isn't says why.

@@ -177,6 +177,23 @@ async fn through_the_plugin() {
         .await
         .expect("indexes");
     assert!(indexes.iter().any(|e| e.name == "_id_"), "{indexes:?}");
+    // Its fields, from the sample, with their types.
+    let under = conn
+        .children(&dbp.child(ObjectKind::Collection, "orders"))
+        .await
+        .expect("under orders");
+    let late = under.iter().find(|e| e.name == "late").expect("late");
+    assert_eq!(
+        (late.kind, late.detail.as_deref()),
+        (ObjectKind::Column, Some("bool"))
+    );
+    assert_eq!(
+        under
+            .iter()
+            .find(|e| e.name == "n")
+            .and_then(|e| e.detail.as_deref()),
+        Some("long")
+    );
 
     // Every value type the adapter makes, the same through the plugin as
     // in process.

@@ -237,6 +237,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — The catalog lists a collection's fields, from the same sample
+
+Expanding a MongoDB collection now lists its top-level fields before its
+Indexes folder, each with its type: the only one it has besides null, or
+`mixed`. They come from the statement the structure page runs (core's
+`mongo::fields_statement`), which the adapter reads with its own parser
+and runs when the collection is expanded, and the application keeps them
+as it keeps a table's columns, until `r` refreshes. A view is now a branch
+too, listing its fields. Nested fields stay on the structure page (`I`):
+the catalog lists the top level, as it lists a table's columns. When the
+server refuses the sample, an entry says why and the indexes are still
+listed. Tested in the adapter (MongoDB 6, 7, 8), through the plugin and
+through the app.
+
 ### 2026-12-09 — `I` on a collection shows its fields, indexes, validation and options
 
 The structure page of a MongoDB collection (or view) now reads as the

@@ -1114,6 +1114,54 @@ async fn a_collections_structure() {
     );
     assert!(!page.contains("Not read"), "{page}");
 
+    // Expanded, the collection lists its top-level fields with their
+    // type from the same sample, then its indexes; they are kept.
+    let people = dbp.child(tablecli_core::ObjectKind::Collection, "people");
+    select_in_catalog(
+        &mut app,
+        &mut rx,
+        session,
+        &people.child(tablecli_core::ObjectKind::Column, "age"),
+    )
+    .await;
+    app.overlay = None;
+    let mut term =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 50)).expect("a terminal");
+    term.draw(|f| crate::ui::draw(f, &mut app)).expect("draw");
+    let screen: Vec<String> = {
+        let b = term.backend().buffer();
+        (0..b.area.height)
+            .map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect())
+            .collect()
+    };
+    for (name, kind) in [
+        ("_id", "int"),
+        ("address", "object"),
+        ("age", "mixed"),
+        ("items", "array"),
+        ("nick", "string"),
+        ("tags", "array"),
+    ] {
+        assert!(
+            screen.iter().any(|l| {
+                let words: Vec<&str> = l
+                    .split(|c: char| c.is_whitespace() || "┃│".contains(c))
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                let at = words.iter().position(|w| *w == name);
+                at.is_some_and(|i| words[i + 1..].contains(&kind))
+            }),
+            "{name} {kind} in the catalog:\n{}",
+            screen.join("\n")
+        );
+    }
+    assert!(
+        screen.iter().any(|l| l.contains("Indexes")),
+        "{}",
+        screen.join("\n")
+    );
+    assert!(app.catalog.is_loaded(session, &people));
+
     select_in_catalog(
         &mut app,
         &mut rx,
