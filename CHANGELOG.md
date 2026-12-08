@@ -234,6 +234,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — The JSON tree reads MongoDB's Extended JSON in the shell's syntax (34.3)
+
+A nested document or array of a MongoDB result is a JSON cell in
+Extended JSON, so that no type is lost; in the cell viewer's tree each
+long, date or ObjectId was an object of one key to unfold (a server's
+reply, full of longs and dates, read badly). For a MongoDB connection
+the tree now shows each Extended JSON value on one line as the shell
+writes it (`ObjectId("…")`, `NumberLong("5")`, `ISODate("…")`,
+`NumberDecimal("1.10")`, `UUID("…")`, `BinData(0, "…")`, `/re/i`,
+`Timestamp(1, 2)`, `MinKey`), and `y` copies that, which pastes into a
+query; copying the document around it still gives its Extended JSON,
+and `t` still shows the JSON text. Other databases' JSON is shown as
+before, even where it has keys starting with `$`.
+
 ### 2026-12-08 — MongoDB values keep their type in a JSON export (34.3)
 
 The grid shows an ObjectId as its 24 characters, a long as an integer, a

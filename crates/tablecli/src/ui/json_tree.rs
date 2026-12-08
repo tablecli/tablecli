@@ -21,6 +21,135 @@ pub(crate) enum Node {
     Object(Vec<(String, Node)>),
     Array(Vec<Node>),
     Scalar(String),
+    /// A MongoDB Extended JSON value (`{"$oid": "…"}`) read as what it
+    /// stands for, in the shell's syntax (`ObjectId("…")`): one line in
+    /// the tree, copied as shown; its JSON is kept for the document
+    /// around it (see [`read_extended`]).
+    Typed {
+        shown: String,
+        json: Box<Node>,
+    },
+}
+
+/// `node` with each MongoDB Extended JSON value in it (`{"$oid": …}`,
+/// `{"$date": …}`, `{"$numberLong": …}`, …) made a [`Node::Typed`] in the
+/// shell's syntax, for a MongoDB result: a server's reply full of longs
+/// and dates reads as values, not as objects of one key.
+pub(crate) fn read_extended(node: Node) -> Node {
+    match node {
+        Node::Object(fields) => match shell_form(&fields) {
+            Some(shown) => Node::Typed {
+                shown,
+                json: Box::new(Node::Object(fields)),
+            },
+            None => Node::Object(
+                fields
+                    .into_iter()
+                    .map(|(k, v)| (k, read_extended(v)))
+                    .collect(),
+            ),
+        },
+        Node::Array(items) => Node::Array(items.into_iter().map(read_extended).collect()),
+        other => other,
+    }
+}
+
+/// The shell's way of writing the Extended JSON value `fields` (an
+/// object of one `$` key), or `None` if it isn't one.
+fn shell_form(fields: &[(String, Node)]) -> Option<String> {
+    let [(key, value)] = fields else {
+        return None;
+    };
+    // A string scalar's text, unquoted.
+    let text = |n: &Node| match n {
+        Node::Scalar(s) if s.starts_with('"') => Some(unquote(s)),
+        _ => None,
+    };
+    // A string scalar as written (quoted, escaped).
+    let quoted = |n: &Node| match n {
+        Node::Scalar(s) if s.starts_with('"') => Some(s.clone()),
+        _ => None,
+    };
+    let field = |n: &Node, name: &str| match n {
+        Node::Object(f) => f
+            .iter()
+            .find(|(k, _)| unquote(k) == name)
+            .map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    Some(match unquote(key).as_str() {
+        "$oid" => format!("ObjectId({})", quoted(value)?),
+        "$date" => match value {
+            Node::Scalar(s) if s.starts_with('"') => format!("ISODate({s})"),
+            n => format!("new Date({})", text(&field(n, "$numberLong")?)?),
+        },
+        "$numberLong" => format!("NumberLong({})", quoted(value)?),
+        "$numberInt" => format!("NumberInt({})", quoted(value)?),
+        "$numberDecimal" => format!("NumberDecimal({})", quoted(value)?),
+        "$numberDouble" => text(value)?,
+        "$binary" => {
+            let base64 = text(&field(value, "base64")?)?;
+            let subtype = text(&field(value, "subType")?)?;
+            match base64_bytes(&base64).filter(|b| subtype == "04" && b.len() == 16) {
+                Some(b) => {
+                    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                    format!(
+                        "UUID(\"{}-{}-{}-{}-{}\")",
+                        &hex[..8],
+                        &hex[8..12],
+                        &hex[12..16],
+                        &hex[16..20],
+                        &hex[20..]
+                    )
+                }
+                None => format!(
+                    "BinData({}, \"{base64}\")",
+                    u8::from_str_radix(&subtype, 16).ok()?
+                ),
+            }
+        }
+        "$regularExpression" => format!(
+            "/{}/{}",
+            text(&field(value, "pattern")?)?,
+            text(&field(value, "options")?)?
+        ),
+        "$timestamp" => match (field(value, "t")?, field(value, "i")?) {
+            (Node::Scalar(t), Node::Scalar(i)) => format!("Timestamp({t}, {i})"),
+            _ => return None,
+        },
+        "$minKey" => "MinKey".to_owned(),
+        "$maxKey" => "MaxKey".to_owned(),
+        "$undefined" => "undefined".to_owned(),
+        "$symbol" => quoted(value)?,
+        _ => return None,
+    })
+}
+
+/// Standard base64 (with padding) as bytes; `None` if it isn't.
+fn base64_bytes(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let body = text.trim_end_matches('=');
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in body.bytes() {
+        acc = (acc << 6) | digit(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 /// Parses `text` if it is one JSON object or array.
@@ -164,7 +293,7 @@ impl Node {
         match self {
             Node::Object(f) => f.len(),
             Node::Array(i) => i.len(),
-            Node::Scalar(_) => 0,
+            Node::Scalar(_) | Node::Typed { .. } => 0,
         }
     }
 
@@ -172,12 +301,12 @@ impl Node {
         match self {
             Node::Object(f) => f.get(i).map(|(_, n)| n),
             Node::Array(items) => items.get(i),
-            Node::Scalar(_) => None,
+            Node::Scalar(_) | Node::Typed { .. } => None,
         }
     }
 
     fn is_container(&self) -> bool {
-        !matches!(self, Node::Scalar(_))
+        !matches!(self, Node::Scalar(_) | Node::Typed { .. })
     }
 
     /// The value as JSON: indented, or on one line.
@@ -196,6 +325,7 @@ impl Node {
         };
         match self {
             Node::Scalar(s) => out.push_str(s),
+            Node::Typed { json, .. } => json.write(out, indent, depth),
             Node::Object(f) if f.is_empty() => out.push_str("{}"),
             Node::Array(i) if i.is_empty() => out.push_str("[]"),
             Node::Object(fields) => {
@@ -331,7 +461,7 @@ impl JsonTree {
                         path.pop();
                     }
                 }
-                Node::Scalar(_) => {}
+                Node::Scalar(_) | Node::Typed { .. } => {}
             }
         }
         let mut out = Vec::new();
@@ -371,7 +501,7 @@ impl JsonTree {
                     let Some(v) = items.get(i) else { break };
                     node = v;
                 }
-                Node::Scalar(_) => break,
+                Node::Scalar(_) | Node::Typed { .. } => break,
             }
         }
         if out.is_empty() { ".".into() } else { out }
@@ -427,6 +557,8 @@ impl JsonTree {
                     Some(Node::Scalar(s)) if s.starts_with('"') => {
                         TreeAction::Copy(unquote(s), "value")
                     }
+                    // As shown: `ObjectId("…")` pastes into a query.
+                    Some(Node::Typed { shown, .. }) => TreeAction::Copy(shown.clone(), "value"),
                     Some(n) => TreeAction::Copy(n.to_json(true), "value"),
                     None => TreeAction::None,
                 };
@@ -501,6 +633,7 @@ impl JsonTree {
                     };
                     put(&mut x, s, style);
                 }
+                Node::Typed { shown, .. } => put(&mut x, shown, theme.syntax.function),
                 Node::Object(f) => {
                     let summary = match (f.len(), folded) {
                         (0, _) => "{}".to_owned(),
@@ -531,7 +664,7 @@ fn count(n: &Node) -> usize {
     1 + match n {
         Node::Object(f) => f.iter().map(|(_, v)| count(v)).sum(),
         Node::Array(i) => i.iter().map(count).sum(),
-        Node::Scalar(_) => 0,
+        Node::Scalar(_) | Node::Typed { .. } => 0,
     }
 }
 
@@ -598,6 +731,54 @@ mod tests {
         assert_eq!(t.rows().len(), 6, "children of the root only");
         t.on_key(KeyCode::Char('+'));
         assert_eq!(t.rows().len(), 9);
+    }
+
+    /// A MongoDB document's Extended JSON values read in the shell's
+    /// syntax, one line each, copied as shown; copying the document
+    /// around them gives its Extended JSON back.
+    #[test]
+    fn extended_json_reads_in_the_shells_syntax() {
+        let doc = r#"{"_id": {"$oid": "65a1b2c3d4e5f60718293a4b"}, "n": {"$numberLong": "5"}, "at": {"$date": "2026-12-08T10:30:00Z"}, "old": {"$date": {"$numberLong": "-1"}}, "d": {"$numberDecimal": "1.10"}, "inf": {"$numberDouble": "-Infinity"}, "id": {"$binary": {"base64": "Ej5FZ+ibEtOkVkJmFBdAAA==", "subType": "04"}}, "b": {"$binary": {"base64": "aGk=", "subType": "80"}}, "re": {"$regularExpression": {"pattern": "^a", "options": "i"}}, "ts": {"$timestamp": {"t": 1, "i": 2}}, "lo": {"$minKey": 1}, "nested": {"x": [{"$numberLong": "7"}], "$oid": "not alone"}, "two": {"$oid": "a", "b": 1}}"#;
+        let root = read_extended(parse(doc).expect("json"));
+        let mut t = JsonTree::new(root);
+        let shown: Vec<String> = t
+            .rows()
+            .iter()
+            .filter_map(|r| match r.node {
+                Node::Typed { shown, .. } => Some(shown.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                r#"ObjectId("65a1b2c3d4e5f60718293a4b")"#,
+                r#"NumberLong("5")"#,
+                r#"ISODate("2026-12-08T10:30:00Z")"#,
+                "new Date(-1)",
+                r#"NumberDecimal("1.10")"#,
+                "-Infinity",
+                r#"UUID("123e4567-e89b-12d3-a456-426614174000")"#,
+                r#"BinData(128, "aGk=")"#,
+                "/^a/i",
+                "Timestamp(1, 2)",
+                "MinKey",
+                r#"NumberLong("7")"#,
+            ]
+        );
+        // `_id` is one line, copied as the shell writes it.
+        t.on_key(KeyCode::Down);
+        assert_eq!(t.selected_path(), "._id");
+        assert_eq!(
+            t.on_key(KeyCode::Char('y')),
+            TreeAction::Copy(r#"ObjectId("65a1b2c3d4e5f60718293a4b")"#.into(), "value")
+        );
+        // The document as JSON is its Extended JSON, unchanged.
+        t.on_key(KeyCode::Home);
+        let TreeAction::Copy(text, _) = t.on_key(KeyCode::Char('y')) else {
+            panic!("copied");
+        };
+        assert_eq!(parse(&text), parse(doc));
     }
 
     #[test]

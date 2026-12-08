@@ -2658,9 +2658,22 @@ impl App {
                 _ => (raw, c.name.clone()),
             };
             let json = pretty.is_some();
+            // A MongoDB value's Extended JSON (`{"$oid": …}`) reads in the
+            // shell's syntax in the tree.
+            let mongo = self.tabs[self.tab]
+                .session
+                .and_then(|id| self.sessions.get(id))
+                .is_some_and(|s| s.adapter.info().dialect == tablecli_core::Dialect::MongoDb);
             let tree = json
                 .then(|| crate::ui::json_tree::parse(&raw))
                 .flatten()
+                .map(|root| {
+                    if mongo {
+                        crate::ui::json_tree::read_extended(root)
+                    } else {
+                        root
+                    }
+                })
                 .map(|root| Box::new(crate::ui::json_tree::JsonTree::new(root)));
             self.overlay = Some(Overlay::Cell {
                 title,
