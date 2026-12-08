@@ -898,12 +898,17 @@ async fn a_collection_is_browsed() {
         editor(&app),
         "db.orders.find({}).sort({total: 1}).limit(1001);"
     );
-    // The rows came again, the cursor on the first column: back to total.
-    app.tabs[app.tab].streaming().jump_col(total);
+    // The rows came again, the cursor still on total: `s` turns it round.
+    assert_eq!(app.tabs[app.tab].results().cursor_col(), total);
     key(&mut app, KeyCode::Char('s'));
     idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        "db.orders.find({}).sort({total: -1}).limit(1001);"
+    );
     filter(&mut app, "status = late");
     idle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs[app.tab].results().cursor_col(), total);
     assert_eq!(
         editor(&app),
         "db.orders.find({status: \"late\"}).sort({total: -1}).limit(1001);"

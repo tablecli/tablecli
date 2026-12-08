@@ -471,9 +471,10 @@ impl App {
             })
     }
 
-    /// Runs the current tab's table again as `browse`; `keep_cursor` puts
-    /// the cursor back where it is once the rows arrive.
-    fn browse_run(&mut self, mut browse: Browse, keep_cursor: bool) {
+    /// Runs the current tab's table again as `browse`. Once the rows
+    /// arrive the cursor is on the column it is on now, and on its row if
+    /// `keep_row` (more rows of the same order), else on the first.
+    fn browse_run(&mut self, mut browse: Browse, keep_row: bool) {
         let Some(src) = self.browse_source().cloned() else {
             return;
         };
@@ -503,7 +504,11 @@ impl App {
             // The editor shows what ran, unless the user changed it.
             editor_text: (tab.editor.text().trim().trim_end_matches(';') == src.sql)
                 .then(|| format!("{sql};")),
-            restore_cursor: keep_cursor.then(|| (r.cursor_row(), r.cursor_col())),
+            restore_cursor: Some(crate::tabs::CursorAt {
+                row: if keep_row { r.cursor_row() } else { 0 },
+                col: r.cursor_col(),
+                column: r.selected_column().map(|c| c.name.clone()),
+            }),
             // Not in history; the SQL carries its own limit.
             quiet: true,
         });
@@ -769,7 +774,8 @@ impl App {
     }
 
     /// After a run finishes in tab `ti`: header marks for a browsed table,
-    /// and the cursor back where it was when more rows were loaded.
+    /// and the cursor back on its column (and on its row when more rows
+    /// were loaded).
     pub(crate) fn after_browse_run(&mut self, ti: usize) {
         let tab = &mut self.tabs[ti];
         let restore = tab.restore_cursor.take();
@@ -787,8 +793,12 @@ impl App {
                 .map(|i| (i, *desc))
         });
         r.set_server_view(sort, &b.filter);
-        if let Some((row, col)) = restore {
-            r.jump_to(row, col);
+        if let Some(at) = restore {
+            let col = at
+                .column
+                .and_then(|name| r.columns().iter().position(|c| c.name == name))
+                .unwrap_or(at.col);
+            r.jump_to(at.row, col);
         }
         if self
             .status
@@ -1067,6 +1077,104 @@ mod app_tests {
         let again = app.tabs[app.tab].snapshot(true).view;
         assert_eq!(again, saved.view);
         // Browse pages stay out of history.
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `s` pressed again on a column other than the first sorts it the
+    /// other way: the cursor stays on its column when the sort, a filter
+    /// or more rows run the table again. Three presses: ascending,
+    /// descending, unsorted.
+    #[tokio::test]
+    async fn sorting_again_keeps_the_column() {
+        let dir = std::env::temp_dir().join(format!(
+            "tablecli-resort-{}-{}",
+            std::process::id(),
+            tablecli_store::new_profile_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("t.db");
+        let adapter = crate::registry::by_id("sqlite").expect("sqlite");
+        let parsed = adapter
+            .parse_target(&file.display().to_string())
+            .expect("target");
+        let mut values = parsed.values.clone();
+        values.insert("create".into(), "true".into());
+        let conn = adapter
+            .connect(
+                ConnectConfig::new(adapter.options(), values, Default::default()).expect("config"),
+            )
+            .await
+            .expect("connect");
+        for sql in [
+            "create table t(id integer primary key, label text, total integer)",
+            "insert into t values (1, 'b', 30), (2, 'c', 10), (3, 'a', 20)",
+        ] {
+            let (sink, _rx) = RowSink::channel(None);
+            conn.execute(sql, sink).await.expect(sql);
+        }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            Some(10_000),
+            None,
+            std::sync::Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        let key = |app: &mut App, code: KeyCode| {
+            app.on_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        };
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter, parsed,
+        )));
+        settle(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        let session = app.active.expect("connected");
+        let t = ObjectPath::root()
+            .child(ObjectKind::Database, "main")
+            .child(ObjectKind::Table, "t");
+        app.open_path_in_tab(session, t, "t".into());
+        settle(&mut app, &mut rx).await;
+        let column = |app: &App| app.tabs[app.tab].results().cursor_col();
+        let sort = |app: &App| app.browsing().and_then(|b| b.sort.clone());
+        let firsts = |app: &App| -> Vec<String> {
+            app.tabs[app.tab]
+                .results()
+                .shown_rows()
+                .iter()
+                .map(|r| r[2].to_string())
+                .collect()
+        };
+        key(&mut app, KeyCode::Char('l'));
+        key(&mut app, KeyCode::Char('l'));
+        assert_eq!(column(&app), 2);
+        key(&mut app, KeyCode::Char('j'));
+        key(&mut app, KeyCode::Char('s'));
+        settle(&mut app, &mut rx).await;
+        assert_eq!(sort(&app), Some(("total".to_owned(), false)));
+        assert_eq!(firsts(&app), ["10", "20", "30"]);
+        assert_eq!(column(&app), 2, "the cursor stays on total");
+        assert_eq!(
+            app.tabs[app.tab].results().cursor_row(),
+            0,
+            "rows reordered"
+        );
+        key(&mut app, KeyCode::Char('s'));
+        settle(&mut app, &mut rx).await;
+        assert_eq!(sort(&app), Some(("total".to_owned(), true)));
+        assert_eq!(firsts(&app), ["30", "20", "10"]);
+        assert_eq!(column(&app), 2);
+        key(&mut app, KeyCode::Char('s'));
+        settle(&mut app, &mut rx).await;
+        assert_eq!(sort(&app), None, "the third press unsorts");
+        assert_eq!(column(&app), 2);
+        // A filter keeps the column too.
+        key(&mut app, KeyCode::Char('/'));
+        for c in "total > 15".chars() {
+            key(&mut app, KeyCode::Char(c));
+        }
+        key(&mut app, KeyCode::Enter);
+        settle(&mut app, &mut rx).await;
+        assert_eq!(firsts(&app).len(), 2, "{:?}", app.status);
+        assert_eq!(column(&app), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

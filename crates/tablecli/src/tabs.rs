@@ -68,7 +68,7 @@ pub(crate) struct Tab {
     /// filter document with an error): `/` still changes its filter.
     pub(crate) browse_failed: bool,
     /// Where to put the cursor once the running query's rows are in.
-    pub(crate) restore_cursor: Option<(usize, usize)>,
+    pub(crate) restore_cursor: Option<CursorAt>,
     /// The next run isn't recorded in history (a browse page).
     pub(crate) quiet: bool,
     /// What the tab becomes once its next run starts, for a run that may
@@ -123,9 +123,19 @@ pub(crate) struct NextRun {
     /// The editor's new text, if it changes.
     pub(crate) editor_text: Option<String>,
     /// Where to put the cursor once the rows are in.
-    pub(crate) restore_cursor: Option<(usize, usize)>,
+    pub(crate) restore_cursor: Option<CursorAt>,
     /// Not recorded in history.
     pub(crate) quiet: bool,
+}
+
+/// Where the cursor goes once a browsed table's rows are in again: its
+/// row, and its column by name (the columns may have changed), else by
+/// position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CursorAt {
+    pub(crate) row: usize,
+    pub(crate) col: usize,
+    pub(crate) column: Option<String>,
 }
 
 impl Tab {

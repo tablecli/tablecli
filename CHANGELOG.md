@@ -11,6 +11,9 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+- **Fixed:** on a browsed table, `s` pressed again on a column other than
+  the first sorted by the first column instead of turning the sort round:
+  the cursor now stays on its column when the table runs again.
 - **DynamoDB:** an attribute first seen on a later page of items becomes
   a column then, instead of being left out; an attribute an item doesn't
   have is shown as a dimmed `·`, apart from a NULL, and left out of a
@@ -233,6 +236,19 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-09 — The cursor stays on its column when a browsed table runs again
+
+On a browsed table, `s` on the third column sorted by it, but the rows
+came back with the cursor on the first column, so a second `s` sorted
+by that one instead of turning the sort round (also in 0.2.2, on SQL
+tables). A sort, a filter or more rows now put the cursor back on the
+column it was on, found by name since the columns may change (a
+collection's fields), else by position; on its row when more rows of
+the same order load, else on the first row, since the rows were
+reordered. `s` on a column cycles ascending, descending, unsorted, as it
+did on the first column. Tested on SQLite (`sorting_again_keeps_the_column`)
+and on a MongoDB collection.
 
 ### 2026-12-08 — 34.4 done: a collection is browsed with filter, sort and count
 
