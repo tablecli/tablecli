@@ -225,6 +225,88 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — The MongoDB adapter: connect, the catalog, a command (34.1)
+
+`tablecli-mongodb` connects with a `mongodb://` or `mongodb+srv://` URL
+or a saved connection (hosts, port, SRV, database, user, password
+through the secret store, authentication database, replica set, TLS,
+and the connection string's other options as text). The password is set
+on the driver's options, never put in the connection string, so no
+error can quote it. A URL's database is also where its user is defined
+unless `authSource` says otherwise, the connection string's own rule.
+One host without a replica set is a direct connection, as `mongosh`
+makes it, so an SSH tunnel (one host, through the existing `host` and
+`port` fields) reaches that server rather than the members it names.
+TLS: `default` follows the scheme (on for `mongodb+srv`), and
+`disable`, `require` (no verification) and `verify-full`; the
+connection reports which, for the warning of ADR 0018. Verification
+uses the Mozilla roots bundled by the driver (`webpki-roots`), or a
+`tlsCAFile` among the other options.
+
+The catalog lists databases (`authorizedDatabases`, so a user without
+the privilege to list them all sees theirs, and the connection's own
+always), then collections, views (as views) and time-series collections
+(marked), leaving out `system.` collections as other adapters leave out
+system schemas; a collection holds an Indexes folder with each index's
+keys and whether it is unique, sparse, hidden, partial or has a TTL.
+Fields from a sample of documents are task 34.5. Opening a collection
+runs `{find: "…", $db: "…"}` (34.4 writes the shell's syntax instead).
+
+A statement is one command document, read with the value parser:
+`{find: …}`, `{aggregate: …}` or any other command. It runs in the
+connection's database, as a SQL statement runs in the database a
+Postgres connection is to; a `$db` field, the wire protocol's own,
+names another (the catalog's databases each answer this way). A reply
+with a cursor streams its documents, `getMore` follows past the first
+batch asking for no more than the row limit still wants (the limit and
+one more, which tells the result was cut), and when the limit stops it
+early `killCursors` closes the cursor without reading the rest: on 6.0,
+7.0 and 8.0, a `find` limited to 25 read 26 documents, and the server
+no longer knew the cursor after. `getMore` goes to the server that
+holds the cursor (learned from the driver's command events), which a
+sharded cluster with several routers needs. Any other reply is one row
+(without the `$clusterTime` and `operationTime` gossip). Documents
+become rows simply for now (34.3 refines it): `_id`, then top-level
+fields in the order first seen in the first batch, each column typed by
+its first value; a nested document or array is a JSON cell in relaxed
+Extended JSON (a long in its canonical `$numberLong` form, so it reads
+back a long); an ObjectId is its 24 characters, a date a timestamp, a
+Decimal128 a decimal, an int or long an integer, binary bytes or a UUID
+(subtype 4; the legacy subtype 3 stays bytes, its byte order depending
+on the driver that wrote it). A field first seen after the first batch
+is not a column yet: a warning names it rather than dropping it
+silently, the gap the DynamoDB adapter has too. A read-only connection
+runs only the commands known to read (and no `aggregate` with `$out` or
+`$merge`). The app's own read-only check still treats every statement as
+SQL and refuses a command document, which 34.2's dialect changes.
+
+Cancel ends the operation on the server: each statement carries a
+`comment` (or its own), cancel finds the operations with it in
+`$currentOp` (the user's own, which needs no privilege) and ends them
+with `killOp`. The driver asks that its futures always be polled to the
+end, so each command runs on a task of its own and a cancel stops
+waiting for it rather than dropping it. Tried on 6.0, 7.0 and 8.0 with
+a `find` (`$where` sleeping) and an `aggregate` (`$function` sleeping):
+each ended less than 10 ms after the cancel (its first batch alone
+would have taken 10 seconds) and was gone from
+`$currentOp`; the `comment` field is accepted on every command from 4.4.
+The driver refuses `killCursors` in an explicit session, so it runs
+outside the statement's.
+
+`tablecli-testdb` starts MongoDB 6.0 and 7.0 standalone and 8.0 as a
+single-member replica set, all with a user (the set authenticates its
+members with a key file, and is started with `rs.initiate` from inside
+the container), or uses `TABLECLI_TEST_MONGODB_URL` /
+`TABLECLI_TEST_MONGODB_REPLICA_SET_URL`. The set's member is named
+`127.0.0.1:<port>` with the same port inside the container and out, so
+the test connects with `replicaSet=rs0` and the driver discovers the set
+from the server's own list. The tests: connecting, the catalog, `find`
+and `aggregate` past the first batch, the row limit and the closed
+cursor (seen in the profiler and by `killCursors` finding nothing),
+cancelling both, read-only, a wrong password and an unreachable host
+(readable errors, without the password). With the images pulled, the
+three servers start and the suite runs in about 5 seconds here.
+
 ### 2026-12-08 — MongoDB values as the shell writes them (34.1)
 
 A new crate, `tablecli-mongodb`, starts with the parser that reads a

@@ -267,6 +267,108 @@ pub async fn sqlserver() -> Option<TestDb> {
     })
 }
 
+/// The MongoDB user of the servers started here (defined in `admin`, with
+/// the `root` role); its password is the same word.
+pub const MONGODB_USER: &str = "tablecli";
+
+/// MongoDB `version` (`6.0`, `7.0`, `8.0`), standalone, with
+/// authentication ([`MONGODB_USER`]). `TABLECLI_TEST_MONGODB_URL` to use
+/// your own server (for every version). The server may take a moment
+/// after start to accept the user (see [`eventually`]).
+pub async fn mongodb(version: &str) -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_MONGODB_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    // The image starts a server for its init scripts (the user), stops
+    // it, then starts the real one; both log this, and tests connect with
+    // `eventually`.
+    let image = GenericImage::new("mongo", version)
+        .with_exposed_port(27017.tcp())
+        .with_wait_for(WaitFor::message_on_stdout("Waiting for connections"))
+        .with_env_var("MONGO_INITDB_ROOT_USERNAME", MONGODB_USER)
+        .with_env_var("MONGO_INITDB_ROOT_PASSWORD", MONGODB_USER);
+    let (c, host, port) = start("MongoDB", VAR, image, 27017).await?;
+    Some(TestDb {
+        url: format!("mongodb://{MONGODB_USER}:{MONGODB_USER}@{host}:{port}/?authSource=admin"),
+        _container: Some(c),
+    })
+}
+
+/// MongoDB `version` as a replica set of one member, `rs0`, with
+/// authentication ([`MONGODB_USER`]; members of a set with users
+/// authenticate to each other with a key file). The URL names the set
+/// (`replicaSet=rs0`), so the driver finds its members from the server's
+/// own list: the member is named `127.0.0.1:<port>` and the server listens
+/// on the same port number inside the container as outside, which needs
+/// Docker on this machine. `TABLECLI_TEST_MONGODB_REPLICA_SET_URL` to use
+/// your own set.
+pub async fn mongodb_replica_set(version: &str) -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_MONGODB_REPLICA_SET_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    if mode() == Mode::Off {
+        eprintln!("skipping: {VAR} is not set and TABLECLI_TEST_CONTAINERS=0");
+        return None;
+    }
+    // A free port, the same inside and outside, so the member's name is
+    // one this machine reaches. Another program may take it in between:
+    // unlikely, and the start then fails with a clear error.
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or(27018);
+    // The key file is test data, not a secret: the container is
+    // reachable from this machine only for the length of a test.
+    let script = format!(
+        "echo tablecliTestReplicaSetKeyFile0123456789 > /tmp/keyfile && chmod 400 /tmp/keyfile && \
+         exec mongod --replSet rs0 --bind_ip_all --port {port} --keyFile /tmp/keyfile"
+    );
+    let image = GenericImage::new("mongo", version)
+        .with_exposed_port(port.tcp())
+        .with_wait_for(WaitFor::message_on_stdout("Waiting for connections"))
+        .with_mapped_port(port, port.tcp())
+        .with_cmd(["bash", "-c", script.as_str()]);
+    let started = image.start().await;
+    let c = match started {
+        Ok(c) => c,
+        Err(e) if mode() == Mode::Required => {
+            panic!("could not start a MongoDB replica set in Docker: {e}")
+        }
+        Err(e) => {
+            eprintln!("skipping: {VAR} is not set and Docker is unavailable ({e})");
+            return None;
+        }
+    };
+    // From inside the container, before any user exists (the localhost
+    // exception): start the set, wait for it to elect its member, add the
+    // user.
+    let init = format!(
+        "rs.initiate({{_id: 'rs0', members: [{{_id: 0, host: '127.0.0.1:{port}'}}]}}); \
+         while (!db.hello().isWritablePrimary) {{ sleep(100); }} \
+         db.getSiblingDB('admin').createUser({{user: '{MONGODB_USER}', pwd: '{MONGODB_USER}', roles: ['root']}});"
+    );
+    let cmd = testcontainers::core::ExecCommand::new([
+        "mongosh",
+        "--quiet",
+        "--port",
+        &port.to_string(),
+        "--eval",
+        &init,
+    ])
+    .with_cmd_ready_condition(testcontainers::core::CmdWaitFor::exit_code(0));
+    if let Err(e) = c.exec(cmd).await {
+        panic!("could not start the MongoDB replica set: {e}");
+    }
+    Some(TestDb {
+        url: format!(
+            "mongodb://{MONGODB_USER}:{MONGODB_USER}@127.0.0.1:{port}/?authSource=admin&replicaSet=rs0"
+        ),
+        _container: Some(c),
+    })
+}
+
 /// How long a test waits for a server it started to answer. Generous: on
 /// a loaded machine (the whole suite and its containers at once) a MySQL
 /// container took more than 30 s between logging that it was ready and
