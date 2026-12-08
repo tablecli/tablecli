@@ -4981,6 +4981,7 @@ dependencies = [
  "tablecli-core",
  "tablecli-duckdb",
  "tablecli-dynamodb",
+ "tablecli-mongodb",
  "tablecli-mysql",
  "tablecli-odbc",
  "tablecli-plugin",

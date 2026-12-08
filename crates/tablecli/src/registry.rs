@@ -29,6 +29,8 @@ static BUILTIN: &[&dyn Adapter] = &[
     &tablecli_dynamodb::DynamoDbAdapter,
     #[cfg(feature = "sqlserver")]
     &tablecli_sqlserver::SqlServerAdapter,
+    #[cfg(feature = "mongodb")]
+    &tablecli_mongodb::MongoAdapter,
 ];
 
 /// Built-ins, then plugins whose id no built-in uses.
@@ -284,6 +286,7 @@ static KNOWN: &[(&str, &[&str], &[&str])] = &[
     ("mysql", &["mysql", "mariadb"], &[]),
     ("clickhouse", &["clickhouse", "ch"], &[]),
     ("dynamodb", &["dynamodb"], &[]),
+    ("mongodb", &["mongodb", "mongodb+srv"], &[]),
     ("odbc", &["odbc"], &[]),
 ];
 

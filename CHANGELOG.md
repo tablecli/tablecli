@@ -225,6 +225,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB in the binary behind a feature (34.1)
+
+`cargo build --features mongodb` builds the adapter into `tablecli`
+(one registry line), and `mongodb://` and `mongodb+srv://` join the
+schemes a build without it recognises, to say which adapter a target
+needs. Not a default feature: whether MongoDB ships built in or as a
+plugin beside the binary is decided by what the driver adds to the
+release binary (next entry). Tried with `-e` against a MongoDB 8.0
+container: `{find: "orders", filter: {total: {$gt:
+NumberDecimal("10")}}}` printed its document, decimals and dates as
+such and the nested array as JSON; a typing mistake names its line and
+column. With `--read-only` the app's check, which reads every statement
+as SQL, refuses a command document (`{ isn't allowed`); task 34.2's
+dialect is where that is fixed.
+
 ### 2026-12-08 — The MongoDB adapter: connect, the catalog, a command (34.1)
 
 `tablecli-mongodb` connects with a `mongodb://` or `mongodb+srv://` URL

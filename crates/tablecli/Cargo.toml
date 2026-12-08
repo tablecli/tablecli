@@ -42,6 +42,8 @@ clickhouse = ["dep:tablecli-clickhouse"]
 odbc-plugin = ["dep:tablecli-odbc"]
 dynamodb = ["dep:tablecli-dynamodb"]
 sqlserver = ["dep:tablecli-sqlserver"]
+# Not default yet: built in or a plugin is decided by its size (ADR 0021).
+mongodb = ["dep:tablecli-mongodb"]
 
 [dependencies]
 tablecli-core.workspace = true
@@ -55,6 +57,7 @@ tablecli-clickhouse = { workspace = true, optional = true }
 tablecli-odbc = { workspace = true, optional = true }
 tablecli-dynamodb = { workspace = true, optional = true }
 tablecli-sqlserver = { workspace = true, optional = true }
+tablecli-mongodb = { workspace = true, optional = true }
 
 clap.workspace = true
 crossterm.workspace = true
