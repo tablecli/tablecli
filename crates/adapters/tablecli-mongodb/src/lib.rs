@@ -320,7 +320,7 @@ impl Adapter for MongoAdapter {
             .map_err(|e| Error::Connect(connect_message(&e, &settings, waited)))?;
         Ok(Arc::new(MongoConnection {
             client,
-            database: settings.database,
+            database: Mutex::new(settings.database),
             read_only: config.flag(tablecli_core::READ_ONLY_OPTION),
             transport,
             current: Arc::new(Mutex::new(None)),
@@ -582,8 +582,12 @@ struct Running {
 
 struct MongoConnection {
     client: Client,
-    /// Where commands run unless they say (`$db`).
-    database: String,
+    /// Where commands run unless they say (`getSiblingDB`, `$db`): the
+    /// connection's database, until a `use` changes it for every later
+    /// statement of the connection (all its tabs). A new connection
+    /// (after a reconnect) starts again from its settings, as a new
+    /// `mongosh` session does.
+    database: Mutex<String>,
     read_only: bool,
     transport: Option<Transport>,
     current: Arc<Mutex<Option<Arc<Running>>>>,
@@ -689,6 +693,14 @@ impl Reply {
 const LATE_FIELDS_SHOWN: usize = 20;
 
 impl MongoConnection {
+    /// Where statements run that don't say.
+    fn current_database(&self) -> String {
+        self.database
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// Runs `cmd` in `db` to the end on a task of its own; a cancel stops
     /// the wait (once the server has ended the operation, or after a few
     /// seconds).
@@ -757,7 +769,7 @@ impl MongoConnection {
     fn prepare(&self, run: shell::Run) -> Result<(String, Document, Bson)> {
         let mut cmd = run.command;
         let db = match cmd.remove("$db") {
-            None => run.database.unwrap_or_else(|| self.database.clone()),
+            None => run.database.unwrap_or_else(|| self.current_database()),
             Some(Bson::String(db)) if !db.is_empty() => db,
             Some(_) => return Err(Error::Query("$db names a database: a string".into())),
         };
@@ -980,8 +992,14 @@ impl Connection for MongoConnection {
     async fn execute(&self, sql: &str, sink: RowSink) -> Result<ExecSummary> {
         let run = match shell::parse(sql).map_err(|e| Error::Query(e.to_string()))? {
             shell::Statement::Run(run) => run,
-            shell::Statement::Use(_) => {
-                return Err(Error::Unsupported("use <database> isn't read yet"));
+            shell::Statement::Use(name) => {
+                // As mongosh: nothing is sent, the database needn't exist
+                // yet (it does once something is written to it).
+                *self.database.lock().unwrap_or_else(PoisonError::into_inner) = name.clone();
+                let mut sink = sink;
+                sink.message(Message::new("info", format!("switched to db {name}")))
+                    .await;
+                return Ok(sink.finish(None).await);
             }
         };
         let shape = run.shape.clone();
@@ -1007,7 +1025,7 @@ impl Connection for MongoConnection {
     }
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
-        catalog::children(&self.client, &self.database, parent).await
+        catalog::children(&self.client, &self.current_database(), parent).await
     }
 
     fn canceller(&self) -> Option<Canceller> {

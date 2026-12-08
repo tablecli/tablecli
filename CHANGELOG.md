@@ -235,6 +235,19 @@ yet and the adapter fell back to the driver's own text, a dump of the
 topology it saw. With no reason the message now says how long was
 waited (`no server answered at 127.0.0.1:1 within 1.5 s`), on every
 system; the test accepts either form and refuses the topology.
+### 2026-12-08 — `use <database>` on a MongoDB connection (34.2)
+
+`use shop` changes the database that later statements of the
+connection run in, as MySQL's `USE` does: it is the connection's state,
+so every tab on that connection sees it, and a new connection (after a
+reconnect, or the plugin's process started again) begins from its
+settings again, as a new `mongosh` session does. Nothing is sent to the
+server and the database needn't exist yet, as in `mongosh`; the result
+is "OK" with the message `switched to db shop`, and the catalog lists
+the database used even while it is empty. `getSiblingDB(…)` and a `$db`
+field still name a database for their own statement. The name is
+checked for the characters a database's name can't have.
+
 ### 2026-12-08 — MongoDB queries in the shell's syntax, without JavaScript (34.2)
 
 The MongoDB adapter reads statements as `mongosh` users type them

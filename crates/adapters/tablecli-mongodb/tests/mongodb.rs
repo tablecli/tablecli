@@ -649,6 +649,55 @@ async fn shell_forms(url: &str, db: &str) {
         count(s("orders.estimatedDocumentCount()")).await,
         ORDERS + 1
     );
+
+    // `use`: later statements of the connection run there, whoever runs
+    // them (the app's tabs share it); a new connection starts again from
+    // its settings (`test`).
+    let fresh = connect_with(url, &[]).await.expect("connect");
+    assert!(ok(&fresh, "db.orders.find({_id: 3})").await.rows.is_empty());
+    let switched = ok(&fresh, &format!("use {db}")).await;
+    assert!(!switched.summary.has_result_set);
+    assert_eq!(
+        switched
+            .messages
+            .iter()
+            .map(|m| m.text.as_str())
+            .collect::<Vec<_>>(),
+        [format!("switched to db {db}")]
+    );
+    let other_tab = fresh.clone();
+    assert_eq!(
+        ok(&other_tab, "db.orders.find({_id: 3})").await.rows.len(),
+        1
+    );
+    assert!(
+        column_text(&ok(&fresh, "show collections").await, "name").contains(&"orders".to_owned())
+    );
+    // `getSiblingDB` and `$db` still say where, for themselves.
+    let r = ok(&fresh, "db.getSiblingDB('admin').runCommand({ping: 1})").await;
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(
+        int(cell(&ok(&fresh, "{count: 'orders'}").await, 0, "n")),
+        ORDERS + 1
+    );
+    // The catalog lists the database used, even before it holds data.
+    ok(&fresh, "use tablecli_not_yet").await;
+    let root = fresh
+        .children(&ObjectPath::root())
+        .await
+        .expect("databases");
+    assert!(
+        root.iter().any(|e| e.name == "tablecli_not_yet"),
+        "{root:?}"
+    );
+    assert!(ok(&fresh, "db.orders.find()").await.rows.is_empty());
+    let again = connect_with(url, &[]).await.expect("reconnect");
+    assert!(ok(&again, "db.orders.find({_id: 3})").await.rows.is_empty());
+    // A read-only connection may `use` too.
+    ok(&ro, &format!("use {db}")).await;
+    assert_eq!(ok(&ro, "db.orders.find({_id: 3})").await.rows.len(), 1);
+    let e = fails(&conn, "use a.b").await;
+    assert!(e.contains("isn't a database's name"), "{e}");
 }
 
 fn names_of(entries: &[tablecli_core::CatalogEntry]) -> Vec<&str> {
