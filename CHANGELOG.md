@@ -237,6 +237,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A collection's indexes read as columns; an array's element types each with a share
+
+Trying the structure page on a collection with nine indexes showed each
+row ending in "N uses since <date and time>", long enough to wrap in a
+200-column terminal, with the same time on every row (uses are counted
+since the server started, or since the index was made). Size and uses
+are now columns of their own, before the notes, and a start shared by
+every index is said once, in the header (`Indexes (9, uses since …)`);
+an index made later keeps its own on its row. An array field whose
+element types are not all in every array now gives each its share
+(`array of string 100%, int 35%`): `array of string, int 35%` could be
+read as the string share being missing.
+
 ### 2026-12-09 — `s` on a collection shows the statements that would create it again
 
 The MongoDB adapter now provides definitions (`capabilities.ddl`), so `s`

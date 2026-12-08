@@ -129,15 +129,17 @@ fn count(n: u64, noun: &str) -> String {
 }
 
 /// The types of `f`: `string`, `int 75%, string 25%`, `array of string`,
-/// `array of int, string 50%` (each element type's share of the arrays
-/// that have elements, when not all of them).
+/// `array of int 100%, string 50%` (each element type's share of the
+/// arrays that have elements, when one is not in all of them).
 fn types(f: &SampledField) -> String {
     let elements = || {
+        // Every type's share as soon as one is not in all the arrays.
+        let all = f.elements.iter().all(|(_, n)| *n >= f.with_elements);
         let list: Vec<String> = f
             .elements
             .iter()
             .map(|(t, n)| {
-                if *n >= f.with_elements {
+                if all {
                     t.clone()
                 } else {
                     format!("{t} {}", share(*n, f.with_elements))
@@ -222,23 +224,61 @@ fn fields(out: &mut String, sample: &Sample, view: bool) {
 }
 
 fn indexes(out: &mut String, list: &[IndexInfo]) {
-    let _ = writeln!(out, "\nIndexes ({})", list.len());
-    let rows: Vec<(String, String, String)> = list.iter().map(index_row).collect();
-    let name_w = rows.iter().map(|r| r.0.width()).max().unwrap_or(0);
-    let keys_w = rows.iter().map(|r| r.1.width()).max().unwrap_or(0).min(40);
-    for (name, keys, notes) in rows {
-        let line = format!(
-            "  {}  {}  {notes}",
-            super::pad(&name, name_w),
-            super::pad(&keys, keys_w)
+    let rows: Vec<IndexRow> = list.iter().map(index_row).collect();
+    // Uses are counted since the server started or the index was made:
+    // said once when it is the same for all.
+    let first = rows.first().and_then(|r| r.since.clone());
+    let same = first.is_some() && rows.iter().all(|r| r.since == first);
+    match (&first, same) {
+        (Some(since), true) => {
+            let _ = writeln!(out, "\nIndexes ({}, uses since {since})", list.len());
+        }
+        _ => {
+            let _ = writeln!(out, "\nIndexes ({})", list.len());
+        }
+    }
+    let width = |f: fn(&IndexRow) -> &str| rows.iter().map(|r| f(r).width()).max().unwrap_or(0);
+    let name_w = width(|r| &r.name);
+    let keys_w = width(|r| &r.keys).min(40);
+    let size_w = width(|r| &r.size);
+    let uses_w = width(|r| &r.uses);
+    for r in &rows {
+        let mut uses = r.uses.clone();
+        if !same && let Some(since) = &r.since {
+            let _ = write!(uses, " since {since}");
+        }
+        let mut line = format!(
+            "  {}  {}",
+            super::pad(&r.name, name_w),
+            super::pad(&r.keys, keys_w)
         );
+        if size_w > 0 {
+            let _ = write!(line, "  {:>size_w$}", r.size);
+        }
+        if uses_w > 0 {
+            let _ = write!(line, "  {}", super::pad(&uses, uses_w));
+        }
+        let _ = write!(line, "  {}", r.notes);
         let _ = writeln!(out, "{}", line.trim_end());
     }
 }
 
-/// An index's name, keys (`{status: 1, created: -1}`, a text index's
-/// fields as `"text"`) and what is particular about it.
-fn index_row(index: &IndexInfo) -> (String, String, String) {
+/// An index on the page.
+struct IndexRow {
+    name: String,
+    /// `{status: 1, created: -1}`, a text index's fields as `"text"`.
+    keys: String,
+    /// Its size, or empty when not read.
+    size: String,
+    /// `12 uses`, or empty when not read.
+    uses: String,
+    /// Since when the uses are counted, to the minute.
+    since: Option<String>,
+    /// What is particular about it: unique, partial {…}, TTL….
+    notes: String,
+}
+
+fn index_row(index: &IndexInfo) -> IndexRow {
     let spec = index.spec.as_deref().and_then(document).unwrap_or_default();
     let get = |name: &str| spec.iter().find(|(k, _)| k == name).map(|(_, v)| v);
     let keys = match get("key") {
@@ -276,20 +316,33 @@ fn index_row(index: &IndexInfo) -> (String, String, String) {
     if index.unique && !notes.iter().any(|n| n == "unique") && !index.primary {
         notes.push("unique".into());
     }
-    if let Some(size) = index.size {
-        notes.push(crate::ui::dashboard::bytes(size as f64));
-    }
-    if let Some(uses) = &index.uses {
-        let mut text = count(uses.ops, "use");
-        if let Some(since) = &uses.since {
-            // `2026-12-09 10:00:00.123+00`: to the minute, in UTC.
+    let size = index
+        .size
+        .map(|size| crate::ui::dashboard::bytes(size as f64))
+        .unwrap_or_default();
+    let uses = index
+        .uses
+        .as_ref()
+        .map(|u| count(u.ops, "use"))
+        .unwrap_or_default();
+    // `2026-12-09 10:00:00.123+00`: to the minute, in UTC.
+    let since = index
+        .uses
+        .as_ref()
+        .and_then(|u| u.since.as_ref())
+        .map(|since| {
             let utc = since.ends_with("+00");
             let minute: String = since.chars().take(16).collect();
-            let _ = write!(text, " since {minute}{}", if utc { " UTC" } else { "" });
-        }
-        notes.push(text);
+            format!("{minute}{}", if utc { " UTC" } else { "" })
+        });
+    IndexRow {
+        name: index.name.clone(),
+        keys,
+        size,
+        uses,
+        since,
+        notes: notes.join(", "),
     }
-    (index.name.clone(), keys, notes.join(", "))
 }
 
 /// A text index's keys as created: its `_fts`/`_ftsx` pair replaced by
@@ -496,12 +549,12 @@ mod tests {
   address       100%  object
   address.city   97%  string
   nickname        2%  string
-  tags           75%  array of string, int 50%
+  tags           75%  array of string 100%, int 50%
 
 Indexes (3)
-  _id_    {_id: 1}                      primary key, 20 KiB, 12 uses since 2026-12-09 10:00 UTC
-  adults  {age: 1}                      sparse, partial {age: {$gt: 18}, at: ISODate("2026-01-01T00:00:00Z")}, TTL 3600 s, hidden
-  words   {bio: "text", title: "text"}  weights {bio: 1, title: 5}
+  _id_    {_id: 1}                      20 KiB  12 uses since 2026-12-09 10:00 UTC  primary key
+  adults  {age: 1}                                       sparse, partial {age: {$gt: 18}, at: ISODate("2026-01-01T00:00:00Z")}, TTL 3600 s, hidden
+  words   {bio: "text", title: "text"}                   weights {bio: 1, title: 5}
 
 Validation (level moderate, action warn)
   {$jsonSchema: {bsonType: "object", required: ["name"]}}

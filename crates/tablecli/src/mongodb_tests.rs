@@ -1098,7 +1098,7 @@ async fn a_collections_structure() {
         "  items.sku        100%  string",
         "  nick              50%  string",
         "  tags             100%  array of int, string",
-        "Indexes (3)",
+        "Indexes (3, uses since ",
         "{age: 1, nick: -1}",
         "unique, partial {age: {$gt: 5}}",
         "{nick: \"hashed\"}",
@@ -1108,10 +1108,7 @@ async fn a_collections_structure() {
         assert!(page.contains(line), "{line:?} in\n{page}");
     }
     // Sizes and uses (this user may read them).
-    assert!(
-        page.contains(" KiB") && page.contains(" uses since "),
-        "{page}"
-    );
+    assert!(page.contains(" KiB  0 uses  unique"), "{page}");
     assert!(!page.contains("Not read"), "{page}");
 
     // Expanded, the collection lists its top-level fields with their
@@ -1189,9 +1186,9 @@ async fn a_collections_structure() {
     .await;
     let page = structure_page(&mut app, &mut rx).await;
     assert!(
-        page.starts_with(
-            "Fields: none, the collection is empty\n\nIndexes (1)\n  _id_  {_id: 1}  primary key"
-        ),
+        page.starts_with("Fields: none, the collection is empty\n\nIndexes (1, uses since ")
+            && page.contains("  _id_  {_id: 1}  ")
+            && page.ends_with(" KiB  0 uses  primary key"),
         "{page}"
     );
 
