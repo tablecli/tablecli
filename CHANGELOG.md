@@ -237,6 +237,26 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — `I` on a collection shows its fields, indexes, validation and options
+
+The structure page of a MongoDB collection (or view) now reads as the
+plan's 34.5 asks: its fields from the sample, each with the share of
+documents that have it and its types (each with its share when there are
+several; an array as `array of string, int 50%`), nested fields by their
+dotted path, the documents sampled and the collection's estimate; its
+indexes with their keys in the shell's syntax (a text index by its
+fields, `{bio: "text", title: "text"}`), `unique`, `sparse`, `partial
+{…}`, `TTL 3600 s`, `hidden`, weights, collation, size and uses since the
+server started; its validation rule (with the server's defaults for
+level and action when unset); its options; for a view what it is a view
+of and its pipeline; and under "Not read", what the server refused and
+why. Documents are written from their Extended JSON with the JSON tree's
+reader (`ObjectId(…)`, `ISODate(…)`), on one line when they fit in 76
+columns, else one field a line. An empty collection says it is empty; a
+collection whose documents share no field lists the 200 most common and
+counts the rest. Tested through the app on MongoDB 7 (a collection, a
+view, an empty collection) and through the plugin.
+
 ### 2026-12-09 — A collection's structure is read: fields from a sample, indexes in full, settings
 
 Plan 34.5. `table_info` on a MongoDB collection or view now reads, besides

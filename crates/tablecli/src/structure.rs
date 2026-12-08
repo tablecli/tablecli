@@ -3,6 +3,8 @@
 //! Loaded with `tablecli_core::table_info` and cached per connection and
 //! table for following foreign keys and editing rows.
 
+mod collection;
+
 use std::fmt::Write as _;
 
 use tablecli_core::{ObjectPath, TableInfo};
@@ -354,6 +356,9 @@ fn pad(text: &str, width: usize) -> String {
 
 /// The structure as text for the viewer.
 pub(crate) fn structure_text(info: &TableInfo) -> String {
+    if collection::is_collection(info) {
+        return collection::text(info);
+    }
     let mut out = String::new();
     let name_w = info
         .columns

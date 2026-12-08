@@ -108,7 +108,7 @@ fn count(n: f64) -> String {
     out
 }
 
-fn bytes(n: f64) -> String {
+pub(crate) fn bytes(n: f64) -> String {
     const UNITS: [&str; 6] = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB"];
     let mut v = n.max(0.0);
     let mut u = 0;

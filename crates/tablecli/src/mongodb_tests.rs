@@ -972,3 +972,178 @@ async fn a_collection_is_browsed() {
     );
     assert_eq!(rows(&app), 1001);
 }
+
+/// Selects `path` in the catalog of `session`, expanding what leads to
+/// it as the keys would.
+async fn select_in_catalog(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<Msg>,
+    session: crate::ui::catalog::SessionId,
+    path: &tablecli_core::ObjectPath,
+) {
+    let deadline = Instant::now() + WAIT;
+    let segments = path.segments();
+    for depth in 1..=segments.len() {
+        let mut prefix = tablecli_core::ObjectPath::root();
+        for s in &segments[..depth] {
+            prefix = prefix.child(s.kind, &s.name);
+        }
+        while !app.catalog.reveal(session, &prefix) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match tokio::time::timeout(left, rx.recv()).await {
+                Ok(Some(msg)) => app.on_msg(msg),
+                _ => panic!("{prefix} never showed in the catalog"),
+            }
+        }
+        if depth < segments.len()
+            && let Some(request) = app.catalog.expand()
+        {
+            app.spawn_load(request);
+        }
+    }
+}
+
+/// `I` on the catalog's selection: the structure page's text.
+async fn structure_page(app: &mut App, rx: &mut UnboundedReceiver<Msg>) -> String {
+    app.overlay = None;
+    app.status = None;
+    app.set_focus(Focus::Catalog);
+    key(app, KeyCode::Char('I'));
+    until(app, rx, "the structure page", |a| {
+        matches!(&a.overlay, Some(Overlay::Cell { title, .. }) if title.ends_with("— structure"))
+            || matches!(a.status, Some(Outcome::Error(_)))
+    })
+    .await;
+    match &app.overlay {
+        Some(Overlay::Cell { text, .. }) => text.clone(),
+        _ => panic!("no page: {:?}", app.status),
+    }
+}
+
+/// `I` on a collection, a view and an empty collection through the app:
+/// fields from the sample (mixed types, nested, arrays, fields some
+/// documents lack), indexes with their options, sizes and uses, the
+/// validation rule.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collections_structure() {
+    let db = "tablecli_app_structure";
+    let Some(server) = server(db).await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let parsed = adapter.parse_target(&server.url).expect("a URL");
+    let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
+    let conn = adapter
+        .connect(config.expect("config"))
+        .await
+        .expect("connect");
+    let people: Vec<String> = (0..20)
+        .map(|i| {
+            let age = if i % 4 == 3 {
+                format!("'{i}'")
+            } else {
+                i.to_string()
+            };
+            let nick = if i % 2 == 0 { ", nick: 'n'" } else { "" };
+            format!(
+                "{{_id: {i}, age: {age}, address: {{city: 'c', geo: {{lat: 1.5}}}}, \
+                 tags: ['a', {i}], items: [{{sku: 's'}}]{nick}}}"
+            )
+        })
+        .collect();
+    for sql in [
+        format!(
+            "{{create: 'people', $db: '{db}', validator: {{age: {{$exists: true}}}}, \
+             validationAction: 'warn'}}"
+        ),
+        format!(
+            "{{insert: 'people', $db: '{db}', documents: [{}]}}",
+            people.join(", ")
+        ),
+        format!(
+            "{{createIndexes: 'people', $db: '{db}', indexes: [\
+             {{key: {{age: 1, nick: -1}}, name: 'age_nick', unique: true, \
+             partialFilterExpression: {{age: {{$gt: 5}}}}}}, \
+             {{key: {{nick: 'hashed'}}, name: 'nick_hashed'}}]}}"
+        ),
+        format!(
+            "{{create: 'grown', $db: '{db}', viewOn: 'people', \
+             pipeline: [{{$match: {{age: {{$gte: 10}}}}}}]}}"
+        ),
+        format!("{{create: 'nothing', $db: '{db}'}}"),
+    ] {
+        exec(&*conn, &sql).await;
+    }
+    let (mut app, mut rx) = app_on(&server.url, &[("database", db)]).await;
+    let session = app.active.expect("connected");
+    let dbp = tablecli_core::ObjectPath::root().child(tablecli_core::ObjectKind::Database, db);
+
+    select_in_catalog(
+        &mut app,
+        &mut rx,
+        session,
+        &dbp.child(tablecli_core::ObjectKind::Collection, "people"),
+    )
+    .await;
+    let page = structure_page(&mut app, &mut rx).await;
+    eprintln!("{page}");
+    for line in [
+        "Fields (from 20 documents, picked at random)",
+        "  _id              100%  int",
+        "  address          100%  object",
+        "  address.geo      100%  object",
+        "  address.geo.lat  100%  double",
+        "  age              100%  int 75%, string 25%",
+        "  items            100%  array of object",
+        "  items.sku        100%  string",
+        "  nick              50%  string",
+        "  tags             100%  array of int, string",
+        "Indexes (3)",
+        "{age: 1, nick: -1}",
+        "unique, partial {age: {$gt: 5}}",
+        "{nick: \"hashed\"}",
+        "Validation (level strict, action warn)",
+        "  {age: {$exists: true}}",
+    ] {
+        assert!(page.contains(line), "{line:?} in\n{page}");
+    }
+    // Sizes and uses (this user may read them).
+    assert!(
+        page.contains(" KiB") && page.contains(" uses since "),
+        "{page}"
+    );
+    assert!(!page.contains("Not read"), "{page}");
+
+    select_in_catalog(
+        &mut app,
+        &mut rx,
+        session,
+        &dbp.child(tablecli_core::ObjectKind::View, "grown"),
+    )
+    .await;
+    let page = structure_page(&mut app, &mut rx).await;
+    assert!(
+        page.starts_with("Fields (from 7 documents, picked at random)"),
+        "{page}"
+    );
+    assert!(
+        page.contains("\nView of people\n  [{$match: {age: {$gte: 10}}}]"),
+        "{page}"
+    );
+    assert!(!page.contains("Indexes"), "{page}");
+
+    select_in_catalog(
+        &mut app,
+        &mut rx,
+        session,
+        &dbp.child(tablecli_core::ObjectKind::Collection, "nothing"),
+    )
+    .await;
+    let page = structure_page(&mut app, &mut rx).await;
+    assert!(
+        page.starts_with(
+            "Fields: none, the collection is empty\n\nIndexes (1)\n  _id_  {_id: 1}  primary key"
+        ),
+        "{page}"
+    );
+}

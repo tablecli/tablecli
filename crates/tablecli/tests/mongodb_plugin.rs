@@ -315,6 +315,30 @@ async fn through_the_plugin() {
         .find(|i| i.name == "ok_n")
         .expect("ok_n");
     assert_eq!(ok_n.columns, ["ok", "n"]);
+    // The rest of the structure crosses too, the same as in process: the
+    // fields of all 301 documents (fewer than a sample), index sizes and
+    // uses.
+    let sample = info.sample.clone().expect("a sample");
+    assert_eq!((sample.documents, sample.estimate), (301, Some(301)));
+    let late = sample.fields.iter().find(|f| f.name() == "late");
+    assert_eq!(late.map(|f| f.documents), Some(1));
+    assert!(sample.fields.iter().any(|f| f.name() == "tags.k"));
+    assert!(
+        info.indexes
+            .iter()
+            .all(|i| i.size.is_some() && i.uses.is_some() && i.spec.is_some()),
+        "{:?}",
+        info.indexes
+    );
+    let ours = tablecli_core::table_info(local.as_ref(), tablecli_core::Dialect::MongoDb, &path)
+        .await
+        .expect("in process")
+        .expect("a collection's");
+    assert_eq!(ours.sample, info.sample);
+    assert_eq!(
+        ours.indexes.iter().map(|i| &i.spec).collect::<Vec<_>>(),
+        info.indexes.iter().map(|i| &i.spec).collect::<Vec<_>>()
+    );
 
     // Errors cross with their place.
     let Err(Error::Query(e)) = run(&conn, "{find: 'orders', filter: {a: }}", None).await else {
