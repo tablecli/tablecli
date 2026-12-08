@@ -73,6 +73,11 @@ jobs:
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
           TABLECLI_TEST_ODBC_PASSWORD: tablecli
+      # The MongoDB plugin binary is behind a feature the workspace's tests
+      # don't build (not default until milestone 34 is finished).
+      - name: MongoDB plugin
+        if: ${{ !cancelled() }}
+        run: cargo test -p tablecli --features mongodb-plugin --test mongodb_plugin
       - name: MariaDB
         if: ${{ !cancelled() }}
         run: cargo test -p tablecli-mysql --lib --test mysql --test dashboard --test maintenance --test warnings

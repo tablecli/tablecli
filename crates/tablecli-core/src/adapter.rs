@@ -168,9 +168,9 @@ pub trait Connection: Send + Sync {
 
     /// How the connection's traffic to its server is protected, as learned
     /// when connecting (with `prefer`, whether the server took TLS). `None`:
-    /// not known or not a network connection (files, plugins). The
-    /// application warns about a remote connection that isn't encrypted or
-    /// verified (ADR 0018).
+    /// not known or not a network connection (files, a plugin that
+    /// doesn't say). The application warns about a remote connection that
+    /// isn't encrypted or verified (ADR 0018).
     fn transport(&self) -> Option<Transport> {
         None
     }

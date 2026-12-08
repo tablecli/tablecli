@@ -18,7 +18,7 @@ use tablecli_core::secrecy::{ExposeSecret, SecretString};
 use tablecli_core::{
     Adapter, AdapterInfo, Canceller, CatalogEntry, ConnectConfig, Connection, Error, ExecSummary,
     Message, ObjectPath, OptionKind, OptionSpec, OptionValues, ParsedTarget, Result, RowSink,
-    async_trait,
+    Transport, async_trait,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -304,13 +304,14 @@ impl Adapter for PluginAdapter {
         let values = wire::string_map_to_json(config.values().iter().map(|(k, v)| (k, v.as_str())));
         let secrets =
             wire::string_map_to_json(config.secrets().iter().map(|(k, v)| (k, v.expose_secret())));
-        client
+        let connected = client
             .request("connect", json!({ "values": values, "secrets": secrets }))
             .await?;
         Ok(Arc::new(PluginConnection {
             client: Arc::new(client),
             cancel: self.info.capabilities.cancel,
             dashboard: self.info.capabilities.dashboard.exists(),
+            transport: wire::transport_from_json(connected.get("transport")),
         }))
     }
 }
@@ -597,6 +598,8 @@ struct PluginConnection {
     cancel: bool,
     /// The plugin said it has a dashboard (`hello`).
     dashboard: bool,
+    /// What `connect` said of the connection's transport, if it did.
+    transport: Option<Transport>,
 }
 
 fn protocol_error(e: String) -> Error {
@@ -690,6 +693,10 @@ impl Connection for PluginConnection {
         Some(Canceller::from_fn(move || {
             client.send(&json!({ "method": "cancel" }));
         }))
+    }
+
+    fn transport(&self) -> Option<Transport> {
+        self.transport
     }
 
     async fn close(&self) -> Result<()> {

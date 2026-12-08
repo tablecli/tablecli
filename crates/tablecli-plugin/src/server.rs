@@ -293,8 +293,12 @@ async fn run(state: &Arc<State>, method: &str, params: &Json, id: u64) -> Result
                     .collect();
             let config = ConnectConfig::new(state.adapter().options(), values, secrets)?;
             let conn = state.adapter().connect(config).await?;
+            let result = match conn.transport() {
+                Some(t) => json!({ "transport": wire::transport_to_json(&t) }),
+                None => json!({}),
+            };
             *lock(&state.conn) = Some(conn);
-            Ok(json!({}))
+            Ok(result)
         }
         "execute" => execute(state, params, id).await,
         "children" => {

@@ -235,6 +235,29 @@ yet and the adapter fell back to the driver's own text, a dump of the
 topology it saw. With no reason the message now says how long was
 waited (`no server answered at 127.0.0.1:1 within 1.5 s`), on every
 system; the test accepts either form and refuses the topology.
+### 2026-12-08 — The MongoDB plugin binary, and a transport through the protocol
+
+`tablecli-mongodb` is built as DuckDB's and ODBC's plugins are: a
+`[[bin]]` behind a feature, `mongodb-plugin`, serving the adapter with
+`tablecli_plugin::server::main` (ADR 0021). It is not a default feature
+and not in the release archives yet: a release cut before milestone 34
+is finished must not ship a MongoDB that reads only command documents;
+turning it on is task 34.7's. A test drives the plugin through the
+host as tablecli does, against MongoDB 7.0 in a container: connect, the
+catalog, every value type the adapter makes compared with the
+in-process adapter, a `find` past the first batch stopped by the row
+limit, the warning about late fields, cancel ending a slow `find` on
+the server, and a parse error with its line and column. CI runs it in
+a step of its own, as it runs ODBC's, since the workspace's tests don't
+build the plugin.
+
+What did not cross the protocol: the connection's transport, so the
+app never warned about a plugin's plain-text connection to a remote
+server. `connect` may now answer `{"transport": {"encryption", "fix"}}`
+(`docs/plugins.md`); a plugin that doesn't say still reports nothing,
+so the protocol stays version 1. The statement that opens a collection
+didn't cross either (the host falls back on the dialect's `SELECT`);
+MongoDB's own dialect (34.2) answers it on both sides.
 
 ### 2026-12-08 — MongoDB ships as a plugin, by its size (34.1)
 

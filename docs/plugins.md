@@ -158,6 +158,20 @@ Defaults have already been applied and required options checked. Open the
 connection; the result is `{}`. Each plugin process serves one connection.
 Secrets arrive only here, over the pipe: never log them.
 
+A plugin that reaches a server over the network may say how the
+connection is protected, as learned when connecting, so that tablecli
+warns about a remote connection that isn't encrypted or whose server
+wasn't verified, as it does for its own adapters:
+
+```json
+{"transport": {"encryption": "none", "fix": "TLS: Verify full (tls=true)"}}
+```
+
+`encryption` is `none`, `unverified` (encrypted, certificate not checked)
+or `verified`; `fix` names the setting that would encrypt and verify, as
+the connection form and URLs name it. Without `transport` (files, or a
+plugin that doesn't say), nothing is said.
+
 #### `execute`
 
 `params`: `{"sql": "…", "limit": 10000}`. `limit` is the maximum number of rows

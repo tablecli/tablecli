@@ -11,8 +11,8 @@ use tablecli_core::dashboard::{
     ActionScope, Content, Dashboard, Figure, Figures, Maintenance, Page, RowAction, Rows, Unit,
 };
 use tablecli_core::{
-    AdapterInfo, CatalogEntry, Column, DashboardSupport, Dialect, Error, ExecSummary, ObjectKind,
-    ObjectPath, OptionKind, OptionSpec, Value,
+    AdapterInfo, CatalogEntry, Column, DashboardSupport, Dialect, Encryption, Error, ExecSummary,
+    ObjectKind, ObjectPath, OptionKind, OptionSpec, Transport, Value,
 };
 
 /// Protocol version spoken by this crate.
@@ -524,6 +524,51 @@ pub(crate) fn describe_adapter(info: &AdapterInfo, options: &[OptionSpec]) -> Js
     })
 }
 
+// ----- transport ---------------------------------------------------------------------
+
+/// The `transport` of a `connect` result: how the connection's traffic is
+/// protected, and the setting that would encrypt and verify it.
+pub(crate) fn transport_to_json(t: &Transport) -> Json {
+    let encryption = match t.encryption {
+        Encryption::None => "none",
+        Encryption::Unverified => "unverified",
+        Encryption::Verified => "verified",
+    };
+    json!({ "encryption": encryption, "fix": t.fix })
+}
+
+/// Reads a `transport` (see [`transport_to_json`]); absent or not
+/// understood: `None`, as from a plugin that doesn't say.
+pub(crate) fn transport_from_json(j: Option<&Json>) -> Option<Transport> {
+    let j = j?;
+    let encryption = match j.get("encryption")?.as_str()? {
+        "none" => Encryption::None,
+        "unverified" => Encryption::Unverified,
+        "verified" => Encryption::Verified,
+        _ => return None,
+    };
+    let fix = j.get("fix").and_then(Json::as_str).unwrap_or_default();
+    Some(Transport {
+        encryption,
+        fix: interned(fix),
+    })
+}
+
+/// `s` as a `'static` string, leaked once per distinct text: a plugin's
+/// transport hint is the same at every connect, so this stays a handful.
+fn interned(s: &str) -> &'static str {
+    static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(k) = kept.iter().find(|k| **k == s) {
+        return k;
+    }
+    let k = leak(s);
+    kept.push(k);
+    k
+}
+
 /// Leaks a string: plugin descriptions are read once at startup and live for
 /// the whole process, like the built-in adapters' `'static` data.
 fn leak(s: &str) -> &'static str {
@@ -717,6 +762,37 @@ mod tests {
     }
 
     use super::*;
+
+    /// A connection's transport crosses the protocol, so the app warns
+    /// about a plugin's plain-text connection as about a built-in one; a
+    /// plugin that says nothing (or something unknown) reports `None`.
+    #[test]
+    fn transports_cross() {
+        for encryption in [
+            Encryption::None,
+            Encryption::Unverified,
+            Encryption::Verified,
+        ] {
+            let t = Transport {
+                encryption,
+                fix: "TLS: Verify full (tls=true)",
+            };
+            let j = transport_to_json(&t);
+            assert_eq!(transport_from_json(Some(&j)), Some(t));
+            assert_eq!(transport_from_json(Some(&j)).map(|t| t.fix), Some(t.fix));
+        }
+        assert_eq!(transport_from_json(None), None);
+        assert_eq!(
+            transport_from_json(Some(&json!({"encryption": "quantum"}))),
+            None
+        );
+        let a = transport_from_json(Some(&json!({"encryption": "none", "fix": "x"})));
+        let b = transport_from_json(Some(&json!({"encryption": "none", "fix": "x"})));
+        assert!(
+            std::ptr::eq(a.expect("a").fix, b.expect("b").fix),
+            "the same hint is kept once"
+        );
+    }
 
     /// A lost transaction keeps its kind across the protocol, so the app
     /// can reset its mark for a plugin's connection too.

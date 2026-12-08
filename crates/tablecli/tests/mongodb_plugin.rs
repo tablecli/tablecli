@@ -1,0 +1,234 @@
+//! The MongoDB plugin, driven through the plugin host exactly as tablecli
+//! does, against a real server (MongoDB 7.0 in a container when Docker is
+//! running, or `TABLECLI_TEST_MONGODB_URL`; skipped otherwise): connect,
+//! the catalog, a `find` past the first batch with a row limit, cancel of
+//! a slow operation, and what the adapter tells the host besides rows
+//! (the transport, warnings). Needs the `mongodb-plugin` feature:
+//! `cargo test -p tablecli --features mongodb-plugin --test mongodb_plugin`.
+
+#![cfg(feature = "mongodb-plugin")]
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tablecli_core::{
+    Adapter, Column, ConnectConfig, Connection, Encryption, Error, ExecSummary, Message,
+    ObjectKind, ObjectPath, ResultEvent, RowSink, Value,
+};
+use tablecli_plugin::host::PluginAdapter;
+
+fn plugin() -> &'static PluginAdapter {
+    PluginAdapter::probe(Path::new(env!("CARGO_BIN_EXE_tablecli-mongodb")))
+        .expect("plugin answers hello")
+}
+
+async fn connect(adapter: &dyn Adapter, url: &str) -> Result<Arc<dyn Connection>, Error> {
+    let parsed = adapter.parse_target(url).expect("a MongoDB URL");
+    let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets)?;
+    adapter.connect(config).await
+}
+
+struct Ran {
+    summary: ExecSummary,
+    columns: Vec<Column>,
+    rows: Vec<Vec<Value>>,
+    messages: Vec<Message>,
+}
+
+async fn run(conn: &Arc<dyn Connection>, sql: &str, limit: Option<u64>) -> Result<Ran, Error> {
+    let (sink, mut rx) = RowSink::channel(limit);
+    let collector = tokio::spawn(async move {
+        let (mut columns, mut rows, mut messages) = (Vec::new(), Vec::new(), Vec::new());
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                ResultEvent::Columns(c) => columns = c,
+                ResultEvent::Rows(r) => rows.extend(r.into_iter().map(Vec::from)),
+                ResultEvent::Message(m) => messages.push(m),
+            }
+        }
+        (columns, rows, messages)
+    });
+    let summary = conn.execute(sql, sink).await?;
+    let (columns, rows, messages) = collector.await.expect("collector");
+    Ok(Ran {
+        summary,
+        columns,
+        rows,
+        messages,
+    })
+}
+
+async fn ok(conn: &Arc<dyn Connection>, sql: &str) -> Ran {
+    run(conn, sql, None)
+        .await
+        .unwrap_or_else(|e| panic!("{sql}: {e}"))
+}
+
+fn cell<'a>(ran: &'a Ran, row: usize, column: &str) -> &'a Value {
+    let i = ran
+        .columns
+        .iter()
+        .position(|c| c.name == column)
+        .unwrap_or_else(|| panic!("no column {column}"));
+    &ran.rows[row][i]
+}
+
+/// How many operations carrying `comment` the server is running.
+async fn operations_with(conn: &Arc<dyn Connection>, comment: &str) -> usize {
+    let sql = format!(
+        "{{aggregate: 1, $db: 'admin', pipeline: [{{$currentOp: {{}}}}, \
+         {{$match: {{'command.comment': '{comment}'}}}}], cursor: {{}}}}"
+    );
+    ok(conn, &sql).await.rows.len()
+}
+
+#[test]
+fn describes_itself_as_the_adapter_does() {
+    let p = plugin();
+    let ours = tablecli_mongodb::MongoAdapter;
+    assert_eq!((p.info().id, p.info().name), ("mongodb", "MongoDB"));
+    assert_eq!(p.info().dialect, ours.info().dialect);
+    assert_eq!(p.info().url_schemes, ["mongodb", "mongodb+srv"]);
+    assert!(p.info().capabilities.cancel);
+    assert_eq!(
+        p.options().iter().map(|o| o.key).collect::<Vec<_>>(),
+        ours.options().iter().map(|o| o.key).collect::<Vec<_>>()
+    );
+    let url = "mongodb://app:secret@db.example:27018/shop?replicaSet=rs0";
+    let theirs = p.parse_target(url).expect("ours");
+    assert_eq!(theirs.values, ours.parse_target(url).expect("ours").values);
+    assert!(theirs.secrets.contains_key("password"));
+    assert_eq!(p.describe(&theirs.values), ours.describe(&theirs.values));
+    assert!(p.parse_target("postgres://x").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn through_the_plugin() {
+    let Some(server) = tablecli_testdb::mongodb("7.0").await else {
+        return;
+    };
+    let started = Instant::now();
+    let p = plugin();
+    let conn = tablecli_testdb::eventually(|| connect(p, &server.url)).await;
+    let db = "tablecli_plugin";
+    let at = |sql: &str| sql.replacen('{', &format!("{{$db: '{db}', "), 1);
+
+    // What the adapter learned when connecting crosses too: no TLS here.
+    let transport = conn.transport().expect("the plugin says");
+    assert_eq!(transport.encryption, Encryption::None);
+    assert!(transport.fix.contains("tls=true"), "{}", transport.fix);
+
+    ok(&conn, &at("{dropDatabase: 1}")).await;
+    let docs: Vec<String> = (1..=300)
+        .map(|i| {
+            format!(
+                "{{_id: {i}, n: NumberLong({i}), total: NumberDecimal('{i}.25'), \
+                 at: ISODate('2026-12-08T10:00:00Z'), id: UUID('123e4567-e89b-12d3-a456-4266141740{:02}'), \
+                 tags: ['a', {{k: {i}}}], ok: {}}}",
+                i % 100,
+                i % 2 == 0
+            )
+        })
+        .collect();
+    ok(
+        &conn,
+        &at(&format!(
+            "{{insert: 'orders', documents: [{}]}}",
+            docs.join(",")
+        )),
+    )
+    .await;
+    // A field the first batch doesn't have: the warning crosses.
+    ok(
+        &conn,
+        &at("{insert: 'orders', documents: [{_id: 1000, late: true}]}"),
+    )
+    .await;
+
+    // The catalog.
+    let root = conn.children(&ObjectPath::root()).await.expect("databases");
+    assert!(root.iter().any(|e| e.name == db), "{root:?}");
+    let dbp = ObjectPath::root().child(ObjectKind::Database, db);
+    let colls = conn.children(&dbp).await.expect("collections");
+    let orders = colls
+        .iter()
+        .find(|e| e.name == "orders")
+        .expect("orders listed");
+    assert_eq!(orders.kind, ObjectKind::Collection);
+    let indexes = conn
+        .children(
+            &dbp.child(ObjectKind::Collection, "orders")
+                .child(ObjectKind::Folder, "Indexes"),
+        )
+        .await
+        .expect("indexes");
+    assert!(indexes.iter().any(|e| e.name == "_id_"), "{indexes:?}");
+
+    // Every value type the adapter makes, the same through the plugin as
+    // in process.
+    let local = connect(&tablecli_mongodb::MongoAdapter, &server.url)
+        .await
+        .expect("in process");
+    let one = at("{find: 'orders', filter: {_id: 7}}");
+    let theirs = ok(&conn, &one).await;
+    let ours = ok(&local, &one).await;
+    assert_eq!(theirs.columns, ours.columns);
+    assert_eq!(format!("{:?}", theirs.rows), format!("{:?}", ours.rows));
+    assert_eq!(*cell(&theirs, 0, "total"), Value::Decimal("7.25".into()));
+    assert!(matches!(cell(&theirs, 0, "id"), Value::Uuid(_)));
+
+    // A find past the first batch (101), stopped by the row limit.
+    let limited = run(&conn, &at("{find: 'orders', sort: {_id: 1}}"), Some(150))
+        .await
+        .expect("limited");
+    assert_eq!(limited.rows.len(), 150);
+    assert!(limited.summary.truncated);
+    assert_eq!(*cell(&limited, 149, "_id"), Value::Int(150));
+    // All of it, with the warning about the late field.
+    let all = ok(&conn, &at("{find: 'orders', sort: {_id: 1}}")).await;
+    assert_eq!(all.rows.len(), 301);
+    assert!(
+        all.messages.iter().any(|m| m.text.contains("late")),
+        "{:?}",
+        all.messages
+    );
+
+    // Cancel ends a slow operation on the server.
+    let watcher = connect(p, &server.url).await.expect("a second connection");
+    let slow =
+        at("{find: 'orders', filter: {$where: 'sleep(100) || true'}, comment: 'plugin-slow'}");
+    let canceller = conn.canceller().expect("cancel");
+    let runner = conn.clone();
+    let task = tokio::spawn(async move { run(&runner, &slow, None).await.map(|_| ()) });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while operations_with(&watcher, "plugin-slow").await == 0 {
+        assert!(Instant::now() < deadline, "the slow find never ran");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let cancelled = Instant::now();
+    canceller.cancel().await.expect("cancel");
+    let result = tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the statement ended")
+        .expect("task");
+    assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+    assert!(
+        cancelled.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        cancelled.elapsed()
+    );
+    assert_eq!(operations_with(&watcher, "plugin-slow").await, 0);
+    eprintln!("the slow find ended {:?} after cancel", cancelled.elapsed());
+    // The plugin's connection still works.
+    ok(&conn, "{ping: 1}").await;
+
+    // Errors cross with their place.
+    let Err(Error::Query(e)) = run(&conn, "{find: 'orders', filter: {a: }}", None).await else {
+        panic!("a parse error")
+    };
+    assert!(e.starts_with("line 1, column 30"), "{e}");
+
+    ok(&conn, &at("{dropDatabase: 1}")).await;
+    eprintln!("through the plugin: {:?}", started.elapsed());
+}

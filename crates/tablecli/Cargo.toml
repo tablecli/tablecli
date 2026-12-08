@@ -28,6 +28,12 @@ name = "tablecli-odbc"
 path = "src/bin/tablecli-odbc.rs"
 required-features = ["odbc-plugin"]
 
+# MongoDB as a plugin process (ADR 0021: the driver adds 2.7 MB).
+[[bin]]
+name = "tablecli-mongodb"
+path = "src/bin/tablecli-mongodb.rs"
+required-features = ["mongodb-plugin"]
+
 [features]
 default = ["sqlite", "postgres", "mysql", "clickhouse", "dynamodb", "sqlserver", "duckdb-plugin"]
 sqlite = ["dep:tablecli-sqlite"]
@@ -44,6 +50,9 @@ dynamodb = ["dep:tablecli-dynamodb"]
 sqlserver = ["dep:tablecli-sqlserver"]
 # Not default yet: built in or a plugin is decided by its size (ADR 0021).
 mongodb = ["dep:tablecli-mongodb"]
+# The `tablecli-mongodb` plugin binary (ADR 0021). Not default until
+# milestone 34 is finished (task 34.7), so no release ships it half done.
+mongodb-plugin = ["dep:tablecli-mongodb"]
 
 [dependencies]
 tablecli-core.workspace = true
