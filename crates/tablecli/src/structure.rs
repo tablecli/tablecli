@@ -369,7 +369,11 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
         .max()
         .unwrap_or(4)
         .clamp(4, 30);
-    let _ = writeln!(out, "Columns ({})", info.columns.len());
+    // A MongoDB collection has indexes and no columns (its fields come
+    // from a sample of documents, plan 34.5): no empty list for them.
+    if !info.columns.is_empty() || info.indexes.is_empty() {
+        let _ = writeln!(out, "Columns ({})", info.columns.len());
+    }
     for c in &info.columns {
         let mut notes = Vec::new();
         if c.primary_key {
@@ -478,6 +482,25 @@ mod tests {
         };
         assert_eq!(key_mark(&fk(None)), "→ customers");
         assert_eq!(key_mark(&fk(Some("crm"))), "→ crm.customers");
+    }
+
+    #[test]
+    fn a_collection_shows_its_indexes_without_an_empty_column_list() {
+        let info = tablecli_core::TableInfo {
+            indexes: vec![tablecli_core::IndexInfo {
+                name: "_id_".into(),
+                columns: vec!["_id".into()],
+                unique: true,
+                primary: true,
+            }],
+            ..Default::default()
+        };
+        let text = structure_text(&info);
+        assert!(
+            text.starts_with("\nIndexes (1)\n  _id_  (_id)  primary key"),
+            "{text}"
+        );
+        assert!(structure_text(&tablecli_core::TableInfo::default()).starts_with("Columns (0)"));
     }
 
     #[test]

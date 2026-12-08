@@ -234,6 +234,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — A collection's structure page lists its indexes without an empty column list
+
+Since `table_info` reads a MongoDB collection's indexes (for the
+header's marks), `I` on a collection opens the structure page, which
+began with `Columns (0)`: a collection's fields come from a sample of
+documents, which is plan 34.5. The page now leaves the column list out
+when there are no columns and there are indexes; a table with neither
+still says `Columns (0)`.
+
 ### 2026-12-08 — A MongoDB collection is browsed as a table: the dialect writes the statements
 
 Plan 34.4. The statements that browse a relation (open, filter, sort,
