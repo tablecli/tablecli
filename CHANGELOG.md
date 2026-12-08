@@ -225,6 +225,36 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-08 — MongoDB values as the shell writes them (34.1)
+
+A new crate, `tablecli-mongodb`, starts with the parser that reads a
+value as `mongosh` users type it into BSON: JSON with the shell's
+freedoms (unquoted keys, single quotes, trailing commas, `//` and
+`/* */` comments), its constructors (`ObjectId`, `ISODate`, `new Date`,
+`NumberLong`, `NumberInt`, `NumberDecimal`, `UUID`, `BinData`,
+`Timestamp`, `MinKey`, `MaxKey`, `RegExp`), regular expressions between
+slashes, and Extended JSON (`{"$oid": …}`, `{"$date": …}`, …). The
+adapter (next) reads its command documents with it, and task 34.2
+reads the shell's method calls on top of it, one value at a time
+(`Parser`). Any other name is refused with a message saying that only
+values are read and that `mongosh` runs JavaScript; every error names
+its line and column. It never panics: nesting is bounded at 128 levels
+(a deep `[[[[…` would otherwise overflow the stack), text is cut only
+at character boundaries, and a test feeds it every prefix and suffix of
+valid commands and 20,000 random strings of syntax pieces from a fixed
+seed, with a few lines of xorshift instead of a property-testing
+dependency. Two choices in the reading: an integer that fits in 32 bits
+is an `int`, a larger one a `long` (the shell would send a double;
+keeping it whole is what the user meant), and the legacy `{$regex: …,
+$options: …}` and `{$type: …}` stay documents, since they are also
+query operators.
+
+The driver is the official `mongodb` crate 3.10 (Apache-2.0; `bson` 3
+is MIT), without default features: `bson-3`, `rustls-tls` (rustls with
+the `ring` provider, as every other adapter; not `rustls-tls-aws-lc`)
+and `dns-resolver` (hickory, for `mongodb+srv://`). Nothing of
+aws-lc-rs or OpenSSL is built.
+
 ### 2026-12-07 — Milestone 37 is done
 
 Both tasks are in: the TUI and a run without it tell the terminal what
