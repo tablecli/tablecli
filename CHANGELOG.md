@@ -237,6 +237,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A filter's value takes the type most of the field's values have
+
+On a browsed MongoDB collection, `age > 30` is written with the value as
+the type the field has in the documents shown. That type was the first
+document's: where `age` was text in the first document and a number in
+the rest, the filter became `{age: {$gt: "30"}}` and matched the few
+documents with text. It is now the type most of the cells shown have (the
+first seen wins a tie), here `{age: {$gt: 30}}`; the same for a field
+inside nested documents. Found by filtering a collection with a field of
+mixed types. A raw `{…}` filter stays the way to say exactly which type
+is meant. SQL statements don't depend on it.
+
 ### 2026-12-09 — 34.5 done: a collection's structure
 
 `I` on a MongoDB collection shows its fields from a sample counted on the

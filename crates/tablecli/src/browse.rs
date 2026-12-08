@@ -109,15 +109,13 @@ impl Target<'_> {
         let shown = self.results.into_iter().flat_map(|r| {
             (0..r.loaded_rows().min(SAMPLE)).filter_map(move |i| r.original(i)?.get(col))
         });
-        shown
-            .filter(|v| !v.is_null())
-            .map(Kind::of_value)
-            .find(|k| *k != Kind::Unknown)
-            .unwrap_or_else(|| {
-                self.columns
-                    .get(col)
-                    .map_or(Kind::Unknown, |c| Kind::of_type_name(&c.type_name))
-            })
+        match common_kind(shown.filter(|v| !v.is_null()).map(Kind::of_value)) {
+            Kind::Unknown => self
+                .columns
+                .get(col)
+                .map_or(Kind::Unknown, |c| Kind::of_type_name(&c.type_name)),
+            kind => kind,
+        }
     }
 
     /// Column `col` as a field of a filter.
@@ -139,15 +137,15 @@ impl Target<'_> {
             && let Some(r) = self.results
         {
             let segments: Vec<&str> = rest.split('.').collect();
-            kind = (0..r.loaded_rows().min(SAMPLE))
-                .filter_map(|i| r.original(i)?.get(col))
-                .filter_map(|v| match v {
-                    tablecli_core::Value::Json(text) => crate::ui::json_tree::parse(text),
-                    _ => None,
-                })
-                .map(|node| node_kind(&node, &segments))
-                .find(|k| *k != Kind::Unknown)
-                .unwrap_or(Kind::Unknown);
+            kind = common_kind(
+                (0..r.loaded_rows().min(SAMPLE))
+                    .filter_map(|i| r.original(i)?.get(col))
+                    .filter_map(|v| match v {
+                        tablecli_core::Value::Json(text) => crate::ui::json_tree::parse(text),
+                        _ => None,
+                    })
+                    .map(|node| node_kind(&node, &segments)),
+            );
         }
         Field {
             kind,
@@ -248,6 +246,26 @@ impl Target<'_> {
     fn quick_count(&self) -> Option<tablecli_core::QuickCount> {
         self.ask(&Browse::new(0), |b, v| b.quick_count(v))
     }
+}
+
+/// The type most of `kinds` are, the first seen winning a tie: a field
+/// that holds a number in most of the documents shown and text in a few
+/// is compared as a number, whichever document comes first.
+fn common_kind(kinds: impl Iterator<Item = Kind>) -> Kind {
+    let mut seen: Vec<(Kind, usize)> = Vec::new();
+    for kind in kinds.filter(|k| *k != Kind::Unknown) {
+        match seen.iter_mut().find(|(k, _)| *k == kind) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((kind, 1)),
+        }
+    }
+    let mut most: Option<(Kind, usize)> = None;
+    for (kind, n) in seen {
+        if most.is_none_or(|(_, m)| n > m) {
+            most = Some((kind, n));
+        }
+    }
+    most.map_or(Kind::Unknown, |(kind, _)| kind)
 }
 
 /// The type of the value at `path` in a nested document, looking into
@@ -830,6 +848,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_field_is_compared_as_the_type_most_of_its_values_have() {
+        use Kind::{Int, Text, Unknown};
+        // Text in the first document shown, a number in the others.
+        assert_eq!(common_kind([Text, Int, Int, Unknown, Int].into_iter()), Int);
+        // A tie goes to the first seen, and nothing known is unknown.
+        assert_eq!(common_kind([Text, Int].into_iter()), Text);
+        assert_eq!(common_kind([Unknown, Unknown].into_iter()), Unknown);
+        assert_eq!(common_kind(std::iter::empty()), Unknown);
+    }
 
     fn cols() -> Vec<Column> {
         vec![
