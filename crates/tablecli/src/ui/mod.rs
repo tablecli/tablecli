@@ -226,9 +226,17 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let dialect = app
         .session()
         .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+    // The placeholder names the statements of the connection about to be
+    // used: the active one, else the only one there is (still connecting,
+    // or asking for its password).
+    let mut others = app.sessions.iter().filter(|s| !s.removed);
+    let placeholder = match (app.session(), others.next(), others.next()) {
+        (Some(s), _, _) | (None, Some(s), None) => s.adapter.info().dialect,
+        _ => tablecli_core::Dialect::Ansi,
+    };
     let editor = &mut app.tabs[app.tab].editor;
     editor.set_frame(block, cursor);
-    editor.set_dialect(dialect);
+    editor.set_dialect(placeholder);
     frame.render_widget(editor.textarea(), area);
     let inner = Block::bordered().inner(area);
     app.tabs[app.tab]

@@ -344,8 +344,7 @@ async fn production_confirms_writes_only() {
     assert!(confirm_text(&app).is_none(), "no question");
     assert!(
         matches!(&app.status, Some(Outcome::Error(m))
-            if m == "Not run: this version of tablecli reads MongoDB only: `insertOne` writes \
-                     (db.runCommand({…}) runs the server's write commands)"),
+            if m == "Not run: this version of tablecli reads MongoDB only, and `insertOne` writes"),
         "{:?}",
         app.status
     );

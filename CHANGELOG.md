@@ -237,6 +237,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Two things found trying MongoDB from the documentation
+
+Following the new MongoDB section of `docs/usage.md` from nothing showed
+two things. The editor's placeholder said "Write SQL here" while a
+MongoDB connection given on the command line asked for its password or
+was still connecting, as only a connected session was asked for its
+dialect; it now names the statements of the only connection there is
+too. And the refusal of a method that writes ended in a hint about
+`db.runCommand` that the status bar cut off at common widths; it is now
+"Not run: this version of tablecli reads MongoDB only, and `deleteMany`
+writes".
+
 ### 2026-12-09 — MongoDB in the default build and the release archives
 
 With milestone 34 finished, the `tablecli-mongodb` plugin is built by
@@ -266,8 +278,8 @@ confirmed by the production dialog and then refused by the adapter,
 which reads only: a question whose yes led nowhere. Such a method is
 now refused before anything else, on every MongoDB connection, in the
 TUI and with `-e`/`-f`: "Not run: this version of tablecli reads MongoDB
-only: `insertOne` writes (db.runCommand({…}) runs the server's write
-commands)". Core's `unsupported(statement, dialect)` says what this
+only, and `insertOne` writes" (short, as it is said in the status bar).
+Core's `unsupported(statement, dialect)` says what this
 version doesn't run at all, whatever the connection's settings; the
 application asks it before the production confirmation and the
 read-only check. It answers `None` for every SQL statement and for a

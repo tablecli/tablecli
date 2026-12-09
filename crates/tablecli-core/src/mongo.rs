@@ -1296,13 +1296,12 @@ pub(crate) fn read_only_violation(src: &str) -> Option<String> {
 /// Why this version of tablecli doesn't run the MongoDB statement `src`
 /// at all: a method that writes (`insertOne`, `drop`, …), which the
 /// adapter refuses on any connection. A command document that writes,
-/// bare or in `db.runCommand`, runs (behind the guards), and the message
-/// says so.
+/// bare or in `db.runCommand`, runs (behind the guards). Short enough for
+/// the status bar.
 pub(crate) fn unsupported(src: &str) -> Option<String> {
     match shape(&Code::new(src)) {
         Shape::Method { name, .. } if WRITE_METHODS.contains(&name) => Some(format!(
-            "this version of tablecli reads MongoDB only: `{name}` writes \
-             (db.runCommand({{…}}) runs the server's write commands)"
+            "this version of tablecli reads MongoDB only, and `{name}` writes"
         )),
         _ => None,
     }
@@ -1721,7 +1720,7 @@ mod tests {
         ] {
             let why = crate::unsupported(src, crate::Dialect::MongoDb).expect(src);
             assert!(
-                why.starts_with("this version of tablecli reads MongoDB only: `"),
+                why.starts_with("this version of tablecli reads MongoDB only, and `"),
                 "{why}"
             );
         }
