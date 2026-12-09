@@ -33,6 +33,20 @@ const WHAT_IS_READ: &str = "what is read here: db.<collection>.find(…), findOn
      use <database>; a command document ({find: \"orders\"}). JavaScript (variables, functions, \
      loops) runs in mongosh";
 
+/// The methods `explain` is read before or after: those whose command the
+/// server's `explain` takes (`find`, `aggregate`, `count`, `distinct`).
+const EXPLAINED: &[&str] = &[
+    "find",
+    "findOne",
+    "aggregate",
+    "countDocuments",
+    "estimatedDocumentCount",
+    "distinct",
+];
+
+const EXPLAIN_BEFORE: &str = "explain() is read before find(…), findOne(…), aggregate([…]), \
+     countDocuments(…), estimatedDocumentCount() or distinct(…)";
+
 /// A statement, read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
@@ -372,16 +386,15 @@ fn method<'a>(
         // `db.orders.explain("executionStats").find(…)`.
         explain = Some(verbosity(p, &call)?);
         let check = |p: &Parser, name: &str, at: usize| {
-            (!matches!(name, "find" | "aggregate"))
-                .then(|| p.error_at(at, "explain() is read before find(…) or aggregate([…])"))
+            (!EXPLAINED.contains(&name)).then(|| p.error_at(at, EXPLAIN_BEFORE))
         };
         let next = next_part(p, &check)?;
         let Some((name, at, Some(args))) = next else {
             return Err(p.error_here("expected the method explained: .find(…) or .aggregate([…])"));
         };
         call = Call { name, at, args };
-        if !matches!(name, "find" | "aggregate") {
-            return Err(p.error_at(at, "explain() is read before find(…) or aggregate([…])"));
+        if !EXPLAINED.contains(&name) {
+            return Err(p.error_at(at, EXPLAIN_BEFORE));
         }
     }
     if WRITE_METHODS.contains(&call.name) {
@@ -398,18 +411,35 @@ fn method<'a>(
         "aggregate" => aggregate(p, database, collection, &call, explain)?,
         _ => {
             let (command, shape) = simple(p, collection, &call)?;
-            // Nothing follows these but `.pretty()`, which changes nothing.
+            // Nothing follows these but `.pretty()`, which changes nothing,
+            // and `.explain(…)` after those that have a plan.
             let after = call.name;
-            let check = |p: &Parser, name: &str, at: usize| {
-                (name != "pretty")
-                    .then(|| p.error_at(at, format!("nothing is read after {after}(…) here")))
+            let explained = EXPLAINED.contains(&after);
+            let nothing = |p: &Parser, at: usize| {
+                p.error_at(at, format!("nothing is read after {after}(…) here"))
             };
-            while let Some((_, at, args)) = next_part(p, &check)? {
-                if args.is_none_or(|a| !a.is_empty()) {
-                    return Err(p.error_at(at, format!("nothing is read after {after}(…) here")));
+            let check = |p: &Parser, name: &str, at: usize| {
+                (name != "pretty" && !(explained && name == "explain")).then(|| nothing(p, at))
+            };
+            while let Some((name, at, args)) = next_part(p, &check)? {
+                let Some(args) = args else {
+                    return Err(nothing(p, at));
+                };
+                let m = Call { name, at, args };
+                match name {
+                    "explain" if explain.is_none() => explain = Some(verbosity(p, &m)?),
+                    "pretty" if m.args.is_empty() => {}
+                    _ => return Err(nothing(p, at)),
                 }
             }
-            Run::statement(database, command, shape)
+            match explain {
+                Some(verbosity) => Run::statement(
+                    database,
+                    doc! {"explain": command, "verbosity": verbosity},
+                    Shape::Reply,
+                ),
+                None => Run::statement(database, command, shape),
+            }
         }
     };
     p.finish()?;
@@ -555,6 +585,11 @@ fn find(
             if name == "pretty" && m.args.is_empty() {
                 continue;
             }
+            // `find(…).count().explain()`: the count's plan.
+            if name == "explain" && explain.is_none() {
+                explain = Some(verbosity(p, &m)?);
+                continue;
+            }
             return Err(p.error_at(
                 at,
                 format!("nothing is read after explain() or count() here, not `{name}`"),
@@ -664,6 +699,13 @@ fn find(
             if let Some(v) = cmd.get(k) {
                 c.insert(k, v.clone());
             }
+        }
+        if let Some(verbosity) = explain {
+            return Ok(Run::statement(
+                database,
+                doc! {"explain": c, "verbosity": verbosity},
+                Shape::Reply,
+            ));
         }
         return Ok(Run::statement(database, c, Shape::Count));
     }
@@ -1000,6 +1042,49 @@ mod tests {
             err("db.orders.find().explain('everything')")
                 .message
                 .contains("executionStats")
+        );
+        // Counts and distinct, explain after or before them: the command
+        // they run, explained, and its reply as it comes.
+        let explained = |src: &str| {
+            let r = run(src);
+            assert_eq!(r.shape, Shape::Reply, "{src}");
+            r.command
+        };
+        assert_eq!(
+            explained("db.orders.countDocuments({a: 1}).explain('executionStats')"),
+            doc! {"explain": {"aggregate": "orders", "pipeline": [{"$match": {"a": 1}}, {"$group": {"_id": 1, "n": {"$sum": 1}}}], "cursor": {}}, "verbosity": "executionStats"}
+        );
+        assert_eq!(
+            explained("db.orders.explain().estimatedDocumentCount()"),
+            doc! {"explain": {"count": "orders"}, "verbosity": "queryPlanner"}
+        );
+        assert_eq!(
+            explained("db.orders.distinct('a', {b: 2}).pretty().explain()"),
+            doc! {"explain": {"distinct": "orders", "key": "a", "query": {"b": 2}}, "verbosity": "queryPlanner"}
+        );
+        assert_eq!(
+            explained("db.orders.findOne({_id: 1}).explain()"),
+            doc! {"explain": {"find": "orders", "filter": {"_id": 1}, "limit": 1, "singleBatch": true}, "verbosity": "queryPlanner"}
+        );
+        assert_eq!(
+            explained("db.orders.find({a: 1}).skip(2).count(true).explain()"),
+            doc! {"explain": {"count": "orders", "query": {"a": 1}, "skip": 2_i64}, "verbosity": "queryPlanner"}
+        );
+        // Once, and not after what has no plan.
+        assert!(
+            err("db.orders.distinct('a').explain().explain()")
+                .message
+                .contains("nothing is read after distinct")
+        );
+        assert!(
+            err("db.orders.getIndexes().explain()")
+                .message
+                .contains("nothing is read after getIndexes")
+        );
+        assert!(
+            err("db.orders.explain().stats()")
+                .message
+                .starts_with("explain() is read before find")
         );
     }
 

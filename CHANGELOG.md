@@ -237,6 +237,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — `.explain()` after a count, a `distinct` and `findOne`
+
+The MongoDB adapter read `.explain(…)` after `find(…)` and `aggregate([…])`
+only (and `explain()` before them). The server's `explain` command also
+takes `count` and `distinct`, so it is now read after `countDocuments`,
+`estimatedDocumentCount`, `distinct`, `findOne` and `find(…).count()`, and
+`db.orders.explain().distinct(…)` and the like before them: the command
+the method runs, inside `{explain: …, verbosity: …}`, its reply returned
+as it comes. This is what the plan of task 34.6 sends for each statement
+that has one. `getIndexes` and `stats` have no plan and still take
+nothing after them.
+
 ### 2026-12-09 — A filter's value takes the type most of the field's values have
 
 On a browsed MongoDB collection, `age > 30` is written with the value as
