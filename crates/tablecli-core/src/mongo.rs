@@ -962,20 +962,28 @@ pub(crate) fn split(src: &str) -> Vec<Statement> {
 // ----- reading or writing -----------------------------------------------------------
 
 /// The code of a statement: its lexemes without spaces and comments, with
-/// their text.
+/// their text and where each is in the statement.
 struct Code<'a> {
     items: Vec<(Lex, &'a str)>,
+    ranges: Vec<Range<usize>>,
 }
 
 impl<'a> Code<'a> {
     fn new(src: &'a str) -> Self {
-        Self {
-            items: lex(src)
-                .into_iter()
-                .filter(|l| !matches!(l.kind, Lex::Space | Lex::Comment))
-                .map(|l| (l.kind, &src[l.range]))
-                .collect(),
-        }
+        let (items, ranges) = lex(src)
+            .into_iter()
+            .filter(|l| !matches!(l.kind, Lex::Space | Lex::Comment))
+            .map(|l| ((l.kind, &src[l.range.clone()]), l.range))
+            .unzip();
+        Self { items, ranges }
+    }
+
+    /// Where the items `items` are in the statement, from the first one's
+    /// start to the last one's end.
+    fn span(&self, items: Range<usize>) -> Option<Range<usize>> {
+        let first = self.ranges.get(items.start)?;
+        let last = self.ranges.get(items.end.checked_sub(1)?)?;
+        Some(first.start..last.end)
     }
 
     fn text(&self, i: usize) -> Option<&'a str> {
@@ -1114,17 +1122,52 @@ enum Part<'s> {
     Call(&'s str, Range<usize>),
 }
 
+/// A part of `db.…` and the items it takes, from its `.` to its end.
+struct Link<'s> {
+    part: Part<'s>,
+    items: Range<usize>,
+}
+
+/// The items of `code` but a `;` at the end, as the shell allows.
+fn code_len(code: &Code) -> usize {
+    match code.items.len() {
+        0 => 0,
+        n if code.is(n - 1, ";") => n - 1,
+        n => n,
+    }
+}
+
+/// The parts of `db.…` (`code` starts with `db`), or `None` if something
+/// else than `.name` or `.name(…)` follows.
+fn links<'s>(code: &Code<'s>, len: usize) -> Option<Vec<Link<'s>>> {
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < len {
+        let name = code.word(i + 1).filter(|_| code.is(i, "."))?;
+        if code.is(i + 2, "(") {
+            let end = code.closing(i + 2).filter(|e| *e <= len)?;
+            out.push(Link {
+                part: Part::Call(name, i + 2..end),
+                items: i..end,
+            });
+            i = end;
+        } else {
+            out.push(Link {
+                part: Part::Name,
+                items: i..i + 2,
+            });
+            i += 2;
+        }
+    }
+    Some(out)
+}
+
 /// The shape of the statement whose code is `code`.
 fn shape<'s>(code: &Code<'s>) -> Shape<'s> {
     let Some(first) = code.text(0) else {
         return Shape::Empty;
     };
-    // A `;` at the end, as the shell allows.
-    let len = if code.is(code.items.len() - 1, ";") {
-        code.items.len() - 1
-    } else {
-        code.items.len()
-    };
+    let len = code_len(code);
     if first == "{" {
         return if code.closing(0) == Some(len) {
             Shape::Command(0)
@@ -1140,24 +1183,10 @@ fn shape<'s>(code: &Code<'s>) -> Shape<'s> {
         Some("db") => {}
         _ => return Shape::Unknown,
     }
-    let mut parts = Vec::new();
-    let mut i = 1;
-    while i < len {
-        let Some(name) = code.word(i + 1).filter(|_| code.is(i, ".")) else {
-            return Shape::Unknown;
-        };
-        if code.is(i + 2, "(") {
-            let Some(end) = code.closing(i + 2).filter(|e| *e <= len) else {
-                return Shape::Unknown;
-            };
-            parts.push(Part::Call(name, i + 2..end));
-            i = end;
-        } else {
-            parts.push(Part::Name);
-            i += 2;
-        }
-    }
-    let mut parts = parts.into_iter().peekable();
+    let Some(links) = links(code, len) else {
+        return Shape::Unknown;
+    };
+    let mut parts = links.into_iter().map(|l| l.part).peekable();
     let mut collection = false;
     if matches!(parts.peek(), Some(Part::Call("getSiblingDB", _))) {
         parts.next();
@@ -1282,9 +1311,209 @@ pub(crate) fn destructive(src: &str) -> Option<String> {
     }
 }
 
+// ----- plans ------------------------------------------------------------------------
+
+/// Methods of a collection whose statement has a plan, explained by the
+/// server's `explain` command.
+const EXPLAINED_METHODS: &[&str] = &[
+    "find",
+    "findOne",
+    "aggregate",
+    "countDocuments",
+    "estimatedDocumentCount",
+    "distinct",
+];
+
+/// Commands the server's `explain` takes, of those that read (any case).
+const EXPLAINED_COMMANDS: &[&str] = &["find", "aggregate", "count", "distinct"];
+
+/// Said of a statement that has no plan (`what`: "`getIndexes`"), short
+/// enough for the status bar.
+fn no_plan(what: &str) -> String {
+    format!("{what} has no plan: find, aggregate, the counts and distinct have one")
+}
+
+/// The statement that asks the server for the plan of the MongoDB
+/// statement `src`: the plan alone (`queryPlanner`), or with `analyze` the
+/// plan run with its figures (`executionStats`, which runs the statement:
+/// the caller lets only reads through). A method's statement gets
+/// `.explain("…")` at its end (`db.orders.find({…}).explain("queryPlanner")`),
+/// a command document goes inside `{explain: …, verbosity: "…"}`; an
+/// `explain` the statement already has is replaced. Spaces, comments and
+/// a `;` after the statement stay where they are.
+///
+/// What has a plan: `find`, `findOne`, `aggregate`, `countDocuments`,
+/// `estimatedDocumentCount`, `distinct` and `find(…).count()`, or a
+/// `find`, `aggregate`, `count` or `distinct` command; anything else is an
+/// error that says so.
+pub fn explain_statement(src: &str, analyze: bool) -> Result<String, String> {
+    let verbosity = quote(if analyze {
+        "executionStats"
+    } else {
+        "queryPlanner"
+    });
+    let code = Code::new(src);
+    let broken = || no_plan("This statement");
+    match shape(&code) {
+        Shape::Command(open) => {
+            let end = code.closing(open).ok_or_else(broken)?;
+            let span = code.span(open..end).ok_or_else(broken)?;
+            let document = explained_document(src, &code, open, end, &verbosity, 0)?;
+            Ok(format!(
+                "{}{document}{}",
+                &src[..span.start],
+                &src[span.end..]
+            ))
+        }
+        Shape::Method {
+            name, collection, ..
+        } if EXPLAINED_METHODS.contains(&name) && (collection || name == "aggregate") => {
+            let len = code_len(&code);
+            let links = links(&code, len).ok_or_else(broken)?;
+            let end = code.span(0..len).ok_or_else(broken)?.end;
+            // Every `explain(…)` of the chain goes: the one added replaces it.
+            let mut out = String::with_capacity(src.len() + 30);
+            let mut at = 0;
+            for link in &links {
+                if matches!(link.part, Part::Call("explain", _)) {
+                    let span = code.span(link.items.clone()).ok_or_else(broken)?;
+                    out.push_str(&src[at..span.start]);
+                    at = span.end;
+                }
+            }
+            out.push_str(&src[at..end]);
+            out.push_str(&format!(".explain({verbosity})"));
+            out.push_str(&src[end..]);
+            Ok(out)
+        }
+        Shape::Method { name, .. } => Err(no_plan(&format!("`{name}`"))),
+        _ => Err(broken()),
+    }
+}
+
+/// The command document from item `open` (a `{`) to just before `end`,
+/// inside `{explain: …, verbosity: …}`; a `$db` stays outside, where the
+/// adapter reads it. An `explain` document is explained again with
+/// `verbosity` (`depth` bounds that, as the guard does).
+fn explained_document(
+    src: &str,
+    code: &Code,
+    open: usize,
+    end: usize,
+    verbosity: &str,
+    depth: usize,
+) -> Result<String, String> {
+    let broken = || no_plan("This statement");
+    if depth > 4 || !code.is(open, "{") {
+        return Err(broken());
+    }
+    let mut i = open + 1;
+    let mut db = String::new();
+    // `$db: "name",`, as the guard reads it.
+    while code.key(i).as_deref() == Some("$db") && code.is(i + 1, ":") && code.is(i + 3, ",") {
+        let span = code.span(i..i + 3).ok_or_else(broken)?;
+        db = format!("{}, ", &src[span]);
+        i += 4;
+    }
+    let name = code.key(i).filter(|_| code.is(i + 1, ":"));
+    let Some(name) = name else {
+        return Err(broken());
+    };
+    if name.eq_ignore_ascii_case("explain") {
+        let inner_end = code.closing(i + 2).ok_or_else(broken)?;
+        let inner = explained_document(src, code, i + 2, inner_end, verbosity, depth + 1)?;
+        return Ok(match inner.strip_prefix('{') {
+            Some(rest) if !db.is_empty() => format!("{{{db}{rest}"),
+            _ => inner,
+        });
+    }
+    if !EXPLAINED_COMMANDS
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case(&name))
+    {
+        return Err(no_plan(&format!("`{name}`")));
+    }
+    // The command's fields, without the braces (and the `$db` above).
+    let body = code.span(i..end - 1).ok_or_else(broken)?;
+    Ok(format!(
+        "{{{db}explain: {{{}}}, verbosity: {verbosity}}}",
+        &src[body]
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explains_methods_and_commands() {
+        let plan = |src: &str| explain_statement(src, false);
+        let analyzed = |src: &str| explain_statement(src, true);
+        assert_eq!(
+            plan("db.orders.find({status: 'open'}).sort({at: -1})"),
+            Ok(r#"db.orders.find({status: 'open'}).sort({at: -1}).explain("queryPlanner")"#.into())
+        );
+        // Spaces, a `;` and a comment after it stay; an explain already
+        // there is replaced, before or after the method.
+        assert_eq!(
+            analyzed("db.orders.find()\n  .explain()  ; // all"),
+            Ok("db.orders.find()\n  .explain(\"executionStats\")  ; // all".into())
+        );
+        assert_eq!(
+            analyzed("db.orders.explain('queryPlanner').aggregate([{$group: {_id: 1}}])"),
+            Ok(r#"db.orders.aggregate([{$group: {_id: 1}}]).explain("executionStats")"#.into())
+        );
+        for src in [
+            "db.orders.countDocuments({a: 1})",
+            "db.orders.estimatedDocumentCount()",
+            "db.orders.distinct('a')",
+            "db.orders.findOne({_id: 1})",
+            "db.orders.find({a: 1}).count()",
+            "db.getSiblingDB('shop').getCollection('my orders').find()",
+            "db.aggregate([{$documents: [{a: 1}]}])",
+        ] {
+            assert_eq!(plan(src), Ok(format!("{src}.explain(\"queryPlanner\")")));
+            // What is sent reads, as the guard sees it.
+            assert_eq!(
+                read_only_violation(&analyzed(src).expect(src)),
+                None,
+                "{src}"
+            );
+        }
+        // Command documents, bare or in runCommand, a `$db` kept outside.
+        assert_eq!(
+            plan("{find: 'orders', filter: {}}"),
+            Ok(r#"{explain: {find: 'orders', filter: {}}, verbosity: "queryPlanner"}"#.into())
+        );
+        assert_eq!(
+            analyzed("db.runCommand({$db: 'shop', count: 'orders'});"),
+            Ok(
+                r#"db.runCommand({$db: 'shop', explain: {count: 'orders'}, verbosity: "executionStats"});"#
+                    .into()
+            )
+        );
+        assert_eq!(
+            analyzed("{explain: {distinct: 'o', key: 'a'}, verbosity: 'queryPlanner'}"),
+            Ok(r#"{explain: {distinct: 'o', key: 'a'}, verbosity: "executionStats"}"#.into())
+        );
+        // What has no plan says what has one.
+        for (src, what) in [
+            ("db.orders.getIndexes()", "`getIndexes`"),
+            ("db.orders.insertOne({})", "`insertOne`"),
+            ("{ping: 1}", "`ping`"),
+            ("show dbs", "This statement"),
+            ("db.orders.find(", "This statement"),
+            ("", "This statement"),
+        ] {
+            assert_eq!(
+                plan(src),
+                Err(format!(
+                    "{what} has no plan: find, aggregate, the counts and distinct have one"
+                )),
+                "{src}"
+            );
+        }
+    }
 
     fn texts(src: &str) -> Vec<&str> {
         split(src).iter().map(|s| s.text(src)).collect()
@@ -1896,6 +2125,7 @@ mod tests {
             assert_eq!(tokens.iter().map(|t| t.range.len()).sum::<usize>(), s.len());
             let _ = read_only_violation(&s);
             let _ = destructive(&s);
+            let _ = explain_statement(&s, true);
         }
     }
 }

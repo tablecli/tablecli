@@ -237,6 +237,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Core writes the statement that explains a MongoDB statement
+
+`tablecli_core::mongo::explain_statement` turns the statement under the
+cursor into the one that asks the server for its plan, as `explain_sql`
+does for SQL: a method's statement gets `.explain("queryPlanner")` (or
+`"executionStats"` to run it) at its end, before any `;` and comment, and
+a command document, bare or in `db.runCommand`, goes inside `{explain: …,
+verbosity: …}` with its `$db` kept outside, where the adapter reads it. An
+`explain` the statement already has is replaced, so `X` on
+`db.orders.find().explain()` draws the plan rather than failing on a
+second `explain`. What has a plan is said when the statement has none
+(`getIndexes`, `show dbs`, a write). It works on the lexer core already
+has for the guards, so a statement core rewrites is one the guard reads
+the same way (tested: each one it writes reads). Core also gains
+`collect_columns_and_rows` and `row_document`, already used inside it for
+a collection's structure: a command's reply comes as one row with a
+column per field, and the app makes the document of it again to read the
+plan.
+
 ### 2026-12-09 — `.explain()` after a count, a `distinct` and `findOne`
 
 The MongoDB adapter read `.explain(…)` after `find(…)` and `aggregate([…])`

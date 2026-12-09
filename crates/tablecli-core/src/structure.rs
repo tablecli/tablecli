@@ -218,6 +218,15 @@ pub async fn collect_rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Va
     rows(conn, sql).await
 }
 
+/// Runs `sql` and collects its column names and every row (for small
+/// results read by column name, such as a MongoDB command's reply).
+pub async fn collect_columns_and_rows(
+    conn: &dyn Connection,
+    sql: &str,
+) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
+    columns_and_rows(conn, sql).await
+}
+
 /// Runs `sql` and collects every row.
 async fn rows(conn: &dyn Connection, sql: &str) -> Result<Vec<Vec<Value>>> {
     Ok(columns_and_rows(conn, sql).await?.1)
@@ -913,8 +922,10 @@ fn json_of(v: &Value) -> Option<String> {
     })
 }
 
-/// A row of named cells as one JSON document, its absent cells left out.
-fn document_of(names: &[String], row: &[Value]) -> String {
+/// A row of named cells as one JSON document, its absent cells left out:
+/// a MongoDB reply (one row, a column per field) as the document it was,
+/// in Extended JSON where plain JSON would lose a type.
+pub fn row_document(names: &[String], row: &[Value]) -> String {
     let fields: Vec<String> = names
         .iter()
         .zip(row)
@@ -998,7 +1009,7 @@ async fn collection_info(conn: &dyn Connection, path: &ObjectPath) -> Result<Opt
                     primary: name == "_id_",
                     columns: mongo::document_keys(&key.to_string()),
                     unique: matches!(column(&names, spec, "unique"), Some(Value::Bool(true))),
-                    spec: Some(document_of(&names, spec)),
+                    spec: Some(row_document(&names, spec)),
                     name,
                     ..IndexInfo::default()
                 })
@@ -1534,7 +1545,7 @@ mod tests {
             Value::text("x\"y"),
         ];
         assert_eq!(
-            document_of(&names, &row),
+            row_document(&names, &row),
             r#"{"a": 1, "c": {"$numberLong": "2"}, "d": "x\"y"}"#
         );
         assert_eq!(json_of(&Value::Float(2.0)).as_deref(), Some("2.0"));
