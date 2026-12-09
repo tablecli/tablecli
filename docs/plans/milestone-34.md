@@ -20,7 +20,7 @@ database also brings readers that another SQL feature would not.
 | 34.3 | Documents in the grid | Done |
 | 34.4 | A collection is browsed: filter, sort, count | Done |
 | 34.5 | Structure: fields from a sample, indexes, validation | Done |
-| 34.6 | A query's plan as a tree | To do |
+| 34.6 | A query's plan as a tree | Done |
 | 34.7 | Completion, documentation, CI | To do |
 
 ## What other tools do
@@ -365,6 +365,61 @@ Done when: plans captured from MongoDB 6, 7 and 8 for a collection
 scan, an index scan, a covered query, a sort in memory, an `$lookup`
 and a `$group` draw as trees and are kept as test fixtures; a plan of a
 shape not seen before is shown as text and never crashes the view.
+
+Done: the adapter returns the explain reply as one row, and the app
+reads it next to the SQL plan readers (ADR 0027), so the plugin needed
+nothing new. Core's `mongo::explain_statement` writes what is sent: a
+method's statement with `.explain("queryPlanner")` (`"executionStats"`
+for `:explain analyze`) at its end, an explain it had replaced, or a
+command document inside `{explain: …, verbosity: …}`; what has no plan
+says which statements have one. The adapter's parser now also reads
+`.explain()` after `countDocuments`, `estimatedDocumentCount`,
+`distinct`, `findOne` and `find(…).count()`. The reader takes the
+classic engine's plans, the slot-based engine's (`queryPlan` with the
+execution stages' figures gathered by plan node id) and the aggregation
+shape, `$facet`, `$unionWith` and a `$lookup` with its own plan
+included; each stage is said in words with the server's name (about
+forty known: scans, fetch, sorts, projections, limit and skip, counts,
+distinct scan, `OR`, `AND_*`, `SORT_MERGE`, `IDHACK` and `EXPRESS_*`,
+`EOF`, text, geo, clustered scans, the joins, and the pipeline stages),
+a stage not known with its name and fields; the plan model is
+unchanged. Run, each stage gives the documents returned, documents and
+keys examined and its time; the stage with the most time of its own is
+marked, or the one that examined the most when no stage took a
+millisecond, and a collection scan that examines at least 1,000
+documents to return a tenth or fewer says so above the tree, naming an
+index only when the server had no other plan, no hint was given and the
+filter is one an index answers. The engine, the statement's time and
+the number of rejected plans are said below. The guard still refuses
+`:explain analyze` of an aggregate ending in `$out` or `$merge`; `X`
+on one draws its plan and writes nothing (tested). Plans of the twelve
+statements the task lists and of `$facet`, `$unionWith`, text, geo,
+clustered, `EOF` and the other counts were captured from MongoDB 6.0,
+7.0 and 8.0 with both verbosities; 98 are kept with the tree each draws
+(`explain/mongodb_plans/`): on 6.0 and 7.0 a collection scan, an index
+scan with a fetch and a sort, a covered query, a sort in memory, a
+count, a distinct, an `_id` lookup, `$group` and `$lookup`, on 8.0
+every one. The
+slot-based format comes from 6.0 (`$group`, by default), 7.0 (with
+`internalQueryFrameworkControl: "trySbeEngine"`) and 8.0 (`$group` and
+`$lookup` by default, the rest with `trySbeEngine`); 6.0 has no switch
+to run a `find` with it. Sharded plans were not captured (no cluster)
+and are shown as text. Tested with hostile replies (not JSON, not an
+object, truncated, stages made up or without fields, escape sequences,
+a pipeline thousands of stages long), through the app against MongoDB 7
+(`X` on a scan and an index, `:explain analyze` of a find and an
+aggregate, the counts and `distinct`, the `$out` refusal, `X` on what
+`/` and `s` wrote) and through the plugin (the same document as built
+in). Driving the binary through the plugin against MongoDB 8 showed two
+things now changed: the message for a statement without a plan was too
+long for the status bar, and a `$out` stage was drawn as its bare name.
+Also done, as its own change: on a collection with a collation, an
+index's line says its collation only when it differs, and short; and
+`s` now writes `collation: {locale: "simple"}` for an index made with
+the simple collation, which it left out (replaying the statements gave
+that index the collection's collation). Left: sharded plans; the times
+the server gives are whole milliseconds, so on small collections the
+mark follows documents and keys examined.
 
 ## 34.7 Completion, documentation, CI
 

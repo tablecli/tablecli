@@ -237,6 +237,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — 34.6 done: a query's plan as a tree
+
+`X` and `:explain analyze` on a MongoDB `find`, `aggregate`, count or
+`distinct` draw the plan as a tree, read from both engines' formats and
+plans captured from MongoDB 6, 7 and 8. Tried through the plugin
+against MongoDB 8; the plan's "Done:" paragraph says what was done,
+what trying it showed and what is left (sharded plans).
+
 ### 2026-12-09 — An index's collation is said only when it isn't the collection's
 
 On a collection made with its own collation, each index's line on the
