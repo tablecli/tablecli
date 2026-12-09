@@ -252,6 +252,27 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — An empty MongoDB reply says "No rows."; the documentation says what can still write
+
+Two things found trying MongoDB from the documentation.
+
+A statement that ran and answered with no documents (a `find` nothing
+matches, an `aggregate` ending in `$out`) left the results pane saying
+"Run a query to see results here", as if nothing had run: a result of no
+documents has no fields, so no columns to draw. The pane now says "No
+rows." (as a browsed collection without documents does), tested through
+the app.
+
+`docs/usage.md` said that this version "only reads: nothing that writes
+is run". That was more than is true: the methods that write are refused
+and the grid edits nothing, but a server command
+(`db.runCommand({insert: …})`) and an `aggregate` ending in `$out` or
+`$merge` are sent, behind the guards a SQL statement has (refused in
+read-only mode, confirmed on a production connection), as
+[ADR 0022](docs/decisions/0022-mongodb-reads-and-writes.md) decided. The
+document now says exactly that, and that `--read-only` is the way to be
+sure nothing is written.
+
 ### 2026-12-09 — Milestone 34 done: MongoDB, reading
 
 Task 34.7 and with it milestone 34 are done (`docs/plans/milestone-34.md`

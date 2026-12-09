@@ -1672,6 +1672,21 @@ async fn mongodb_words_not_sqls() {
         "{shown}"
     );
 
+    // A statement that ran and found no document says so: the pane does
+    // not go on inviting a query as if nothing had run.
+    run_at(
+        &mut app,
+        &mut rx,
+        "db.orders.find({nobody: \"has this\"})",
+        0,
+    )
+    .await;
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("No rows.") && !shown.contains("Run a query"),
+        "{shown}"
+    );
+
     let path = tablecli_core::ObjectPath::root()
         .child(tablecli_core::ObjectKind::Database, db)
         .child(tablecli_core::ObjectKind::Collection, "orders");

@@ -1004,8 +1004,13 @@ tablecli reads MongoDB 6.0 and later: browse a collection with a filter,
 a sort and a count, read documents in the grid and as JSON trees, run
 shell statements (`db.orders.find({…})`) in the editor with completion,
 see a collection's fields and indexes, read a query's plan as a tree,
-and export. **This version only reads**: nothing that writes is run (see
-[What isn't there yet](#what-isnt-there-yet)).
+and export. **tablecli's own features only read in this version**: no
+document is edited, added or removed from the grid, and the shell's
+methods that write (`insertOne`, `updateMany`, `drop`, …) are refused.
+Two statements typed in the editor can still write, as a SQL statement
+can: a server command (`db.runCommand({insert: …})`) and an `aggregate`
+ending in `$out` or `$merge`. `--read-only` refuses those too (see
+[Read-only, for now](#read-only-for-now)).
 
 MongoDB comes as a plugin, `tablecli-mongodb`, which the releases,
 the installers, Homebrew and Nix put next to `tablecli`. `tablecli
@@ -1276,10 +1281,12 @@ $ … -e 'db.orders.insertOne({_id: 5})'
 tablecli: not run: this version of tablecli reads MongoDB only, and `insertOne` writes
 ```
 
-A command that writes (`db.runCommand({insert: …})`) is sent to the
-server, behind the same guards as SQL: refused in
+A command that writes (`db.runCommand({insert: …})`, `{drop: "orders"}`)
+and an `aggregate` ending in `$out` or `$merge` are sent to the server,
+behind the same guards as SQL: refused in
 [read-only mode](#read-only-mode), confirmed first on a connection marked
-[production](#production-connections).
+[production](#production-connections), and run without a question on
+any other connection.
 
 **Completion.** As you type, the editor offers what fits where the
 cursor is: after `db.` the database's collections (an odd name as
@@ -1420,11 +1427,14 @@ its plan and writes nothing.
 
 ### Read-only, for now
 
-This version writes nothing to MongoDB: `e`, `a` and `d` on a document
-say so, a method that writes is refused before anything is sent (above),
-and only the server's commands go through, behind the usual guards.
-`--read-only` and the connection's **Read only** box also refuse the
-commands that write ([Read-only mode](#read-only-mode)).
+tablecli's own features write nothing to MongoDB in this version: `e`,
+`a` and `d` on a document say so, and a method that writes is refused
+before anything is sent (above). What you type yourself can still write
+in two ways: a server command (`db.runCommand({insert: …})`,
+`{drop: "orders"}`) and an `aggregate` ending in `$out` or `$merge` go to
+the server, behind the usual guards. To be sure nothing is written,
+open the connection with `--read-only` or tick its **Read only** box:
+both refuse these too ([Read-only mode](#read-only-mode)).
 
 ### What isn't there yet
 

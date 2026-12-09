@@ -410,6 +410,11 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         {
             Some(b) if b.filter.trim().is_empty() => "No rows.",
             Some(_) => "No rows match the filter: / changes it.",
+            // A statement that ran and answered with no documents (a
+            // `find` nothing matches, an `aggregate` ending in `$out`):
+            // it has no columns either, and the pane must not look as if
+            // nothing had run.
+            None if app.tabs[app.tab].results().summary.is_some() => "No rows.",
             None => "Run a query to see results here.",
         },
     };
