@@ -56,6 +56,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y unixodbc-dev odbc-postgresql
       - name: fmt
         run: cargo fmt --all -- --check
+      # The release notes travel through a job output of the release
+      # workflow, and GitHub drops an output that looks like it holds a
+      # secret: a URL with a user and a password in the notes made the
+      # v0.3.0 tag build nothing.
+      - name: release notes hold nothing GitHub would mask
+        run: |
+          if awk '/^## Decision log/{exit} {print}' CHANGELOG.md \
+            | grep -nE '[a-zA-Z+]+://[^/[:space:]`]+:[^/[:space:]`]+@'; then
+            echo "a URL with a password in the release notes: reword it" >&2
+            exit 1
+          fi
       - name: deny
         uses: EmbarkStudios/cargo-deny-action@v2
       - name: clippy

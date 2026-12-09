@@ -52,9 +52,9 @@ new entries go at its top as `### date — title`.
   the first sorted by the first column instead of turning the sort round:
   the cursor now stays on its column when the table runs again, and `s`
   goes ascending, descending, unsorted.
-- **Fixed:** a URL typed with its password (`scheme://user:secret@host`)
-  was printed back whole when its adapter was missing or the target was
-  not understood; the password is now left out.
+- **Fixed:** a connection URL typed with its password in it was printed
+  back whole when its adapter was missing or the target was not
+  understood; the password is now left out.
 - **DynamoDB:** an attribute first seen on a later page of items becomes
   a column then, instead of being left out; an attribute an item doesn't
   have is shown as a dimmed `·`, apart from a NULL, and left out of a
@@ -280,6 +280,27 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-09 — The v0.3.0 tag built nothing: release notes must not look like a secret
+
+The release run for `v0.3.0` planned five targets and then skipped every
+build: GitHub drops a job's output when it "may contain secret" (`Skip
+output 'val' since it may contain secret`), and the plan's output holds
+the release notes, in which the fix about passwords gave a URL with a
+user and a password as its example. With that output empty the build
+jobs' condition is false, while the job that makes the release page
+runs regardless: a `v0.3.0` page with no archive and no installer, which
+for some minutes was the latest release, so the README's installer
+command answered 404. The Homebrew formula was not touched (its job was
+skipped too). The page was marked a prerelease at once, which made
+0.2.2 the latest release again.
+
+The trial build did not catch it: a pull request has no tag, so its
+plan carries the unreleased notes, not the version's.
+
+Changed: the note no longer spells such a URL, and CI's first steps now
+refuse a release summary (everything above this log) that holds one, so
+the next one fails on `main` before a tag exists.
 
 ### 2026-12-09 — Version 0.3.0, after a trial build of its archives
 
