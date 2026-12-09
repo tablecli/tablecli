@@ -237,6 +237,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — An index's collation is said only when it isn't the collection's
+
+On a collection made with its own collation, each index's line on the
+structure page repeated the whole collation document (`collation:
+{locale: "fr", caseLevel: false, …, version: "57.1"}`), wrapping over
+three lines, though the same document is under Options. An index with
+the collection's collation now says nothing of it; one with another says
+it short, its locale and what differs from the defaults (`collation fr,
+strength 2`, `collation en, caseFirst upper, numericOrdering`). The
+server lists an index made with the simple collation on such a
+collection without a collation at all: the page now says `collation
+simple`, and `s` writes `collation: {locale: "simple"}` for it, where it
+wrote nothing and the index replayed in `mongosh` took the collection's
+collation. The statements `s` shows for a collection with indexes of
+each kind were replayed in `mongosh` against MongoDB 8.0 and gave the
+same options and indexes.
+
 ### 2026-12-09 — A MongoDB statement's plan as a tree
 
 `X` on a `find`, an `aggregate`, a count or a `distinct` now draws the

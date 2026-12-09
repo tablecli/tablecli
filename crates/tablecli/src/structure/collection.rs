@@ -37,7 +37,7 @@ pub(crate) fn text(info: &TableInfo) -> String {
         fields(&mut out, sample, get("viewOn").is_some());
     }
     if !info.indexes.is_empty() {
-        indexes(&mut out, &info.indexes);
+        indexes(&mut out, &info.indexes, get("collation"));
     }
     if let Some(view_on) = get("viewOn") {
         let _ = writeln!(out, "\nView of {}", plain(view_on));
@@ -223,8 +223,10 @@ fn fields(out: &mut String, sample: &Sample, view: bool) {
     }
 }
 
-fn indexes(out: &mut String, list: &[IndexInfo]) {
-    let rows: Vec<IndexRow> = list.iter().map(index_row).collect();
+/// `collation`: the collection's, which its indexes have unless made with
+/// another.
+fn indexes(out: &mut String, list: &[IndexInfo], collation: Option<&Node>) {
+    let rows: Vec<IndexRow> = list.iter().map(|i| index_row(i, collation)).collect();
     // Uses are counted since the server started or the index was made:
     // said once when it is the same for all.
     let first = rows.first().and_then(|r| r.since.clone());
@@ -278,7 +280,7 @@ struct IndexRow {
     notes: String,
 }
 
-fn index_row(index: &IndexInfo) -> IndexRow {
+fn index_row(index: &IndexInfo, collation: Option<&Node>) -> IndexRow {
     let spec = index.spec.as_deref().and_then(document).unwrap_or_default();
     let get = |name: &str| spec.iter().find(|(k, _)| k == name).map(|(_, v)| v);
     let keys = match get("key") {
@@ -310,8 +312,16 @@ fn index_row(index: &IndexInfo) -> IndexRow {
             "default_language" if compact(v) == "\"english\"" => {}
             "default_language" => notes.push(format!("language {}", compact(v))),
             "language_override" if compact(v) == "\"language\"" => {}
+            // Shown under Options when it is the collection's.
+            "collation" if collation.is_some_and(|c| compact(c) == compact(v)) => {}
+            "collation" => notes.push(collation_note(v)),
             _ => notes.push(format!("{}: {}", key_text(k), compact(v))),
         }
+    }
+    // Listed without one on a collection that has one: made with the
+    // simple collation.
+    if collation.is_some() && index.spec.is_some() && get("collation").is_none() {
+        notes.push("collation simple".into());
     }
     if index.unique && !notes.iter().any(|n| n == "unique") && !index.primary {
         notes.push("unique".into());
@@ -343,6 +353,48 @@ fn index_row(index: &IndexInfo) -> IndexRow {
         since,
         notes: notes.join(", "),
     }
+}
+
+/// A collation in short: `collation fr, strength 2`, its locale and what
+/// differs from the defaults (the ICU version left out).
+fn collation_note(collation: &Node) -> String {
+    let Node::Object(fields) = collation else {
+        return format!("collation {}", compact(collation));
+    };
+    let get = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| unquote(k) == name)
+            .map(|(_, v)| plain(v))
+    };
+    let locale = get("locale").unwrap_or_else(|| "?".to_owned());
+    let mut parts = vec![format!("collation {locale}")];
+    // `backwards` is on by default for Canadian French only.
+    let backwards = if locale == "fr_CA" { "true" } else { "false" };
+    let defaults = [
+        ("strength", "3"),
+        ("caseLevel", "false"),
+        ("caseFirst", "off"),
+        ("numericOrdering", "false"),
+        ("alternate", "non-ignorable"),
+        ("maxVariable", "punct"),
+        ("normalization", "false"),
+        ("backwards", backwards),
+    ];
+    for (k, v) in fields {
+        let k = unquote(k);
+        if k == "locale" || k == "version" {
+            continue;
+        }
+        let value = plain(v);
+        match defaults.iter().find(|(name, _)| *name == k) {
+            Some((_, default)) if *default == value => {}
+            // Not a default but a switch on: its name alone.
+            Some(_) if value == "true" => parts.push(k),
+            _ => parts.push(format!("{k} {value}")),
+        }
+    }
+    parts.join(", ")
 }
 
 /// A text index's keys as created: its `_fts`/`_ftsx` pair replaced by
@@ -627,6 +679,77 @@ View of people
              _id   100%  objectId\n  \
              f0     <1%  int\n  \
              … and 998 more fields, each in at most 1 document (<1%)"
+        );
+    }
+
+    /// As MongoDB 8.0 lists a collection made with `{locale: "fr"}` and
+    /// four indexes: one with its collation, one with strength 2, one
+    /// with the simple collation (listed without one), one in English.
+    #[test]
+    fn an_index_says_its_collation_only_when_not_the_collections() {
+        let fr = |strength: u8| {
+            format!(
+                r#"{{"locale": "fr", "caseLevel": false, "caseFirst": "off", "strength": {strength}, "numericOrdering": false, "alternate": "non-ignorable", "maxVariable": "punct", "normalization": false, "backwards": false, "version": "57.1"}}"#
+            )
+        };
+        let index = |name: &str, key: &str, collation: Option<String>| IndexInfo {
+            name: name.into(),
+            columns: vec![key.into()],
+            primary: name == "_id_",
+            spec: Some(match collation {
+                Some(c) => format!(
+                    r#"{{"v": 2, "key": {{"{key}": 1}}, "name": "{name}", "collation": {c}}}"#
+                ),
+                None => format!(r#"{{"v": 2, "key": {{"{key}": 1}}, "name": "{name}"}}"#),
+            }),
+            ..IndexInfo::default()
+        };
+        let en = r#"{"locale": "en", "caseLevel": false, "caseFirst": "upper", "strength": 3, "numericOrdering": true, "alternate": "non-ignorable", "maxVariable": "punct", "normalization": false, "backwards": false, "version": "57.1"}"#;
+        let info = TableInfo {
+            indexes: vec![
+                index("_id_", "_id", Some(fr(3))),
+                index("same", "name", Some(fr(3))),
+                index("fr2", "n", Some(fr(2))),
+                index("simple", "m", None),
+                index("en", "e", Some(en.into())),
+            ],
+            collection_options: Some(format!(r#"{{"collation": {}}}"#, fr(3))),
+            ..TableInfo::default()
+        };
+        let text = text(&info);
+        let indexes: Vec<&str> = text.lines().take(6).collect();
+        assert_eq!(
+            indexes,
+            [
+                "Indexes (5)",
+                "  _id_    {_id: 1}   primary key",
+                "  same    {name: 1}",
+                "  fr2     {n: 1}     collation fr, strength 2",
+                "  simple  {m: 1}     collation simple",
+                "  en      {e: 1}     collation en, caseFirst upper, numericOrdering",
+            ],
+            "{text}"
+        );
+        // The collection's own is under Options, in full.
+        assert!(
+            text.contains("\nOptions\n  collation: {\n    locale: \"fr\","),
+            "{text}"
+        );
+        // On a collection without a collation, an index's is said short.
+        let plain = TableInfo {
+            indexes: vec![index("fr2", "n", Some(fr(2))), index("m", "m", None)],
+            ..TableInfo::default()
+        };
+        assert_eq!(
+            super::text(&plain),
+            "Indexes (2)\n  fr2  {n: 1}  collation fr, strength 2\n  m    {m: 1}"
+        );
+        assert_eq!(
+            collation_note(&Node::Object(vec![
+                ("\"locale\"".into(), Node::Scalar("\"fr_CA\"".into())),
+                ("\"backwards\"".into(), Node::Scalar("false".into())),
+            ])),
+            "collation fr_CA, backwards false"
         );
     }
 

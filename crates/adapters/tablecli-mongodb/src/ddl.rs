@@ -94,6 +94,12 @@ fn statements(
         for k in ["v", "key", "ns"] {
             rest.remove(k);
         }
+        // On a collection with a collation, an index the server lists
+        // without one was made with the simple collation: left out, the
+        // index would take the collection's.
+        if options.contains_key("collation") && !rest.contains_key("collation") {
+            rest.insert("collation", doc! {"locale": "simple"});
+        }
         let head = format!("{target}.createIndex(");
         let keys = shell(&Bson::Document(keys), 0, head.len());
         let at = format!("{head}{keys}").lines().last().map_or(0, str::len) + 2;
@@ -187,6 +193,29 @@ db.people.createIndex({at: 1}, {
             statements("shop", "my orders", &Document::new(), false, &indexes),
             "use shop\ndb.createCollection(\"my orders\")\n\
              db.getCollection(\"my orders\").createIndex({n: 1}, {name: \"n_1\"})"
+        );
+    }
+
+    /// On a collection with a collation, an index listed without one has
+    /// the simple collation, which is written; one with a collation keeps
+    /// it.
+    #[test]
+    fn an_index_without_the_collections_collation() {
+        let options = doc! {"collation": {"locale": "fr", "strength": 3}};
+        let indexes = vec![
+            doc! {"v": 2, "key": {"_id": 1}, "name": "_id_", "collation": {"locale": "fr", "strength": 3}},
+            doc! {"v": 2, "key": {"a": 1}, "name": "a", "collation": {"locale": "fr", "strength": 2}},
+            doc! {"v": 2, "key": {"b": 1}, "name": "b"},
+        ];
+        assert_eq!(
+            statements("shop", "people", &options, false, &indexes),
+            "use shop\n\
+             db.createCollection(\"people\", {collation: {locale: \"fr\", strength: 3}})\n\
+             db.people.createIndex({a: 1}, {\n  \
+               name: \"a\",\n  \
+               collation: {locale: \"fr\", strength: 2}\n\
+             })\n\
+             db.people.createIndex({b: 1}, {name: \"b\", collation: {locale: \"simple\"}})"
         );
     }
 
