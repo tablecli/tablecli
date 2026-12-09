@@ -21,7 +21,10 @@ database also brings readers that another SQL feature would not.
 | 34.4 | A collection is browsed: filter, sort, count | Done |
 | 34.5 | Structure: fields from a sample, indexes, validation | Done |
 | 34.6 | A query's plan as a tree | Done |
-| 34.7 | Completion, documentation, CI | To do |
+| 34.7 | Completion, documentation, CI | Done |
+
+Status: done (2026-12-09), except the trial on the published build,
+which waits for the release (see 34.7).
 
 ## What other tools do
 
@@ -433,6 +436,49 @@ MongoDB service.
 Done when: a first-time reader can connect, open a collection, filter
 it and read a plan from the documentation alone, tried by doing it on
 the published build.
+
+Done: completion is asked of the dialect, as browsing is (ADR 0025's
+seam): core's `Dialect::completer()` returns a `Completer` for MongoDB
+(`mongo/complete.rs`) that reads the text before the cursor and says
+which words and which of the catalog's names go there; the SQL dialects
+have none and complete as before. It offers the collections after
+`db.` and the database methods, the read methods after a collection
+(from `READ_METHODS`), what may follow `find(…)` and `aggregate(…)`, the
+fields (nested ones as their quoted path) and operators at a filter's
+or projection's keys, the stages in a pipeline and the accumulators in
+`$group`, `show`'s words and `use`'s databases, and no SQL keyword. The
+catalog now lists a collection's nested fields level by level, from the
+sample it keeps, which completion loads when it needs them. The words a
+MongoDB user reads go through the dialect too: the placeholder, a
+browsed collection's `filter / …` in the results' title, the plan run on
+a write, `F`, the copy menu (no `INSERT`), the reports of a run without
+the TUI; `--help` and the messages shared by every database say
+"statements". A method that writes is refused at once on every MongoDB
+connection (core's `unsupported`, asked before the production
+confirmation), where a production connection confirmed it and the
+adapter then refused it; the guards still know it as a write for
+milestone 35. `mongodb-plugin` is a default feature and
+`tablecli-mongodb` is in the release archives (`dist plan`: in all
+five); the plugin is 4.7 MB (release, macOS arm64), `tablecli` alone
+unchanged; without the plugin beside it a URL and a saved connection
+say where it goes. The app's MongoDB tests run in the default build, so
+CI's workspace test runs them, the plugin's and the adapter's (MongoDB
+6.0, 7.0, 8.0 replica set); the two steps with extra features are gone
+and Windows builds the plugin. `docs/usage.md` has a MongoDB section,
+every example run through the plugin against MongoDB 8. Trying it from
+that section alone, on a local build, found: the placeholder said
+"Write SQL here" while the connection asked for its password, and the
+write refusal was cut off by the status bar (both fixed); the doc
+needed to say to wait for the container to start, that `X` in the
+results pane is the columns menu (plans are `X` in the editor or
+`:explain`), and the `authSource` rule (all added). Left: the trial on
+the published build; `--ssh` with MongoDB was not tried (no SSH server
+here); steps that tie for the most work are all marked (as on every
+database); MongoDB containers aren't listed among Docker's; and, from
+the earlier tasks, an exported document's fields follow the column
+order, a filter's value is typed from the documents loaded, a field's
+share is rounded down, sharded plans are text, and times are whole
+milliseconds.
 
 ## After this milestone
 

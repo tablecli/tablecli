@@ -252,6 +252,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Milestone 34 done: MongoDB, reading
+
+Task 34.7 and with it milestone 34 are done (`docs/plans/milestone-34.md`
+says what was done, what trying it showed and what stays open). The
+plans' index lists milestone 34 and puts writing (35) and the dashboard
+with maintenance (36) next. Open: trying the published build from the
+documentation, which waits for the release.
+
 ### 2026-12-09 — MongoDB in the documentation
 
 `docs/usage.md` has a MongoDB section a first-time reader can follow

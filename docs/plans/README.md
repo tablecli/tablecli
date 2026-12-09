@@ -261,6 +261,17 @@ waiting; in the TUI and for a run without it. Seen in a multiplexer that
 reads the protocol. Small, and done before MongoDB (milestones 34 to
 36), which was planned first: see [milestone-37.md](milestone-37.md).
 
+## Milestone 34
+
+MongoDB, reading (done): the adapter and its plugin `tablecli-mongodb`
+(in the default build and the release archives), queries in the shell's
+syntax without JavaScript, documents in the grid with absent told from
+null, a collection browsed with filter, sort and count, its structure
+from a sample, a query's plan as a tree, completion in the editor, and
+the MongoDB section of `docs/usage.md`. Tried locally from that section
+alone; the trial on the published build waits for the release. See
+[milestone-34.md](milestone-34.md).
+
 ## Roadmap
 
 The first roadmap was a list of ten gaps against the most complete
@@ -275,13 +286,16 @@ is still missing is listed at the end of
 
 After release 0.2.2; each gets its own plan when its turn comes.
 
-- **MongoDB**, in three milestones: reading (34, planned in
-  [milestone-34.md](milestone-34.md)): the catalog, a collection
-  browsed, filtered and counted, queries in the shell's syntax without
-  JavaScript, documents in the grid and the JSON tree, a plan as a tree;
-  then writing (35) and the dashboard with maintenance (36), both
-  sketched at the end of that plan. Put ahead of schema diff, which was
-  numbered first: a new kind of database brings new readers.
+- **MongoDB, writing** (milestone 35): the methods that write behind
+  the same guards as SQL, a cell edited as `updateOne` with `$set` shown
+  before it runs, documents added, removed or edited in `$EDITOR`,
+  indexes, import of JSON Lines. Then **MongoDB, dashboard and
+  maintenance** (milestone 36): what runs now, operations over time,
+  sizes, unused indexes, slow operations, a replica set's members, and
+  `compact`, `validate` and the profiler. Both are sketched at the end
+  of [milestone-34.md](milestone-34.md); reading (34) is done. Put ahead
+  of schema diff, which was numbered first: a new kind of database
+  brings new readers.
 - **Redis and Valkey**, after MongoDB, on the same change to how the app
   writes its statements: keys as a tree, a key opened as rows by its
   type, commands in the editor, a dashboard from `INFO`, the slow log and
