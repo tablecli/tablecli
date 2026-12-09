@@ -252,6 +252,16 @@ MySQL fault where a row limit reset `ROW_COUNT()` and cleared the
 warnings: see [release-0.2.2.md](release-0.2.2.md). Published on
 2026-12-07.
 
+## Release 0.3.1
+
+MongoDB, reading (milestone 34), and status reports to the terminal
+(milestone 37), with a third executable, `tablecli-mongodb`, in every
+archive, tried in a pull request that builds the archives first. The
+`v0.3.0` tag built nothing (its release notes held a URL with a
+password, which made GitHub drop the plan the builds read), so the
+release was made again as 0.3.1: see
+[release-0.3.0.md](release-0.3.0.md). Published on 2026-12-09.
+
 ## Milestone 37
 
 The terminal is told what tablecli is doing (done), through the Program
@@ -276,8 +286,8 @@ MongoDB, reading (done): the adapter and its plugin `tablecli-mongodb`
 syntax without JavaScript, documents in the grid with absent told from
 null, a collection browsed with filter, sort and count, its structure
 from a sample, a query's plan as a tree, completion in the editor, and
-the MongoDB section of `docs/usage.md`. Tried locally from that section
-alone; the trial on the published build waits for the release. See
+the MongoDB section of `docs/usage.md`. Tried from that section
+alone, locally and on the published build (release 0.3.1). See
 [milestone-34.md](milestone-34.md).
 
 ## Roadmap
@@ -292,7 +302,7 @@ is still missing is listed at the end of
 
 ### Planned
 
-After release 0.2.2; each gets its own plan when its turn comes.
+After release 0.3.1; each gets its own plan when its turn comes.
 
 - **MongoDB, writing** (milestone 35): the methods that write behind
   the same guards as SQL, a cell edited as `updateOne` with `$set` shown

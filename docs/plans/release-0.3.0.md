@@ -10,9 +10,9 @@ A minor version: a new database and a new executable in every archive.
 | 1 | The archives with the MongoDB plugin: a trial run | Done |
 | 2 | Checks before the version is set | Done |
 | 3 | Set the version, with its release notes | Done |
-| 4 | Tag, and watch the release build | To do |
-| 5 | Check what was published | To do |
-| 6 | Say that it is out | To do |
+| 4 | Tag, and watch the release build | Done (as 0.3.1) |
+| 5 | Check what was published | Done |
+| 6 | Say that it is out | Done |
 
 ## 1. The archives with the MongoDB plugin: a trial run
 
@@ -124,6 +124,37 @@ at 0.3.1. The steps below are done with 0.3.1.
   the published archives and installs `tablecli-mongodb`. Upgrading the
   installed copy is its owner's to do.
 - `releases/latest` points at 0.3.1.
+
+Done on 2026-12-09, on 0.3.1:
+
+- the `v0.3.1` release run built the five targets and published; the
+  page has the five archives, their checksums, both installers, the
+  formula and the notes, and `releases/latest` points at it;
+- the shell installer, in fresh containers of Rocky Linux 8, Debian 11
+  and Ubuntu 22.04, x86_64 and arm64 (six runs): three executables
+  installed, `tablecli --version` says 0.3.1, both plugins listed, a
+  statement against SQLite, a DuckDB file through its plugin and a
+  MongoDB `find` with a sort through `tablecli-mongodb` against a
+  MongoDB 8 server in another container. (Debian 11's package mirror
+  did not serve `curl` or `xz` that day, so the Debian runs used an
+  image of Debian 11 that has them; the installer and the binaries were
+  the published ones.);
+- MongoDB from the documentation alone, with the published archive for
+  Apple silicon in a scratch directory (its checksum the published
+  one): the plugin listed, the server and documents of "A server to try
+  it on", the URL of "Connecting" with its password prompt, the catalog,
+  `orders` opened with Enter, the filters `total > 100` and
+  `customer.city ~ os` with the statements the table gives, a `find`
+  with a sort typed in the editor, `:explain analyze` with the tree the
+  section shows, `updateMany` refused, and a write command refused with
+  `--read-only`;
+- the formula in the tap is at 0.3.1, its four checksums those of the
+  published archives, and it installs `tablecli-mongodb`;
+- the `v0.3.0` page, a prerelease without files, says it was never
+  built and points at 0.3.1.
+
+Not tried: the Windows archive and the macOS one for Intel (built, not
+run); `brew upgrade` on a machine.
 
 ## 6. Say that it is out
 

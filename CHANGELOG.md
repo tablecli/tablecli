@@ -288,6 +288,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Release 0.3.1 is out
+
+Published from the `v0.3.1` tag: five archives, each with `tablecli`,
+`tablecli-duckdb` and `tablecli-mongodb`, both installers and the
+Homebrew formula, whose checksums are the published ones. Checked on
+what was published, not on a local build: the shell installer in fresh
+containers of Rocky Linux 8, Debian 11 and Ubuntu 22.04 on x86_64 and
+arm64, with a statement against SQLite, DuckDB and MongoDB each; and
+the MongoDB section of `docs/usage.md` followed from its first command
+with the archive for Apple silicon, which closes milestone 34. The
+`v0.3.0` page stays, as a prerelease without files that points at
+0.3.1. The Windows archive and the macOS one for Intel were built and
+not run. See [release-0.3.0.md](docs/plans/release-0.3.0.md).
+
 ### 2026-12-09 — Version 0.3.1 in place of 0.3.0
 
 The `v0.3.0` tag stays where it is, a version that was never built, and

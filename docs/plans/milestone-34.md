@@ -23,8 +23,8 @@ database also brings readers that another SQL feature would not.
 | 34.6 | A query's plan as a tree | Done |
 | 34.7 | Completion, documentation, CI | Done |
 
-Status: done (2026-12-09), except the trial on the published build,
-which waits for the release (see 34.7).
+Status: done (2026-12-09), the trial on the published build included
+(release 0.3.1, see [release-0.3.0.md](release-0.3.0.md)).
 
 ## What other tools do
 
@@ -471,8 +471,8 @@ that section alone, on a local build, found: the placeholder said
 write refusal was cut off by the status bar (both fixed); the doc
 needed to say to wait for the container to start, that `X` in the
 results pane is the columns menu (plans are `X` in the editor or
-`:explain`), and the `authSource` rule (all added). Left: the trial on
-the published build; `--ssh` with MongoDB was not tried (no SSH server
+`:explain`), and the `authSource` rule (all added). The trial on
+the published build was done with release 0.3.1. Left: `--ssh` with MongoDB was not tried (no SSH server
 here); steps that tie for the most work are all marked (as on every
 database); MongoDB containers aren't listed among Docker's; and, from
 the earlier tasks, an exported document's fields follow the column
