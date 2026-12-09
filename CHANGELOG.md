@@ -11,24 +11,50 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
-- **MongoDB** (experimental, reads only for now), as a plugin,
-  `tablecli-mongodb`, in every archive, installer, Homebrew and Nix:
-  connect with `mongodb://` or `mongodb+srv://` or a saved connection;
-  databases, collections, views, fields and indexes in the catalog;
-  open a collection and filter it from the `/` bar (`total > 100`, or a
-  filter document), sort it and count it; documents in the grid, with a
-  missing field told apart from a null one and nested documents in the
-  JSON tree; shell statements in the editor (`db.orders.find({…})`,
-  `aggregate`, `countDocuments`, `distinct`, `show`, `use`, the server's
-  commands), with completion of collections, methods, fields, operators
-  and pipeline stages; a collection's fields from a sample, its indexes
-  and validation (`I`); plans as trees (`:explain`, `:explain analyze`);
-  exports in Extended JSON that `mongoimport` reads back. Nothing that
-  writes is run yet: writing comes next. See the MongoDB section of
+## [0.3.0] - 2026-12-09
+
+- **MongoDB** (new, experimental), as a plugin, `tablecli-mongodb`, in
+  every archive, installer and the Homebrew formula, next to `tablecli`
+  as `tablecli-duckdb` is:
+  - connect with `mongodb://`, `mongodb+srv://` or a saved connection;
+    databases, collections, views, fields and indexes in the catalog;
+  - open a collection and filter it from the `/` bar (`total > 100`,
+    `customer.city ~ os`, or a filter document), sort it and count it;
+    fields that lead an index are marked;
+  - documents in the grid, with a missing field told apart from a null
+    one, fields that appear in later documents added as columns, and
+    nested documents in the JSON tree;
+  - shell statements in the editor (`db.orders.find({…})`, `aggregate`,
+    `countDocuments`, `distinct`, `show`, `use`, the server's commands),
+    read by tablecli itself, without JavaScript, with completion of
+    collections, methods, fields, operators and pipeline stages;
+  - a collection's fields from a sample, its indexes, validation and
+    options (`I`), and the statements that would create it again (`s`);
+  - plans as trees (`:explain`, `:explain analyze`), on MongoDB 6, 7
+    and 8, both engines;
+  - exports in Extended JSON that `mongoimport` reads back as the same
+    documents.
+
+  **What writes:** tablecli's own features only read in this version,
+  and the shell's methods that write (`insertOne`, `updateMany`, `drop`,
+  …) are refused. A server command (`db.runCommand({insert: …})`) and an
+  `aggregate` ending in `$out` or `$merge` are sent, behind the guards a
+  SQL statement has: refused with `--read-only`, confirmed on a
+  production connection. Editing comes next. See the MongoDB section of
   `docs/usage.md`.
+- **Status reports to the terminal:** a statement running for more than
+  two seconds, its end, an error and a confirmation waiting are reported
+  through the Program Status Protocol (OSC 7501), so a terminal that
+  reads it can show what a pane you have left is doing; also for runs
+  with `-e` and `-f`. Terminals that don't know it ignore it;
+  `status_reports = false` in the settings turns it off.
 - **Fixed:** on a browsed table, `s` pressed again on a column other than
   the first sorted by the first column instead of turning the sort round:
-  the cursor now stays on its column when the table runs again.
+  the cursor now stays on its column when the table runs again, and `s`
+  goes ascending, descending, unsorted.
+- **Fixed:** a URL typed with its password (`scheme://user:secret@host`)
+  was printed back whole when its adapter was missing or the target was
+  not understood; the password is now left out.
 - **DynamoDB:** an attribute first seen on a later page of items becomes
   a column then, instead of being left out; an attribute an item doesn't
   have is shown as a dimmed `·`, apart from a NULL, and left out of a
@@ -36,7 +62,10 @@ new entries go at its top as `### date — title`.
 - **Plugin protocol** (still version 1): a host says `"documents": true`
   in `hello` and then takes `columns_added` events and absent cells
   (`docs/plugins.md`); plugins and hosts that don't know it work as
-  before.
+  before, a 0.2.2 `tablecli-duckdb` beside this `tablecli` included.
+
+Connections, the state database and saved diagrams are as in 0.2.2; the
+settings file gains one optional key, `status_reports`.
 
 ## [0.2.2] - 2026-12-07
 
@@ -251,6 +280,24 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-09 — Version 0.3.0, after a trial build of its archives
+
+The archives were built once before the version was set, in a draft pull
+request with `pr-run-mode = "upload"` (closed, not merged): all five
+targets and both installers, nothing published. Each archive holds
+`tablecli`, `tablecli-duckdb` and `tablecli-mongodb` (4.5 to 5.8 MB);
+the Linux ones ask for glibc 2.28 at most and ran a MongoDB `find` and
+`aggregate` through the plugin in Rocky Linux 8 and Debian 11
+containers on x86_64 and arm64, as the Apple silicon archive did from a
+scratch directory; the installers and the formula install the third
+executable. A 0.2.2 `tablecli-duckdb` beside the new `tablecli`, and the
+new plugin beside a 0.2.2 `tablecli`, open a DuckDB file as before. The
+release notes say what the unreleased summary had wrong: this version
+does not refuse everything that writes to MongoDB (a server command and
+an `aggregate` ending in `$out` are sent, behind the guards), and they
+add the status reports of milestone 37, which the summary had left out.
+See [release-0.3.0.md](docs/plans/release-0.3.0.md).
 
 ### 2026-12-09 — Plan release 0.3.0, with a trial build of the archives first
 

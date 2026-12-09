@@ -7,9 +7,9 @@ A minor version: a new database and a new executable in every archive.
 
 | # | Step | Status |
 |---|---|---|
-| 1 | The archives with the MongoDB plugin: a trial run | To do |
-| 2 | Checks before the version is set | To do |
-| 3 | Set the version, with its release notes | To do |
+| 1 | The archives with the MongoDB plugin: a trial run | Done |
+| 2 | Checks before the version is set | Done |
+| 3 | Set the version, with its release notes | Done |
 | 4 | Tag, and watch the release build | To do |
 | 5 | Check what was published | To do |
 | 6 | Say that it is out | To do |
@@ -39,6 +39,25 @@ Done when, from the archives that run uploads:
 - the installers and the Homebrew formula's text install the third
   executable.
 
+Done on 2026-12-09, in a draft pull request (#2) whose release run
+built all five targets and both installers and published nothing:
+
+- each archive holds the three executables (`tablecli-mongodb` is 4.5 MB
+  for Apple silicon, 5.0 and 5.8 MB for Linux arm64 and x86_64);
+- on Linux, both architectures, the three executables ask for
+  `GLIBC_2.28` at most; in containers of Rocky Linux 8 and Debian 11,
+  `tablecli --adapters` lists both plugins, a `find` with a sort and an
+  `aggregate` with `$group` run through `tablecli-mongodb` against a
+  MongoDB 8 server in another container, and a DuckDB file opens: four
+  runs, all right;
+- the Apple silicon archive, from a scratch directory with settings of
+  its own, lists the plugin beside it, runs a `find` against the server
+  and refuses `insertOne`;
+- the shell and PowerShell installers and the formula's text install
+  `tablecli-mongodb`.
+
+The Windows archive and the macOS one for Intel were built and not run.
+
 ## 2. Checks before the version is set
 
 - **CI is green on `main`**, the Windows job included, and again on the
@@ -52,6 +71,13 @@ Done when, from the archives that run uploads:
   MongoDB features only read and the shell's methods that write are
   refused, but a server command and an `aggregate` ending in `$out` or
   `$merge` are sent, behind the guards SQL has.
+
+Done on 2026-12-09: CI was green on `main` (one Windows run failed on
+a test of the state database that opens it from sixteen threads at once,
+passed when run again and on the next commit: timing, not this
+release's code). A 0.2.2 `tablecli-duckdb` beside the new `tablecli`,
+and the new plugin beside a 0.2.2 `tablecli`, open a DuckDB file and run
+a statement. The release notes carry the paragraph on what writes.
 
 ## 3. Set the version, with its release notes
 
