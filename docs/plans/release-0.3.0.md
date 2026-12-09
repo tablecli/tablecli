@@ -92,22 +92,38 @@ the README's status line, and a `## [0.3.0] - <date>` section in
 push origin v0.3.0`. A failed job is fixed on `main` and the tag made
 again only if nothing was published.
 
+**The `v0.3.0` tag built nothing** (2026-12-09). Its release run planned
+the five targets and skipped every build: GitHub dropped the plan job's
+output because it "may contain secret", the release notes having a URL
+with a user and a password as an example, and the job that makes the
+release page ran all the same. Nothing installable was published; the
+empty page was marked a prerelease within minutes, so that 0.2.2 stayed
+the latest release, and the Homebrew formula was not touched. The trial
+of step 1 could not have shown it: a pull request has no tag, so its
+plan carries the unreleased notes.
+
+The release is made again as **0.3.1**: the note reworded, a step in CI
+that refuses such a URL in the release notes, and the plan the release
+run makes read beforehand (`dist plan --tag=v0.3.1`: five targets, no
+credentials). The `v0.3.0` tag is left where it is, and its page points
+at 0.3.1. The steps below are done with 0.3.1.
+
 ## 5. Check what was published
 
 - The release page has every archive, both installers and the notes.
 - **The shell installer in fresh Linux containers** (Rocky Linux 8 and
   Debian 11, x86_64 and arm64): it installs the three executables,
-  `tablecli --version` says 0.3.0, SQL piped in runs against a SQLite
+  `tablecli --version` says 0.3.1, SQL piped in runs against a SQLite
   file, a DuckDB file opens through its plugin, and a MongoDB `find`
   runs through `tablecli-mongodb`.
 - **MongoDB from the documentation alone, on the published build**
   (what milestone 34's last task left open): the macOS archive in a
   scratch directory with settings of its own, following the MongoDB
   section of `docs/usage.md` from its first command.
-- **The Homebrew formula** in the tap is at 0.3.0 with the checksums of
+- **The Homebrew formula** in the tap is at 0.3.1 with the checksums of
   the published archives and installs `tablecli-mongodb`. Upgrading the
   installed copy is its owner's to do.
-- `releases/latest` points at 0.3.0.
+- `releases/latest` points at 0.3.1.
 
 ## 6. Say that it is out
 

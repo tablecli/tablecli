@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/tablecli", "crates/tablecli-core", "crates/tablecli-store", "crates/tablecli-plugin", "crates/tablecli-testdb", "crates/adapters/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -12,18 +12,18 @@ homepage = "https://github.com/tablecli/tablecli"
 authors = ["Thomas Gak-Deluen and tablecli contributors"]
 
 [workspace.dependencies]
-tablecli-core = { path = "crates/tablecli-core", version = "0.3.0" }
-tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb", version = "0.3.0" }
-tablecli-dynamodb = { path = "crates/adapters/tablecli-dynamodb", version = "0.3.0" }
-tablecli-mongodb = { path = "crates/adapters/tablecli-mongodb", version = "0.3.0" }
-tablecli-mysql = { path = "crates/adapters/tablecli-mysql", version = "0.3.0" }
-tablecli-clickhouse = { path = "crates/adapters/tablecli-clickhouse", version = "0.3.0" }
-tablecli-odbc = { path = "crates/adapters/tablecli-odbc", version = "0.3.0" }
-tablecli-postgres = { path = "crates/adapters/tablecli-postgres", version = "0.3.0" }
-tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite", version = "0.3.0" }
-tablecli-sqlserver = { path = "crates/adapters/tablecli-sqlserver", version = "0.3.0" }
-tablecli-store = { path = "crates/tablecli-store", version = "0.3.0" }
-tablecli-plugin = { path = "crates/tablecli-plugin", version = "0.3.0" }
+tablecli-core = { path = "crates/tablecli-core", version = "0.3.1" }
+tablecli-duckdb = { path = "crates/adapters/tablecli-duckdb", version = "0.3.1" }
+tablecli-dynamodb = { path = "crates/adapters/tablecli-dynamodb", version = "0.3.1" }
+tablecli-mongodb = { path = "crates/adapters/tablecli-mongodb", version = "0.3.1" }
+tablecli-mysql = { path = "crates/adapters/tablecli-mysql", version = "0.3.1" }
+tablecli-clickhouse = { path = "crates/adapters/tablecli-clickhouse", version = "0.3.1" }
+tablecli-odbc = { path = "crates/adapters/tablecli-odbc", version = "0.3.1" }
+tablecli-postgres = { path = "crates/adapters/tablecli-postgres", version = "0.3.1" }
+tablecli-sqlite = { path = "crates/adapters/tablecli-sqlite", version = "0.3.1" }
+tablecli-sqlserver = { path = "crates/adapters/tablecli-sqlserver", version = "0.3.1" }
+tablecli-store = { path = "crates/tablecli-store", version = "0.3.1" }
+tablecli-plugin = { path = "crates/tablecli-plugin", version = "0.3.1" }
 tablecli-testdb = { path = "crates/tablecli-testdb" }
 
 apple-native-keyring-store = { version = "1", features = ["keychain"] }

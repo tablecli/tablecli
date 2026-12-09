@@ -11,7 +11,10 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-09
+## [0.3.1] - 2026-12-09
+
+The first release with MongoDB: 0.3.0 was tagged but never built (its
+release run skipped every build), so nothing was published under it.
 
 - **MongoDB** (new, experimental), as a plugin, `tablecli-mongodb`, in
   every archive, installer and the Homebrew formula, next to `tablecli`
@@ -66,6 +69,10 @@ new entries go at its top as `### date — title`.
 
 Connections, the state database and saved diagrams are as in 0.2.2; the
 settings file gains one optional key, `status_reports`.
+
+## [0.3.0] - 2026-12-09
+
+Tagged, never built: see 0.3.1, which has the same changes.
 
 ## [0.2.2] - 2026-12-07
 
@@ -280,6 +287,17 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-09 — Version 0.3.1 in place of 0.3.0
+
+The `v0.3.0` tag stays where it is, a version that was never built, and
+its page says so and points here; the release is made again as 0.3.1
+from `main`, with the release notes reworded and CI's new check on them.
+Moving the tag was the other way: it would have kept the number, at the
+price of changing a public tag and deleting a public page, which this
+project doesn't do. Before the tag, the plan the release run will make
+(`dist host --steps=create --tag=v0.3.1`, as far as it runs locally) is
+read for anything a runner would mask.
 
 ### 2026-12-09 — The v0.3.0 tag built nothing: release notes must not look like a secret
 
