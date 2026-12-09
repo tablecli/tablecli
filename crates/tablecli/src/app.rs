@@ -3359,7 +3359,7 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::CopyAs)) {
             use crate::export::CopyFormat;
-            if key.code == KeyCode::Char('i') {
+            if key.code == KeyCode::Char('i') && self.tab_dialect().browser().edits_rows() {
                 self.close_overlay();
                 self.copy_inserts();
                 return;
@@ -3910,13 +3910,27 @@ impl App {
     /// `F` / `:fmt`: formats the selection or the buffer in the dialect of
     /// the tab's connection.
     pub(crate) fn format_sql(&mut self) {
-        let session = self.tabs[self.tab].session.or(self.active);
-        let dialect = session
-            .and_then(|s| self.sessions.get(s))
-            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+        let dialect = self.tab_dialect();
+        if !dialect.formats() {
+            self.status = Some(Outcome::Info(format!(
+                "Formatting is for SQL: {} are left as written",
+                dialect.statements_noun()
+            )));
+            return;
+        }
         if !self.tabs[self.tab].editor.format(dialect) {
             self.status = Some(Outcome::Info("Already formatted".into()));
         }
+    }
+
+    /// The dialect of the current tab's connection (else the active
+    /// one's; ANSI SQL without any).
+    pub(crate) fn tab_dialect(&self) -> tablecli_core::Dialect {
+        self.tabs[self.tab]
+            .session
+            .or(self.active)
+            .and_then(|s| self.sessions.get(s))
+            .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect)
     }
 
     /// Whether the active connection is read-only.

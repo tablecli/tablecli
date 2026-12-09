@@ -237,6 +237,30 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — MongoDB's words, not SQL's, on a MongoDB connection
+
+Going through the app on a MongoDB connection found SQL's words where
+they were wrong, each now said through the dialect, and each the same
+as before on a SQL connection: the editor's placeholder ("Write SQL
+here" → "Write MongoDB statements here", `Dialect::statements_noun`);
+a browsed collection's filter in the results' title (`WHERE / status =
+open` → `filter / status = open`, the `Browser`'s new `filter_label`);
+`:explain analyze` on a write ("EXPLAIN ANALYZE runs the statement" →
+`explain("executionStats") runs the statement`, `Dialect::analyze_name`);
+`F`, which said "Already formatted" of a MongoDB statement it leaves as
+written, now says that formatting is for SQL (`Dialect::formats`); the
+copy menu offered `INSERT` statements of documents, which it no longer
+does where rows aren't written as statements of the dialect; and the
+status reports of a run without the TUI ("Running SQL" → "Running
+MongoDB statements"). `--help` and the messages of `-e`, `-f` and
+piped input, which are the same for every database, say "statements"
+where they said "SQL" (`-e, --execute <STATEMENTS>`: SQL, or MongoDB's
+shell syntax on a MongoDB connection), and `--adapters` says it lists
+plugins too. Left as they are: the action names in the command palette
+("Format SQL", "DDL" for `s`), which name what the action is for
+whatever the connection, and the read-only and production texts, which
+already said MongoDB's words.
+
 ### 2026-12-09 — Completion in the editor on a MongoDB connection
 
 On a MongoDB connection the editor offered SQL's keywords and type

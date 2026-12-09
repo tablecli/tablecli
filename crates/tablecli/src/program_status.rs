@@ -360,8 +360,9 @@ fn write_stderr(report: &Report) {
 /// `working` (from the timer) and the end (from the main thread) come out
 /// in order, and the end only after a `working`.
 struct HeadlessRun {
-    /// What runs, for the messages: the file's name, or `None` for SQL
-    /// given with `-e` or on standard input.
+    /// What runs, for the messages: the file's name, or what the
+    /// statements given with `-e` or on standard input are called (`SQL`,
+    /// `MongoDB statements`; `None` says `SQL`).
     file: Option<String>,
     started: Instant,
     /// `working` was written.

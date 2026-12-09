@@ -687,6 +687,11 @@ impl crate::browse::Browser for Browse {
     fn edits_rows(&self) -> bool {
         false
     }
+
+    /// `find`'s first argument is its filter.
+    fn filter_label(&self) -> &'static str {
+        "filter"
+    }
 }
 
 // ----- lexing -----------------------------------------------------------------------

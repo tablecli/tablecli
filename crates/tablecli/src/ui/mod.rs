@@ -223,12 +223,13 @@ fn draw_editor(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     } else {
         Style::default()
     };
-    let editor = &mut app.tabs[app.tab].editor;
-    editor.set_frame(block, cursor);
-    frame.render_widget(editor.textarea(), area);
     let dialect = app
         .session()
         .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
+    let editor = &mut app.tabs[app.tab].editor;
+    editor.set_frame(block, cursor);
+    editor.set_dialect(dialect);
+    frame.render_widget(editor.textarea(), area);
     let inner = Block::bordered().inner(area);
     app.tabs[app.tab]
         .editor
@@ -309,7 +310,11 @@ fn draw_results(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             parts.push((
                 TITLE_FILTER,
                 vec![Span::styled(
-                    format!("· WHERE / {} ", r.server_filter),
+                    format!(
+                        "· {} / {} ",
+                        app.tab_dialect().browser().filter_label(),
+                        r.server_filter
+                    ),
                     theme.accent,
                 )],
             ));
@@ -2150,13 +2155,17 @@ fn draw_catalog_menu(frame: &mut Frame<'_>, app: &mut App, selected: usize) {
 fn draw_copy_as(frame: &mut Frame<'_>, app: &mut App) {
     use modal::{Modal, Size, hint};
     let (cols, rows) = app.tabs[app.tab].results().selected_block();
-    let choices = [
+    let mut choices = vec![
         ('t', "TSV", "tab-separated, pastes into spreadsheets"),
         ('c', "CSV", "comma-separated, with a header"),
         ('m', "Markdown", "a table for docs and chats"),
         ('j', "JSON", "an array of objects"),
-        ('i', "INSERT", "statements that recreate the rows"),
     ];
+    // Rows written as statements of the connection's dialect (not
+    // MongoDB's yet).
+    if app.tab_dialect().browser().edits_rows() {
+        choices.push(('i', "INSERT", "statements that recreate the rows"));
+    }
     let (_, inner) = Modal::new(
         format!("Copy {}×{} cells as", rows.len(), cols.len()),
         Size::Fit(62, rows_u16(choices.len(), 4)),

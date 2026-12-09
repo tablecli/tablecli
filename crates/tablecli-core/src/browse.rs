@@ -230,9 +230,16 @@ pub trait Browser: Send + Sync {
     }
 
     /// Whether rows edited in the grid are written as statements of this
-    /// dialect. MongoDB's (milestone 35) aren't yet.
+    /// dialect (and copied as such, `INSERT`). MongoDB's (milestone 35)
+    /// aren't yet.
     fn edits_rows(&self) -> bool {
         true
+    }
+
+    /// What the results' title calls a filter the server applies
+    /// (`WHERE / status = open`): the word of this dialect's statements.
+    fn filter_label(&self) -> &'static str {
+        "WHERE"
     }
 }
 

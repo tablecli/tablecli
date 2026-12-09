@@ -565,9 +565,10 @@ impl App {
         };
         // ANALYZE runs the statement: reads only.
         if analyze && tablecli_core::read_only_violation(&sql, dialect).is_some() {
-            self.status = Some(Outcome::Error(
-                "EXPLAIN ANALYZE runs the statement, so only for reads".into(),
-            ));
+            self.status = Some(Outcome::Error(format!(
+                "{} runs the statement, so only for reads",
+                dialect.analyze_name()
+            )));
             return;
         }
         if let Err(e) = explain_sql(dialect, &sql, analyze) {

@@ -199,7 +199,7 @@ fn list_has_comma(words: &[(TokenKind, String)], start: usize) -> bool {
 pub fn format_sql(sql: &str, dialect: Dialect) -> String {
     // Not SQL: left as written (a formatter for the shell's syntax is
     // for later).
-    if dialect == Dialect::MongoDb {
+    if !dialect.formats() {
         return sql.to_owned();
     }
     let tokens = tokenize(sql, dialect);

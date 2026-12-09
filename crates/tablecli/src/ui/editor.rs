@@ -18,6 +18,17 @@ pub(crate) struct Editor {
     /// made again when it moves, and only then.
     revision: u64,
     highlight: Highlight,
+    /// The statements' noun the placeholder names ("Write SQL here").
+    placeholder_for: &'static str,
+}
+
+/// The editor's text when it is empty: what is written there, and how
+/// it runs.
+fn placeholder(noun: &str) -> String {
+    format!(
+        "Write {noun} here — {} runs the statement under the cursor · Esc for commands",
+        crate::actions::run_key_long()
+    )
 }
 
 /// The tokens of the buffer's first lines, kept with the revision and
@@ -42,10 +53,8 @@ struct Highlight {
 impl Editor {
     pub(crate) fn new(theme: &Theme) -> Self {
         let mut textarea = TextArea::default();
-        textarea.set_placeholder_text(format!(
-            "Write SQL here — {} runs the statement under the cursor · Esc for commands",
-            crate::actions::run_key_long()
-        ));
+        let noun = Dialect::Ansi.statements_noun();
+        textarea.set_placeholder_text(placeholder(noun));
         textarea.set_cursor_line_style(Style::default());
         textarea.set_tab_length(4);
         textarea.set_hard_tab_indent(false);
@@ -53,9 +62,20 @@ impl Editor {
             textarea,
             revision: 0,
             highlight: Highlight::default(),
+            placeholder_for: noun,
         };
         editor.apply_theme(theme);
         editor
+    }
+
+    /// Names the statements of `dialect` in the placeholder ("Write
+    /// MongoDB statements here").
+    pub(crate) fn set_dialect(&mut self, dialect: Dialect) {
+        let noun = dialect.statements_noun();
+        if noun != self.placeholder_for {
+            self.textarea.set_placeholder_text(placeholder(noun));
+            self.placeholder_for = noun;
+        }
     }
 
     /// Applies the theme's editor styles (also when the theme changes).

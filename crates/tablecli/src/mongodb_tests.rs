@@ -1422,7 +1422,10 @@ async fn plans_as_trees() {
     let e = plan_of(&mut app, &mut rx, Some(out), true)
         .await
         .expect_err("refused");
-    assert_eq!(e, "EXPLAIN ANALYZE runs the statement, so only for reads");
+    assert_eq!(
+        e,
+        "explain(\"executionStats\") runs the statement, so only for reads"
+    );
     let text = plan_of(&mut app, &mut rx, Some(out), false)
         .await
         .expect("a plan")
@@ -1602,4 +1605,82 @@ async fn completion_from_the_catalog() {
     app.tabs[app.tab].editor.set_text("");
     type_text(&mut app, "select * from or");
     assert!(app.completion.is_none(), "{:?}", app.completion);
+}
+
+/// The screen as text, drawn at 160 by 40.
+fn screen(app: &mut App) -> String {
+    let mut term =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).expect("a terminal");
+    term.draw(|f| crate::ui::draw(f, app)).expect("draw");
+    let b = term.backend().buffer();
+    (0..b.area.height)
+        .map(|y| {
+            (0..b.area.width)
+                .map(|x| b[(x, y)].symbol())
+                .collect::<String>()
+                + "\n"
+        })
+        .collect()
+}
+
+/// What a MongoDB user reads says MongoDB's words, not SQL's: the
+/// editor's placeholder, a browsed collection's filter in the results'
+/// title, `F` (which formats SQL only), the plan run on a write, and the
+/// copy menu (no `INSERT` statements of documents).
+#[tokio::test(flavor = "multi_thread")]
+async fn mongodb_words_not_sqls() {
+    let db = "tablecli_app_words";
+    let Some(server) = server(db).await else {
+        return;
+    };
+    let (mut app, mut rx) = app_on(&server.url, &[]).await;
+    let session = app.active.expect("connected");
+    app.set_focus(Focus::Editor);
+    app.tabs[app.tab].editor.set_text("");
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("Write MongoDB statements here") && !shown.contains("SQL"),
+        "{shown}"
+    );
+
+    let path = tablecli_core::ObjectPath::root()
+        .child(tablecli_core::ObjectKind::Database, db)
+        .child(tablecli_core::ObjectKind::Collection, "orders");
+    app.open_path_in_tab(session, path, "orders".into());
+    idle(&mut app, &mut rx).await;
+    filter(&mut app, "n > 2");
+    idle(&mut app, &mut rx).await;
+    let shown = screen(&mut app);
+    assert!(shown.contains("· filter / n > 2"), "{shown}");
+    assert!(!shown.contains("WHERE"), "{shown}");
+
+    // The copy menu has no INSERT, and `i` there copies nothing.
+    app.overlay = Some(Overlay::CopyAs);
+    let shown = screen(&mut app);
+    assert!(
+        shown.contains("JSON") && !shown.contains("INSERT"),
+        "{shown}"
+    );
+    key(&mut app, KeyCode::Char('i'));
+    assert!(matches!(app.overlay, Some(Overlay::CopyAs)));
+    key(&mut app, KeyCode::Esc);
+
+    app.set_focus(Focus::Editor);
+    app.insert = false;
+    app.tabs[app.tab].editor.set_text("db.orders.find({n: 1})");
+    app.format_sql();
+    assert!(
+        matches!(&app.status, Some(Outcome::Info(m))
+            if m == "Formatting is for SQL: MongoDB statements are left as written"),
+        "{:?}",
+        app.status
+    );
+    app.tabs[app.tab]
+        .editor
+        .set_text("db.runCommand({insert: 'orders', documents: [{}]})");
+    app.explain(true);
+    assert_eq!(
+        error(&app),
+        "explain(\"executionStats\") runs the statement, so only for reads"
+    );
 }

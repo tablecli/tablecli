@@ -38,6 +38,31 @@ pub enum Dialect {
 }
 
 impl Dialect {
+    /// What this dialect's statements are called in what the application
+    /// says ("Write SQL here", "Running SQL"): `SQL`, or `MongoDB
+    /// statements`.
+    pub fn statements_noun(self) -> &'static str {
+        match self {
+            Self::MongoDb => "MongoDB statements",
+            _ => "SQL",
+        }
+    }
+
+    /// What running a statement for its plan is called in this dialect:
+    /// `EXPLAIN ANALYZE`, or MongoDB's `explain("executionStats")`.
+    pub fn analyze_name(self) -> &'static str {
+        match self {
+            Self::MongoDb => "explain(\"executionStats\")",
+            _ => "EXPLAIN ANALYZE",
+        }
+    }
+
+    /// Whether [`crate::format_sql`] formats this dialect's statements
+    /// (MongoDB's are left as written).
+    pub fn formats(self) -> bool {
+        self != Self::MongoDb
+    }
+
     /// Quotes an identifier, escaping embedded quote characters.
     pub fn quote_ident(self, name: &str) -> String {
         if self == Self::SqlServer {

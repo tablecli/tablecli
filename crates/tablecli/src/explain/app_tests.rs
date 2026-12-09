@@ -149,9 +149,10 @@ async fn analyze_of_a_write_is_refused_on_every_database() {
             s.settle().await;
             assert_eq!(
                 s.app.status,
-                Some(Outcome::Error(
-                    "EXPLAIN ANALYZE runs the statement, so only for reads".into()
-                )),
+                Some(Outcome::Error(format!(
+                    "{} runs the statement, so only for reads",
+                    adapter.info().dialect.analyze_name()
+                ))),
                 "{id}: {write}"
             );
             assert!(sent(&log).is_empty(), "{id}: {write}: {:?}", sent(&log));

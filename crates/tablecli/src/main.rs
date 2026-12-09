@@ -86,14 +86,15 @@ struct Cli {
     #[arg(long, value_name = "ROWS")]
     limit: Option<u64>,
 
-    /// Run SQL without the TUI and print the results (`-` reads stdin).
-    /// Needs a target. SQL piped in (`echo "select 1" | tablecli db`,
-    /// `tablecli db < run.sql`) runs the same way, without -e or -f.
-    #[arg(short = 'e', long, value_name = "SQL", conflicts_with = "file")]
+    /// Run statements without the TUI and print the results (`-` reads
+    /// stdin): SQL, or MongoDB's shell syntax on a MongoDB connection.
+    /// Needs a target. Statements piped in (`echo "select 1" | tablecli
+    /// db`, `tablecli db < run.sql`) run the same way, without -e or -f.
+    #[arg(short = 'e', long, value_name = "STATEMENTS", conflicts_with = "file")]
     execute: Option<String>,
 
-    /// Run a SQL file without the TUI and print the results (`-` reads
-    /// stdin).
+    /// Run a file of statements without the TUI and print the results
+    /// (`-` reads stdin).
     #[arg(short = 'f', long, value_name = "PATH")]
     file: Option<std::path::PathBuf>,
 
@@ -102,7 +103,7 @@ struct Cli {
     #[arg(long, requires = "sql_input")]
     password_stdin: bool,
 
-    /// Output of -e/-f and of SQL piped in: table (default on a
+    /// Output of -e/-f and of statements piped in: table (default on a
     /// terminal), csv (default when piped), tsv, json or jsonl.
     #[arg(long, value_name = "FORMAT")]
     format: Option<headless::OutputFormat>,
@@ -122,7 +123,7 @@ struct Cli {
     #[arg(long)]
     read_only: bool,
 
-    /// List compiled-in adapters and exit.
+    /// List the adapters, built in and plugins found, and exit.
     #[arg(long)]
     adapters: bool,
 
@@ -484,7 +485,7 @@ fn main() -> ExitCode {
         return headless_main(cli, target, &all, startup.map(|(sql, _)| sql), piped);
     }
     if cli.format.is_some() {
-        eprintln!("tablecli: --format is for SQL run with -e, -f or piped in");
+        eprintln!("tablecli: --format is for statements run with -e, -f or piped in");
         return ExitCode::FAILURE;
     }
     {
@@ -492,7 +493,7 @@ fn main() -> ExitCode {
         if !std::io::stdout().is_terminal() {
             eprintln!(
                 "tablecli: the interface needs a terminal on standard output; \
-                 to run SQL without one, use -e, -f or pipe the SQL in"
+                 to run statements without one, use -e, -f or pipe them in"
             );
             return ExitCode::FAILURE;
         }
@@ -623,7 +624,7 @@ fn headless_main(
     let Some(target) = target else {
         if piped {
             eprintln!(
-                "tablecli: standard input isn't a terminal, so tablecli runs it as SQL, \
+                "tablecli: standard input isn't a terminal, so tablecli runs what it holds, \
                  which needs a target: a saved connection, a file or a URL \
                  (echo \"select 1\" | tablecli TARGET)"
             );
@@ -666,8 +667,8 @@ fn headless_main(
     if cli.password_stdin {
         if cli.execute.as_deref() == Some("-") || file_is_stdin {
             eprintln!(
-                "tablecli: --password-stdin and SQL on stdin both read stdin; \
-                 use -f FILE for the SQL"
+                "tablecli: --password-stdin and statements on stdin both read stdin; \
+                 use -f FILE for the statements"
             );
             return ExitCode::FAILURE;
         }
@@ -728,7 +729,7 @@ fn headless_main(
         use std::io::IsTerminal;
         if std::io::stdout().is_terminal() || std::io::stderr().is_terminal() {
             eprintln!(
-                "tablecli: nothing to run: standard input isn't a terminal and holds no SQL \
+                "tablecli: nothing to run: standard input isn't a terminal and holds no statements \
                  (the interface needs a terminal on standard input)"
             );
         }
@@ -762,7 +763,9 @@ fn headless_main(
         .as_deref()
         .filter(|_| cli.execute.is_none() && !file_is_stdin)
         .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned());
+        .map(|n| n.to_string_lossy().into_owned())
+        // Else what the statements are called: SQL, MongoDB statements.
+        .or_else(|| Some(target.adapter.info().dialect.statements_noun().to_owned()));
     let reports = program_status::Headless::start(
         program_status::reports_on(settings.status_reports()),
         file,
