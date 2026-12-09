@@ -19,7 +19,7 @@ publish-jobs = ["homebrew"]
 formula = "tablecli"
 install-path = "CARGO_HOME"
 install-updater = false
-pr-run-mode = "plan"
+pr-run-mode = "upload"
 # Reuse compiled dependencies (DuckDB, AWS SDK) between release builds.
 cache-builds = true
 
