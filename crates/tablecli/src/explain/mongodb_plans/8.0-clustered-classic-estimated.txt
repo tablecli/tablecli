@@ -1,0 +1,3 @@
+clustered scan by _id (CLUSTERED_IXSCAN)  (_id from 100 · _id to 200)
+
+Engine: classic

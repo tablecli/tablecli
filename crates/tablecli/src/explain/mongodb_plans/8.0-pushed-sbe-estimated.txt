@@ -1,0 +1,5 @@
+sorts in memory (SORT)  (by {total: -1} · limit 5)
+└─ fetches the documents (FETCH)
+   └─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status ["returned", "returned"])
+
+Engine: slot-based

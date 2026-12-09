@@ -1,0 +1,73 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "D1AB3B65",
+  "planCacheShapeHash": "D1AB3B65",
+  "planCacheKey": "BDECC4D3",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "SORT",
+   "sortPattern": {
+    "total": -1
+   },
+   "memLimit": 104857600,
+   "limitAmount": 10,
+   "type": "simple",
+   "inputStage": {
+    "stage": "FETCH",
+    "inputStage": {
+     "stage": "IXSCAN",
+     "keyPattern": {
+      "status": 1
+     },
+     "indexName": "status_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "status": []
+     },
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "status": [
+       "[\"returned\", \"returned\"]"
+      ]
+     }
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "166616264F6C68FF177FE30B963CC7DB9DBB30A2FD4186A4EED621E87A161B6E",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "status": "returned"
+  },
+  "sort": {
+   "total": -1
+  },
+  "limit": 10,
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

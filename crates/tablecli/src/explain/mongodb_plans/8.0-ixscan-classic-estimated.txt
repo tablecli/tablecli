@@ -1,0 +1,4 @@
+fetches the documents (FETCH)
+└─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status ["returned", "returned"])
+
+Engine: classic

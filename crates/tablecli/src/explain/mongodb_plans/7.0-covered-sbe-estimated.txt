@@ -1,0 +1,4 @@
+covered projection, from the index alone (PROJECTION_COVERED)  ({_id: false, status: true})
+└─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status ["returned", "returned"])
+
+Engine: slot-based

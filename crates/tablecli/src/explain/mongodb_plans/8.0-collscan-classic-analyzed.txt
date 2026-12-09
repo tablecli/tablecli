@@ -1,0 +1,6 @@
+Reads 20,000 documents to return 40: an index on `total` would help
+
+reads every document (COLLSCAN)  (0 ms · 40 returned · 20000 documents examined · filter {total: {$gt: 998}})  ◀ most work
+
+Execution time: 4 ms
+Engine: classic

@@ -1,0 +1,221 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.orders",
+     "indexFilterSet": false,
+     "parsedQuery": {
+      "status": {
+       "$eq": "returned"
+      }
+     },
+     "queryHash": "925138F6",
+     "planCacheKey": "54A06270",
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "winningPlan": {
+      "stage": "PROJECTION_DEFAULT",
+      "transformBy": {
+       "customer.city": 1,
+       "customer_id": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "FETCH",
+       "inputStage": {
+        "stage": "IXSCAN",
+        "keyPattern": {
+         "status": 1
+        },
+        "indexName": "status_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+         "status": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+         "status": [
+          "[\"returned\", \"returned\"]"
+         ]
+        }
+       }
+      }
+     },
+     "rejectedPlans": []
+    },
+    "executionStats": {
+     "executionSuccess": true,
+     "nReturned": 400,
+     "executionTimeMillis": 5,
+     "totalKeysExamined": 400,
+     "totalDocsExamined": 400,
+     "executionStages": {
+      "stage": "PROJECTION_DEFAULT",
+      "nReturned": 400,
+      "executionTimeMillisEstimate": 1,
+      "works": 401,
+      "advanced": 400,
+      "needTime": 0,
+      "needYield": 0,
+      "saveState": 1,
+      "restoreState": 1,
+      "isEOF": 1,
+      "transformBy": {
+       "customer.city": 1,
+       "customer_id": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "FETCH",
+       "nReturned": 400,
+       "executionTimeMillisEstimate": 1,
+       "works": 401,
+       "advanced": 400,
+       "needTime": 0,
+       "needYield": 0,
+       "saveState": 1,
+       "restoreState": 1,
+       "isEOF": 1,
+       "docsExamined": 400,
+       "alreadyHasObj": 0,
+       "inputStage": {
+        "stage": "IXSCAN",
+        "nReturned": 400,
+        "executionTimeMillisEstimate": 1,
+        "works": 401,
+        "advanced": 400,
+        "needTime": 0,
+        "needYield": 0,
+        "saveState": 1,
+        "restoreState": 1,
+        "isEOF": 1,
+        "keyPattern": {
+         "status": 1
+        },
+        "indexName": "status_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+         "status": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+         "status": [
+          "[\"returned\", \"returned\"]"
+         ]
+        },
+        "keysExamined": 400,
+        "seeks": 1,
+        "dupsTested": 0,
+        "dupsDropped": 0
+       }
+      }
+     }
+    }
+   },
+   "nReturned": 400,
+   "executionTimeMillisEstimate": 1
+  },
+  {
+   "$lookup": {
+    "from": "customers",
+    "as": "customer",
+    "localField": "customer_id",
+    "foreignField": "_id",
+    "unwinding": {
+     "preserveNullAndEmptyArrays": false
+    }
+   },
+   "totalDocsExamined": 400,
+   "totalKeysExamined": 400,
+   "collectionScans": 0,
+   "indexesUsed": [
+    "_id_"
+   ],
+   "nReturned": 400,
+   "executionTimeMillisEstimate": 6
+  },
+  {
+   "$group": {
+    "_id": "$customer.city",
+    "n": {
+     "$sum": {
+      "$const": 1
+     }
+    }
+   },
+   "maxAccumulatorMemoryUsageBytes": {
+    "n": 80
+   },
+   "totalOutputDataSizeBytes": 245,
+   "usedDisk": false,
+   "spills": 0,
+   "nReturned": 1,
+   "executionTimeMillisEstimate": 6
+  },
+  {
+   "$sort": {
+    "sortKey": {
+     "n": -1
+    }
+   },
+   "totalDataSizeSortedBytesEstimate": 253,
+   "usedDisk": false,
+   "spills": 0,
+   "nReturned": 1,
+   "executionTimeMillisEstimate": 6
+  }
+ ],
+ "serverInfo": {
+  "port": 27017,
+  "version": "6.0.28",
+  "gitVersion": "ef888a6df901622004aeb4b7362e007b8c4299da"
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "status": "returned"
+    }
+   },
+   {
+    "$lookup": {
+     "from": "customers",
+     "localField": "customer_id",
+     "foreignField": "_id",
+     "as": "customer"
+    }
+   },
+   {
+    "$unwind": "$customer"
+   },
+   {
+    "$group": {
+     "_id": "$customer.city",
+     "n": {
+      "$sum": 1
+     }
+    }
+   },
+   {
+    "$sort": {
+     "n": -1
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

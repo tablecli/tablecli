@@ -1226,3 +1226,262 @@ async fn a_collections_structure() {
         "{kind:?}"
     );
 }
+
+/// Explains the statement under the cursor (`X`, or `:explain analyze`)
+/// and waits for the plan: its title and text, or the error.
+async fn plan_of(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<Msg>,
+    statement: Option<&str>,
+    analyze: bool,
+) -> Result<(String, String), String> {
+    app.overlay = None;
+    app.status = None;
+    app.set_focus(Focus::Editor);
+    if let Some(statement) = statement {
+        app.tabs[app.tab].editor.set_text(statement);
+        app.tabs[app.tab].editor.jump_to(0, 0);
+    }
+    key(app, KeyCode::Esc);
+    if analyze {
+        key(app, KeyCode::Char(':'));
+        for c in "explain analyze".chars() {
+            key(app, KeyCode::Char(c));
+        }
+        key(app, KeyCode::Enter);
+    } else {
+        key(app, KeyCode::Char('X'));
+    }
+    until(app, rx, "the plan", |a| {
+        matches!(&a.overlay, Some(Overlay::Cell { .. }))
+            || matches!(a.status, Some(Outcome::Error(_)))
+    })
+    .await;
+    match &app.overlay {
+        Some(Overlay::Cell {
+            title, text, kind, ..
+        }) => {
+            assert_eq!(*kind, crate::app::CellKind::Plan);
+            Ok((title.clone(), text.clone()))
+        }
+        _ => Err(error(app)),
+    }
+}
+
+/// Plans through the app: `X` on a find that reads every document and on
+/// one an index answers, `:explain analyze` on a find and on an aggregate,
+/// a count and a distinct; the refusal of an analysed `$out`, whose plan
+/// alone writes nothing; and `X` on a browsed collection's statement, as
+/// `s` and `/` wrote it.
+#[tokio::test(flavor = "multi_thread")]
+async fn plans_as_trees() {
+    let db = "tablecli_app_plans";
+    let Some(server) = server(db).await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let parsed = adapter.parse_target(&server.url).expect("a URL");
+    let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
+    let conn = adapter
+        .connect(config.expect("config"))
+        .await
+        .expect("connect");
+    let docs: Vec<String> = (1..=2000)
+        .map(|i| {
+            let status = if i % 50 == 0 { "returned" } else { "open" };
+            format!(
+                "{{_id: {i}, status: '{status}', total: {}, customer: {}}}",
+                i % 100,
+                i % 7
+            )
+        })
+        .collect();
+    exec(&*conn, &format!("{{drop: 'orders', $db: '{db}'}}")).await;
+    exec(
+        &*conn,
+        &format!(
+            "{{insert: 'orders', $db: '{db}', documents: [{}]}}",
+            docs.join(", ")
+        ),
+    )
+    .await;
+    exec(
+        &*conn,
+        &format!(
+            "{{createIndexes: 'orders', $db: '{db}', indexes: [{{key: {{status: 1}}, name: 'status_1'}}]}}"
+        ),
+    )
+    .await;
+    let (mut app, mut rx) = app_on(&server.url, &[("database", db)]).await;
+
+    // A collection scan, its plan alone: nothing marked, no figures.
+    let scan = "db.orders.find({total: {$gt: 98}})";
+    let (title, text) = plan_of(&mut app, &mut rx, Some(scan), false)
+        .await
+        .expect("a plan");
+    assert_eq!(title, "Plan");
+    assert_eq!(
+        text,
+        "reads every document (COLLSCAN)  (filter {total: {$gt: 98}})\n\nEngine: classic"
+    );
+    // Run: what it read, and the index that would help.
+    let (title, text) = plan_of(&mut app, &mut rx, None, true)
+        .await
+        .expect("a plan");
+    assert_eq!(title, "Plan (analyzed)");
+    assert!(
+        text.starts_with(
+            "Reads 2,000 documents to return 20: an index on `total` would help\n\n\
+             reads every document (COLLSCAN)  ("
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            " · 20 returned · 2000 documents examined · filter {total: {$gt: 98}})  ◀ most work"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\n\nExecution time: "), "{text}");
+
+    // An index scan with a fetch and a sort, among several statements.
+    let text = plan_of(
+        &mut app,
+        &mut rx,
+        Some("db.orders.find({status: 'returned'}).sort({total: -1});\n// next\ndb.orders.find()"),
+        false,
+    )
+    .await
+    .expect("a plan")
+    .1;
+    assert_eq!(
+        text,
+        "sorts in memory (SORT)  (by {total: -1})\n\
+         └─ fetches the documents (FETCH)\n   \
+            └─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status [\"returned\", \"returned\"])\n\n\
+         Engine: classic"
+    );
+
+    // An aggregate, run: each stage's figures, the heaviest marked.
+    let (title, text) = plan_of(
+        &mut app,
+        &mut rx,
+        Some("db.orders.aggregate([{$match: {status: 'returned'}}, {$group: {_id: '$customer', n: {$sum: 1}}}])"),
+        true,
+    )
+    .await
+    .expect("a plan");
+    assert_eq!(title, "Plan (analyzed)");
+    let steps: Vec<&str> = text.lines().collect();
+    assert!(steps[0].starts_with("groups ("), "{text}");
+    assert!(steps[0].contains(" · 7 returned"), "{text}");
+    assert!(
+        text.contains("index scan (IXSCAN) on status_1  ("),
+        "{text}"
+    );
+    assert!(
+        text.contains(" · 40 returned · 40 keys examined · "),
+        "{text}"
+    );
+    assert_eq!(text.matches("◀ most work").count().min(1), 1, "{text}");
+
+    // Counts and a distinct.
+    for (statement, words) in [
+        (
+            "db.orders.countDocuments({status: 'returned'})",
+            "counts index keys (COUNT_SCAN) on status_1",
+        ),
+        (
+            "db.orders.estimatedDocumentCount()",
+            "count from the collection's metadata (RECORD_STORE_FAST_COUNT)",
+        ),
+        ("db.orders.find({status: 'open'}).count()", "counts (COUNT)"),
+        (
+            "db.orders.distinct('status')",
+            "distinct values from the index (DISTINCT_SCAN) on status_1",
+        ),
+    ] {
+        for analyze in [false, true] {
+            let text = plan_of(&mut app, &mut rx, Some(statement), analyze)
+                .await
+                .unwrap_or_else(|e| panic!("{statement}: {e}"));
+            assert!(text.1.contains(words), "{statement}: {}", text.1);
+        }
+    }
+
+    // What has no plan says so; an analysed `$out` is refused before
+    // anything is sent, and its plan alone writes nothing.
+    let e = plan_of(&mut app, &mut rx, Some("db.orders.getIndexes()"), false)
+        .await
+        .expect_err("no plan");
+    assert!(
+        e.starts_with("`getIndexes` has no plan: find, aggregate"),
+        "{e}"
+    );
+    let out = "db.orders.aggregate([{$match: {}}, {$out: 'copied'}])";
+    let e = plan_of(&mut app, &mut rx, Some(out), true)
+        .await
+        .expect_err("refused");
+    assert_eq!(e, "EXPLAIN ANALYZE runs the statement, so only for reads");
+    let text = plan_of(&mut app, &mut rx, Some(out), false)
+        .await
+        .expect("a plan")
+        .1;
+    assert!(
+        text.starts_with("writes the documents to copied ($out)"),
+        "{text}"
+    );
+    let (sink, mut rows) = RowSink::channel(None);
+    let drain = tokio::spawn(async move {
+        let mut n = 0;
+        while let Some(ev) = rows.recv().await {
+            if let tablecli_core::ResultEvent::Rows(r) = ev {
+                n += r.len();
+            }
+        }
+        n
+    });
+    conn.execute(
+        &format!("{{listCollections: 1, $db: '{db}', filter: {{name: 'copied'}}}}"),
+        sink,
+    )
+    .await
+    .expect("listCollections");
+    assert_eq!(drain.await.expect("drained"), 0, "nothing was written");
+
+    // A browsed collection: the statement `/` and `s` wrote.
+    let session = app.active.expect("connected");
+    app.overlay = None;
+    app.open_path_in_tab(
+        session,
+        tablecli_core::ObjectPath::root()
+            .child(tablecli_core::ObjectKind::Database, db)
+            .child(tablecli_core::ObjectKind::Collection, "orders"),
+        "orders".into(),
+    );
+    idle(&mut app, &mut rx).await;
+    filter(&mut app, "status = returned");
+    idle(&mut app, &mut rx).await;
+    let total = column(&app, "total");
+    app.tabs[app.tab].streaming().jump_col(total);
+    key(&mut app, KeyCode::Char('s'));
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        editor(&app),
+        "db.orders.find({status: \"returned\"}).sort({total: 1}).limit(1001);"
+    );
+    let text = plan_of(&mut app, &mut rx, None, false)
+        .await
+        .expect("a plan")
+        .1;
+    assert!(
+        text.starts_with("sorts in memory (SORT)  (by {total: 1} · limit 1001)\n"),
+        "{text}"
+    );
+    assert!(text.contains("index scan (IXSCAN) on status_1"), "{text}");
+    // The editor is as it was: the explain was sent, not written.
+    assert_eq!(
+        editor(&app),
+        "db.orders.find({status: \"returned\"}).sort({total: 1}).limit(1001);"
+    );
+}

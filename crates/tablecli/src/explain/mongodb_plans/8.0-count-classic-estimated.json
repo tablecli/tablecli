@@ -1,0 +1,63 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "5D6543D9",
+  "planCacheShapeHash": "5D6543D9",
+  "planCacheKey": "BA4EE208",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "COUNT",
+   "inputStage": {
+    "stage": "COUNT_SCAN",
+    "keyPattern": {
+     "status": 1
+    },
+    "indexName": "status_1",
+    "isMultiKey": false,
+    "multiKeyPaths": {
+     "status": []
+    },
+    "isUnique": false,
+    "isSparse": false,
+    "isPartial": false,
+    "indexVersion": 2,
+    "indexBounds": {
+     "startKey": {
+      "status": "returned"
+     },
+     "startKeyInclusive": true,
+     "endKey": {
+      "status": "returned"
+     },
+     "endKeyInclusive": true
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "command": {
+  "count": "orders",
+  "query": {
+   "status": "returned"
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

@@ -1,0 +1,110 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "$or": [
+    {
+     "customer_id": {
+      "$eq": 7
+     }
+    },
+    {
+     "status": {
+      "$eq": "returned"
+     }
+    }
+   ]
+  },
+  "indexFilterSet": false,
+  "queryHash": "193C7277",
+  "planCacheShapeHash": "193C7277",
+  "planCacheKey": "7948619E",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "SUBPLAN",
+   "inputStage": {
+    "stage": "FETCH",
+    "inputStage": {
+     "stage": "OR",
+     "inputStages": [
+      {
+       "stage": "IXSCAN",
+       "keyPattern": {
+        "status": 1
+       },
+       "indexName": "status_1",
+       "isMultiKey": false,
+       "multiKeyPaths": {
+        "status": []
+       },
+       "isUnique": false,
+       "isSparse": false,
+       "isPartial": false,
+       "indexVersion": 2,
+       "direction": "forward",
+       "indexBounds": {
+        "status": [
+         "[\"returned\", \"returned\"]"
+        ]
+       }
+      },
+      {
+       "stage": "IXSCAN",
+       "keyPattern": {
+        "customer_id": 1,
+        "total": -1
+       },
+       "indexName": "customer_id_1_total_-1",
+       "isMultiKey": false,
+       "multiKeyPaths": {
+        "customer_id": [],
+        "total": []
+       },
+       "isUnique": false,
+       "isSparse": false,
+       "isPartial": false,
+       "indexVersion": 2,
+       "direction": "forward",
+       "indexBounds": {
+        "customer_id": [
+         "[7, 7]"
+        ],
+        "total": [
+         "[MaxKey, MinKey]"
+        ]
+       }
+      }
+     ]
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "31B7CE25C65C5FBF201058EF4887DF48BA842860105B450DDBAC89C2ACC73593",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "$or": [
+    {
+     "status": "returned"
+    },
+    {
+     "customer_id": 7
+    }
+   ]
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

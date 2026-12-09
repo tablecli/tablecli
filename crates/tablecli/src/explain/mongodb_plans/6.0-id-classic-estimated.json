@@ -1,0 +1,34 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "_id": {
+    "$eq": 123
+   }
+  },
+  "queryHash": "740C02B0",
+  "planCacheKey": "E351FFEC",
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "stage": "IDHACK"
+  },
+  "rejectedPlans": []
+ },
+ "command": {
+  "find": "orders",
+  "filter": {
+   "_id": 123
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "6.0.28",
+  "gitVersion": "ef888a6df901622004aeb4b7362e007b8c4299da"
+ },
+ "ok": 1
+}

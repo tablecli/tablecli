@@ -1,0 +1,59 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "queryHash": "07AE3385",
+  "planCacheKey": "ADFF0A7D",
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "stage": "COUNT",
+   "inputStage": {
+    "stage": "COUNT_SCAN",
+    "keyPattern": {
+     "status": 1
+    },
+    "indexName": "status_1",
+    "isMultiKey": false,
+    "multiKeyPaths": {
+     "status": []
+    },
+    "isUnique": false,
+    "isSparse": false,
+    "isPartial": false,
+    "indexVersion": 2,
+    "indexBounds": {
+     "startKey": {
+      "status": "returned"
+     },
+     "startKeyInclusive": true,
+     "endKey": {
+      "status": "returned"
+     },
+     "endKeyInclusive": true
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "command": {
+  "count": "orders",
+  "query": {
+   "status": "returned"
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "6.0.28",
+  "gitVersion": "ef888a6df901622004aeb4b7362e007b8c4299da"
+ },
+ "ok": 1
+}

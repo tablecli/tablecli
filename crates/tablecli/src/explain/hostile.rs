@@ -6,7 +6,7 @@
 
 use tablecli_core::{Dialect, Value};
 
-use super::{mariadb_text, plan_text, showplan, tree_text};
+use super::{mariadb_text, mongodb, mongodb_text, plan_text, showplan, tree_text};
 
 /// The stack of a tokio worker thread, where plans are read.
 const WORKER_STACK: usize = 2 * 1024 * 1024;
@@ -378,4 +378,107 @@ fn a_plan_five_hundred_levels_deep_draws_or_is_refused() {
     );
     let refused = on_worker_stack(move || showplan_text(&xml, false));
     assert_eq!(refused, Err("the plan is nested too deeply".into()));
+}
+
+const MONGODB_PLAN: &str = include_str!("mongodb_plans/7.0-lookup-classic-analyzed.json");
+const MONGODB_FIND: &str = include_str!("mongodb_plans/8.0-ixsort-sbe-analyzed.json");
+
+/// MongoDB replies of another shape (another database's plan, not a
+/// document, a part missing, the wrong type where a stage should be, a
+/// sharded plan, which isn't read) are shown indented as they came; one
+/// cut short as it came.
+#[test]
+fn mongodb_replies_of_another_shape_are_shown_as_text() {
+    for json in [
+        PG_PLAN,
+        MARIADB_PLAN,
+        "[]",
+        "42",
+        "\"COLLSCAN\"",
+        "null",
+        "{}",
+        r#"{"queryPlanner": []}"#,
+        r#"{"queryPlanner": {"winningPlan": "COLLSCAN"}}"#,
+        r#"{"queryPlanner": {"rejectedPlans": []}}"#,
+        r#"{"stages": {"$cursor": {}}}"#,
+        r#"{"stages": [1, 2]}"#,
+        r#"{"stages": [{"nReturned": 1}]}"#,
+        r#"{"stages": [{"$cursor": {"queryPlanner": {}}}, {"$group": {"_id": 1}}]}"#,
+        r#"{"queryPlanner": {"winningPlan": {"stage": "SHARD_MERGE", "shards": [
+            {"shardName": "s0", "winningPlan": {"stage": "COLLSCAN"}}]}}}"#,
+    ] {
+        for analyze in [false, true] {
+            let text = mongodb_text(json, analyze);
+            assert_eq!(text, mongodb::indented(json), "{json}");
+            assert!(!text.contains('◀'), "{json}");
+        }
+    }
+    // Indented, its members in their order.
+    assert_eq!(
+        mongodb::indented(r#"{"b": [1, {"a": "x"}], "a": {}}"#),
+        "{\n  \"b\": [\n    1,\n    {\n      \"a\": \"x\"\n    }\n  ],\n  \"a\": {}\n}"
+    );
+    for json in [MONGODB_PLAN, MONGODB_FIND] {
+        let cut = half(json);
+        for analyze in [false, true] {
+            assert_eq!(mongodb_text(cut, analyze), cut);
+            assert_eq!(mongodb_text("", analyze), "");
+        }
+    }
+}
+
+/// Figures missing or of the wrong type, a stage without a name, inputs
+/// that aren't stages: the tree is drawn with what there is.
+#[test]
+fn mongodb_plans_with_parts_missing_are_drawn() {
+    let json = r#"{"queryPlanner": {"winningPlan": {"inputStage": {"stage": "IXSCAN",
+        "indexName": 7, "keyPattern": [], "indexBounds": {"a": "everything"}},
+        "inputStages": [1, "two", null, {"stage": "FETCH", "filter": {"$numberLong": "x"}}]}},
+        "executionStats": {"nReturned": "many", "executionStages": {"stage": "COLLSCAN",
+        "nReturned": {"$numberLong": "5"}, "docsExamined": {"$numberDouble": "NaN"},
+        "executionTimeMillisEstimate": -3}}}"#;
+    assert_eq!(
+        mongodb_text(json, false),
+        "a stage without a name\n\
+         ├─ index scan (IXSCAN)  (bounds a \"everything\")\n\
+         └─ fetches the documents (FETCH)  (filter {$numberLong: \"x\"})\n\n\
+         Engine: classic"
+    );
+    // Analysed, the stages that ran are drawn, their figures as given.
+    assert_eq!(
+        mongodb_text(json, true),
+        "reads every document (COLLSCAN)  (-3 ms · 5 returned · NaN documents examined)\n\n\
+         Engine: classic"
+    );
+}
+
+/// A pipeline longer than the readers draw is shown as text; one as long
+/// as they draw, over a plan as deep as JSON is read, draws on a worker's
+/// stack, its last stage at the top.
+#[test]
+fn long_mongodb_pipelines_draw_or_are_shown_as_text() {
+    let deep = format!(
+        "{}{{\"stage\": \"COLLSCAN\"}}{}",
+        r#"{"stage": "FETCH", "inputStage": "#.repeat(60),
+        "}".repeat(60)
+    );
+    let pipeline = |stages: usize| {
+        let stage = r#"{"$match": {"a": 1}, "nReturned": 1, "executionTimeMillisEstimate": 1}"#;
+        format!(
+            r#"{{"stages": [{{"$cursor": {{"queryPlanner": {{"winningPlan": {deep}}}}}}}, {}]}}"#,
+            vec![stage; stages].join(", ")
+        )
+    };
+    let json = pipeline(700);
+    let text = on_worker_stack(move || mongodb_text(&json, true));
+    assert!(
+        text.starts_with("filters ($match)  (1 ms · 1 returned · {a: 1})"),
+        "{}",
+        half(&text)
+    );
+    assert_eq!(text.matches("reads every document").count(), 1);
+    assert_eq!(text.matches("◀ most work").count(), 1);
+    let json = pipeline(5_000);
+    let shown = mongodb::indented(&json);
+    assert_eq!(on_worker_stack(move || mongodb_text(&json, true)), shown);
 }

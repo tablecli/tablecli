@@ -237,6 +237,32 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A MongoDB statement's plan as a tree
+
+`X` on a `find`, an `aggregate`, a count or a `distinct` now draws the
+plan the server chose as the tree the SQL databases have, each stage in
+words with the server's name beside it (`reads every document
+(COLLSCAN)`, `index scan (IXSCAN) on status_1` with its keys and bounds,
+`sorts in memory (SORT)` with its key and limit, an aggregation's
+`$group`, `$lookup` with the collection it reads, …); a stage not known
+is drawn with its name and its fields. `:explain analyze` runs it with
+`executionStats` and gives each stage the documents returned, the
+documents and keys examined and the time, the stage with the most time
+of its own marked (the most documents and keys examined when no stage
+took a millisecond), and a line above the tree when a collection scan
+reads many documents to return few (`Reads 20,000 documents to return
+40: an index on `total` would help`, the index named only when the plan
+allows saying it). The engine (classic or slot-based) and how many
+other plans the server rejected are said below the tree. The guard still
+refuses `:explain analyze` of a statement that writes (`$out`,
+`$merge`); `X` on one draws its plan and writes nothing. The adapter
+returns the explain reply as one row and the app reads it, so it works
+the same through the plugin; sharded plans, not captured, are shown as
+text, as is a reply of a shape not read. Read from 98 plans captured
+from MongoDB 6.0, 7.0 and 8.0 in both engines' formats, kept as fixtures
+with the tree each draws. See
+[ADR 0027](docs/decisions/0027-mongodb-plans.md).
+
 ### 2026-12-09 — Core writes the statement that explains a MongoDB statement
 
 `tablecli_core::mongo::explain_statement` turns the statement under the

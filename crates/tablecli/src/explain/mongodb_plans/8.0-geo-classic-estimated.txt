@@ -1,0 +1,3 @@
+nearest first (GEO_NEAR_2DSPHERE) on loc_2dsphere  (keys {loc: "2dsphere"})
+
+Engine: classic

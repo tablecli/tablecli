@@ -1,0 +1,158 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {},
+  "queryHash": "4B1518D9",
+  "planCacheKey": "AEE31902",
+  "optimizationTimeMillis": 0,
+  "optimizedPipeline": true,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "queryPlan": {
+    "stage": "GROUP",
+    "planNodeId": 3,
+    "inputStage": {
+     "stage": "COLLSCAN",
+     "planNodeId": 1,
+     "filter": {},
+     "direction": "forward"
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s14 env: { s1 = TimeZoneDatabase(Asia/Macao...Pacific/Auckland) (timeZoneDB), s3 = 1796773857341 (NOW), s2 = Nothing (SEARCH_META) }",
+    "stages": "[3] project [s14 = newBsonObj(\"_id\", s8, \"n\", s9, \"total\", s13)] \n[3] project [s13 = doubleDoubleSumFinalize(s11)] \n[3] group [s8] [s9 = sum(1), s11 = aggDoubleDoubleSum(s5)] spillSlots[s10, s12] mergingExprs[sum(s10), aggMergeDoubleDoubleSums(s12)] \n[3] project [s8 = (s4 ?: null)] \n[1] scan s6 s7 none none none none lowPriority [s4 = status, s5 = total] @\"91e9702f-d451-4144-9213-02caae4699c3\" true false "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 4,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 20000,
+  "executionStages": {
+   "stage": "project",
+   "planNodeId": 3,
+   "nReturned": 5,
+   "executionTimeMillisEstimate": 4,
+   "opens": 1,
+   "closes": 1,
+   "saveState": 20,
+   "restoreState": 20,
+   "isEOF": 1,
+   "projections": {
+    "14": "newBsonObj(\"_id\", s8, \"n\", s9, \"total\", s13) "
+   },
+   "inputStage": {
+    "stage": "project",
+    "planNodeId": 3,
+    "nReturned": 5,
+    "executionTimeMillisEstimate": 4,
+    "opens": 1,
+    "closes": 1,
+    "saveState": 20,
+    "restoreState": 20,
+    "isEOF": 1,
+    "projections": {
+     "13": "doubleDoubleSumFinalize(s11) "
+    },
+    "inputStage": {
+     "stage": "group",
+     "planNodeId": 3,
+     "nReturned": 5,
+     "executionTimeMillisEstimate": 4,
+     "opens": 1,
+     "closes": 1,
+     "saveState": 20,
+     "restoreState": 20,
+     "isEOF": 1,
+     "groupBySlots": [
+      8
+     ],
+     "expressions": {
+      "9": "sum(1) ",
+      "11": "aggDoubleDoubleSum(s5) ",
+      "initExprs": {
+       "9": null,
+       "11": null
+      }
+     },
+     "mergingExprs": {
+      "10": "sum(s10) ",
+      "12": "aggMergeDoubleDoubleSums(s12) "
+     },
+     "usedDisk": false,
+     "spills": 0,
+     "spilledBytes": 0,
+     "spilledRecords": 0,
+     "spilledDataStorageSize": 0,
+     "inputStage": {
+      "stage": "project",
+      "planNodeId": 3,
+      "nReturned": 20000,
+      "executionTimeMillisEstimate": 4,
+      "opens": 1,
+      "closes": 1,
+      "saveState": 20,
+      "restoreState": 20,
+      "isEOF": 1,
+      "projections": {
+       "8": "(s4 ?: null) "
+      },
+      "inputStage": {
+       "stage": "scan",
+       "planNodeId": 1,
+       "nReturned": 20000,
+       "executionTimeMillisEstimate": 4,
+       "opens": 1,
+       "closes": 1,
+       "saveState": 20,
+       "restoreState": 20,
+       "isEOF": 1,
+       "numReads": 20000,
+       "recordSlot": 6,
+       "recordIdSlot": 7,
+       "fields": [
+        "status",
+        "total"
+       ],
+       "outputSlots": [
+        4,
+        5
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$group": {
+     "_id": "$status",
+     "n": {
+      "$sum": 1
+     },
+     "total": {
+      "$sum": "$total"
+     }
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "ok": 1
+}

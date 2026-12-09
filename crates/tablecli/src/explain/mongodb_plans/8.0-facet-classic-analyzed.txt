@@ -1,0 +1,14 @@
+facets ($facet)  (0 ms · 1 returned)
+├─ projection (PROJECTION_SIMPLE)  (0 ms · 760 returned · {_id: 1, status: 1, total: 1})
+│  └─ fetches the documents (FETCH)  (0 ms · 760 returned · 760 documents examined)  ◀ most work
+│     └─ index scan (IXSCAN) on customer_id_1_total_-1  (0 ms · 760 returned · 760 keys examined · keys {customer_id: 1, total: -1} · bounds customer_id [-inf.0, 20); total [MaxKey, MinKey])  ◀ most work
+├─ facet by_status
+│  └─ groups ($group)  (0 ms · 5 returned · by "$status" · computes n)
+│     └─ the $facet's input  (0 ms · 760 returned)
+└─ facet top
+   └─ projection ($project)  (0 ms · 3 returned · {_id: true, total: true})
+      └─ sorts ($sort)  (0 ms · 3 returned · by {total: -1} · limit 3)
+         └─ the $facet's input  (0 ms · 760 returned)
+
+Execution time: 0 ms
+Engine: classic

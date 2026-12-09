@@ -1,0 +1,116 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "queryHash": "4B6FAB47",
+  "planCacheKey": "65D76290",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "stage": "COUNT",
+   "inputStage": {
+    "stage": "COUNT_SCAN",
+    "keyPattern": {
+     "status": 1
+    },
+    "indexName": "status_1",
+    "isMultiKey": false,
+    "multiKeyPaths": {
+     "status": []
+    },
+    "isUnique": false,
+    "isSparse": false,
+    "isPartial": false,
+    "indexVersion": 2,
+    "indexBounds": {
+     "startKey": {
+      "status": "returned"
+     },
+     "startKeyInclusive": true,
+     "endKey": {
+      "status": "returned"
+     },
+     "endKeyInclusive": true
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 0,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 401,
+  "totalDocsExamined": 0,
+  "executionStages": {
+   "stage": "COUNT",
+   "nReturned": 0,
+   "executionTimeMillisEstimate": 0,
+   "works": 401,
+   "advanced": 0,
+   "needTime": 400,
+   "needYield": 0,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "nCounted": 400,
+   "nSkipped": 0,
+   "inputStage": {
+    "stage": "COUNT_SCAN",
+    "nReturned": 400,
+    "executionTimeMillisEstimate": 0,
+    "works": 401,
+    "advanced": 400,
+    "needTime": 0,
+    "needYield": 0,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "keysExamined": 401,
+    "keyPattern": {
+     "status": 1
+    },
+    "indexName": "status_1",
+    "isMultiKey": false,
+    "multiKeyPaths": {
+     "status": []
+    },
+    "isUnique": false,
+    "isSparse": false,
+    "isPartial": false,
+    "indexVersion": 2,
+    "indexBounds": {
+     "startKey": {
+      "status": "returned"
+     },
+     "startKeyInclusive": true,
+     "endKey": {
+      "status": "returned"
+     },
+     "endKeyInclusive": true
+    }
+   }
+  }
+ },
+ "command": {
+  "count": "orders",
+  "query": {
+   "status": "returned"
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "ok": 1
+}

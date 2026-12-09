@@ -1,0 +1,4 @@
+_id lookup (IDHACK)  (0 ms · 1 returned · 1 document examined · 1 key examined)  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

@@ -1,0 +1,3 @@
+reads every document (COLLSCAN)  (filter {total: {$gt: 998}})
+
+Engine: classic

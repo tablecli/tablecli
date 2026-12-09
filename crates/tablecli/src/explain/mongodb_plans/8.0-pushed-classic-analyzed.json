@@ -1,0 +1,161 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "D1AB3B65",
+  "planCacheShapeHash": "D1AB3B65",
+  "planCacheKey": "BDECC4D3",
+  "optimizationTimeMillis": 0,
+  "optimizedPipeline": true,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "SORT",
+   "sortPattern": {
+    "total": -1
+   },
+   "memLimit": 104857600,
+   "limitAmount": 5,
+   "type": "simple",
+   "inputStage": {
+    "stage": "FETCH",
+    "inputStage": {
+     "stage": "IXSCAN",
+     "keyPattern": {
+      "status": 1
+     },
+     "indexName": "status_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "status": []
+     },
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "status": [
+       "[\"returned\", \"returned\"]"
+      ]
+     }
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 400,
+  "totalDocsExamined": 400,
+  "executionStages": {
+   "isCached": false,
+   "stage": "SORT",
+   "nReturned": 5,
+   "executionTimeMillisEstimate": 0,
+   "works": 407,
+   "advanced": 5,
+   "needTime": 401,
+   "needYield": 0,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "sortPattern": {
+    "total": -1
+   },
+   "memLimit": 104857600,
+   "limitAmount": 5,
+   "type": "simple",
+   "totalDataSizeSorted": 1000,
+   "usedDisk": false,
+   "spills": 0,
+   "spilledDataStorageSize": 0,
+   "inputStage": {
+    "stage": "FETCH",
+    "nReturned": 400,
+    "executionTimeMillisEstimate": 0,
+    "works": 401,
+    "advanced": 400,
+    "needTime": 0,
+    "needYield": 0,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "docsExamined": 400,
+    "alreadyHasObj": 0,
+    "inputStage": {
+     "stage": "IXSCAN",
+     "nReturned": 400,
+     "executionTimeMillisEstimate": 0,
+     "works": 401,
+     "advanced": 400,
+     "needTime": 0,
+     "needYield": 0,
+     "saveState": 0,
+     "restoreState": 0,
+     "isEOF": 1,
+     "keyPattern": {
+      "status": 1
+     },
+     "indexName": "status_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "status": []
+     },
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "status": [
+       "[\"returned\", \"returned\"]"
+      ]
+     },
+     "keysExamined": 400,
+     "seeks": 1,
+     "dupsTested": 0,
+     "dupsDropped": 0
+    }
+   }
+  }
+ },
+ "queryShapeHash": "A0D322FC6927993D4FFBEE252B281D311CA9B9053FBB1205F1BFC47C37116FDA",
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "status": "returned"
+    }
+   },
+   {
+    "$sort": {
+     "total": -1
+    }
+   },
+   {
+    "$limit": 5
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

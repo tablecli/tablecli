@@ -1,0 +1,116 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "5D6543D9",
+  "planCacheShapeHash": "5D6543D9",
+  "planCacheKey": "BA4EE208",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "FETCH",
+   "inputStage": {
+    "stage": "IXSCAN",
+    "keyPattern": {
+     "status": 1
+    },
+    "indexName": "status_1",
+    "isMultiKey": false,
+    "multiKeyPaths": {
+     "status": []
+    },
+    "isUnique": false,
+    "isSparse": false,
+    "isPartial": false,
+    "indexVersion": 2,
+    "direction": "forward",
+    "indexBounds": {
+     "status": [
+      "[\"returned\", \"returned\"]"
+     ]
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 400,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 400,
+  "totalDocsExamined": 400,
+  "executionStages": {
+   "isCached": false,
+   "stage": "FETCH",
+   "nReturned": 400,
+   "executionTimeMillisEstimate": 0,
+   "works": 401,
+   "advanced": 400,
+   "needTime": 0,
+   "needYield": 0,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "docsExamined": 400,
+   "alreadyHasObj": 0,
+   "inputStage": {
+    "stage": "IXSCAN",
+    "nReturned": 400,
+    "executionTimeMillisEstimate": 0,
+    "works": 401,
+    "advanced": 400,
+    "needTime": 0,
+    "needYield": 0,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "keyPattern": {
+     "status": 1
+    },
+    "indexName": "status_1",
+    "isMultiKey": false,
+    "multiKeyPaths": {
+     "status": []
+    },
+    "isUnique": false,
+    "isSparse": false,
+    "isPartial": false,
+    "indexVersion": 2,
+    "direction": "forward",
+    "indexBounds": {
+     "status": [
+      "[\"returned\", \"returned\"]"
+     ]
+    },
+    "keysExamined": 400,
+    "seeks": 1,
+    "dupsTested": 0,
+    "dupsDropped": 0
+   }
+  }
+ },
+ "queryShapeHash": "A4868DC6DDF6DD2B27232D970900EF6C968EB1104B001251B63CBF3EF4F4067D",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "status": "returned"
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

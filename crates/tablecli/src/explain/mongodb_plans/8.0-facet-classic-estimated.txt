@@ -1,0 +1,13 @@
+facets ($facet)
+├─ projection (PROJECTION_SIMPLE)  ({_id: 1, status: 1, total: 1})
+│  └─ fetches the documents (FETCH)
+│     └─ index scan (IXSCAN) on customer_id_1_total_-1  (keys {customer_id: 1, total: -1} · bounds customer_id [-inf.0, 20); total [MaxKey, MinKey])
+├─ facet by_status
+│  └─ groups ($group)  (by "$status" · computes n)
+│     └─ the $facet's input
+└─ facet top
+   └─ projection ($project)  ({_id: true, total: true})
+      └─ sorts ($sort)  (by {total: -1} · limit 3)
+         └─ the $facet's input
+
+Engine: classic

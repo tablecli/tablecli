@@ -1,0 +1,6 @@
+nearest first (GEO_NEAR_2DSPHERE) on loc_2dsphere  (0 ms · 28 returned · keys {loc: "2dsphere"})
+└─ fetches the documents (FETCH)  (0 ms · 35 returned · 35 documents examined)
+   └─ index scan (IXSCAN) on loc_2dsphere  (0 ms · 35 returned · 40 keys examined · keys {loc: "2dsphere"} · bounds loc [1170935903116328960, 1170935903116328960], [1170935903116328961, 1179943102371069951], [1206964700135292928, 1206964700135292928], [1216534849343455233, 1217097799296876543], [1217097799296876544, 1217097799296876544], [121709779929687…)  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

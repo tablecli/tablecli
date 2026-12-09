@@ -1,0 +1,90 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "queryHash": "11A8DE8C",
+  "planCacheKey": "1173047B",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "queryPlan": {
+    "stage": "COLLSCAN",
+    "planNodeId": 1,
+    "filter": {
+     "total": {
+      "$gt": 998
+     }
+    },
+    "direction": "forward"
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s5 env: { s2 = Nothing (SEARCH_META), s7 = 998, s1 = TimeZoneDatabase(Asia/Macao...Pacific/Auckland) (timeZoneDB), s3 = 1796773857326 (NOW) }",
+    "stages": "[1] filter {traverseF(s4, lambda(l1.0) { ((l1.0 > s7) ?: false) }, false)} \n[1] scan s5 s6 none none none none lowPriority [s4 = total] @\"91e9702f-d451-4144-9213-02caae4699c3\" true false "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 40,
+  "executionTimeMillis": 2,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 20000,
+  "executionStages": {
+   "stage": "filter",
+   "planNodeId": 1,
+   "nReturned": 40,
+   "executionTimeMillisEstimate": 2,
+   "opens": 1,
+   "closes": 1,
+   "saveState": 20,
+   "restoreState": 20,
+   "isEOF": 1,
+   "numTested": 20000,
+   "filter": "traverseF(s4, lambda(l1.0) { ((l1.0 > s7) ?: false) }, false) ",
+   "inputStage": {
+    "stage": "scan",
+    "planNodeId": 1,
+    "nReturned": 20000,
+    "executionTimeMillisEstimate": 2,
+    "opens": 1,
+    "closes": 1,
+    "saveState": 20,
+    "restoreState": 20,
+    "isEOF": 1,
+    "numReads": 20000,
+    "recordSlot": 5,
+    "recordIdSlot": 6,
+    "fields": [
+     "total"
+    ],
+    "outputSlots": [
+     4
+    ]
+   }
+  }
+ },
+ "command": {
+  "find": "orders",
+  "filter": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "ok": 1
+}

@@ -1,0 +1,6 @@
+groups ($group)  (7 ms · 5 returned · by "$status" · computes n, total)  ◀ most work
+└─ projection (PROJECTION_SIMPLE)  (0 ms · 20000 returned · {status: 1, total: 1, _id: 0})
+   └─ reads every document (COLLSCAN)  (0 ms · 20000 returned · 20000 documents examined)
+
+Execution time: 7 ms
+Engine: classic

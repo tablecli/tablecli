@@ -1,0 +1,135 @@
+{
+ "explainVersion": "2",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.orders",
+     "indexFilterSet": false,
+     "parsedQuery": {
+      "status": {
+       "$eq": "returned"
+      }
+     },
+     "queryHash": "CCB0F128",
+     "planCacheKey": "EC45566D",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "winningPlan": {
+      "queryPlan": {
+       "stage": "PROJECTION_SIMPLE",
+       "planNodeId": 3,
+       "transformBy": {
+        "customer_id": true,
+        "_id": false
+       },
+       "inputStage": {
+        "stage": "FETCH",
+        "planNodeId": 2,
+        "inputStage": {
+         "stage": "IXSCAN",
+         "planNodeId": 1,
+         "keyPattern": {
+          "status": 1
+         },
+         "indexName": "status_1",
+         "isMultiKey": false,
+         "multiKeyPaths": {
+          "status": []
+         },
+         "isUnique": false,
+         "isSparse": false,
+         "isPartial": false,
+         "indexVersion": 2,
+         "direction": "forward",
+         "indexBounds": {
+          "status": [
+           "[\"returned\", \"returned\"]"
+          ]
+         }
+        }
+       }
+      },
+      "slotBasedPlan": {
+       "slots": "$$RESULT=s13 env: { s3 = 1796773857346 (NOW), s6 = KS(3C72657475726E656400FE04), s5 = KS(3C72657475726E6564000104), s1 = TimeZoneDatabase(Asia/Macao...Pacific/Auckland) (timeZoneDB), s10 = {\"status\" : 1}, s2 = Nothing (SEARCH_META) }",
+       "stages": "[3] mkbson s13 s11 [customer_id] keep [] true false \n[2] nlj inner [] [s4, s7, s8, s9, s10] \n    left \n        [1] cfilter {(exists(s5) && exists(s6))} \n        [1] ixseek s5 s6 s9 s4 s7 s8 [] @\"91e9702f-d451-4144-9213-02caae4699c3\" @\"status_1\" true \n    right \n        [2] limit 1ll \n        [2] seek s4 s11 s12 s7 s8 s9 s10 [] @\"91e9702f-d451-4144-9213-02caae4699c3\" true false \n"
+      }
+     },
+     "rejectedPlans": []
+    }
+   }
+  },
+  {
+   "$lookup": {
+    "from": "customers",
+    "as": "customer",
+    "localField": "customer_id",
+    "foreignField": "_id",
+    "unwinding": {
+     "preserveNullAndEmptyArrays": false
+    }
+   }
+  },
+  {
+   "$group": {
+    "_id": "$customer.city",
+    "n": {
+     "$sum": {
+      "$const": 1
+     }
+    }
+   }
+  },
+  {
+   "$sort": {
+    "sortKey": {
+     "n": -1
+    }
+   }
+  }
+ ],
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "status": "returned"
+    }
+   },
+   {
+    "$lookup": {
+     "from": "customers",
+     "localField": "customer_id",
+     "foreignField": "_id",
+     "as": "customer"
+    }
+   },
+   {
+    "$unwind": "$customer"
+   },
+   {
+    "$group": {
+     "_id": "$customer.city",
+     "n": {
+      "$sum": 1
+     }
+    }
+   },
+   {
+    "$sort": {
+     "n": -1
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

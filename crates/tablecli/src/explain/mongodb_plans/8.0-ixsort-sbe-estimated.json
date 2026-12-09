@@ -1,0 +1,82 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "351E2CCA",
+  "planCacheShapeHash": "351E2CCA",
+  "planCacheKey": "006B9BEF",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "queryPlan": {
+    "stage": "SORT",
+    "planNodeId": 3,
+    "sortPattern": {
+     "total": -1
+    },
+    "memLimit": 104857600,
+    "limitAmount": 10,
+    "type": "simple",
+    "inputStage": {
+     "stage": "FETCH",
+     "planNodeId": 2,
+     "inputStage": {
+      "stage": "IXSCAN",
+      "planNodeId": 1,
+      "keyPattern": {
+       "status": 1
+      },
+      "indexName": "status_1",
+      "isMultiKey": false,
+      "multiKeyPaths": {
+       "status": []
+      },
+      "isUnique": false,
+      "isSparse": false,
+      "isPartial": false,
+      "indexVersion": 2,
+      "direction": "forward",
+      "indexBounds": {
+       "status": [
+        "[\"returned\", \"returned\"]"
+       ]
+      }
+     }
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s6 env: { s5 = {\"status\" : 1}, s10 = 10 }",
+    "stages": "[3] sort [s9] [desc] [s6] s10 \n[3] project [s9 = getSortKeyDesc(s8)] \n[2] nlj inner [] [s1, s2, s3, s4, s5] \n    left \n        [1] ixseek KS(3C72657475726E6564000104) KS(3C72657475726E656400FE04) s4 s1 s2 s3 [] @\"4878cae7-e25f-4662-b3dd-d3d938557bd5\" @\"status_1\" true \n    right \n        [2] limit 1ll \n        [2] seek s1 s6 s7 s2 s3 s4 s5 none none [s8 = total] @\"4878cae7-e25f-4662-b3dd-d3d938557bd5\" true false \n"
+   }
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "166616264F6C68FF177FE30B963CC7DB9DBB30A2FD4186A4EED621E87A161B6E",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "status": "returned"
+  },
+  "sort": {
+   "total": -1
+  },
+  "limit": 10,
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

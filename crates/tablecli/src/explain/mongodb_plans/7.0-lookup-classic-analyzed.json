@@ -1,0 +1,224 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.orders",
+     "indexFilterSet": false,
+     "parsedQuery": {
+      "status": {
+       "$eq": "returned"
+      }
+     },
+     "queryHash": "ABAFD0D3",
+     "planCacheKey": "801964AA",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "winningPlan": {
+      "stage": "PROJECTION_SIMPLE",
+      "transformBy": {
+       "customer_id": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "FETCH",
+       "inputStage": {
+        "stage": "IXSCAN",
+        "keyPattern": {
+         "status": 1
+        },
+        "indexName": "status_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+         "status": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+         "status": [
+          "[\"returned\", \"returned\"]"
+         ]
+        }
+       }
+      }
+     },
+     "rejectedPlans": []
+    },
+    "executionStats": {
+     "executionSuccess": true,
+     "nReturned": 400,
+     "executionTimeMillis": 4,
+     "totalKeysExamined": 400,
+     "totalDocsExamined": 400,
+     "executionStages": {
+      "stage": "PROJECTION_SIMPLE",
+      "nReturned": 400,
+      "executionTimeMillisEstimate": 0,
+      "works": 401,
+      "advanced": 400,
+      "needTime": 0,
+      "needYield": 0,
+      "saveState": 1,
+      "restoreState": 1,
+      "isEOF": 1,
+      "transformBy": {
+       "customer_id": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "FETCH",
+       "nReturned": 400,
+       "executionTimeMillisEstimate": 0,
+       "works": 401,
+       "advanced": 400,
+       "needTime": 0,
+       "needYield": 0,
+       "saveState": 1,
+       "restoreState": 1,
+       "isEOF": 1,
+       "docsExamined": 400,
+       "alreadyHasObj": 0,
+       "inputStage": {
+        "stage": "IXSCAN",
+        "nReturned": 400,
+        "executionTimeMillisEstimate": 0,
+        "works": 401,
+        "advanced": 400,
+        "needTime": 0,
+        "needYield": 0,
+        "saveState": 1,
+        "restoreState": 1,
+        "isEOF": 1,
+        "keyPattern": {
+         "status": 1
+        },
+        "indexName": "status_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+         "status": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+         "status": [
+          "[\"returned\", \"returned\"]"
+         ]
+        },
+        "keysExamined": 400,
+        "seeks": 1,
+        "dupsTested": 0,
+        "dupsDropped": 0
+       }
+      }
+     }
+    }
+   },
+   "nReturned": 400,
+   "executionTimeMillisEstimate": 0
+  },
+  {
+   "$lookup": {
+    "from": "customers",
+    "as": "customer",
+    "localField": "customer_id",
+    "foreignField": "_id",
+    "unwinding": {
+     "preserveNullAndEmptyArrays": false
+    }
+   },
+   "totalDocsExamined": 401,
+   "totalKeysExamined": 401,
+   "collectionScans": 0,
+   "indexesUsed": [
+    "_id_"
+   ],
+   "nReturned": 400,
+   "executionTimeMillisEstimate": 4
+  },
+  {
+   "$group": {
+    "_id": "$customer.city",
+    "n": {
+     "$sum": {
+      "$const": 1
+     }
+    }
+   },
+   "maxAccumulatorMemoryUsageBytes": {
+    "n": 96
+   },
+   "totalOutputDataSizeBytes": 245,
+   "usedDisk": false,
+   "spills": 0,
+   "spilledDataStorageSize": 0,
+   "numBytesSpilledEstimate": 0,
+   "spilledRecords": 0,
+   "nReturned": 1,
+   "executionTimeMillisEstimate": 4
+  },
+  {
+   "$sort": {
+    "sortKey": {
+     "n": -1
+    }
+   },
+   "totalDataSizeSortedBytesEstimate": 253,
+   "usedDisk": false,
+   "spills": 0,
+   "spilledDataStorageSize": 0,
+   "nReturned": 1,
+   "executionTimeMillisEstimate": 4
+  }
+ ],
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "status": "returned"
+    }
+   },
+   {
+    "$lookup": {
+     "from": "customers",
+     "localField": "customer_id",
+     "foreignField": "_id",
+     "as": "customer"
+    }
+   },
+   {
+    "$unwind": "$customer"
+   },
+   {
+    "$group": {
+     "_id": "$customer.city",
+     "n": {
+      "$sum": 1
+     }
+    }
+   },
+   {
+    "$sort": {
+     "n": -1
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

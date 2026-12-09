@@ -1,0 +1,74 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "BB302AE4",
+  "planCacheShapeHash": "BB302AE4",
+  "planCacheKey": "19BDE8C0",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "COLLSCAN",
+   "filter": {
+    "total": {
+     "$gt": 998
+    }
+   },
+   "direction": "forward"
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 40,
+  "executionTimeMillis": 4,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 20000,
+  "executionStages": {
+   "isCached": false,
+   "stage": "COLLSCAN",
+   "filter": {
+    "total": {
+     "$gt": 998
+    }
+   },
+   "nReturned": 40,
+   "executionTimeMillisEstimate": 0,
+   "works": 20001,
+   "advanced": 40,
+   "needTime": 19960,
+   "needYield": 0,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "direction": "forward",
+   "docsExamined": 20000
+  }
+ },
+ "queryShapeHash": "F2BE639D730E5DC9EC2D5E5AEC7376CC03A9BB9DAF14FC228D16C6428683C665",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

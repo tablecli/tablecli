@@ -1,0 +1,36 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.nothing_here",
+  "parsedQuery": {
+   "a": {
+    "$eq": 1
+   }
+  },
+  "indexFilterSet": false,
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "EOF"
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "60C7E81C01EECE13DAE5FCB99E40D0F2BA28A01CCF037B1CAEF942A39189E415",
+ "command": {
+  "find": "nothing_here",
+  "filter": {
+   "a": 1
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

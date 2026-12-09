@@ -1,0 +1,86 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "493029BD",
+  "planCacheShapeHash": "493029BD",
+  "planCacheKey": "5B38B8E7",
+  "optimizationTimeMillis": 0,
+  "optimizedPipeline": true,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "queryPlan": {
+    "stage": "GROUP",
+    "planNodeId": 2,
+    "inputStage": {
+     "stage": "COUNT_SCAN",
+     "planNodeId": 1,
+     "keyPattern": {
+      "status": 1
+     },
+     "indexName": "status_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "status": []
+     },
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "indexBounds": {
+      "startKey": {
+       "status": "returned"
+      },
+      "startKeyInclusive": true,
+      "endKey": {
+       "status": "returned"
+      },
+      "endKeyInclusive": true
+     }
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s6 env: {  }",
+    "stages": "[2] project [s6 = newBsonObj(\"_id\", s4, \"n\", s5)] \n[2] project [s4 = 1, s5 = (convert ( s3, int32) ?: s3)] \n[2] group [] [s3 = count()] spillSlots[s2] mergingExprs[sum(s2)] \n[1] ixseek KS(3C72657475726E6564000104) KS(3C72657475726E656400FE04) none s1 none none [] @\"4878cae7-e25f-4662-b3dd-d3d938557bd5\" @\"status_1\" true "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "F1C65D2303CEC0FB834ED1C608E2E95BD51B7B51DD1A9A2F8EF4B4FF4A8703B3",
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "status": "returned"
+    }
+   },
+   {
+    "$group": {
+     "_id": 1,
+     "n": {
+      "$sum": 1
+     }
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

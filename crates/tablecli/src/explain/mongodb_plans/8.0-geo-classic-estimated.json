@@ -1,0 +1,64 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "loc": {
+    "$near": {
+     "$geometry": {
+      "type": "Point",
+      "coordinates": [
+       10,
+       10
+      ]
+     },
+     "$maxDistance": 500000
+    }
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "172D05D1",
+  "planCacheShapeHash": "172D05D1",
+  "planCacheKey": "551E5B0C",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "GEO_NEAR_2DSPHERE",
+   "keyPattern": {
+    "loc": "2dsphere"
+   },
+   "indexName": "loc_2dsphere",
+   "indexVersion": 2
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "0FE6E7C8A710B45A5C465EFB76D07933BED28A0E306821500C251DAC232BCC18",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "loc": {
+    "$near": {
+     "$geometry": {
+      "type": "Point",
+      "coordinates": [
+       10,
+       10
+      ]
+     },
+     "$maxDistance": 500000
+    }
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

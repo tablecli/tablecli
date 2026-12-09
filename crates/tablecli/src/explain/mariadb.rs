@@ -33,7 +33,7 @@ use super::showplan::{cost, counted, rows};
 /// A JSON value that keeps an object's members in order, repeated names
 /// included.
 #[derive(Debug)]
-enum J {
+pub(super) enum J {
     Null,
     Bool(bool),
     Num(f64),
@@ -97,7 +97,7 @@ impl<'de> Deserialize<'de> for J {
 }
 
 impl J {
-    fn members(&self) -> &[(String, J)] {
+    pub(super) fn members(&self) -> &[(String, J)] {
         match self {
             J::Obj(m) => m,
             _ => &[],
@@ -105,7 +105,7 @@ impl J {
     }
 
     /// The first member named `k`.
-    fn get(&self, k: &str) -> Option<&J> {
+    pub(super) fn get(&self, k: &str) -> Option<&J> {
         self.members().iter().find(|(n, _)| n == k).map(|(_, v)| v)
     }
 

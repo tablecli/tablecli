@@ -1,0 +1,146 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.customers",
+     "parsedQuery": {
+      "city": {
+       "$eq": "north"
+      }
+     },
+     "indexFilterSet": false,
+     "queryHash": "0AF29BDC",
+     "planCacheShapeHash": "0AF29BDC",
+     "planCacheKey": "CDDF3C74",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "prunedSimilarIndexes": false,
+     "winningPlan": {
+      "isCached": false,
+      "stage": "PROJECTION_SIMPLE",
+      "transformBy": {
+       "_id": true,
+       "name": true
+      },
+      "inputStage": {
+       "stage": "COLLSCAN",
+       "filter": {
+        "city": {
+         "$eq": "north"
+        }
+       },
+       "direction": "forward"
+      }
+     },
+     "rejectedPlans": []
+    }
+   }
+  },
+  {
+   "$unionWith": {
+    "coll": "orders",
+    "pipeline": [
+     {
+      "$cursor": {
+       "queryPlanner": {
+        "namespace": "shop.orders",
+        "parsedQuery": {
+         "status": {
+          "$eq": "returned"
+         }
+        },
+        "indexFilterSet": false,
+        "queryHash": "56ED23AA",
+        "planCacheShapeHash": "56ED23AA",
+        "planCacheKey": "C7F4663D",
+        "optimizationTimeMillis": 0,
+        "maxIndexedOrSolutionsReached": false,
+        "maxIndexedAndSolutionsReached": false,
+        "maxScansToExplodeReached": false,
+        "prunedSimilarIndexes": false,
+        "winningPlan": {
+         "isCached": false,
+         "stage": "PROJECTION_DEFAULT",
+         "transformBy": {
+          "_id": true,
+          "name": "$status"
+         },
+         "inputStage": {
+          "stage": "FETCH",
+          "inputStage": {
+           "stage": "IXSCAN",
+           "keyPattern": {
+            "status": 1
+           },
+           "indexName": "status_1",
+           "isMultiKey": false,
+           "multiKeyPaths": {
+            "status": []
+           },
+           "isUnique": false,
+           "isSparse": false,
+           "isPartial": false,
+           "indexVersion": 2,
+           "direction": "forward",
+           "indexBounds": {
+            "status": [
+             "[\"returned\", \"returned\"]"
+            ]
+           }
+          }
+         }
+        },
+        "rejectedPlans": []
+       }
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "queryShapeHash": "26BFC06FA922148830B07E3A3026F3F800A699B4555EBD8EF0DF613B3951FBA5",
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "command": {
+  "aggregate": "customers",
+  "pipeline": [
+   {
+    "$match": {
+     "city": "north"
+    }
+   },
+   {
+    "$project": {
+     "name": 1
+    }
+   },
+   {
+    "$unionWith": {
+     "coll": "orders",
+     "pipeline": [
+      {
+       "$match": {
+        "status": "returned"
+       }
+      },
+      {
+       "$project": {
+        "name": "$status"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

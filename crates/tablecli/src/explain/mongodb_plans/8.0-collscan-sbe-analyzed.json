@@ -1,0 +1,94 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "7FDBBE89",
+  "planCacheShapeHash": "7FDBBE89",
+  "planCacheKey": "DA01588C",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "queryPlan": {
+    "stage": "COLLSCAN",
+    "planNodeId": 1,
+    "filter": {
+     "total": {
+      "$gt": 998
+     }
+    },
+    "direction": "forward"
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s2 env: {  }",
+    "stages": "[1] filter {traverseF(s1, lambda(l2.0) { ((move(l2.0) > 998) ?: false) }, false)} \n[1] scan s2 s3 none none none none none none lowPriority [s1 = total] @\"4878cae7-e25f-4662-b3dd-d3d938557bd5\" true false "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 40,
+  "executionTimeMillis": 2,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 20000,
+  "executionStages": {
+   "stage": "filter",
+   "planNodeId": 1,
+   "nReturned": 40,
+   "executionTimeMillisEstimate": 0,
+   "opens": 1,
+   "closes": 1,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "numTested": 20000,
+   "filter": "traverseF(s1, lambda(l2.0) { ((move(l2.0) > 998) ?: false) }, false) ",
+   "inputStage": {
+    "stage": "scan",
+    "planNodeId": 1,
+    "nReturned": 20000,
+    "executionTimeMillisEstimate": 0,
+    "opens": 1,
+    "closes": 1,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "numReads": 20000,
+    "recordSlot": 2,
+    "recordIdSlot": 3,
+    "scanFieldNames": [
+     "total"
+    ],
+    "scanFieldSlots": [
+     1
+    ]
+   }
+  }
+ },
+ "queryShapeHash": "F2BE639D730E5DC9EC2D5E5AEC7376CC03A9BB9DAF14FC228D16C6428683C665",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

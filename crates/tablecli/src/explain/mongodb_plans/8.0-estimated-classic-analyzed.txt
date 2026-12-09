@@ -1,0 +1,4 @@
+count from the collection's metadata (RECORD_STORE_FAST_COUNT)  (0 ms · 0 returned · counted 20000)
+
+Execution time: 0 ms
+Engine: classic

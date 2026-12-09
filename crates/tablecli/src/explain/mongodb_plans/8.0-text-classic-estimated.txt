@@ -1,0 +1,5 @@
+text search (TEXT_MATCH) on note_text  (terms ["fragil"])
+└─ fetches the documents (FETCH)
+   └─ index scan (IXSCAN) on note_text  (keys {_fts: "text", _ftsx: 1} · multikey · backward)
+
+Engine: classic

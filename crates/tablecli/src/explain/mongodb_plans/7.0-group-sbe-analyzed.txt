@@ -1,0 +1,5 @@
+groups (GROUP)  (4 ms · 5 returned)
+└─ reads every document (COLLSCAN)  (4 ms · 20000 returned · 20000 documents examined)  ◀ most work
+
+Execution time: 4 ms
+Engine: slot-based

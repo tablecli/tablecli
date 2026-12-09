@@ -1,0 +1,72 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "queryHash": "501253E9",
+  "planCacheKey": "7A05A531",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "queryPlan": {
+    "stage": "PROJECTION_COVERED",
+    "planNodeId": 2,
+    "transformBy": {
+     "_id": false,
+     "status": true
+    },
+    "inputStage": {
+     "stage": "IXSCAN",
+     "planNodeId": 1,
+     "keyPattern": {
+      "status": 1
+     },
+     "indexName": "status_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "status": []
+     },
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "status": [
+       "[\"returned\", \"returned\"]"
+      ]
+     }
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s8 env: { s2 = Nothing (SEARCH_META), s7 = KS(3C72657475726E656400FE04), s1 = TimeZoneDatabase(Asia/Macao...Pacific/Auckland) (timeZoneDB), s6 = KS(3C72657475726E6564000104), s3 = 1796773857331 (NOW) }",
+    "stages": "[2] mkbson s8 [status = s4] true false \n[1] cfilter {(exists(s6) && exists(s7))} \n[1] ixseek s6 s7 none s5 none none [s4 = 0] @\"91e9702f-d451-4144-9213-02caae4699c3\" @\"status_1\" true "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "command": {
+  "find": "orders",
+  "filter": {
+   "status": "returned"
+  },
+  "projection": {
+   "_id": 0,
+   "status": 1
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "ok": 1
+}

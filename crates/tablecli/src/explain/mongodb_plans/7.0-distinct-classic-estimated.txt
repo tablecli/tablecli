@@ -1,0 +1,4 @@
+covered projection, from the index alone (PROJECTION_COVERED)  ({})
+└─ distinct values from the index (DISTINCT_SCAN) on status_1  (keys {status: 1} · bounds status [MinKey, MaxKey])
+
+Engine: classic

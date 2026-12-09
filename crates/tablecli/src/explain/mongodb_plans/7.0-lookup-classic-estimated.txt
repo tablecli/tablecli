@@ -1,0 +1,8 @@
+sorts ($sort)  (by {n: -1})
+└─ groups ($group)  (by "$customer.city" · computes n)
+   └─ joins ($lookup) from customers  (customer_id = _id · as customer · and unwinds)
+      └─ projection (PROJECTION_SIMPLE)  ({customer_id: 1, _id: 0})
+         └─ fetches the documents (FETCH)
+            └─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status ["returned", "returned"])
+
+Engine: classic

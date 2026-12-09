@@ -1,0 +1,267 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.customers",
+     "parsedQuery": {
+      "city": {
+       "$eq": "north"
+      }
+     },
+     "indexFilterSet": false,
+     "queryHash": "0AF29BDC",
+     "planCacheShapeHash": "0AF29BDC",
+     "planCacheKey": "CDDF3C74",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "prunedSimilarIndexes": false,
+     "winningPlan": {
+      "isCached": false,
+      "stage": "PROJECTION_SIMPLE",
+      "transformBy": {
+       "_id": true,
+       "name": true
+      },
+      "inputStage": {
+       "stage": "COLLSCAN",
+       "filter": {
+        "city": {
+         "$eq": "north"
+        }
+       },
+       "direction": "forward"
+      }
+     },
+     "rejectedPlans": []
+    },
+    "executionStats": {
+     "executionSuccess": true,
+     "nReturned": 100,
+     "executionTimeMillis": 0,
+     "totalKeysExamined": 0,
+     "totalDocsExamined": 500,
+     "executionStages": {
+      "isCached": false,
+      "stage": "PROJECTION_SIMPLE",
+      "nReturned": 100,
+      "executionTimeMillisEstimate": 0,
+      "works": 501,
+      "advanced": 100,
+      "needTime": 400,
+      "needYield": 0,
+      "saveState": 3,
+      "restoreState": 3,
+      "isEOF": 1,
+      "transformBy": {
+       "_id": true,
+       "name": true
+      },
+      "inputStage": {
+       "stage": "COLLSCAN",
+       "filter": {
+        "city": {
+         "$eq": "north"
+        }
+       },
+       "nReturned": 100,
+       "executionTimeMillisEstimate": 0,
+       "works": 501,
+       "advanced": 100,
+       "needTime": 400,
+       "needYield": 0,
+       "saveState": 3,
+       "restoreState": 3,
+       "isEOF": 1,
+       "direction": "forward",
+       "docsExamined": 500
+      }
+     }
+    }
+   },
+   "nReturned": 100,
+   "executionTimeMillisEstimate": 0
+  },
+  {
+   "$unionWith": {
+    "coll": "orders",
+    "pipeline": [
+     {
+      "$cursor": {
+       "queryPlanner": {
+        "namespace": "shop.orders",
+        "parsedQuery": {
+         "status": {
+          "$eq": "returned"
+         }
+        },
+        "indexFilterSet": false,
+        "queryHash": "56ED23AA",
+        "planCacheShapeHash": "56ED23AA",
+        "planCacheKey": "C7F4663D",
+        "optimizationTimeMillis": 0,
+        "maxIndexedOrSolutionsReached": false,
+        "maxIndexedAndSolutionsReached": false,
+        "maxScansToExplodeReached": false,
+        "prunedSimilarIndexes": false,
+        "winningPlan": {
+         "isCached": false,
+         "stage": "PROJECTION_DEFAULT",
+         "transformBy": {
+          "_id": true,
+          "name": "$status"
+         },
+         "inputStage": {
+          "stage": "FETCH",
+          "inputStage": {
+           "stage": "IXSCAN",
+           "keyPattern": {
+            "status": 1
+           },
+           "indexName": "status_1",
+           "isMultiKey": false,
+           "multiKeyPaths": {
+            "status": []
+           },
+           "isUnique": false,
+           "isSparse": false,
+           "isPartial": false,
+           "indexVersion": 2,
+           "direction": "forward",
+           "indexBounds": {
+            "status": [
+             "[\"returned\", \"returned\"]"
+            ]
+           }
+          }
+         }
+        },
+        "rejectedPlans": []
+       },
+       "executionStats": {
+        "executionSuccess": true,
+        "nReturned": 400,
+        "executionTimeMillis": 0,
+        "totalKeysExamined": 400,
+        "totalDocsExamined": 400,
+        "executionStages": {
+         "isCached": false,
+         "stage": "PROJECTION_DEFAULT",
+         "nReturned": 400,
+         "executionTimeMillisEstimate": 0,
+         "works": 401,
+         "advanced": 400,
+         "needTime": 0,
+         "needYield": 0,
+         "saveState": 4,
+         "restoreState": 4,
+         "isEOF": 1,
+         "transformBy": {
+          "_id": true,
+          "name": "$status"
+         },
+         "inputStage": {
+          "stage": "FETCH",
+          "nReturned": 400,
+          "executionTimeMillisEstimate": 0,
+          "works": 401,
+          "advanced": 400,
+          "needTime": 0,
+          "needYield": 0,
+          "saveState": 4,
+          "restoreState": 4,
+          "isEOF": 1,
+          "docsExamined": 400,
+          "alreadyHasObj": 0,
+          "inputStage": {
+           "stage": "IXSCAN",
+           "nReturned": 400,
+           "executionTimeMillisEstimate": 0,
+           "works": 401,
+           "advanced": 400,
+           "needTime": 0,
+           "needYield": 0,
+           "saveState": 4,
+           "restoreState": 4,
+           "isEOF": 1,
+           "keyPattern": {
+            "status": 1
+           },
+           "indexName": "status_1",
+           "isMultiKey": false,
+           "multiKeyPaths": {
+            "status": []
+           },
+           "isUnique": false,
+           "isSparse": false,
+           "isPartial": false,
+           "indexVersion": 2,
+           "direction": "forward",
+           "indexBounds": {
+            "status": [
+             "[\"returned\", \"returned\"]"
+            ]
+           },
+           "keysExamined": 400,
+           "seeks": 1,
+           "dupsTested": 0,
+           "dupsDropped": 0
+          }
+         }
+        }
+       }
+      },
+      "nReturned": 400,
+      "executionTimeMillisEstimate": 1
+     }
+    ]
+   },
+   "nReturned": 500,
+   "executionTimeMillisEstimate": 0
+  }
+ ],
+ "queryShapeHash": "26BFC06FA922148830B07E3A3026F3F800A699B4555EBD8EF0DF613B3951FBA5",
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "command": {
+  "aggregate": "customers",
+  "pipeline": [
+   {
+    "$match": {
+     "city": "north"
+    }
+   },
+   {
+    "$project": {
+     "name": 1
+    }
+   },
+   {
+    "$unionWith": {
+     "coll": "orders",
+     "pipeline": [
+      {
+       "$match": {
+        "status": "returned"
+       }
+      },
+      {
+       "$project": {
+        "name": "$status"
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

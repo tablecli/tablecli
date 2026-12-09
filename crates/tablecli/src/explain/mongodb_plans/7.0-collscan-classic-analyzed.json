@@ -1,0 +1,69 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "queryHash": "CACA99B3",
+  "planCacheKey": "12DCEA8D",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "stage": "COLLSCAN",
+   "filter": {
+    "total": {
+     "$gt": 998
+    }
+   },
+   "direction": "forward"
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 40,
+  "executionTimeMillis": 3,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 20000,
+  "executionStages": {
+   "stage": "COLLSCAN",
+   "filter": {
+    "total": {
+     "$gt": 998
+    }
+   },
+   "nReturned": 40,
+   "executionTimeMillisEstimate": 0,
+   "works": 20001,
+   "advanced": 40,
+   "needTime": 19960,
+   "needYield": 0,
+   "saveState": 20,
+   "restoreState": 20,
+   "isEOF": 1,
+   "direction": "forward",
+   "docsExamined": 20000
+  }
+ },
+ "command": {
+  "find": "orders",
+  "filter": {
+   "total": {
+    "$gt": 998
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "ok": 1
+}

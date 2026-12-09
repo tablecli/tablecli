@@ -366,6 +366,35 @@ async fn through_the_plugin() {
         info.indexes.iter().map(|i| &i.spec).collect::<Vec<_>>()
     );
 
+    // A plan: the explain reply crosses as one row, which makes the same
+    // document as in process (the app reads its tree from that); run, it
+    // carries the figures.
+    for analyze in [false, true] {
+        let explain =
+            tablecli_core::mongo::explain_statement(&select, analyze).expect("an explain");
+        let document = |conn: Arc<dyn Connection>| {
+            let explain = explain.clone();
+            async move {
+                let (names, rows) =
+                    tablecli_core::collect_columns_and_rows(conn.as_ref(), &explain)
+                        .await
+                        .unwrap_or_else(|e| panic!("{explain}: {e}"));
+                assert_eq!(rows.len(), 1, "{explain}");
+                tablecli_core::row_document(&names, &rows[0])
+            }
+        };
+        let theirs = document(conn.clone()).await;
+        assert!(theirs.contains("\"winningPlan\": {"), "{theirs}");
+        assert_eq!(
+            analyze,
+            theirs.contains("\"executionStats\": {"),
+            "{theirs}"
+        );
+        if !analyze {
+            assert_eq!(theirs, document(local.clone()).await);
+        }
+    }
+
     // Errors cross with their place.
     let Err(Error::Query(e)) = run(&conn, "{find: 'orders', filter: {a: }}", None).await else {
         panic!("a parse error")

@@ -1,0 +1,153 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.orders",
+     "parsedQuery": {
+      "customer_id": {
+       "$lt": 20
+      }
+     },
+     "indexFilterSet": false,
+     "queryHash": "E60B5EF4",
+     "planCacheShapeHash": "E60B5EF4",
+     "planCacheKey": "27B2D5B2",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "prunedSimilarIndexes": false,
+     "winningPlan": {
+      "isCached": false,
+      "stage": "PROJECTION_SIMPLE",
+      "transformBy": {
+       "_id": 1,
+       "status": 1,
+       "total": 1
+      },
+      "inputStage": {
+       "stage": "FETCH",
+       "inputStage": {
+        "stage": "IXSCAN",
+        "keyPattern": {
+         "customer_id": 1,
+         "total": -1
+        },
+        "indexName": "customer_id_1_total_-1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+         "customer_id": [],
+         "total": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+         "customer_id": [
+          "[-inf.0, 20)"
+         ],
+         "total": [
+          "[MaxKey, MinKey]"
+         ]
+        }
+       }
+      }
+     },
+     "rejectedPlans": []
+    }
+   }
+  },
+  {
+   "$facet": {
+    "by_status": [
+     {
+      "$internalFacetTeeConsumer": {}
+     },
+     {
+      "$group": {
+       "_id": "$status",
+       "n": {
+        "$sum": {
+         "$const": 1
+        }
+       }
+      }
+     }
+    ],
+    "top": [
+     {
+      "$internalFacetTeeConsumer": {}
+     },
+     {
+      "$sort": {
+       "sortKey": {
+        "total": -1
+       },
+       "limit": 3
+      }
+     },
+     {
+      "$project": {
+       "_id": true,
+       "total": true
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "queryShapeHash": "F63FF005076711A3EFF5E8901D9E1D12AE34A85E158D54655F712552F273FF85",
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "customer_id": {
+      "$lt": 20
+     }
+    }
+   },
+   {
+    "$facet": {
+     "by_status": [
+      {
+       "$group": {
+        "_id": "$status",
+        "n": {
+         "$sum": 1
+        }
+       }
+      }
+     ],
+     "top": [
+      {
+       "$sort": {
+        "total": -1
+       }
+      },
+      {
+       "$limit": 3
+      },
+      {
+       "$project": {
+        "total": 1
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

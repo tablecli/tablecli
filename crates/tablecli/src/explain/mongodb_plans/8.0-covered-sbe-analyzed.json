@@ -1,0 +1,119 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "status": {
+    "$eq": "returned"
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "469E49BC",
+  "planCacheShapeHash": "469E49BC",
+  "planCacheKey": "3E228CF1",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "queryPlan": {
+    "stage": "PROJECTION_COVERED",
+    "planNodeId": 2,
+    "transformBy": {
+     "_id": false,
+     "status": true
+    },
+    "inputStage": {
+     "stage": "IXSCAN",
+     "planNodeId": 1,
+     "keyPattern": {
+      "status": 1
+     },
+     "indexName": "status_1",
+     "isMultiKey": false,
+     "multiKeyPaths": {
+      "status": []
+     },
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "forward",
+     "indexBounds": {
+      "status": [
+       "[\"returned\", \"returned\"]"
+      ]
+     }
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s3 env: {  }",
+    "stages": "[2] project [s3 = makeBsonObj(MakeObjSpec([status = Add(0)], Closed), null, false, s1)] \n[1] ixseek KS(3C72657475726E6564000104) KS(3C72657475726E656400FE04) none s2 none none [s1 = 0] @\"4878cae7-e25f-4662-b3dd-d3d938557bd5\" @\"status_1\" true "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 400,
+  "executionTimeMillis": 0,
+  "totalKeysExamined": 400,
+  "totalDocsExamined": 0,
+  "executionStages": {
+   "stage": "project",
+   "planNodeId": 2,
+   "nReturned": 400,
+   "executionTimeMillisEstimate": 0,
+   "opens": 1,
+   "closes": 1,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "projections": {
+    "3": "makeBsonObj(MakeObjSpec([status = Add(0)], Closed), null, false, s1) "
+   },
+   "inputStage": {
+    "stage": "ixseek",
+    "planNodeId": 1,
+    "nReturned": 400,
+    "executionTimeMillisEstimate": 0,
+    "opens": 1,
+    "closes": 1,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "indexName": "status_1",
+    "keysExamined": 400,
+    "seeks": 1,
+    "numReads": 401,
+    "recordIdSlot": 2,
+    "outputSlots": [
+     1
+    ],
+    "indexKeysToInclude": "00000000000000000000000000000001",
+    "seekKeyLow": "KS(3C72657475726E6564000104) ",
+    "seekKeyHigh": "KS(3C72657475726E656400FE04) "
+   }
+  }
+ },
+ "queryShapeHash": "51B3D68716A12D631D74C9BA6DE535F222832B1E55C91462AFE15F8C48D6589D",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "status": "returned"
+  },
+  "projection": {
+   "_id": 0,
+   "status": 1
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

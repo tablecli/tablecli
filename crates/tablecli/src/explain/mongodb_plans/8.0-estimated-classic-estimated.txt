@@ -1,0 +1,3 @@
+count from the collection's metadata (RECORD_STORE_FAST_COUNT)
+
+Engine: classic

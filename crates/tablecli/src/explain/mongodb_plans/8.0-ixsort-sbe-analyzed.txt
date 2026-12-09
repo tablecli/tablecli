@@ -1,0 +1,6 @@
+sorts in memory (SORT)  (0 ms · 10 returned · by {total: -1} · limit 10)
+└─ fetches the documents (FETCH)  (0 ms · 400 returned · 400 documents examined)  ◀ most work
+   └─ index scan (IXSCAN) on status_1  (0 ms · 400 returned · 400 keys examined · keys {status: 1} · bounds status ["returned", "returned"])  ◀ most work
+
+Execution time: 0 ms
+Engine: slot-based

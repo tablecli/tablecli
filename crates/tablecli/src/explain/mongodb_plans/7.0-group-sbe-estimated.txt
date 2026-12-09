@@ -1,0 +1,4 @@
+groups (GROUP)
+└─ reads every document (COLLSCAN)
+
+Engine: slot-based

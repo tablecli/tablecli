@@ -10,7 +10,9 @@
 //! ([`mariadb`]), or is shown indented when it isn't the shape expected.
 //! SQL Server's plan isn't a statement's result: the adapter returns
 //! showplan XML ([`tablecli_core::Connection::plan`]), which becomes the
-//! same tree.
+//! same tree. MongoDB's statement is explained by the server's `explain`
+//! command, whose reply (a document, in one row) becomes the same tree
+//! ([`mongodb`]), or is shown indented when it isn't the shape expected.
 
 #[cfg(test)]
 mod app_tests;
@@ -19,6 +21,7 @@ mod captured;
 #[cfg(test)]
 mod hostile;
 mod mariadb;
+mod mongodb;
 mod showplan;
 
 use std::fmt::Write as _;
@@ -404,13 +407,9 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<Stri
         // `SET SHOWPLAN_XML ON` (or `STATISTICS XML`) must be a batch of
         // its own around the statement: the adapter does that.
         (Dialect::SqlServer, _) => return Ok(None),
-        // Drawn as a tree in task 34.6; the server's document meanwhile.
-        (Dialect::MongoDb, _) => {
-            return Err(
-                "MongoDB plans aren't drawn yet: add .explain() to the statement for the server's own"
-                    .into(),
-            );
-        }
+        // The statement with `.explain("…")`, or its command in `{explain:
+        // …}`: the reply is a document ([`mongodb`]).
+        (Dialect::MongoDb, _) => tablecli_core::mongo::explain_statement(sql, analyze)?,
     }))
 }
 
@@ -464,6 +463,24 @@ fn mariadb_text(json: &str, analyze: bool) -> String {
     }
 }
 
+/// MongoDB's explain reply as a tree, a line above it when a collection
+/// is read whole to return few documents and the figures of the whole
+/// under it; a reply of another shape indented, as it is.
+fn mongodb_text(json: &str, analyze: bool) -> String {
+    let Some(plan) = mongodb::plan(json, analyze) else {
+        return mongodb::indented(json);
+    };
+    let mut text = String::new();
+    for line in &plan.above {
+        let _ = write!(text, "{}\n\n", clean(line));
+    }
+    text.push_str(&tree_text(&plan.nodes));
+    if !plan.notes.is_empty() {
+        let _ = write!(text, "\n\n{}", plan.notes.join("\n"));
+    }
+    text
+}
+
 /// Runs the `EXPLAIN` for `sql` and returns the plan as text.
 async fn fetch_plan(
     conn: &dyn tablecli_core::Connection,
@@ -479,6 +496,18 @@ async fn fetch_plan(
             .ok_or("this connection has no query plans")?;
         return Ok(tree_text(&showplan::nodes(&docs, analyze)?));
     };
+    if dialect == Dialect::MongoDb {
+        // The reply, one row with a column per field, as the document it
+        // was.
+        let (names, rows) = tablecli_core::collect_columns_and_rows(conn, &query)
+            .await
+            .map_err(|e| e.to_string())?;
+        let row = rows.first().ok_or("no plan")?;
+        return Ok(mongodb_text(
+            &tablecli_core::row_document(&names, row),
+            analyze,
+        ));
+    }
     match tablecli_core::collect_rows(conn, &query).await {
         Ok(rows) => plan_text(dialect, &rows, analyze),
         // MariaDB refuses FORMAT=TREE (1791) and EXPLAIN ANALYZE (1064).

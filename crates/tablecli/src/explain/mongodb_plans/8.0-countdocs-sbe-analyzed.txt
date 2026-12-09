@@ -1,0 +1,5 @@
+groups (GROUP)  (0 ms · 1 returned)
+└─ counts index keys (COUNT_SCAN) on status_1  (0 ms · 400 returned · 400 keys examined · keys {status: 1} · bounds {status: "returned"} to {status: "returned"})  ◀ most work
+
+Execution time: 0 ms
+Engine: slot-based

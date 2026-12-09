@@ -1,0 +1,130 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.orders",
+     "parsedQuery": {
+      "status": {
+       "$eq": "returned"
+      }
+     },
+     "indexFilterSet": false,
+     "queryHash": "B9864ED6",
+     "planCacheShapeHash": "B9864ED6",
+     "planCacheKey": "B56FE2B6",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "prunedSimilarIndexes": false,
+     "winningPlan": {
+      "isCached": false,
+      "stage": "PROJECTION_SIMPLE",
+      "transformBy": {
+       "customer_id": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "FETCH",
+       "inputStage": {
+        "stage": "IXSCAN",
+        "keyPattern": {
+         "status": 1
+        },
+        "indexName": "status_1",
+        "isMultiKey": false,
+        "multiKeyPaths": {
+         "status": []
+        },
+        "isUnique": false,
+        "isSparse": false,
+        "isPartial": false,
+        "indexVersion": 2,
+        "direction": "forward",
+        "indexBounds": {
+         "status": [
+          "[\"returned\", \"returned\"]"
+         ]
+        }
+       }
+      }
+     },
+     "rejectedPlans": []
+    }
+   }
+  },
+  {
+   "$lookup": {
+    "from": "customers",
+    "as": "customer",
+    "localField": "customer_id",
+    "foreignField": "_id",
+    "unwinding": {
+     "preserveNullAndEmptyArrays": false
+    }
+   }
+  },
+  {
+   "$group": {
+    "_id": "$customer.city",
+    "n": {
+     "$sum": {
+      "$const": 1
+     }
+    }
+   }
+  },
+  {
+   "$sort": {
+    "sortKey": {
+     "n": -1
+    }
+   }
+  }
+ ],
+ "queryShapeHash": "D79B771C764F43D4AC7DDF49591B9AA5BA94826AAB6B9D74772A136EF6404B43",
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$match": {
+     "status": "returned"
+    }
+   },
+   {
+    "$lookup": {
+     "from": "customers",
+     "localField": "customer_id",
+     "foreignField": "_id",
+     "as": "customer"
+    }
+   },
+   {
+    "$unwind": "$customer"
+   },
+   {
+    "$group": {
+     "_id": "$customer.city",
+     "n": {
+      "$sum": 1
+     }
+    }
+   },
+   {
+    "$sort": {
+     "n": -1
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

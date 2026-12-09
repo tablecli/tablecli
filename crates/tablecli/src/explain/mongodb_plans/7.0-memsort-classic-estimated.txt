@@ -1,0 +1,4 @@
+sorts in memory (SORT)  (by {total: 1} · limit 5)
+└─ reads every document (COLLSCAN)
+
+Engine: classic

@@ -1,0 +1,4 @@
+clustered scan by _id (CLUSTERED_IXSCAN)  (0 ms · 100 returned · 101 documents examined · _id from 100 · _id to 200)  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

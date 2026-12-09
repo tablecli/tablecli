@@ -1,0 +1,4 @@
+counts (COUNT)
+└─ counts index keys (COUNT_SCAN) on status_1  (keys {status: 1} · bounds {status: "returned"} to {status: "returned"})
+
+Engine: classic

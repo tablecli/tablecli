@@ -1,0 +1,163 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {},
+  "indexFilterSet": false,
+  "queryHash": "A25594D8",
+  "planCacheShapeHash": "A25594D8",
+  "planCacheKey": "CB744DC8",
+  "optimizationTimeMillis": 0,
+  "optimizedPipeline": true,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "queryPlan": {
+    "stage": "GROUP",
+    "planNodeId": 3,
+    "inputStage": {
+     "stage": "COLLSCAN",
+     "planNodeId": 1,
+     "filter": {},
+     "direction": "forward"
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s12 env: {  }",
+    "stages": "[3] project [s12 = newBsonObj(\"_id\", s7, \"n\", s10, \"total\", s11)] \n[3] project [s10 = (convert ( s8, int32) ?: s8), s11 = doubleDoubleSumFinalize(s9)] \n[3] group [s7] [s8 = count(), s9 = aggDoubleDoubleSum(s2)] spillSlots[s5, s6] mergingExprs[sum(s5), aggMergeDoubleDoubleSums(s6)] \n[3] project [s7 = (s1 ?: null)] \n[1] scan s3 s4 none none none none none none lowPriority [s1 = status, s2 = total] @\"4878cae7-e25f-4662-b3dd-d3d938557bd5\" true false "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "executionStats": {
+  "executionSuccess": true,
+  "nReturned": 5,
+  "executionTimeMillis": 3,
+  "totalKeysExamined": 0,
+  "totalDocsExamined": 20000,
+  "executionStages": {
+   "stage": "project",
+   "planNodeId": 3,
+   "nReturned": 5,
+   "executionTimeMillisEstimate": 4,
+   "opens": 1,
+   "closes": 1,
+   "saveState": 0,
+   "restoreState": 0,
+   "isEOF": 1,
+   "projections": {
+    "12": "newBsonObj(\"_id\", s7, \"n\", s10, \"total\", s11) "
+   },
+   "inputStage": {
+    "stage": "project",
+    "planNodeId": 3,
+    "nReturned": 5,
+    "executionTimeMillisEstimate": 4,
+    "opens": 1,
+    "closes": 1,
+    "saveState": 0,
+    "restoreState": 0,
+    "isEOF": 1,
+    "projections": {
+     "10": "(convert ( s8, int32) ?: s8) ",
+     "11": "doubleDoubleSumFinalize(s9) "
+    },
+    "inputStage": {
+     "stage": "group",
+     "planNodeId": 3,
+     "nReturned": 5,
+     "executionTimeMillisEstimate": 4,
+     "opens": 1,
+     "closes": 1,
+     "saveState": 0,
+     "restoreState": 0,
+     "isEOF": 1,
+     "groupBySlots": [
+      7
+     ],
+     "expressions": {
+      "8": "count() ",
+      "9": "aggDoubleDoubleSum(s2) ",
+      "initExprs": {
+       "8": null,
+       "9": null
+      }
+     },
+     "mergingExprs": {
+      "5": "sum(s5) ",
+      "6": "aggMergeDoubleDoubleSums(s6) "
+     },
+     "usedDisk": false,
+     "spills": 0,
+     "spilledBytes": 0,
+     "spilledRecords": 0,
+     "spilledDataStorageSize": 0,
+     "inputStage": {
+      "stage": "project",
+      "planNodeId": 3,
+      "nReturned": 20000,
+      "executionTimeMillisEstimate": 4,
+      "opens": 1,
+      "closes": 1,
+      "saveState": 0,
+      "restoreState": 0,
+      "isEOF": 1,
+      "projections": {
+       "7": "(s1 ?: null) "
+      },
+      "inputStage": {
+       "stage": "scan",
+       "planNodeId": 1,
+       "nReturned": 20000,
+       "executionTimeMillisEstimate": 4,
+       "opens": 1,
+       "closes": 1,
+       "saveState": 0,
+       "restoreState": 0,
+       "isEOF": 1,
+       "numReads": 20000,
+       "recordSlot": 3,
+       "recordIdSlot": 4,
+       "scanFieldNames": [
+        "status",
+        "total"
+       ],
+       "scanFieldSlots": [
+        1,
+        2
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "queryShapeHash": "95F0A5BA96DE22A9A5ADCE513CE69C8D01C94A428C38D02A6106621E6AAC52B1",
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$group": {
+     "_id": "$status",
+     "n": {
+      "$sum": 1
+     },
+     "total": {
+      "$sum": "$total"
+     }
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

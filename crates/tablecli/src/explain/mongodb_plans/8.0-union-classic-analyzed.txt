@@ -1,0 +1,9 @@
+adds the documents of orders ($unionWith)  (0 ms · 500 returned)
+├─ projection (PROJECTION_SIMPLE)  (0 ms · 100 returned · {_id: true, name: true})
+│  └─ reads every document (COLLSCAN)  (0 ms · 100 returned · 500 documents examined · filter {city: {$eq: "north"}})  ◀ most work
+└─ projection (PROJECTION_DEFAULT)  (0 ms · 400 returned · {_id: true, name: "$status"})
+   └─ fetches the documents (FETCH)  (0 ms · 400 returned · 400 documents examined)
+      └─ index scan (IXSCAN) on status_1  (0 ms · 400 returned · 400 keys examined · keys {status: 1} · bounds status ["returned", "returned"])
+
+Execution time: 0 ms
+Engine: classic

@@ -1,0 +1,5 @@
+covered projection, from the index alone (PROJECTION_COVERED)  (0 ms · 400 returned · {_id: 0, status: 1})
+└─ index scan (IXSCAN) on status_1  (0 ms · 400 returned · 400 keys examined · keys {status: 1} · bounds status ["returned", "returned"])  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

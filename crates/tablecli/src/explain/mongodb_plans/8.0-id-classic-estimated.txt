@@ -1,0 +1,3 @@
+express index lookup (EXPRESS_IXSCAN) on _id_  (keys { _id: 1 })
+
+Engine: classic

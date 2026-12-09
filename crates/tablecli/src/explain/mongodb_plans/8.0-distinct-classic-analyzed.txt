@@ -1,0 +1,5 @@
+covered projection, from the index alone (PROJECTION_COVERED)  (0 ms · 5 returned · {_id: 0, status: 1})
+└─ distinct values from the index (DISTINCT_SCAN) on status_1  (0 ms · 5 returned · 5 keys examined · keys {status: 1} · bounds status [MinKey, MaxKey])  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

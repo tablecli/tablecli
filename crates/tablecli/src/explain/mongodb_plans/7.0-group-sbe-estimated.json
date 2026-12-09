@@ -1,0 +1,56 @@
+{
+ "explainVersion": "2",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "indexFilterSet": false,
+  "parsedQuery": {},
+  "queryHash": "4B1518D9",
+  "planCacheKey": "AEE31902",
+  "optimizationTimeMillis": 0,
+  "optimizedPipeline": true,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "winningPlan": {
+   "queryPlan": {
+    "stage": "GROUP",
+    "planNodeId": 3,
+    "inputStage": {
+     "stage": "COLLSCAN",
+     "planNodeId": 1,
+     "filter": {},
+     "direction": "forward"
+    }
+   },
+   "slotBasedPlan": {
+    "slots": "$$RESULT=s14 env: { s1 = TimeZoneDatabase(Asia/Macao...Pacific/Auckland) (timeZoneDB), s2 = Nothing (SEARCH_META), s3 = 1796773857340 (NOW) }",
+    "stages": "[3] project [s14 = newBsonObj(\"_id\", s8, \"n\", s9, \"total\", s13)] \n[3] project [s13 = doubleDoubleSumFinalize(s11)] \n[3] group [s8] [s9 = sum(1), s11 = aggDoubleDoubleSum(s5)] spillSlots[s10, s12] mergingExprs[sum(s10), aggMergeDoubleDoubleSums(s12)] \n[3] project [s8 = (s4 ?: null)] \n[1] scan s6 s7 none none none none lowPriority [s4 = status, s5 = total] @\"91e9702f-d451-4144-9213-02caae4699c3\" true false "
+   }
+  },
+  "rejectedPlans": []
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$group": {
+     "_id": "$status",
+     "n": {
+      "$sum": 1
+     },
+     "total": {
+      "$sum": "$total"
+     }
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "ok": 1
+}

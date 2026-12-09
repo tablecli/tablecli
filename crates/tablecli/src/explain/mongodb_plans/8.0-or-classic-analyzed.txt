@@ -1,0 +1,8 @@
+plans each branch of the $or (SUBPLAN)  (0 ms · 440 returned)
+└─ fetches the documents (FETCH)  (0 ms · 440 returned · 440 documents examined)  ◀ most work
+   └─ combines the branches (OR)  (0 ms · 440 returned)
+      ├─ index scan (IXSCAN) on status_1  (0 ms · 400 returned · 400 keys examined · keys {status: 1} · bounds status ["returned", "returned"])
+      └─ index scan (IXSCAN) on customer_id_1_total_-1  (0 ms · 40 returned · 40 keys examined · keys {customer_id: 1, total: -1} · bounds customer_id [7, 7]; total [MaxKey, MinKey])
+
+Execution time: 0 ms
+Engine: classic

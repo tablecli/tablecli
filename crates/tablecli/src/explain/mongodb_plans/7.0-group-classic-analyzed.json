@@ -1,0 +1,122 @@
+{
+ "explainVersion": "1",
+ "stages": [
+  {
+   "$cursor": {
+    "queryPlanner": {
+     "namespace": "shop.orders",
+     "indexFilterSet": false,
+     "parsedQuery": {},
+     "queryHash": "B8F0391B",
+     "planCacheKey": "B8F0391B",
+     "optimizationTimeMillis": 0,
+     "maxIndexedOrSolutionsReached": false,
+     "maxIndexedAndSolutionsReached": false,
+     "maxScansToExplodeReached": false,
+     "winningPlan": {
+      "stage": "PROJECTION_SIMPLE",
+      "transformBy": {
+       "status": 1,
+       "total": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "COLLSCAN",
+       "direction": "forward"
+      }
+     },
+     "rejectedPlans": []
+    },
+    "executionStats": {
+     "executionSuccess": true,
+     "nReturned": 20000,
+     "executionTimeMillis": 7,
+     "totalKeysExamined": 0,
+     "totalDocsExamined": 20000,
+     "executionStages": {
+      "stage": "PROJECTION_SIMPLE",
+      "nReturned": 20000,
+      "executionTimeMillisEstimate": 0,
+      "works": 20001,
+      "advanced": 20000,
+      "needTime": 0,
+      "needYield": 0,
+      "saveState": 21,
+      "restoreState": 21,
+      "isEOF": 1,
+      "transformBy": {
+       "status": 1,
+       "total": 1,
+       "_id": 0
+      },
+      "inputStage": {
+       "stage": "COLLSCAN",
+       "nReturned": 20000,
+       "executionTimeMillisEstimate": 0,
+       "works": 20001,
+       "advanced": 20000,
+       "needTime": 0,
+       "needYield": 0,
+       "saveState": 21,
+       "restoreState": 21,
+       "isEOF": 1,
+       "direction": "forward",
+       "docsExamined": 20000
+      }
+     }
+    }
+   },
+   "nReturned": 20000,
+   "executionTimeMillisEstimate": 5
+  },
+  {
+   "$group": {
+    "_id": "$status",
+    "n": {
+     "$sum": {
+      "$const": 1
+     }
+    },
+    "total": {
+     "$sum": "$total"
+    }
+   },
+   "maxAccumulatorMemoryUsageBytes": {
+    "n": 480,
+    "total": 480
+   },
+   "totalOutputDataSizeBytes": 1385,
+   "usedDisk": false,
+   "spills": 0,
+   "spilledDataStorageSize": 0,
+   "numBytesSpilledEstimate": 0,
+   "spilledRecords": 0,
+   "nReturned": 5,
+   "executionTimeMillisEstimate": 7
+  }
+ ],
+ "serverInfo": {
+  "port": 27017,
+  "version": "7.0.48",
+  "gitVersion": "6937736f0539a5d4c8edb2970255b9369cb385a5"
+ },
+ "command": {
+  "aggregate": "orders",
+  "pipeline": [
+   {
+    "$group": {
+     "_id": "$status",
+     "n": {
+      "$sum": 1
+     },
+     "total": {
+      "$sum": "$total"
+     }
+    }
+   }
+  ],
+  "cursor": {},
+  "$db": "shop"
+ },
+ "ok": 1
+}

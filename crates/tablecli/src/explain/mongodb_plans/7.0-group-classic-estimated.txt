@@ -1,0 +1,5 @@
+groups ($group)  (by "$status" · computes n, total)
+└─ projection (PROJECTION_SIMPLE)  ({status: 1, total: 1, _id: 0})
+   └─ reads every document (COLLSCAN)
+
+Engine: classic

@@ -1,0 +1,4 @@
+express index lookup (EXPRESS_IXSCAN) on _id_  (1 returned · 1 document examined · 1 key examined · keys { _id: 1 })  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

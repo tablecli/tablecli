@@ -1,0 +1,8 @@
+adds the documents of orders ($unionWith)
+├─ projection (PROJECTION_SIMPLE)  ({_id: true, name: true})
+│  └─ reads every document (COLLSCAN)  (filter {city: {$eq: "north"}})
+└─ projection (PROJECTION_DEFAULT)  ({_id: true, name: "$status"})
+   └─ fetches the documents (FETCH)
+      └─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status ["returned", "returned"])
+
+Engine: classic

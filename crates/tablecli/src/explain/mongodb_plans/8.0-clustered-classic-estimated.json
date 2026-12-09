@@ -1,0 +1,54 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.events",
+  "parsedQuery": {
+   "$and": [
+    {
+     "_id": {
+      "$lt": 200
+     }
+    },
+    {
+     "_id": {
+      "$gte": 100
+     }
+    }
+   ]
+  },
+  "indexFilterSet": false,
+  "queryHash": "6B6F5778",
+  "planCacheShapeHash": "6B6F5778",
+  "planCacheKey": "F8B236E8",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "CLUSTERED_IXSCAN",
+   "direction": "forward",
+   "minRecord": 100,
+   "maxRecord": 200
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "02C071B5179EECBE6D961F3B8E8926C788E28DF09B5D6B24F758239298D570FE",
+ "command": {
+  "find": "events",
+  "filter": {
+   "_id": {
+    "$gte": 100,
+    "$lt": 200
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}

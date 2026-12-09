@@ -1,0 +1,5 @@
+counts (COUNT)  (0 ms · 0 returned · counted 400)
+└─ counts index keys (COUNT_SCAN) on status_1  (0 ms · 400 returned · 401 keys examined · keys {status: 1} · bounds {status: "returned"} to {status: "returned"})  ◀ most work
+
+Execution time: 0 ms
+Engine: classic

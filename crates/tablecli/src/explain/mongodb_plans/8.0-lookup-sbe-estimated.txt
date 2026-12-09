@@ -1,0 +1,8 @@
+sorts in memory (SORT)  (by {n: -1})
+└─ groups (GROUP)
+   └─ joins and unwinds (EQ_LOOKUP_UNWIND) from customers  (using _id_ · customer_id = _id · as customer · IndexedLoopJoin)
+      └─ projection (PROJECTION_SIMPLE)  ({customer_id: true, _id: false})
+         └─ fetches the documents (FETCH)
+            └─ index scan (IXSCAN) on status_1  (keys {status: 1} · bounds status ["returned", "returned"])
+
+Engine: slot-based

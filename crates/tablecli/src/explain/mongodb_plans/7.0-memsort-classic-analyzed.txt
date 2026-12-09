@@ -1,0 +1,5 @@
+sorts in memory (SORT)  (0 ms · 5 returned · by {total: 1} · limit 5)
+└─ reads every document (COLLSCAN)  (0 ms · 20000 returned · 20000 documents examined)  ◀ most work
+
+Execution time: 3 ms
+Engine: classic

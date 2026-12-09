@@ -1,0 +1,9 @@
+sorts ($sort)  (6 ms · 1 returned · by {n: -1})
+└─ groups ($group)  (6 ms · 1 returned · by "$customer.city" · computes n)
+   └─ joins ($lookup) from customers  (6 ms · 400 returned · 400 documents examined · 400 keys examined · using _id_ · customer_id = _id · as customer · and unwinds)  ◀ most work
+      └─ projection (PROJECTION_DEFAULT)  (1 ms · 400 returned · {"customer.city": 1, customer_id: 1, _id: 0})
+         └─ fetches the documents (FETCH)  (1 ms · 400 returned · 400 documents examined)
+            └─ index scan (IXSCAN) on status_1  (1 ms · 400 returned · 400 keys examined · keys {status: 1} · bounds status ["returned", "returned"])
+
+Execution time: 6 ms
+Engine: classic

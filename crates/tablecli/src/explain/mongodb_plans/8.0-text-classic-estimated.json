@@ -1,0 +1,73 @@
+{
+ "explainVersion": "1",
+ "queryPlanner": {
+  "namespace": "shop.orders",
+  "parsedQuery": {
+   "$text": {
+    "$search": "fragile",
+    "$language": "english",
+    "$caseSensitive": false,
+    "$diacriticSensitive": false
+   }
+  },
+  "indexFilterSet": false,
+  "queryHash": "CF6F4CEE",
+  "planCacheShapeHash": "CF6F4CEE",
+  "planCacheKey": "08852285",
+  "optimizationTimeMillis": 0,
+  "maxIndexedOrSolutionsReached": false,
+  "maxIndexedAndSolutionsReached": false,
+  "maxScansToExplodeReached": false,
+  "prunedSimilarIndexes": false,
+  "winningPlan": {
+   "isCached": false,
+   "stage": "TEXT_MATCH",
+   "indexPrefix": {},
+   "indexName": "note_text",
+   "parsedTextQuery": {
+    "terms": [
+     "fragil"
+    ],
+    "negatedTerms": [],
+    "phrases": [],
+    "negatedPhrases": []
+   },
+   "textIndexVersion": 3,
+   "inputStage": {
+    "stage": "FETCH",
+    "inputStage": {
+     "stage": "IXSCAN",
+     "keyPattern": {
+      "_fts": "text",
+      "_ftsx": 1
+     },
+     "indexName": "note_text",
+     "isMultiKey": true,
+     "isUnique": false,
+     "isSparse": false,
+     "isPartial": false,
+     "indexVersion": 2,
+     "direction": "backward",
+     "indexBounds": {}
+    }
+   }
+  },
+  "rejectedPlans": []
+ },
+ "queryShapeHash": "05644FB2DDEF8BEDFAE141197BC1E48A53644A3CD61FA42D01556846C8E95F0D",
+ "command": {
+  "find": "orders",
+  "filter": {
+   "$text": {
+    "$search": "fragile"
+   }
+  },
+  "$db": "shop"
+ },
+ "serverInfo": {
+  "port": 27017,
+  "version": "8.0.38",
+  "gitVersion": "b2f7afe3a6838999fd375c7a7ea678189f795568"
+ },
+ "ok": 1
+}
