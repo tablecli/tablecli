@@ -16,6 +16,7 @@ tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli clickhouse://me@ch.local:8123/logs  # ClickHouse over HTTP (8443 or ?secure=true for TLS)
 tablecli sqlserver://sa@db.local:1433/shop   # SQL Server (also mssql://); TLS on, see below
 tablecli dynamodb://eu-west-1?profile=dev  # DynamoDB (standard AWS credentials)
+tablecli "mongodb://me@localhost/shop?authSource=admin"  # MongoDB, reads only (see MongoDB below)
 tablecli "odbc:DSN=warehouse"              # any ODBC data source (with the ODBC plugin, see below)
 tablecli "local pg"                        # a saved connection, by name
 tablecli --limit 500 app.db                # cap rows per result (default 10000; 0 = none)
@@ -142,6 +143,7 @@ Which layer holds where:
 | PostgreSQL, MySQL / MariaDB, ClickHouse | yes, the session is read-only | |
 | SQL Server | only in an availability group (routed to a readable secondary) | a standalone server |
 | Folders and S3 (DuckDB in memory), ODBC, DynamoDB, other plugins | | yes |
+| MongoDB | | yes, and the adapter refuses every write in this version anyway |
 
 Where only tablecli's check applies, a function or procedure defined in
 the database that writes can't be recognised from the SQL that calls it
@@ -995,6 +997,443 @@ Hex colours are sent as 24-bit colour when `COLORTERM` is `truecolor` or
 
 `tablecli --paths` prints these locations; `tablecli --version` adds the
 version and compiled adapters.
+
+## MongoDB
+
+tablecli reads MongoDB 6.0 and later: browse a collection with a filter,
+a sort and a count, read documents in the grid and as JSON trees, run
+shell statements (`db.orders.find({…})`) in the editor with completion,
+see a collection's fields and indexes, read a query's plan as a tree,
+and export. **This version only reads**: nothing that writes is run (see
+[What isn't there yet](#what-isnt-there-yet)).
+
+MongoDB comes as a plugin, `tablecli-mongodb`, which the releases,
+the installers, Homebrew and Nix put next to `tablecli`. `tablecli
+--adapters` should list it:
+
+```
+mongodb    MongoDB      plugin: …/tablecli-mongodb
+```
+
+(with the folder it is installed in).
+
+If it doesn't, a MongoDB URL says so and where the plugin goes (next to
+`tablecli`, see [Plugins](plugins.md#installing)).
+
+### A server to try it on
+
+Any MongoDB you can reach will do. For a throwaway one, with Docker:
+
+```sh
+docker run -d --name mongo -p 27017:27017 \
+  -e MONGO_INITDB_ROOT_USERNAME=me -e MONGO_INITDB_ROOT_PASSWORD=secret mongo:8
+```
+
+and, once it has started (a few seconds), a few documents to look at,
+written with `mongosh` in the container (tablecli doesn't write yet):
+
+```sh
+docker exec -i mongo mongosh --quiet -u me -p secret <<'EOF'
+use shop
+db.orders.insertMany([
+  {_id: 1, status: "open", total: 120.5, customer: {name: "Ada", city: "Oslo"},
+   created: ISODate("2026-11-02T09:15:00Z")},
+  {_id: 2, status: "shipped", total: 40, customer: {name: "Grace", city: "Lima"},
+   created: ISODate("2026-11-03T14:02:00Z"), tags: ["gift"]},
+  {_id: 3, status: "open", total: 310, customer: {name: "Linus", city: "Oslo"},
+   created: ISODate("2026-11-05T08:40:00Z"), coupon: null},
+  {_id: 4, status: "returned", total: 15.25, customer: {name: "Ada", city: "Oslo"},
+   created: ISODate("2026-11-06T17:30:00Z"), coupon: "WELCOME"}
+])
+db.orders.createIndex({status: 1})
+EOF
+```
+
+The examples below use this collection.
+
+### Connecting
+
+```sh
+tablecli "mongodb://me@localhost/shop?authSource=admin"
+```
+
+tablecli asks for the password, then opens with the server in the
+catalog. The URL is the connection string MongoDB's own tools take
+(quote it: `?` and `&` mean something to the shell):
+
+- `mongodb://user@host:port/database?options`; several hosts as
+  `host1,host2:27018`, with `replicaSet=name`.
+- `mongodb+srv://user@cluster.example.net/database` for a DNS seed list,
+  as Atlas gives; TLS is then on by default.
+- The database (here `shop`) is where statements run until `use` says
+  otherwise. It is also where the user is looked up unless
+  `authSource` names another, as in every MongoDB client: a user created
+  with `MONGO_INITDB_ROOT_USERNAME`, or by an administrator in `admin`,
+  needs `?authSource=admin`. Without it the connection fails with
+  `SCRAM failure: Authentication failed. (user me, authentication
+  database shop)`.
+- `tls=true` encrypts and verifies the server's certificate,
+  `tlsInsecure=true` encrypts without verifying, `tls=false` doesn't
+  encrypt. Any other option of the connection string (`authMechanism`,
+  `tlsCAFile`, `readPreference`, …) is passed on as written. After
+  connecting to a server on another machine, tablecli says once when the
+  connection isn't encrypted or verified ([Encryption](#encryption)).
+- A password in the URL (`me:secret@`) works but stays in your shell's
+  history; leave it out and tablecli asks.
+
+`n` (or the connections list, `c`) makes a saved connection: pick
+**MongoDB** as the database and fill in the host, port, database, user,
+authentication database, replica set, TLS and other options. Its
+password is kept in the system keychain, never in `connections.toml`; a
+connection opened from a URL can be saved with `S` from the catalog. A
+saved connection with one host can go through an SSH tunnel (its **SSH
+tunnel** field, or `--ssh` with a URL), as for Postgres
+([SSH tunnels](#ssh-tunnels)); the tunnel reaches that one server
+directly.
+
+### The catalog
+
+Under the connection: its databases, then each database's collections
+(`coll`) and views (`view`; time-series collections are marked too;
+`system.` collections are left out). A collection expands to its fields
+with their type, read from a sample of its documents, and to its
+**Indexes**; a field holding documents expands to theirs:
+
+```
+▼ shop  db
+ ▼ orders  coll
+   _id  int
+   coupon  string
+   created  date
+   ▶ customer  object
+   status  string
+   tags  array
+   total  mixed
+   ▶ Indexes
+```
+
+`total` is `mixed` because some documents hold an integer there and
+others a double. `r` reads the collection's fields again.
+
+### Opening a collection
+
+`Enter` on a collection opens it in a tab: the editor shows the
+statement, and the results its documents, the first 1,000:
+
+```
+db.orders.find({}).limit(1001);
+```
+
+(One more document than shown tells tablecli there are more; scrolling
+past the last row loads more.)
+
+```
+_id status   total customer                          created                tags     coupon
+PK… IX stri… double object                           date                   array    string
+  1 open     120.5 {"name": "Ada", "city": "Oslo"}   2026-11-02 09:15:00+00 ·        ·
+  2 shipped     40 {"name": "Grace", "city": "Lima"} 2026-11-03 14:02:00+00 ["gift"] ·
+  3 open       310 {"name": "Linus", "city": "Oslo"} 2026-11-05 08:40:00+00 ·        NULL
+  4 returned 15.25 {"name": "Ada", "city": "Oslo"}   2026-11-06 17:30:00+00 ·        WELCOME
+```
+
+- The columns are the documents' top-level fields, `_id` first. A field
+  that appears only in later documents becomes a column when they
+  arrive.
+- **Absent and null differ.** `·` (dimmed) means the document has no such
+  field; `NULL` means the field is there and null (`coupon` of order 3).
+- Under each name, its type (from the first document) and its marks:
+  `PK` on `_id`, `IX` on a field an index starts with, the ones a filter
+  or a sort is quick on.
+- A nested document or an array is shown as JSON; `Enter` on it opens
+  the JSON tree (`y` copies a value, `p` its path):
+
+```
+▼ { 2 }
+  name: "Linus"
+  city: "Oslo"
+```
+
+- Types keep their meaning: an ObjectId shows its 24 hex digits, a date
+  is a timestamp, a `NumberLong` and a `NumberDecimal` keep every digit.
+- `r` shows one document, field by field (absent fields left out).
+
+### Filter, sort, count
+
+`/` filters the collection on the server, as it filters a table. What
+you type becomes `find`'s filter, shown in the editor and in the
+results' title (`filter / status = open`):
+
+| Typed in the bar | The statement run |
+|---|---|
+| `status = open` | `db.orders.find({status: "open"})` |
+| `total > 100` | `db.orders.find({total: {$gt: 100}})` |
+| `created >= 2026-11-04` | `db.orders.find({created: {$gte: ISODate("2026-11-04")}})` |
+| `customer.city ~ os` | `db.orders.find({"customer.city": /os/i})` |
+| `coupon is null` | `db.orders.find({coupon: null})` |
+| `gift` | `db.orders.find({$or: [{status: /gift/i}, {tags: /gift/i}]})` |
+| `{tags: {$exists: true}}` | `db.orders.find({tags: {$exists: true}})` |
+
+(each followed by `.limit(1001)`).
+
+- `=`, `!=` (or `<>`), `<`, `<=`, `>`, `>=`; `~` for "contains" (any
+  case); `is null`, `is not null`; a bare word searches every text field
+  (the fields of the documents loaded).
+- A value is written as the type the field has in the documents shown:
+  a number for `total`, a date for `created`, an ObjectId, a
+  `NumberLong`, else text. A field whose type differs in documents not
+  loaded is matched as typed (`{…}`, below, says exactly what you mean).
+- A dotted name is a path into nested documents (`customer.city`).
+- `is null` matches documents where the field is null *or absent*, as
+  in MongoDB itself; `{coupon: {$exists: false}}` gives only the
+  absent ones.
+- Text starting with `{` is the filter document itself, in the shell's
+  syntax, as in Compass. A mistake in it is shown with a caret under
+  its place.
+
+`s` on a column sorts by it, again for descending, a third time for no
+sort (`.sort({created: -1})`). `#` counts the documents that match with
+`countDocuments`; the count shown at first is the collection's own
+estimate (`estimatedDocumentCount`).
+
+### Statements in the editor
+
+The editor takes MongoDB's shell syntax. `Alt+Enter` (or `Ctrl+Enter`,
+`F5`) runs the statement under the cursor; statements are separated by
+`;` or by line breaks, and one may run over several lines as long as
+its brackets are open. What is read:
+
+- `db.<collection>.find(filter, projection)`, `findOne`, `aggregate([…])`,
+  `countDocuments`, `estimatedDocumentCount`, `distinct`, `getIndexes`,
+  `stats`; after `find(…)`: `sort`, `limit`, `skip`, `projection`,
+  `hint`, `collation`, `maxTimeMS`, `count`, `explain` and a few more
+  (the error lists them all); `.toArray()` and `.pretty()` are accepted
+  and change nothing.
+- `db.getCollection("order items")` for a name that isn't a plain word,
+  `db.getSiblingDB("other").orders.find()` for another database.
+- `db.runCommand({…})`, `db.adminCommand({…})`, or a command document by
+  itself (`{count: "orders", query: {status: "open"}}`): the server's own
+  commands.
+- `show dbs`, `show collections`, `use <database>`.
+- Values: JSON with the shell's freedoms (unquoted keys, single quotes,
+  trailing commas, `//` and `/* */` comments), `ObjectId("…")`,
+  `ISODate("…")`, `new Date(…)`, `NumberLong`, `NumberInt`,
+  `NumberDecimal`, `UUID`, `BinData`, `Timestamp`, `MinKey`, `MaxKey`,
+  regular expressions (`/^a/i`) and Extended JSON (`{"$oid": "…"}`).
+
+Run with `-e`, each statement prints its documents as a table (or CSV,
+JSON, JSON Lines with `--format`); `--password-stdin` reads the password
+for a script:
+
+```sh
+$ echo secret | tablecli "mongodb://me@localhost/shop?authSource=admin" --password-stdin \
+    --format table -e 'db.orders.find({status: "open"}, {customer: 1, total: 1})'
+_id  total  customer
+───  ─────  ─────────────────────────────────
+  1  120.5  {"name": "Ada", "city": "Oslo"}
+  3    310  {"name": "Linus", "city": "Oslo"}
+(2 rows)
+```
+
+```
+$ … -e 'db.orders.aggregate([{$group: {_id: "$customer.city", orders: {$sum: 1}, spent: {$sum: "$total"}}}, {$sort: {spent: -1}}])'
+_id   orders  spent
+────  ──────  ──────
+Oslo       3  445.75
+Lima       1      40
+(2 rows)
+
+$ … -e 'db.orders.find({coupon: {$exists: true}})'
+_id  status    total  customer                           created                 coupon
+───  ────────  ─────  ─────────────────────────────────  ──────────────────────  ───────
+  3  open        310  {"name": "Linus", "city": "Oslo"}  2026-11-05 08:40:00+00  NULL
+  4  returned  15.25  {"name": "Ada", "city": "Oslo"}    2026-11-06 17:30:00+00  WELCOME
+(2 rows)
+
+$ … -e '{count: "orders", query: {status: "open"}}'
+n  ok
+─  ──
+2   1
+(1 row)
+```
+
+A command's reply is one row. `use admin` answers `switched to db
+admin` and applies to every tab on the connection until it reconnects.
+
+**What is refused, and why.** tablecli reads the statement itself, it
+doesn't run JavaScript, so anything else stops at the place it starts,
+before anything is sent:
+
+```
+$ … -e 'db.orders.find().forEach(printjson)'
+tablecli: line 1, column 18: `forEach` isn't read after find(…) here (sort, limit, skip, projection, hint, collation, maxTimeMS, batchSize, comment, allowDiskUse, min, max, returnKey, showRecordId, noCursorTimeout, readConcern, explain, toArray, pretty, count are); JavaScript runs in mongosh
+```
+
+Variables, functions and loops are for `mongosh`. A method that writes
+is refused on every connection in this version:
+
+```
+$ … -e 'db.orders.insertOne({_id: 5})'
+tablecli: not run: this version of tablecli reads MongoDB only, and `insertOne` writes
+```
+
+A command that writes (`db.runCommand({insert: …})`) is sent to the
+server, behind the same guards as SQL: refused in
+[read-only mode](#read-only-mode), confirmed first on a connection marked
+[production](#production-connections).
+
+**Completion.** As you type, the editor offers what fits where the
+cursor is: after `db.` the database's collections (an odd name as
+`getCollection("…")`) and `getCollection(`, `getSiblingDB(`,
+`runCommand(`, `adminCommand(`; after a collection's `.` the methods
+above, and after `find(…).` what may follow it; inside a filter, at a
+key, the collection's fields (nested ones as their path in quotes) and
+the query operators (`$gt`, `$in`, `$exists`, `$regex`, `$elemMatch`, …);
+in a pipeline the stages (`$match`, `$group`, `$lookup`, …) and, in
+`$group`, the accumulators (`$sum`, `$avg`, `$push`, …); after `show ` and
+`use ` the words and databases that go there. `Tab` or `Enter` takes the
+highlighted one:
+
+```
+db.orders.find({cu
+                customer        field
+                "customer.city" field
+                "customer.name" field
+```
+
+### Export
+
+`E` saves the result as CSV, TSV, JSON or JSON Lines (as `-e …
+--format` prints it), and `C` copies cells as TSV, CSV, Markdown or
+JSON. JSON and
+JSON Lines write MongoDB's Extended JSON wherever plain JSON would lose
+the type (a date, an ObjectId, a `NumberLong`, a `NumberDecimal`), and
+leave absent fields out of each document, so `mongoimport` reads a
+file back as the same documents:
+
+```sh
+$ echo secret | tablecli "mongodb://me@localhost/shop?authSource=admin" --password-stdin \
+    --format jsonl -e 'db.orders.find()' > orders.jsonl
+$ head -1 orders.jsonl
+{"_id":1,"status":"open","total":120.5,"customer":{"name": "Ada", "city": "Oslo"},"created":{"$date": "2026-11-02T09:15:00Z"}}
+$ docker exec -i mongo mongoimport -u me -p secret --authenticationDatabase admin \
+    --db shop --collection orders_copy < orders.jsonl
+… 4 document(s) imported successfully. 0 document(s) failed to import.
+```
+
+A document's fields come in the order of the result's columns, which
+may differ from the order in the document itself. An export of the
+whole result runs the statement again without the row limit.
+
+### Structure
+
+`I` on a collection in the catalog shows its fields from a sample of up
+to 1,000 documents picked at random by the server (each field's share
+of the documents and the types seen there), its indexes (keys, size,
+uses since the server started, unique, sparse, partial, TTL, hidden),
+its validation rule and its options:
+
+```
+Fields (from 4 documents, picked at random)
+ _id            100%  int
+ coupon          50%  null 50%, string 50%
+ created        100%  date
+ customer       100%  object
+ customer.city  100%  string
+ customer.name  100%  string
+ status         100%  string
+ tags            25%  array of string
+ total          100%  double 50%, int 50%
+Indexes (2, uses since 2026-12-09 01:39 UTC)
+ _id_      {_id: 1}     20 KiB  1 use   primary key
+ status_1  {status: 1}  20 KiB  9 uses
+```
+
+`s` shows the statements that would create the collection again, with
+its options and indexes (shown, not run):
+
+```
+use shop
+db.createCollection("orders")
+db.orders.createIndex({status: 1}, {name: "status_1"})
+```
+
+### Plans
+
+`:explain` (or `X` in the editor, in NORMAL mode) shows how the server
+would run the statement under the cursor, as a tree, each step in words
+with the server's name for it. `:explain analyze` runs it
+(`explain("executionStats")`, for statements that read) and adds, for
+each step, the documents it returned, the documents and keys it
+examined and its time; the step doing the most work is marked. On the
+collection filtered by `status = open` and sorted by `created`:
+
+```
+sorts in memory (SORT)  (0 ms · 2 returned · by {created: -1} · limit 1001)
+└─ fetches the documents (FETCH)  (0 ms · 2 returned · 2 documents examined)  ◀ most work
+   └─ index scan (IXSCAN) on status_1  ◀ most work
+        (0 ms · 2 returned · 2 keys examined · keys {status: 1} · bounds status ["open", "open"])
+Execution time: 1 ms
+Engine: classic
+```
+
+The index on `status` answers the filter. Filtered on a field without an
+index, the same plan reads every document instead:
+
+```
+sorts in memory (SORT)  (0 ms · 3 returned · by {total: -1})
+└─ reads every document (COLLSCAN)  (0 ms · 3 returned · 4 documents examined ·
+     filter {"customer.city": {$eq: "Oslo"}})  ◀ most work
+```
+
+**The line above the tree.** When a collection scan examines at least
+1,000 documents to return a tenth of them or fewer, a line above the
+tree says so, and names the index that would help when the filter is
+one an index can answer and the server had no other plan. On a
+collection of 5,000 documents, 100 of them errors:
+
+```sh
+docker exec mongo mongosh --quiet -u me -p secret --eval 'db.getSiblingDB("shop").events.insertMany(
+  Array.from({length: 5000}, (_, i) => ({_id: i, kind: i % 50 == 0 ? "error" : "info"})))'
+```
+
+`db.events.find({kind: "error"})` with `:explain analyze`:
+
+```
+Reads 5,000 documents to return 100: an index on `kind` would help
+
+reads every document (COLLSCAN)  (0 ms · 100 returned · 5000 documents examined ·
+  filter {kind: {$eq: "error"}})  ◀ most work
+
+Execution time: 4 ms
+Engine: classic
+```
+
+The server gives times in whole milliseconds, so on small collections
+the mark follows the documents and keys examined, and steps that
+examined as many are all marked. Below the tree: the statement's time,
+the engine (`classic` or `slot-based`) and, when the server weighed
+other plans, `Rejected: 2 other plans (not drawn)`. A plan is shown for
+`find`, `findOne`, `aggregate`, the counts and `distinct`; another
+statement says so. `:explain analyze` refuses an `aggregate` that ends
+in `$out` or `$merge`, since running it would write; `:explain` draws
+its plan and writes nothing.
+
+### Read-only, for now
+
+This version writes nothing to MongoDB: `e`, `a` and `d` on a document
+say so, a method that writes is refused before anything is sent (above),
+and only the server's commands go through, behind the usual guards.
+`--read-only` and the connection's **Read only** box also refuse the
+commands that write ([Read-only mode](#read-only-mode)).
+
+### What isn't there yet
+
+- **Writing**: editing a document in the grid, adding and removing
+  documents, the methods that write, indexes, import (milestone 35).
+- **The dashboard** and maintenance actions (milestone 36).
+- **Sharded clusters' plans** are shown as text, not as a tree.
+- **JavaScript**: variables, functions, loops; use `mongosh` for those.
+- MongoDB containers aren't listed among the Docker containers (`c`).
 
 ## Building from source
 

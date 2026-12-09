@@ -11,6 +11,21 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+- **MongoDB** (experimental, reads only for now), as a plugin,
+  `tablecli-mongodb`, in every archive, installer, Homebrew and Nix:
+  connect with `mongodb://` or `mongodb+srv://` or a saved connection;
+  databases, collections, views, fields and indexes in the catalog;
+  open a collection and filter it from the `/` bar (`total > 100`, or a
+  filter document), sort it and count it; documents in the grid, with a
+  missing field told apart from a null one and nested documents in the
+  JSON tree; shell statements in the editor (`db.orders.find({…})`,
+  `aggregate`, `countDocuments`, `distinct`, `show`, `use`, the server's
+  commands), with completion of collections, methods, fields, operators
+  and pipeline stages; a collection's fields from a sample, its indexes
+  and validation (`I`); plans as trees (`:explain`, `:explain analyze`);
+  exports in Extended JSON that `mongoimport` reads back. Nothing that
+  writes is run yet: writing comes next. See the MongoDB section of
+  `docs/usage.md`.
 - **Fixed:** on a browsed table, `s` pressed again on a column other than
   the first sorted by the first column instead of turning the sort round:
   the cursor now stays on its column when the table runs again.
@@ -236,6 +251,25 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-09 — MongoDB in the documentation
+
+`docs/usage.md` has a MongoDB section a first-time reader can follow
+from nothing: a throwaway server and sample documents (with Docker and
+`mongosh`, as tablecli doesn't write), connecting (the URL forms, why a
+user created in `admin` needs `?authSource=admin`, TLS, saved
+connections and the keychain, the SSH tunnel), the catalog, a collection
+opened (absent against null, the JSON tree, columns arriving late),
+each form of the `/` bar with the statement it runs and how values are
+typed, sort and count, the statements the editor reads and what is
+refused and why, completion, export and the `mongoimport` round trip,
+structure, plans (with the line above the tree), read-only and what
+isn't there yet. Every example was run against MongoDB 8 through the
+plugin, and its output is as it was shown; following the section from
+the top also found two defects, fixed in their own change. The
+`[Unreleased]` summary says what MongoDB support is, the command line
+list and the read-only table name it, and the README says it in its
+database table and under the DuckDB paragraph.
 
 ### 2026-12-09 — Two things found trying MongoDB from the documentation
 
