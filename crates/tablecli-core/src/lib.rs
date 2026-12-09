@@ -23,6 +23,7 @@ mod adapter;
 mod blocking;
 mod browse;
 mod catalog;
+mod complete;
 pub mod dashboard;
 mod dialect;
 pub mod erd;
@@ -48,6 +49,7 @@ pub use browse::{Browser, Condition, Field, Kind, Op, QuickCount, View};
 pub use catalog::{
     CatalogEntry, DASHBOARD, DIAGRAM, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment,
 };
+pub use complete::{Completer, Known, Place, Suggestion, Wanted};
 pub use dashboard::DashboardSupport;
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};

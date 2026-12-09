@@ -603,6 +603,84 @@ impl Catalog {
         })
     }
 
+    /// The loaded children of the node at `path` of `session`, and a load
+    /// for them when the node is in the tree and they aren't loaded yet:
+    /// what a dialect's completion asks of the catalog (a database's
+    /// collections).
+    pub(crate) fn children_named(
+        &mut self,
+        session: SessionId,
+        path: &ObjectPath,
+    ) -> (Vec<(ObjectKind, String)>, Option<LoadRequest>) {
+        let Some(i) = self.find(session, path) else {
+            return (Vec::new(), None);
+        };
+        let names = self.nodes[i]
+            .children
+            .iter()
+            .filter_map(|&c| self.nodes[c].entry.as_ref())
+            .map(|e| (e.kind, e.name.clone()))
+            .collect();
+        let node = &mut self.nodes[i];
+        let request = (node.load == Load::NotLoaded && node.expandable()).then(|| {
+            node.load = Load::Loading;
+            LoadRequest {
+                session,
+                path: node.path.clone(),
+            }
+        });
+        (names, request)
+    }
+
+    /// The fields loaded under the relation at `path` of `session`, a
+    /// nested one as its path (`customer.name`) after the fields beside the
+    /// one holding it; and loads
+    /// for the relation and for the fields holding more that aren't loaded
+    /// yet, so a later call knows them.
+    pub(crate) fn field_paths(
+        &mut self,
+        session: SessionId,
+        path: &ObjectPath,
+    ) -> (Vec<String>, Vec<LoadRequest>) {
+        let mut names = Vec::new();
+        let mut requests = Vec::new();
+        let Some(root) = self.find(session, path) else {
+            return (names, requests);
+        };
+        // (node, its path's names below the relation)
+        let mut stack = vec![(root, String::new())];
+        while let Some((i, prefix)) = stack.pop() {
+            let node = &mut self.nodes[i];
+            if node.load == Load::NotLoaded && node.expandable() {
+                node.load = Load::Loading;
+                requests.push(LoadRequest {
+                    session,
+                    path: node.path.clone(),
+                });
+            }
+            let mut below = Vec::new();
+            for &c in &self.nodes[i].children {
+                let Some(e) = &self.nodes[c].entry else {
+                    continue;
+                };
+                if e.kind != ObjectKind::Column {
+                    continue;
+                }
+                let name = if prefix.is_empty() {
+                    e.name.clone()
+                } else {
+                    format!("{prefix}.{}", e.name)
+                };
+                names.push(name.clone());
+                if e.has_children {
+                    below.push((c, name));
+                }
+            }
+            stack.extend(below.into_iter().rev());
+        }
+        (names, requests)
+    }
+
     /// Scroll state: (visible rows in the tree, first shown, shown).
     pub(crate) fn scroll(&self) -> (usize, usize, usize) {
         (self.visible.len(), self.offset, self.page)

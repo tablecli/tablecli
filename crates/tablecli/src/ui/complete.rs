@@ -3,7 +3,9 @@
 //! Suggestions come from SQL keywords and type names, and from catalog names
 //! that are already loaded (the tree stays lazy; typing `users.` asks the
 //! catalog to load `users`' columns). Matching is a case-insensitive prefix;
-//! catalog objects rank before keywords.
+//! catalog objects rank before keywords. A dialect with words of its own
+//! (MongoDB) completes through its `tablecli_core::Completer` instead
+//! (`App::complete_by_dialect`); the popup is this one.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;

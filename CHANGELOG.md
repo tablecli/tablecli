@@ -237,6 +237,38 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Completion in the editor on a MongoDB connection
+
+On a MongoDB connection the editor offered SQL's keywords and type
+names, and nothing of the shell's syntax. It now completes what the
+statement takes where the cursor is: `db.` the database's collections
+(a name that isn't a plain one as `getCollection("…")`) and
+`getCollection(`, `getSiblingDB(`, `runCommand(`, `adminCommand(`; a
+collection's `.` the methods that read, and after `find(…)` or
+`aggregate(…)` the methods that may follow, from the lists the adapter's
+parser and the guards use (core's `READ_METHODS`, `CURSOR_METHODS`,
+`AGGREGATE_CURSOR_METHODS`); at a key of a filter (in `find`,
+`findOne`, `countDocuments`, `distinct`, `$match`) the collection's
+fields, nested ones as their path in quotes (`"customer.name"`), with
+the operators that go there (`$and`, `$or`, … at the top; `$gt`, `$in`,
+`$exists`, `$regex`, `$elemMatch`, … on a field); at a key of a
+projection, a sort or a hint the fields; in a pipeline the stages (those
+that read: `$out` and `$merge` aren't offered), the accumulators in
+`$group`, a `$lookup`'s fields, and stages again in `$facet`, `$lookup`
+and `$unionWith` pipelines; `show ` `dbs` and `collections`; `use ` the
+databases; inside `getCollection("` and `getSiblingDB("` the names as
+strings. No SQL keyword is offered there. The position is read by the
+dialect: `Dialect::completer()` in core returns a `Completer` that says
+what the place before the cursor takes (words, and which of the
+catalog's names), the model of ADR 0025's `Browser`; the SQL dialects
+have none, and their completion is exactly what it was. The application
+looks the names up in the catalog, loading a database's collections or
+a field's nested fields when they aren't loaded yet, as it loads a
+table's columns for `users.`, and the popup updates when they arrive.
+A key position opens the popup from the first character typed (a `{`
+alone would offer everything, and `Enter` accepts); a `.` opens it at
+once, as `users.` does.
+
 ### 2026-12-09 — A collection's nested fields in the catalog
 
 A collection's fields in the catalog were its top-level ones only; a

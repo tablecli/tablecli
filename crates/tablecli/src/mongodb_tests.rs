@@ -1485,3 +1485,121 @@ async fn plans_as_trees() {
         "db.orders.find({status: \"returned\"}).sort({total: 1}).limit(1001);"
     );
 }
+
+/// Types `text` in the editor, key by key, as a person does.
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        key(app, KeyCode::Char(c));
+    }
+}
+
+/// The completion popup's candidates once `done` holds for them, the
+/// catalog loading what they need meanwhile.
+async fn popup(
+    app: &mut App,
+    rx: &mut UnboundedReceiver<Msg>,
+    what: &str,
+    done: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let texts = |a: &App| -> Vec<String> {
+        a.completion
+            .as_ref()
+            .map(|c| c.items.iter().map(|i| i.text.clone()).collect())
+            .unwrap_or_default()
+    };
+    until(app, rx, what, |a| done(&texts(a))).await;
+    texts(app)
+}
+
+/// Completion on a MongoDB connection, from the catalog of a real
+/// server: the database's collections after `db.`, a collection's methods,
+/// the fields of its documents inside a filter (nested ones as their
+/// path, loaded level by level) with the operators, stages, `show` and
+/// `use`; and never a SQL keyword.
+#[tokio::test(flavor = "multi_thread")]
+async fn completion_from_the_catalog() {
+    let db = "tablecli_app_complete";
+    let Some(server) = server(db).await else {
+        return;
+    };
+    let (mut app, mut rx) = app_on(&server.url, &[]).await;
+    let conn = app.sessions[app.active.expect("connected")]
+        .conn
+        .clone()
+        .expect("a connection");
+    exec(
+        &*conn,
+        &format!(
+            "{{insert: 'orders', $db: '{db}', documents: [{{_id: 6, status: 'open', \
+             customer: {{name: 'Ada', address: {{city: 'Oslo'}}}}}}]}}"
+        ),
+    )
+    .await;
+    run_at(&mut app, &mut rx, &format!("use {db}"), 0).await;
+    app.tabs[app.tab].editor.set_text("");
+    app.insert = true;
+
+    type_text(&mut app, "db.");
+    let got = popup(&mut app, &mut rx, "the collections", |t| {
+        t.iter().any(|x| x == "orders")
+    })
+    .await;
+    assert_eq!(
+        got,
+        [
+            "customers",
+            "orders",
+            "getCollection(",
+            "getSiblingDB(",
+            "runCommand(",
+            "adminCommand("
+        ]
+    );
+    type_text(&mut app, "ord");
+    // Tab takes the first, `orders`.
+    key(&mut app, KeyCode::Tab);
+    type_text(&mut app, ".co");
+    let got = popup(&mut app, &mut rx, "the methods", |t| !t.is_empty()).await;
+    assert_eq!(got, ["countDocuments("]);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(editor(&app), "db.orders.countDocuments(");
+
+    // Inside the filter: fields (nested ones once their level is loaded)
+    // and operators.
+    type_text(&mut app, "{c");
+    let got = popup(&mut app, &mut rx, "the nested fields", |t| {
+        t.iter().any(|x| x == "\"customer.address.city\"")
+    })
+    .await;
+    assert_eq!(
+        got,
+        [
+            "customer",
+            "\"customer.address\"",
+            "\"customer.name\"",
+            "\"customer.address.city\""
+        ]
+    );
+    app.tabs[app.tab].editor.set_text("");
+    type_text(&mut app, "db.orders.find({n: {$g");
+    let got = popup(&mut app, &mut rx, "the operators", |t| !t.is_empty()).await;
+    assert_eq!(got, ["$gt", "$gte", "$geoWithin", "$geoIntersects"]);
+    app.tabs[app.tab].editor.set_text("");
+    type_text(&mut app, "db.orders.aggregate([{$gro");
+    let got = popup(&mut app, &mut rx, "the stages", |t| !t.is_empty()).await;
+    assert_eq!(got, ["$group"]);
+
+    app.tabs[app.tab].editor.set_text("");
+    type_text(&mut app, "show ");
+    let got = popup(&mut app, &mut rx, "show's words", |t| !t.is_empty()).await;
+    assert_eq!(got, ["dbs", "collections"]);
+    app.tabs[app.tab].editor.set_text("");
+    type_text(&mut app, "use tablecli_app_c");
+    let got = popup(&mut app, &mut rx, "the databases", |t| !t.is_empty()).await;
+    assert_eq!(got, [db]);
+
+    // No SQL keyword, anywhere.
+    app.tabs[app.tab].editor.set_text("");
+    type_text(&mut app, "select * from or");
+    assert!(app.completion.is_none(), "{:?}", app.completion);
+}

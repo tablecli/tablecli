@@ -19,6 +19,11 @@
 
 use std::ops::Range;
 
+mod complete;
+
+pub(crate) use complete::Complete;
+pub use complete::{ACCUMULATORS, FIELD_OPERATORS, STAGES, TOP_OPERATORS};
+
 use crate::dialect::Statement;
 use crate::tokens::{Token, TokenKind};
 
@@ -447,7 +452,7 @@ pub(crate) struct Browse;
 
 /// A field's name as a key of a filter or sort document: bare when it
 /// is a plain identifier, else quoted (`"customer.name"`).
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     let mut chars = name.chars();
     let plain = chars
         .next()

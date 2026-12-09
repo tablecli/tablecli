@@ -2362,6 +2362,11 @@ impl App {
             .map_or(tablecli_core::Dialect::Ansi, |s| s.adapter.info().dialect);
         let text = tab.editor.text();
         let offset = tab.editor.cursor_offset();
+        // A dialect with words of its own (MongoDB) says what goes here.
+        if let Some(completer) = dialect.completer() {
+            self.complete_by_dialect(completer, session, &text[..offset]);
+            return;
+        }
         let Some(ctx) = crate::ui::complete::context(&text, offset, dialect) else {
             return;
         };
@@ -2426,6 +2431,106 @@ impl App {
                 selected: 0,
                 prefix_chars: ctx.prefix.chars().count(),
             });
+        }
+    }
+
+    /// Completion where the dialect has a [`tablecli_core::Completer`]: it
+    /// reads the text `before` the cursor, the catalog gives the names it
+    /// asks for (loading those not loaded yet; the popup updates when they
+    /// arrive).
+    fn complete_by_dialect(
+        &mut self,
+        completer: &dyn tablecli_core::Completer,
+        session: Option<SessionId>,
+        before: &str,
+    ) {
+        let Some(place) = completer.place(before) else {
+            return;
+        };
+        let (known, requests) = match (session, &place.wanted) {
+            (Some(s), Some(wanted)) => self.known_names(s, wanted),
+            _ => (Vec::new(), Vec::new()),
+        };
+        for request in requests {
+            self.spawn_load(request);
+        }
+        let items: Vec<_> = place
+            .suggestions(&known)
+            .into_iter()
+            .map(|s| crate::ui::complete::Candidate {
+                text: s.text,
+                label: s.label,
+            })
+            .collect();
+        if !items.is_empty() {
+            self.completion = Some(crate::ui::complete::Completion {
+                items,
+                selected: 0,
+                prefix_chars: place.prefix.chars().count(),
+            });
+        }
+    }
+
+    /// The catalog's names for `wanted` on session `s`, and the loads
+    /// that bring those not loaded yet. A database not named is the one
+    /// the session's statements run in.
+    fn known_names(
+        &mut self,
+        s: SessionId,
+        wanted: &tablecli_core::Wanted,
+    ) -> (Vec<tablecli_core::Known>, Vec<LoadRequest>) {
+        use tablecli_core::{Known, ObjectKind, ObjectPath, Wanted};
+        let database = |d: &Option<String>| d.clone().or_else(|| self.statement_database(s));
+        let known = |list: Vec<(ObjectKind, String)>, kinds: &[ObjectKind]| -> Vec<Known> {
+            list.into_iter()
+                .filter(|(k, _)| kinds.contains(k))
+                .map(|(kind, name)| Known { name, kind })
+                .collect()
+        };
+        let relations = [ObjectKind::Collection, ObjectKind::View];
+        match wanted {
+            Wanted::Databases => {
+                let (list, request) = self.catalog.children_named(s, &ObjectPath::root());
+                (
+                    known(list, &[ObjectKind::Database]),
+                    request.into_iter().collect(),
+                )
+            }
+            Wanted::Collections { database: d } => {
+                let Some(db) = database(d) else {
+                    return (Vec::new(), Vec::new());
+                };
+                let path = ObjectPath::root().child(ObjectKind::Database, db);
+                let (list, request) = self.catalog.children_named(s, &path);
+                (known(list, &relations), request.into_iter().collect())
+            }
+            Wanted::Fields {
+                database: d,
+                collection,
+            } => {
+                let Some(db) = database(d) else {
+                    return (Vec::new(), Vec::new());
+                };
+                let db_path = ObjectPath::root().child(ObjectKind::Database, db);
+                let (list, request) = self.catalog.children_named(s, &db_path);
+                let Some((kind, _)) = list
+                    .into_iter()
+                    .find(|(k, n)| relations.contains(k) && n == collection)
+                else {
+                    return (Vec::new(), request.into_iter().collect());
+                };
+                let (names, requests) = self
+                    .catalog
+                    .field_paths(s, &db_path.child(kind, collection.clone()));
+                let fields = names
+                    .into_iter()
+                    .map(|name| Known {
+                        name,
+                        kind: ObjectKind::Column,
+                    })
+                    .collect();
+                (fields, requests)
+            }
         }
     }
 
