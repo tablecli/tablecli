@@ -228,8 +228,12 @@ impl App {
         for profile in profiles {
             let Some(adapter) = registry::by_id(&profile.adapter) else {
                 self.status = Some(Outcome::Error(format!(
-                    "Connection \"{}\" needs the `{}` adapter, which this build does not include",
-                    profile.name, profile.adapter
+                    // A plugin not beside tablecli, more often than a
+                    // build without it (DuckDB and MongoDB are plugins).
+                    "Connection \"{}\" needs the `{}` adapter, which isn't available: \
+                     install the `tablecli-{}` plugin next to tablecli (it ships with \
+                     releases); `tablecli --adapters` shows what was found",
+                    profile.name, profile.adapter, profile.adapter
                 )));
                 continue;
             };

@@ -238,6 +238,16 @@ fn main() -> std::process::ExitCode {
 Name it `tablecli-mydb` and install it next to `tablecli`. Adapters in other
 languages implement the protocol directly: see [plugins.md](plugins.md).
 
+Two adapters ship this way: DuckDB (`tablecli-duckdb`, which also serves
+Files; the engine is about 45 MB of C++) and MongoDB (`tablecli-mongodb`,
+reads only for now; the driver would add 2.7 MB to `tablecli`, ADR 0021).
+Each has two features: `<name>-plugin`, in `default`, builds the plugin
+binary (with `required-features` on its `[[bin]]`), and `<name>` builds the
+adapter into `tablecli` instead. To put a plugin in the release archives,
+the installers and the Homebrew formula, add its binary to
+`[package.metadata.dist] binaries` in the same `Cargo.toml`; `dist plan`
+lists what each archive holds.
+
 ## 6. Test it
 
 - Unit tests for target parsing and value conversion.

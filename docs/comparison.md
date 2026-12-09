@@ -60,7 +60,8 @@ Over the eleven rounds tablecli started in 8 to 27 ms, lazysql in 33 to
 - **Install size is not like for like.** Harlequin's 228 MiB includes
   DuckDB, which it is built around. tablecli's 15 MiB does not: DuckDB is
   the `tablecli-duckdb` plugin that ships in the same download, another
-  44 MiB, so 59 MiB with it. For the two Python tools the figure is their
+  44 MiB, so 59 MiB with it (the MongoDB plugin, added since, is about
+  5 MiB more). For the two Python tools the figure is their
   virtual environment (installed with `uv tool install` on CPython 3.12)
   and leaves out the Python interpreter itself, which they need and the
   others don't. tablecli is the released binary, as Homebrew installs

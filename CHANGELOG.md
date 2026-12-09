@@ -237,6 +237,28 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — MongoDB in the default build and the release archives
+
+With milestone 34 finished, the `tablecli-mongodb` plugin is built by
+default (`mongodb-plugin` joins `default`) and ships in every release
+archive, the installers, the Homebrew formula and Nix, next to
+`tablecli-duckdb` (`[package.metadata.dist] binaries`; `dist plan` lists
+it in each of the five archives). A plugin rather than built in, as ADR
+0021 decided: the driver would add 2.7 MB to `tablecli`; the plugin
+itself is 4.7 MB (release build, macOS arm64). `tablecli` alone is
+unchanged, and deleting the plugin leaves everything but MongoDB working:
+a MongoDB URL then says the plugin is missing and where it goes, as for
+DuckDB, and a saved MongoDB connection, which said "needs the `mongodb`
+adapter, which this build does not include", now says the same (the
+build does include it; the plugin isn't beside it). `--features mongodb`
+still builds the adapter in instead. The app's MongoDB tests run in the
+default build (with the adapter used in the process, as DuckDB's tests
+do), so CI's workspace test runs them and the plugin's tests with the
+adapter's on MongoDB 6.0, 7.0 and an 8.0 replica set; the two steps that
+ran them with extra features are gone, a clippy step checks the built-in
+feature, and the Windows job builds and tests the plugin too.
+`cargo deny check` passes with the driver's dependencies.
+
 ### 2026-12-09 — A MongoDB method that writes is refused at once
 
 On a connection marked production, `db.orders.insertOne({…})` was

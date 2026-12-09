@@ -3,20 +3,29 @@
 //! either): keys pressed in the editor, and what ran. The statement under
 //! the cursor among several, a statement over several lines, `use`,
 //! read-only mode, the confirmation on a production connection, documents
-//! that differ, and a collection browsed as a table (filter, sort, count).
-//! Needs the `mongodb` feature (the adapter built in):
-//! `cargo test -p tablecli --features mongodb --bin tablecli mongodb_tests`.
+//! that differ, a collection browsed as a table (filter, sort, count), its
+//! structure, plans, completion and the words on screen. They run in the
+//! default build (the `mongodb-plugin` feature compiles the adapter for
+//! the plugin binary, and the tests use it in the process, as the DuckDB
+//! tests do) and with `--features mongodb`:
+//! `cargo test -p tablecli --bin tablecli mongodb_tests`.
 
-#![cfg(feature = "mongodb")]
+#![cfg(any(feature = "mongodb", feature = "mongodb-plugin"))]
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-use tablecli_core::{ConnectConfig, Connection, RowSink};
+use tablecli_core::{Adapter, ConnectConfig, Connection, RowSink};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::app::{App, Focus, Msg, Outcome, Overlay};
+
+/// The MongoDB adapter, in this process whether it is built in or not.
+fn mongodb() -> &'static dyn Adapter {
+    static MONGODB: tablecli_mongodb::MongoAdapter = tablecli_mongodb::MongoAdapter;
+    &MONGODB
+}
 
 /// How long any one wait may take before the test fails.
 const WAIT: Duration = Duration::from_secs(30);
@@ -105,7 +114,7 @@ async fn exec(conn: &dyn Connection, sql: &str) {
 /// the same) and `customers` (`_id` 1 and 2); its URL.
 async fn server(db: &str) -> Option<tablecli_testdb::TestDb> {
     let server = tablecli_testdb::mongodb("7.0").await?;
-    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let adapter = mongodb();
     let parsed = adapter.parse_target(&server.url).expect("a URL");
     let conn = tablecli_testdb::eventually(|| {
         let config = ConnectConfig::new(
@@ -145,7 +154,7 @@ async fn app_with_limit(
     extra: &[(&str, &str)],
     limit: Option<u64>,
 ) -> (App, UnboundedReceiver<Msg>) {
-    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let adapter = mongodb();
     let mut parsed = adapter.parse_target(url).expect("a URL");
     for (k, v) in extra {
         parsed.values.insert((*k).to_owned(), (*v).to_owned());
@@ -391,7 +400,7 @@ async fn documents_that_differ() {
     let Some(server) = server(db).await else {
         return;
     };
-    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let adapter = mongodb();
     let parsed = adapter.parse_target(&server.url).expect("a URL");
     let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
     let conn = adapter
@@ -728,7 +737,7 @@ async fn a_collection_is_browsed() {
     let Some(server) = server(db).await else {
         return;
     };
-    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let adapter = mongodb();
     let parsed = adapter.parse_target(&server.url).expect("a URL");
     let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
     let conn = adapter
@@ -1051,7 +1060,7 @@ async fn a_collections_structure() {
     let Some(server) = server(db).await else {
         return;
     };
-    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let adapter = mongodb();
     let parsed = adapter.parse_target(&server.url).expect("a URL");
     let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
     let conn = adapter
@@ -1300,7 +1309,7 @@ async fn plans_as_trees() {
     let Some(server) = server(db).await else {
         return;
     };
-    let adapter = crate::registry::by_id("mongodb").expect("built in");
+    let adapter = mongodb();
     let parsed = adapter.parse_target(&server.url).expect("a URL");
     let config = ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets);
     let conn = adapter

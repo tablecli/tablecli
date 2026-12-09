@@ -35,7 +35,16 @@ path = "src/bin/tablecli-mongodb.rs"
 required-features = ["mongodb-plugin"]
 
 [features]
-default = ["sqlite", "postgres", "mysql", "clickhouse", "dynamodb", "sqlserver", "duckdb-plugin"]
+default = [
+    "sqlite",
+    "postgres",
+    "mysql",
+    "clickhouse",
+    "dynamodb",
+    "sqlserver",
+    "duckdb-plugin",
+    "mongodb-plugin",
+]
 sqlite = ["dep:tablecli-sqlite"]
 postgres = ["dep:tablecli-postgres"]
 # DuckDB inside the tablecli binary (one self-contained file, +45 MB).
@@ -48,10 +57,10 @@ clickhouse = ["dep:tablecli-clickhouse"]
 odbc-plugin = ["dep:tablecli-odbc"]
 dynamodb = ["dep:tablecli-dynamodb"]
 sqlserver = ["dep:tablecli-sqlserver"]
-# Not default yet: built in or a plugin is decided by its size (ADR 0021).
+# MongoDB inside the tablecli binary (one self-contained file, about
+# +2.7 MB; ADR 0021).
 mongodb = ["dep:tablecli-mongodb"]
-# The `tablecli-mongodb` plugin binary (ADR 0021). Not default until
-# milestone 34 is finished (task 34.7), so no release ships it half done.
+# The `tablecli-mongodb` plugin binary (the default way to get MongoDB).
 mongodb-plugin = ["dep:tablecli-mongodb"]
 
 [dependencies]
@@ -95,7 +104,8 @@ tokio = { workspace = true, features = ["net"] }
 [lints]
 workspace = true
 
-# Release archives (dist): tablecli and the DuckDB plugin. The ODBC plugin
-# needs unixODBC and an opt-in feature, so it isn't built for releases.
+# Release archives (dist): tablecli and the DuckDB and MongoDB plugins. The
+# ODBC plugin needs unixODBC and an opt-in feature, so it isn't built for
+# releases.
 [package.metadata.dist]
-binaries = { "*" = ["tablecli", "tablecli-duckdb"] }
+binaries = { "*" = ["tablecli", "tablecli-duckdb", "tablecli-mongodb"] }

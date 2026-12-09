@@ -40,12 +40,11 @@ a database, a folder of Parquet files or an S3 bucket, and go.
 | Stable | Experimental | Planned |
 |---|---|---|
 | ✅ SQLite | 🧪 SQL Server | ⏳ Redis |
-| ✅ PostgreSQL | 🧪 ClickHouse | ⏳ MongoDB |
-| ✅ MySQL / MariaDB | 🧪 DynamoDB | ⏳ libSQL / Turso |
-| ✅ DuckDB (and CSV, Parquet, JSON files) | 🧪 Any ODBC source | ⏳ Cloudflare D1 |
-| ✅ Folders of data files | 🧪 S3 buckets of data files | ⏳ BigQuery |
-| | | ⏳ Snowflake |
-| | | ⏳ Trino |
+| ✅ PostgreSQL | 🧪 ClickHouse | ⏳ libSQL / Turso |
+| ✅ MySQL / MariaDB | 🧪 DynamoDB | ⏳ Cloudflare D1 |
+| ✅ DuckDB (and CSV, Parquet, JSON files) | 🧪 MongoDB (reads only, for now) | ⏳ BigQuery |
+| ✅ Folders of data files | 🧪 Any ODBC source | ⏳ Snowflake |
+| | 🧪 S3 buckets of data files | ⏳ Trino |
 
 Experimental adapters work and are tested against real servers, but they
 are newer and less used: expect rough edges, and please report them.
@@ -59,6 +58,13 @@ DuckDB comes as a separate, optional program next to `tablecli`:
 4 MB). It runs only when you open a DuckDB database, a data file, a folder
 or a bucket, and a crash in it can't take the app down. For the lighter
 install, delete `tablecli-duckdb`: everything else works.
+
+MongoDB comes the same way, as `tablecli-mongodb` (about 5 MB, most of it
+the MongoDB driver), which runs only when you connect to MongoDB. It
+reads: browse collections with a filter, sort and count, documents in the
+grid and as JSON trees, shell statements (`db.orders.find({…})`,
+`aggregate`, …) in the editor with completion, structure, plans as trees
+and exports. Writing comes next. See [MongoDB](docs/usage.md#mongodb).
 
 ## Features
 
@@ -119,11 +125,11 @@ nix run github:tablecli/tablecli
 
 Or download an archive for macOS (Apple silicon, Intel) or Linux (x86_64,
 arm64) from the [releases page](https://github.com/tablecli/tablecli/releases)
-and keep `tablecli` and `tablecli-duckdb` side by side. The macOS binaries
-aren't notarised by Apple: one downloaded with a browser may be refused
-until its quarantine mark is removed (`xattr -d com.apple.quarantine
-tablecli tablecli-duckdb`); Homebrew and the installer script don't set
-that mark.
+and keep `tablecli`, `tablecli-duckdb` and `tablecli-mongodb` side by
+side. The macOS binaries aren't notarised by Apple: one downloaded with a
+browser may be refused until its quarantine mark is removed (`xattr -d
+com.apple.quarantine tablecli tablecli-duckdb tablecli-mongodb`);
+Homebrew and the installer script don't set that mark.
 
 The Linux binaries need glibc 2.28 or later: RHEL, Rocky and AlmaLinux 8
 and 9, Amazon Linux 2023, Debian 11, Ubuntu 20.04 and anything newer.
@@ -144,7 +150,7 @@ cargo install --locked --git https://github.com/tablecli/tablecli tablecli
 ```
 
 [Building from source](docs/usage.md#building-from-source) covers the
-DuckDB and ODBC plugins and slimmer builds.
+DuckDB, MongoDB and ODBC plugins and slimmer builds.
 
 ## Quick start
 
@@ -156,6 +162,7 @@ tablecli postgres://me@localhost/app  # asks for the password if needed
 tablecli sales.parquet                # CSV, Parquet, JSON files, through DuckDB
 tablecli ~/data                       # a folder of data files
 tablecli s3://bucket/sales            # an S3 bucket or prefix (AWS credentials as usual)
+tablecli mongodb://me@localhost/shop  # MongoDB (reads only, for now)
 tablecli "local pg"                   # a saved connection, by name
 tablecli app.db -e "select * from users" > users.csv   # no TUI
 ```

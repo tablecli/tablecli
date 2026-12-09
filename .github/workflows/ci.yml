@@ -62,7 +62,10 @@ jobs:
         run: cargo clippy --workspace --all-targets
       # --no-fail-fast, and the steps after it run whatever came before:
       # one run shows every failure, not the first.
-      - name: test (Postgres, MySQL 8.4, ClickHouse and DynamoDB Local in containers)
+      # MongoDB included: the adapter's tests on 6.0, 7.0 and an 8.0 replica
+      # set, the plugin binary's (default feature `mongodb-plugin`) and the
+      # app's MongoDB tests on 7.0.
+      - name: test (Postgres, MySQL 8.4, ClickHouse, SQL Server, DynamoDB Local, S3 and MongoDB in containers)
         run: cargo test --workspace --no-fail-fast
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
@@ -73,16 +76,11 @@ jobs:
         env:
           TABLECLI_TEST_ODBC_CONNECTION: Driver={PostgreSQL Unicode};Server=127.0.0.1;Port=5432;Database=tablecli_test;Uid=tablecli;BoolsAsChar=0
           TABLECLI_TEST_ODBC_PASSWORD: tablecli
-      # The MongoDB plugin binary is behind a feature the workspace's tests
-      # don't build (not default until milestone 34 is finished).
-      - name: MongoDB plugin
+      # MongoDB built into the binary instead of a plugin (`--features
+      # mongodb`) still compiles cleanly; its tests are the default build's.
+      - name: clippy (MongoDB built in)
         if: ${{ !cancelled() }}
-        run: cargo test -p tablecli --features mongodb-plugin --test mongodb_plugin
-      # MongoDB statements through the app (keys, guards, `use`), with the
-      # adapter built in, which the default features don't do either.
-      - name: MongoDB in the app
-        if: ${{ !cancelled() }}
-        run: cargo test -p tablecli --features mongodb --bin tablecli mongodb_tests
+        run: cargo clippy -p tablecli --all-targets --features mongodb
       - name: MariaDB
         if: ${{ !cancelled() }}
         run: cargo test -p tablecli-mysql --lib --test mysql --test dashboard --test maintenance --test warnings
@@ -112,7 +110,7 @@ jobs:
         run: cargo test -p tablecli-postgres --test dashboard --test maintenance
         env:
           TABLECLI_TEST_POSTGRES_IMAGE: postgres:19-alpine
-      - name: slim build (no DuckDB)
+      - name: slim build (no DuckDB, no MongoDB)
         if: ${{ !cancelled() }}
         run: cargo build -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb
 
@@ -121,7 +119,8 @@ jobs:
   # tested here. GitHub's Windows runners can't run the Linux images of
   # the database servers, so the server tests are skipped, and the DuckDB
   # plugin (a long C++ build, covered by the Linux job and by the release
-  # build) is left out.
+  # build) is left out. The MongoDB plugin is built and its tests that need
+  # no server run.
   windows:
     runs-on: windows-latest
     env:
@@ -134,5 +133,5 @@ jobs:
         run: cargo test --workspace --exclude tablecli --exclude tablecli-duckdb --exclude tablecli-odbc --no-fail-fast
       - name: test (the application, without the DuckDB plugin)
         if: ${{ !cancelled() }}
-        run: cargo test -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver --no-fail-fast
+        run: cargo test -p tablecli --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver,mongodb-plugin --no-fail-fast
 

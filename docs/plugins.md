@@ -2,8 +2,10 @@
 
 A plugin is an executable that gives tablecli a new kind of database. It can
 be written in any language: tablecli starts it and talks to it over
-stdin/stdout using JSON, one object per line. DuckDB ships this way
-(`tablecli-duckdb`), and [`examples/plugins/tablecli-csv`](../examples/plugins/tablecli-csv)
+stdin/stdout using JSON, one object per line. DuckDB (`tablecli-duckdb`)
+and MongoDB (`tablecli-mongodb`, reads only for now) ship this way, in
+the release archives, the installers, Homebrew and Nix, and
+[`examples/plugins/tablecli-csv`](../examples/plugins/tablecli-csv)
 is a complete plugin in about 200 lines of Python.
 
 ## Installing
@@ -401,4 +403,4 @@ fn main() -> std::process::ExitCode {
 ```
 
 The same adapter crate can then be built into tablecli or shipped as a
-plugin; DuckDB is both.
+plugin; DuckDB and MongoDB are both.

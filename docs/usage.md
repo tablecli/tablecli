@@ -1010,17 +1010,21 @@ cargo build --release --locked  # binary at target/release/tablecli
 `--locked` builds with the exact dependency versions in `Cargo.lock`, the
 ones that are tested.
 
-This builds two binaries: `tablecli` (about 15 MB) and the DuckDB plugin
+This builds three binaries: `tablecli` (about 15 MB), the DuckDB plugin
 `tablecli-duckdb` (about 47 MB, since it compiles DuckDB from source; its
 C++ is built at `-O2`, a little smaller than `-O3` for at most 15% slower
-queries). Keep them in the same directory. Without the plugin, everything
-but DuckDB databases, data files, folders and buckets works. Adapters are Cargo features:
+queries) and the MongoDB plugin `tablecli-mongodb` (about 5 MB). Keep them
+in the same directory. Without a plugin, everything but its databases
+works: without `tablecli-duckdb`, DuckDB databases, data files, folders
+and buckets; without `tablecli-mongodb`, MongoDB. Adapters are Cargo
+features:
 
 ```sh
-# without DuckDB (no plugin binary)
+# without DuckDB and MongoDB (no plugin binaries)
 cargo build --release --locked --no-default-features --features sqlite,postgres,mysql,clickhouse,dynamodb,sqlserver
-# DuckDB inside one self-contained binary instead of a plugin
+# DuckDB or MongoDB inside one self-contained binary instead of a plugin
 cargo build --release --locked --features duckdb
+cargo build --release --locked --features mongodb
 ```
 
 ## ODBC
