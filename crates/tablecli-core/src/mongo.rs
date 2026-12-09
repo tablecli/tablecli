@@ -1293,6 +1293,21 @@ pub(crate) fn read_only_violation(src: &str) -> Option<String> {
     }
 }
 
+/// Why this version of tablecli doesn't run the MongoDB statement `src`
+/// at all: a method that writes (`insertOne`, `drop`, …), which the
+/// adapter refuses on any connection. A command document that writes,
+/// bare or in `db.runCommand`, runs (behind the guards), and the message
+/// says so.
+pub(crate) fn unsupported(src: &str) -> Option<String> {
+    match shape(&Code::new(src)) {
+        Shape::Method { name, .. } if WRITE_METHODS.contains(&name) => Some(format!(
+            "this version of tablecli reads MongoDB only: `{name}` writes \
+             (db.runCommand({{…}}) runs the server's write commands)"
+        )),
+        _ => None,
+    }
+}
+
 /// Why the MongoDB statement `src` destroys data, or `None`: a method
 /// that deletes or drops, a command that does (`delete`, `drop`,
 /// `dropDatabase`, `dropIndexes`), or an `aggregate` whose `$out` or
@@ -1691,6 +1706,48 @@ mod tests {
         assert!(why.contains("`insertOne`"), "{why}");
         let why = read_only_violation("{insert: 'o', documents: []}").expect("refused");
         assert!(why.contains("`insert`"), "{why}");
+    }
+
+    /// A method that writes isn't run at all in this version (refused
+    /// before any confirmation); a command that writes, reads and
+    /// anything else are left to the guards that follow.
+    #[test]
+    fn methods_that_write_are_unsupported() {
+        for src in [
+            "db.orders.insertOne({})",
+            "db.getCollection('a b').updateMany({}, {$set: {x: 1}})",
+            "db.orders.drop()",
+            "db.dropDatabase()",
+        ] {
+            let why = crate::unsupported(src, crate::Dialect::MongoDb).expect(src);
+            assert!(
+                why.starts_with("this version of tablecli reads MongoDB only: `"),
+                "{why}"
+            );
+        }
+        for src in [
+            "db.orders.find({})",
+            "{insert: 'o', documents: []}",
+            "db.runCommand({delete: 'o', deletes: []})",
+            "show dbs",
+            "not a statement (",
+            "",
+        ] {
+            assert_eq!(
+                crate::unsupported(src, crate::Dialect::MongoDb),
+                None,
+                "{src}"
+            );
+        }
+        // SQL is never refused here: its guards decide.
+        assert_eq!(
+            crate::unsupported("drop table t", crate::Dialect::Postgres),
+            None
+        );
+        assert!(
+            read_only_violation("db.orders.insertOne({})").is_some(),
+            "still a write to the guard"
+        );
     }
 
     fn collection(db: &str, name: &str) -> crate::catalog::ObjectPath {

@@ -237,6 +237,23 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A MongoDB method that writes is refused at once
+
+On a connection marked production, `db.orders.insertOne({…})` was
+confirmed by the production dialog and then refused by the adapter,
+which reads only: a question whose yes led nowhere. Such a method is
+now refused before anything else, on every MongoDB connection, in the
+TUI and with `-e`/`-f`: "Not run: this version of tablecli reads MongoDB
+only: `insertOne` writes (db.runCommand({…}) runs the server's write
+commands)". Core's `unsupported(statement, dialect)` says what this
+version doesn't run at all, whatever the connection's settings; the
+application asks it before the production confirmation and the
+read-only check. It answers `None` for every SQL statement and for a
+MongoDB command document, which still runs behind the same guards as
+before. The guards themselves are unchanged and still know the methods
+as writes (`read_only_violation`, `destructive`), so milestone 35 only
+has to stop calling them unsupported.
+
 ### 2026-12-09 — MongoDB's words, not SQL's, on a MongoDB connection
 
 Going through the app on a MongoDB connection found SQL's words where

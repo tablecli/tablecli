@@ -292,6 +292,25 @@ pub fn read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
     if dialect == Dialect::MongoDb {
         return crate::mongo::read_only_violation(sql);
     }
+    sql_read_only_violation(sql, dialect)
+}
+
+/// Why this version of tablecli doesn't run `statement` on any connection
+/// of `dialect`, whatever its settings: said before anything else (the
+/// production confirmation, the read-only check), as a confirmation that
+/// leads to a refusal would mislead. Today a MongoDB method that writes
+/// (`insertOne`, …), which the adapter refuses (milestone 35 writes);
+/// `None` for everything else, every SQL statement included. The guards
+/// that follow still know these statements as writes, for when they run.
+pub fn unsupported(statement: &str, dialect: Dialect) -> Option<String> {
+    match dialect {
+        Dialect::MongoDb => crate::mongo::unsupported(statement),
+        _ => None,
+    }
+}
+
+/// [`read_only_violation`] for the SQL dialects.
+fn sql_read_only_violation(sql: &str, dialect: Dialect) -> Option<String> {
     let all = tokenize(sql, dialect);
     let refuse = |word: &str| {
         Some(format!(

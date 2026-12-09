@@ -261,11 +261,7 @@ async fn read_only_mode() {
         e.starts_with("Not run: read-only connection: `insert`"),
         "{e}"
     );
-    for write in [
-        "db.orders.insertOne({_id: 9})",
-        "db.orders.aggregate([{$out: 'copy'}])",
-        "{drop: 'orders'}",
-    ] {
+    for write in ["db.orders.aggregate([{$out: 'copy'}])", "{drop: 'orders'}"] {
         run_at(&mut app, &mut rx, write, 0).await;
         assert!(
             error(&app).starts_with("Not run: read-only"),
@@ -273,6 +269,14 @@ async fn read_only_mode() {
             error(&app)
         );
     }
+    // A method that writes isn't run on any connection in this version:
+    // that is said first.
+    run_at(&mut app, &mut rx, "db.orders.insertOne({_id: 9})", 0).await;
+    assert!(
+        error(&app).starts_with("Not run: this version of tablecli reads MongoDB only"),
+        "{}",
+        error(&app)
+    );
     run_at(&mut app, &mut rx, "db.orders.countDocuments({})", 0).await;
     assert_eq!(first_column(&app), ["5"], "nothing was written");
 }
@@ -321,6 +325,23 @@ async fn production_confirms_writes_only() {
     assert_eq!(error(&app), "");
     run_at(&mut app, &mut rx, "db.orders.countDocuments({})", 0).await;
     assert_eq!(first_column(&app), ["6"], "confirmed: it ran");
+
+    // A method that writes isn't confirmed and then refused: refused at
+    // once, as on any connection.
+    app.tabs[app.tab]
+        .editor
+        .set_text("db.orders.insertOne({_id: 7})");
+    key(&mut app, KeyCode::F(5));
+    assert!(confirm_text(&app).is_none(), "no question");
+    assert!(
+        matches!(&app.status, Some(Outcome::Error(m))
+            if m == "Not run: this version of tablecli reads MongoDB only: `insertOne` writes \
+                     (db.runCommand({…}) runs the server's write commands)"),
+        "{:?}",
+        app.status
+    );
+    run_at(&mut app, &mut rx, "db.orders.countDocuments({})", 0).await;
+    assert_eq!(first_column(&app), ["6"]);
 }
 
 /// Documents that differ, with a value of every BSON type that has a

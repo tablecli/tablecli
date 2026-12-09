@@ -102,6 +102,13 @@ pub(crate) async fn run(
     if statements.is_empty() {
         return Err("nothing to run".into());
     }
+    // What this version doesn't run at all, before connecting.
+    if let Some(why) = statements
+        .iter()
+        .find_map(|s| tablecli_core::unsupported(s, dialect))
+    {
+        return Err(format!("not run: {why}").into());
+    }
     let mut values = target.values;
     // `--read-only`, or the connection's own setting (a saved connection's
     // Read only box), as in the TUI.

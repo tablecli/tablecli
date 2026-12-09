@@ -3969,6 +3969,19 @@ impl App {
     /// connection wants writes confirmed (`protect.rs`) or the run would
     /// drop grid edits not yet applied.
     pub(crate) fn run(&mut self, statements: Vec<String>) {
+        // What this version doesn't run at all is refused before any
+        // confirmation (a confirmed statement that is then refused would
+        // mislead).
+        if let Some(s) = self.session() {
+            let dialect = s.adapter.info().dialect;
+            if let Some(why) = statements
+                .iter()
+                .find_map(|q| tablecli_core::unsupported(q, dialect))
+            {
+                self.status = Some(Outcome::Error(format!("Not run: {why}")));
+                return;
+            }
+        }
         if self.tabs[self.tab].running.is_none()
             && let Some(s) = self.session()
             && let Some(why) =
@@ -4051,8 +4064,15 @@ impl App {
             self.status = Some(Outcome::Error("Nothing to run".into()));
             return;
         }
+        let dialect = session.adapter.info().dialect;
+        if let Some(why) = statements
+            .iter()
+            .find_map(|q| tablecli_core::unsupported(q, dialect))
+        {
+            self.status = Some(Outcome::Error(format!("Not run: {why}")));
+            return;
+        }
         if self.read_only || session.read_only_option() {
-            let dialect = session.adapter.info().dialect;
             // The view tablecli creates to open a data file isn't checked.
             let skip = usize::from(setup.is_some() && statements.first() == setup.as_ref());
             if let Some(why) = statements

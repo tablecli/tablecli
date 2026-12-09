@@ -54,7 +54,9 @@ pub use dashboard::DashboardSupport;
 pub use dialect::{Dialect, Statement, split_statements, statement_at};
 pub use error::{Error, Result};
 pub use format::format_sql;
-pub use guard::{READ_ONLY_OPTION, destructive, read_only_violation, transaction_effect};
+pub use guard::{
+    READ_ONLY_OPTION, destructive, read_only_violation, transaction_effect, unsupported,
+};
 pub use options::{ConnectConfig, OptionKind, OptionSpec, OptionValues};
 pub use sample::{MAX_FIELDS, PATH_SEPARATOR, Sample, SampledField};
 pub use sink::{
