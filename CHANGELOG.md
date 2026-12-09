@@ -252,6 +252,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Plan release 0.3.0, with a trial build of the archives first
+
+MongoDB reading (milestone 34) and status reports to the terminal
+(milestone 37) are merged and unreleased
+([release-0.3.0.md](docs/plans/release-0.3.0.md)). Every archive gains a
+third executable, `tablecli-mongodb`, which no release build has made
+yet: the MongoDB driver for five targets, cross-compiled for Apple
+silicon and inside the `manylinux_2_28` containers for Linux. `dist
+plan` lists it, which is not a build, so it is tried the way the glibc
+change was for 0.2.2: a draft pull request with `pr-run-mode =
+"upload"`, which builds everything and publishes nothing, checked from
+its archives before the version is set.
+
 ### 2026-12-09 — Plan milestone 35: MongoDB, writing
 
 Reading MongoDB is done (milestone 34); writing is next, in six tasks

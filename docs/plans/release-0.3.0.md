@@ -1,0 +1,93 @@
+# Release 0.3.0
+
+What has been merged since 0.2.2 (2026-12-07): MongoDB, reading
+(milestone 34), as a second plugin shipped beside `tablecli`; status
+reports to the terminal (milestone 37); and the fixes found on the way.
+A minor version: a new database and a new executable in every archive.
+
+| # | Step | Status |
+|---|---|---|
+| 1 | The archives with the MongoDB plugin: a trial run | To do |
+| 2 | Checks before the version is set | To do |
+| 3 | Set the version, with its release notes | To do |
+| 4 | Tag, and watch the release build | To do |
+| 5 | Check what was published | To do |
+| 6 | Say that it is out | To do |
+
+## 1. The archives with the MongoDB plugin: a trial run
+
+Every archive gains a third executable, `tablecli-mongodb`, built for
+five targets it has never been built for in a release: the MongoDB
+driver with rustls and a DNS resolver, cross-compiled for Apple
+silicon, inside the `manylinux_2_28` containers for Linux, and for
+Windows. `dist plan` lists it in each archive; that is a plan, not a
+build. So it is tried as the glibc change was for 0.2.2: a draft pull
+request whose only change is `pr-run-mode = "upload"`, which builds
+every archive and both installers and publishes nothing. The pull
+request is closed, not merged.
+
+Done when, from the archives that run uploads:
+
+- each of the five archives holds `tablecli`, `tablecli-duckdb` and
+  `tablecli-mongodb`;
+- on Linux, x86_64 and arm64, `tablecli-mongodb` asks for at most
+  `GLIBC_2.28`, and in containers of Rocky Linux 8 and Debian 11
+  `tablecli --adapters` lists the plugin and a `find` runs through it
+  against a MongoDB server in another container;
+- the macOS archive for Apple silicon does the same from a scratch
+  directory;
+- the installers and the Homebrew formula's text install the third
+  executable.
+
+## 2. Checks before the version is set
+
+- **CI is green on `main`**, the Windows job included, and again on the
+  commit the version is set on.
+- **Nothing a 0.2.2 user has needs changing.** The settings file gains
+  one optional key (`status_reports`); connections, the state database
+  and saved diagrams keep their form. The plugin protocol is still
+  version 1: a 0.2.2 `tablecli-duckdb` beside a 0.3.0 `tablecli`, and
+  the other way round, work as before (`docs/plugins.md`).
+- **The release notes say what is true about writing.** tablecli's own
+  MongoDB features only read and the shell's methods that write are
+  refused, but a server command and an `aggregate` ending in `$out` or
+  `$merge` are sent, behind the guards SQL has.
+
+## 3. Set the version, with its release notes
+
+One commit, as for 0.2.x: `version = "0.3.0"` in the workspace
+`Cargo.toml` (the package and each internal dependency), `Cargo.lock`,
+the README's status line, and a `## [0.3.0] - <date>` section in
+`CHANGELOG.md`, which becomes the GitHub release notes.
+
+## 4. Tag, and watch the release build
+
+`git tag -a v0.3.0` on that commit once its CI run is green, then `git
+push origin v0.3.0`. A failed job is fixed on `main` and the tag made
+again only if nothing was published.
+
+## 5. Check what was published
+
+- The release page has every archive, both installers and the notes.
+- **The shell installer in fresh Linux containers** (Rocky Linux 8 and
+  Debian 11, x86_64 and arm64): it installs the three executables,
+  `tablecli --version` says 0.3.0, SQL piped in runs against a SQLite
+  file, a DuckDB file opens through its plugin, and a MongoDB `find`
+  runs through `tablecli-mongodb`.
+- **MongoDB from the documentation alone, on the published build**
+  (what milestone 34's last task left open): the macOS archive in a
+  scratch directory with settings of its own, following the MongoDB
+  section of `docs/usage.md` from its first command.
+- **The Homebrew formula** in the tap is at 0.3.0 with the checksums of
+  the published archives and installs `tablecli-mongodb`. Upgrading the
+  installed copy is its owner's to do.
+- `releases/latest` points at 0.3.0.
+
+## 6. Say that it is out
+
+A commit that marks this plan and milestone 34's last line done and
+records the release in the changelog.
+
+## Not in this release
+
+- MongoDB writing (milestone 35) and its dashboard (milestone 36).
