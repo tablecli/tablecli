@@ -252,6 +252,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A URL's password isn't printed back when its adapter is missing
+
+`tablecli mongodb://me:secret@host/db` without the `tablecli-mongodb`
+plugin beside it answered "`mongodb://me:secret@host/db` needs the
+`mongodb` adapter …": the target as typed, password included, in a
+message people paste into bug reports. The same for a target tablecli
+doesn't know how to open. Both now print the URL with `user:…@`. The
+message is older than MongoDB (a DuckDB URL has no password to show);
+with a server database shipped as a plugin it became easy to meet.
+
 ### 2026-12-09 — An empty MongoDB reply says "No rows."; the documentation says what can still write
 
 Two things found trying MongoDB from the documentation.

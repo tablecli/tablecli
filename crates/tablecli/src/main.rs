@@ -392,6 +392,9 @@ fn main() -> ExitCode {
                     Some(StartTarget::Adhoc(adapter, parsed))
                 }
                 None => {
+                    // Printed back without a URL's password: an error
+                    // message is copied into logs and bug reports.
+                    let t = &printable_target(t);
                     match registry::missing_adapter_for(t) {
                         Some(id) => eprintln!(
                             "tablecli: `{t}` needs the `{id}` adapter, which isn't available \
@@ -1132,9 +1135,53 @@ impl Drop for Input {
     }
 }
 
+/// `target` as an error message may print it back: a URL's password
+/// (`user:secret@host`) left out. Everything between the first `:` after
+/// the scheme and the last `@` goes, so a password with an `@` or a `/`
+/// in it goes whole (an odd URL may lose more than its password, which
+/// harms nothing).
+fn printable_target(target: &str) -> std::borrow::Cow<'_, str> {
+    let Some(start) = target.find("://").map(|i| i + 3) else {
+        return target.into();
+    };
+    let rest = &target[start..];
+    match (rest.rfind('@'), rest.find(':')) {
+        (Some(at), Some(colon)) if colon < at => {
+            format!("{}{}:…{}", &target[..start], &rest[..colon], &rest[at..]).into()
+        }
+        _ => target.into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_is_printed_back_without_its_password() {
+        for (typed, printed) in [
+            (
+                "mongodb://me:hunter2@localhost/shop?authSource=admin",
+                "mongodb://me:…@localhost/shop?authSource=admin",
+            ),
+            (
+                "mongodb+srv://me:p@ss/w:rd@cluster.example.net/db",
+                "mongodb+srv://me:…@cluster.example.net/db",
+            ),
+            (
+                "mongodb://me@localhost:27017/shop",
+                "mongodb://me@localhost:27017/shop",
+            ),
+            (
+                "mongodb://localhost:27017/shop",
+                "mongodb://localhost:27017/shop",
+            ),
+            ("data/orders.parquet", "data/orders.parquet"),
+            ("prod", "prod"),
+        ] {
+            assert_eq!(printable_target(typed), printed);
+        }
+    }
 
     /// The help names flags that exist: where the log goes is `--paths`.
     #[test]
