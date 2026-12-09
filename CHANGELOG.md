@@ -252,6 +252,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — Plan milestone 35: MongoDB, writing
+
+Reading MongoDB is done (milestone 34); writing is next, in six tasks
+([milestone-35.md](docs/plans/milestone-35.md)): the methods that write
+from the editor, a cell edited in the grid, a document added, removed or
+rewritten whole, indexes and collections, import, documentation. Three
+decisions are named there to be taken with the work, each with a real
+trade-off: whether a review's changes go in a transaction (a standalone
+server has none), whether an update names only the `_id` or also what
+was in the field (so a change made elsewhere isn't overwritten), and
+what typing into a cell means for a value's type, null and an absent
+field.
+
 ### 2026-12-09 — A URL's password isn't printed back when its adapter is missing
 
 `tablecli mongodb://me:secret@host/db` without the `tablecli-mongodb`

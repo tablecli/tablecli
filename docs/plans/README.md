@@ -261,6 +261,14 @@ waiting; in the TUI and for a run without it. Seen in a multiplexer that
 reads the protocol. Small, and done before MongoDB (milestones 34 to
 36), which was planned first: see [milestone-37.md](milestone-37.md).
 
+## Milestone 35
+
+MongoDB, writing (planned, not started): the shell's methods that write
+run from the editor, a cell edited in the grid as an `updateOne` shown
+before it runs, a document added, removed or rewritten whole, indexes
+and collections made and dropped, import of JSON Lines, JSON and CSV;
+all behind the guards SQL has. See [milestone-35.md](milestone-35.md).
+
 ## Milestone 34
 
 MongoDB, reading (done): the adapter and its plugin `tablecli-mongodb`
