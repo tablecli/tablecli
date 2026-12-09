@@ -1104,6 +1104,25 @@ async fn structure(url: &str, tag: &str) {
     assert_eq!(detail("tags"), "array");
     assert!(!listed.iter().any(|e| e.name.contains('.')), "{listed:?}");
     assert_eq!(listed.last().map(|e| e.name.as_str()), Some("Indexes"));
+    // A field holding documents expands to their fields, level by level,
+    // from the sample kept (`geo` holds documents too; `tags` strings).
+    let has_children = |name: &str| listed.iter().any(|e| e.name == name && e.has_children);
+    assert!(
+        has_children("address") && !has_children("tags"),
+        "{listed:?}"
+    );
+    let address = dbp
+        .child(ObjectKind::Collection, "people")
+        .child(ObjectKind::Column, "address");
+    let inside = conn.children(&address).await.expect("under address");
+    assert_eq!(names_of(&inside), ["city", "geo"]);
+    assert!(inside[1].has_children && !inside[0].has_children);
+    let geo = conn
+        .children(&address.child(ObjectKind::Column, "geo"))
+        .await
+        .expect("under geo");
+    assert_eq!(names_of(&geo), ["lat", "lng"]);
+    assert_eq!(geo[0].detail.as_deref(), Some("double"));
     let nothing = conn
         .children(&dbp.child(ObjectKind::Collection, "empty"))
         .await

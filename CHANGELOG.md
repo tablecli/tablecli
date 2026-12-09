@@ -237,6 +237,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-09 — A collection's nested fields in the catalog
+
+A collection's fields in the catalog were its top-level ones only; a
+field holding documents (`customer`) now expands to their fields
+(`name`, `address`, and `address` to `city`), and an array of documents
+to the fields of its documents, as the structure page lists them. They
+come from the sample read when the collection is expanded, which the
+connection keeps until the collection is expanded or refreshed again,
+so a nested level costs no round trip to the server. The editor's
+completion (task 34.7) offers these paths inside a filter
+(`customer.name`); it reads them from the catalog as it reads a
+table's columns, so a plugin's connection needs nothing new.
+
 ### 2026-12-09 — 34.6 done: a query's plan as a tree
 
 `X` and `:explain analyze` on a MongoDB `find`, `aggregate`, count or

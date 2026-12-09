@@ -326,6 +326,7 @@ impl Adapter for MongoAdapter {
             transport,
             current: Arc::new(Mutex::new(None)),
             pins,
+            samples: catalog::Samples::default(),
         }))
     }
 }
@@ -593,6 +594,8 @@ struct MongoConnection {
     transport: Option<Transport>,
     current: Arc<Mutex<Option<Arc<Running>>>>,
     pins: Arc<Pins>,
+    /// The samples the catalog listed fields from.
+    samples: catalog::Samples,
 }
 
 /// A comment no other statement has: this process, and a count.
@@ -1009,7 +1012,13 @@ impl Connection for MongoConnection {
     }
 
     async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
-        catalog::children(&self.client, &self.current_database(), parent).await
+        catalog::children(
+            &self.client,
+            &self.samples,
+            &self.current_database(),
+            parent,
+        )
+        .await
     }
 
     async fn ddl(&self, path: &ObjectPath) -> Result<Option<String>> {

@@ -6,7 +6,14 @@
 //! `system.buckets.…`). A collection or view lists its top-level fields
 //! with their type, from the sample the structure page reads (core's
 //! `mongo::fields_statement`), when it is expanded; the application keeps
-//! them as it keeps a table's columns, until the catalog is refreshed.
+//! them as it keeps a table's columns, until the catalog is refreshed. A
+//! field holding documents lists their fields in turn, from the same
+//! sample, which the connection keeps until the collection is expanded
+//! again (so the editor's completion learns `customer.name` without a
+//! sample per level).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use mongodb::bson::{Bson, Document, doc};
 use mongodb::{Client, Database};
@@ -17,21 +24,54 @@ use crate::driver_message;
 /// The folder under a collection holding its indexes.
 pub(crate) const INDEXES: &str = "Indexes";
 
+/// The samples the catalog listed fields from, by database and
+/// collection: a nested field's fields come from its collection's.
+#[derive(Default)]
+pub(crate) struct Samples(Mutex<HashMap<(String, String), Arc<Sample>>>);
+
+impl Samples {
+    fn get(&self, key: &(String, String)) -> Option<Arc<Sample>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(key)
+            .cloned()
+    }
+
+    fn keep(&self, key: (String, String), sample: Arc<Sample>) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, sample);
+    }
+}
+
 pub(crate) async fn children(
     client: &Client,
+    samples: &Samples,
     default_db: &str,
     parent: &ObjectPath,
 ) -> Result<Vec<CatalogEntry>> {
+    let relation = |k: ObjectKind| matches!(k, ObjectKind::Collection | ObjectKind::View);
     match parent.segments() {
         [] => databases(client, default_db).await,
         [db] if db.kind == ObjectKind::Database => collections(&client.database(&db.name)).await,
         [db, c] if db.kind == ObjectKind::Database && c.kind == ObjectKind::Collection => {
-            let mut out = fields(client, parent).await;
+            let mut out = fields(client, samples, parent, &[], true).await;
             out.push(CatalogEntry::branch(ObjectKind::Folder, INDEXES));
             Ok(out)
         }
         [db, v] if db.kind == ObjectKind::Database && v.kind == ObjectKind::View => {
-            Ok(fields(client, parent).await)
+            Ok(fields(client, samples, parent, &[], true).await)
+        }
+        [db, c, nested @ ..]
+            if db.kind == ObjectKind::Database
+                && relation(c.kind)
+                && !nested.is_empty()
+                && nested.iter().all(|f| f.kind == ObjectKind::Column) =>
+        {
+            let within: Vec<String> = nested.iter().map(|f| f.name.clone()).collect();
+            Ok(fields(client, samples, parent, &within, false).await)
         }
         [db, c, f]
             if db.kind == ObjectKind::Database
@@ -123,20 +163,70 @@ async fn collections(db: &Database) -> Result<Vec<CatalogEntry>> {
         .collect())
 }
 
-/// The top-level fields of the collection or view at `path`, each with
-/// its type (the only one besides null, else `mixed`), from a sample of
-/// its documents. When the server refuses the sample, one entry says
-/// why, and the collection's indexes are still listed.
-async fn fields(client: &Client, path: &ObjectPath) -> Vec<CatalogEntry> {
-    match sampled(client, path).await {
-        Ok(sample) => sample
-            .top_level()
-            .map(|f| CatalogEntry::leaf(ObjectKind::Column, f.leaf()).with_detail(f.type_label()))
-            .collect(),
-        Err(e) => vec![
-            CatalogEntry::leaf(ObjectKind::Other, "(fields not read)").with_detail(e.to_string()),
-        ],
-    }
+/// The fields of the collection or view at `path` inside the field
+/// `within` (the top level when empty), each with its type (the only one
+/// besides null, else `mixed`), from a sample of its documents: a new one
+/// when `fresh` (the collection is expanded or refreshed), else the one
+/// kept since. A field whose documents have fields of their own can be
+/// expanded. When the server refuses the sample, one entry says why, and
+/// the collection's indexes are still listed.
+async fn fields(
+    client: &Client,
+    samples: &Samples,
+    path: &ObjectPath,
+    within: &[String],
+    fresh: bool,
+) -> Vec<CatalogEntry> {
+    let key = (
+        path.find(ObjectKind::Database)
+            .unwrap_or_default()
+            .to_owned(),
+        path.find(ObjectKind::Collection)
+            .or_else(|| path.find(ObjectKind::View))
+            .unwrap_or_default()
+            .to_owned(),
+    );
+    let sample = match samples.get(&key).filter(|_| !fresh) {
+        Some(kept) => kept,
+        None => match sampled(client, path).await {
+            Ok(sample) => {
+                let sample = Arc::new(sample);
+                samples.keep(key, sample.clone());
+                sample
+            }
+            Err(e) => {
+                return vec![
+                    CatalogEntry::leaf(ObjectKind::Other, "(fields not read)")
+                        .with_detail(e.to_string()),
+                ];
+            }
+        },
+    };
+    fields_within(&sample, within)
+}
+
+/// The fields of `sample` one level inside `within`, as catalog entries.
+fn fields_within(sample: &Sample, within: &[String]) -> Vec<CatalogEntry> {
+    let inside = |f: &tablecli_core::SampledField, depth: usize| {
+        f.path.len() == within.len() + depth && f.path.starts_with(within)
+    };
+    sample
+        .fields
+        .iter()
+        .filter(|f| inside(f, 1))
+        .map(|f| {
+            let nested = sample
+                .fields
+                .iter()
+                .any(|g| inside(g, 2) && g.path.starts_with(&f.path));
+            let entry = if nested {
+                CatalogEntry::branch(ObjectKind::Column, f.leaf())
+            } else {
+                CatalogEntry::leaf(ObjectKind::Column, f.leaf())
+            };
+            entry.with_detail(f.type_label())
+        })
+        .collect()
 }
 
 /// The sample of the collection or view at `path`: core's statement, read
@@ -225,6 +315,55 @@ fn key_kind(v: &Bson) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A field holding documents can be expanded, and lists their fields;
+    /// a field of the documents in an array is under the array's name.
+    #[test]
+    fn nested_fields_are_listed_level_by_level() {
+        let rows = [
+            ("", "#", 3),
+            ("_id", "int", 3),
+            ("customer", "object", 3),
+            ("customer\0name", "string", 3),
+            ("customer\0address", "object", 2),
+            ("customer\0address\0city", "string", 2),
+            ("items", "array", 3),
+            ("items\0sku", "string", 3),
+            ("note", "string", 1),
+        ];
+        let sample = Sample::from_rows(
+            rows.iter()
+                .map(|(p, t, n)| ((*p).to_owned(), (*t).to_owned(), *n)),
+        );
+        let list = |within: &[&str]| {
+            let within: Vec<String> = within.iter().map(|s| (*s).to_owned()).collect();
+            fields_within(&sample, &within)
+                .into_iter()
+                .map(|e| (e.name, e.has_children))
+                .collect::<Vec<_>>()
+        };
+        let pairs = |list: &[(&str, bool)]| {
+            list.iter()
+                .map(|(n, c)| ((*n).to_owned(), *c))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            list(&[]),
+            pairs(&[
+                ("_id", false),
+                ("customer", true),
+                ("items", true),
+                ("note", false)
+            ])
+        );
+        assert_eq!(
+            list(&["customer"]),
+            pairs(&[("address", true), ("name", false)])
+        );
+        assert_eq!(list(&["customer", "address"]), pairs(&[("city", false)]));
+        assert_eq!(list(&["items"]), pairs(&[("sku", false)]));
+        assert!(list(&["note"]).is_empty());
+    }
 
     #[test]
     fn index_details() {
