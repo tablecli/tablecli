@@ -9,9 +9,9 @@ layout, and the message that lists what went wrong while starting.
 |---|---|---|
 | 1 | Checks before the version is set | Done |
 | 2 | Set the version, with its release notes | Done |
-| 3 | Tag, and watch the release build | To do |
-| 4 | Check what was published | To do |
-| 5 | Say that it is out | To do |
+| 3 | Tag, and watch the release build | Done |
+| 4 | Check what was published | Done |
+| 5 | Say that it is out | Done |
 
 ## 1. Checks before the version is set
 
@@ -54,6 +54,28 @@ push origin v0.3.2`.
   at start.
 - The Homebrew formula in the tap is at 0.3.2 with the checksums of the
   published archives.
+
+Done on 2026-12-14, an hour after the version was set:
+
+- the `v0.3.2` release run built the five targets and published; the
+  page has the five archives, their checksums, both installers, the
+  formula and the notes, and `releases/latest` points at it;
+- the shell installer (the one `releases/latest` serves), in fresh
+  containers of Rocky Linux 8 and Ubuntu 22.04, x86_64 and arm64 (four
+  runs): three executables installed, `tablecli --version` says 0.3.2,
+  both plugins listed, a statement against SQLite and a DuckDB file
+  through its plugin;
+- the archive for Apple silicon (its checksum the published one) in a
+  scratch directory, with the Colemak-DH settings of `docs/usage.md`:
+  the catalog moves with `n` and `e` and expands with `i`, the hint bar
+  says `Type (l)`, and the `?` menu lists the four movements with those
+  keys; with settings holding five mistakes, the message lists the five
+  and stays until Enter;
+- the formula in the tap is at 0.3.2, its four checksums those of the
+  published archives.
+
+Not tried: the Windows archive and the macOS one for Intel (built, not
+run); `brew upgrade` on a machine.
 
 ## 5. Say that it is out
 

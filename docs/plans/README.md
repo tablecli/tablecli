@@ -266,7 +266,7 @@ release was made again as 0.3.1: see
 
 The movement keys of `[keys]` (ADR 0028) and the message that lists what
 went wrong while starting, as a patch: see
-[release-0.3.2.md](release-0.3.2.md).
+[release-0.3.2.md](release-0.3.2.md). Published on 2026-12-14.
 
 ## Milestone 37
 
@@ -308,7 +308,7 @@ is still missing is listed at the end of
 
 ### Planned
 
-After release 0.3.1; each gets its own plan when its turn comes.
+After release 0.3.2; each gets its own plan when its turn comes.
 
 - **MongoDB, writing** (milestone 35): the methods that write behind
   the same guards as SQL, a cell edited as `updateOne` with `$set` shown

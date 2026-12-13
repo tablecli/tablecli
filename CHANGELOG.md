@@ -306,6 +306,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-14 — Release 0.3.2 is out
+
+Published from the `v0.3.2` tag: five archives, both installers and the
+Homebrew formula, whose checksums are the published ones. Checked on
+what was published: the shell installer in fresh containers of Rocky
+Linux 8 and Ubuntu 22.04 on x86_64 and arm64, and the archive for Apple
+silicon with the Colemak-DH settings of `docs/usage.md` (it moves with
+them, and settings with mistakes in them are listed at start). The
+Windows archive and the macOS one for Intel were built and not run. See
+[release-0.3.2.md](docs/plans/release-0.3.2.md).
+
 ### 2026-12-13 — Version 0.3.2
 
 A patch for the movement keys of `[keys]` and the message that lists
