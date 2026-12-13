@@ -11,6 +11,8 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-13
+
 - **Moving with other keys**: `move_left`, `move_down`, `move_up` and
   `move_right` in `[keys]` give `h j k l` to the keys of another layout
   (Colemak-DH's `m n e i`), in every pane and list, with counts and
@@ -21,6 +23,11 @@ new entries go at its top as `### date — title`.
   tablecli was started with a database: the status line showed it for an
   instant before "Connected to …", and only the last of several. They
   are now all listed in a message to acknowledge.
+
+Settings written for 0.3.1 work unchanged; connections, the state
+database and the plugin protocol (version 1) are as in 0.3.1. See
+"Moving with other keys" in `docs/usage.md` for the rules and a
+Colemak-DH example.
 
 ## [0.3.1] - 2026-12-09
 
@@ -298,6 +305,16 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-13 — Version 0.3.2
+
+A patch for the movement keys of `[keys]` and the message that lists
+what went wrong while starting, so that the person who asked can use
+them ([release-0.3.2.md](docs/plans/release-0.3.2.md)). Nothing in the
+build or the packaging changed since 0.3.1, so the archives are not
+tried in a pull request first; the plan the release run makes is read
+before the tag instead, which is what the trial for 0.3.0 could not
+show.
 
 ### 2026-12-13 — What went wrong while starting is shown until acknowledged
 

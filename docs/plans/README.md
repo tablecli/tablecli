@@ -262,6 +262,12 @@ password, which made GitHub drop the plan the builds read), so the
 release was made again as 0.3.1: see
 [release-0.3.0.md](release-0.3.0.md). Published on 2026-12-09.
 
+## Release 0.3.2
+
+The movement keys of `[keys]` (ADR 0028) and the message that lists what
+went wrong while starting, as a patch: see
+[release-0.3.2.md](release-0.3.2.md).
+
 ## Milestone 37
 
 The terminal is told what tablecli is doing (done), through the Program
