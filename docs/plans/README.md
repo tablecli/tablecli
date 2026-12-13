@@ -333,6 +333,14 @@ After release 0.3.1; each gets its own plan when its turn comes.
 
 ## Backlog (not scheduled)
 
+- **`[keys]`, what is left after the movement keys** (ADR 0028):
+  commands a moved key hides that have no action name to bind elsewhere
+  (vim's `e` in the editor, `n` and `e` in the connections list, the
+  letters of the catalog's actions menu); actions of the chart, diagram
+  and message views, which `[keys]` lists but may not reach (the lookup
+  knows the catalog, the editor and the results: to be tried); a preset
+  for a layout (Colemak-DH) if its users ask; and pasting into the
+  diagram's and the tab list's search boxes.
 - **Postgres plans: an InitPlan's time is charged to the step that first
   uses it.** Postgres counts the time of an uncorrelated subquery inside
   the step whose condition first needs its result, so that step can be

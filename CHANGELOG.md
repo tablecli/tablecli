@@ -334,6 +334,8 @@ and the hint bar shows the user's own key for an action (`Type (j)`, not
 `Type (i)`). No Colemak-DH preset: `docs/usage.md` has the settings as an
 example. Translating rather than turning every movement into an action:
 see [ADR 0028](docs/decisions/0028-movement-keys-are-translated.md).
+What it leaves (the commands without an action name, the views' actions,
+a preset) is in the backlog of [the plans](docs/plans/README.md).
 
 ### 2026-12-09 — Release 0.3.1 is out
 
