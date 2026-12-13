@@ -16,6 +16,11 @@ new entries go at its top as `### date — title`.
   (Colemak-DH's `m n e i`), in every pane and list, with counts and
   operators, never while typing. The hint bar shows your own key for an
   action.
+- **Fixed:** a mistake in `settings.toml` (an unknown action or key in
+  `[keys]`, a bad colour, a file that can't be read) went by unseen when
+  tablecli was started with a database: the status line showed it for an
+  instant before "Connected to …", and only the last of several. They
+  are now all listed in a message to acknowledge.
 
 ## [0.3.1] - 2026-12-09
 
@@ -293,6 +298,22 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-13 — What went wrong while starting is shown until acknowledged
+
+Found while trying the movement keys: a key bound twice was reported, and
+nobody could have read it. The problems found while starting (the
+settings file, `[keys]`, a theme, the log, the saved connections) went to
+the status line one after the other, which holds one message, so only
+the last was there, and "Connected to …" replaced it as soon as the
+database given on the command line answered: with a file, before the
+first frame. A setting with a typo did nothing and said nothing, which
+is how "configuring keys doesn't work" looks. They are now listed
+together in a message that stays until Enter or Esc, on top of the
+connections list or the password prompt when one is open. The status
+line was the wrong place for something that must be read; a message that
+asks for a key is a cost only for someone whose settings have a mistake
+in them.
 
 ### 2026-12-13 — Movement keys in `[keys]`, translated where keys arrive
 

@@ -3240,6 +3240,35 @@ impl App {
         }
     }
 
+    /// Shows what went wrong while starting (the settings file, `[keys]`,
+    /// a theme, the log, the saved connections), all of it in one message
+    /// to acknowledge. The status line holds one message and "Connected
+    /// to …" replaces it at once, so there a mistake in the settings went
+    /// by unseen.
+    pub(crate) fn show_startup_notices(&mut self, notices: &[String]) {
+        if notices.is_empty() {
+            return;
+        }
+        let many = notices.len() > 1;
+        let mut lines = Vec::new();
+        for notice in notices {
+            for (i, line) in crate::ui::dashboard::wrap(notice, 74)
+                .into_iter()
+                .enumerate()
+            {
+                lines.push(match (many, i) {
+                    (false, _) => line,
+                    (true, 0) => format!("• {line}"),
+                    (true, _) => format!("  {line}"),
+                });
+            }
+        }
+        self.push_overlay(Overlay::Alert {
+            title: "While starting".into(),
+            message: lines.join("\n"),
+        });
+    }
+
     /// Opens `overlay` on top of the current one, which comes back when it
     /// closes.
     pub(crate) fn push_overlay(&mut self, overlay: Overlay) {

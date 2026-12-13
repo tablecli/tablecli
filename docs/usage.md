@@ -456,7 +456,8 @@ run_all = "f9"
 
 Keys are written like `ctrl+h`, `alt+enter`, `cmd+k`, `shift+tab`, `F5`,
 `H` (a capital letter is shift+h), `space`, `esc`. A mistake (unknown
-action or key) is reported at startup and the rest still applies.
+action or key) is listed in a message when tablecli starts, with every
+other problem found in the settings, and the rest still applies.
 
 An action's key acts in that action's pane only (the table below): with
 `start_typing = "j"`, `j` starts typing in the editor, and still moves
@@ -500,8 +501,9 @@ deletes two, and `V` then `n` selects lines.
 - A key bound to a movement stops doing what it did before (`move_right =
   "i"` and `i` no longer starts typing). Bind that action to a key you
   freed: `start_typing = "l"`.
-- A key bound both to a movement and to an action is reported at startup:
-  the action keeps it in its pane, the movement has it everywhere else.
+- A key bound both to a movement and to an action is in the message
+  shown at startup: the action keeps it in its pane, the movement has it
+  everywhere else.
 
 The `?` menu lists the movements with their keys, yours first. The hint
 bar shows your key for an action when you gave it one (`Type (l)`).

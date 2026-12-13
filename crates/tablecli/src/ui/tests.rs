@@ -2512,3 +2512,64 @@ fn the_keys_menu_lists_the_movements_with_their_keys() {
     assert!(h.app.overlay.is_none());
     assert_eq!(cursor(&h), (1, 0));
 }
+
+#[test]
+fn what_went_wrong_while_starting_is_all_shown_until_acknowledged() {
+    let mut h = Harness::new(100, 30);
+    // Nothing went wrong: nothing opens.
+    h.app.show_startup_notices(&[]);
+    assert!(h.app.overlay.is_none());
+
+    let (keymap, errors) = crate::keymap::Keymap::from_settings(
+        &[
+            (
+                "move_down".to_owned(),
+                tablecli_store::KeyList::One("n".into()),
+            ),
+            (
+                "start_typing".to_owned(),
+                tablecli_store::KeyList::One("n".into()),
+            ),
+            (
+                "no_such_action".to_owned(),
+                tablecli_store::KeyList::One("x".into()),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        tablecli_store::KeyPreset::Default,
+    );
+    h.app.keymap = keymap;
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    h.app.show_startup_notices(&errors);
+    // A message that arrives later doesn't take it away, as it would in
+    // the status line.
+    h.app.status = Some(crate::app::Outcome::Info("Connected".into()));
+    h.draw();
+    assert!(h.contains("While starting"), "{}", h.screen());
+    assert!(
+        h.contains("unknown action “no_such_action”"),
+        "{}",
+        h.screen()
+    );
+    assert!(
+        h.contains("“n” is bound to move_down and to start_typing"),
+        "every problem, not only the last\n{}",
+        h.screen()
+    );
+    // A long one wraps inside the box.
+    assert!(h.contains("the editor pane"), "{}", h.screen());
+    // Keys don't reach the panes under it; Enter acknowledges.
+    h.keys("x");
+    assert!(matches!(h.app.overlay, Some(Overlay::Alert { .. })));
+    assert_eq!(h.app.tabs[0].editor.text(), "");
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+
+    // One problem is shown as it is, without a bullet.
+    h.app
+        .show_startup_notices(&["Settings ignored: line 3".to_owned()]);
+    h.draw();
+    assert!(h.contains("Settings ignored: line 3"), "{}", h.screen());
+    assert!(!h.contains("• Settings ignored"), "{}", h.screen());
+}
