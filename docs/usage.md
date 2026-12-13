@@ -458,6 +458,13 @@ Keys are written like `ctrl+h`, `alt+enter`, `cmd+k`, `shift+tab`, `F5`,
 `H` (a capital letter is shift+h), `space`, `esc`. A mistake (unknown
 action or key) is reported at startup and the rest still applies.
 
+An action's key acts in that action's pane only (the table below): with
+`start_typing = "j"`, `j` starts typing in the editor, and still moves
+down in the catalog and the results. Keys of the **Anywhere** row act in
+every pane. A pane's key wins over an Anywhere key in that pane. Action
+keys don't act in dialogs and lists that pop up (the connections list,
+the `?` menu, a confirmation): their keys are their own.
+
 | Pane | Action names |
 |---|---|
 | Catalog | `open_in_tab` `toggle` `preview` `show_ddl` `structure` `catalog_search` `catalog_menu` `diagram` `insert_name` `refresh` `copy_name` `edit_connection` `save_connection` `delete_connection` `disconnect` |
@@ -468,6 +475,62 @@ action or key) is reported at startup and the rest still applies.
 | Message | `message_copy` |
 | Dashboard | `dashboard_refresh` `dashboard_repeat` `dashboard_row_menu` |
 | Anywhere | `connections` `new_connection` `history` `dashboard` `saved_queries` `cancel` `focus_catalog` `focus_editor` `focus_results` `toggle_catalog` `toggle_zoom` `new_tab` `close_tab` `reopen_tab` `rename_tab` `next_tab` `prev_tab` `tab_list` `toggle_transaction_mode` `commit` `rollback` `keys` `command` `about` `ask_question` `quit` |
+
+#### Moving with other keys
+
+`move_left`, `move_down`, `move_up` and `move_right` give other keys to
+`h` `j` `k` `l`. A key bound to one is the built-in key wherever letters
+are commands: in the catalog, the results, the editor in NORMAL mode, a
+diagram, a chart, and the lists that pop up (the cell viewer and its JSON
+tree, the columns list, the catalog's actions menu, the connections list
+while not filtering, the theme picker…). Counts and operators work with it
+as with `j`: with `move_down = "n"`, `4n` moves four lines and `dn`
+deletes two, and `V` then `n` selects lines.
+
+- Where you type, a plain letter is text: the editor in INSERT mode (and
+  always with the modeless preset), every one-line box (filter, command
+  palette, find, the `?` menu's filter, catalog search, the tab list,
+  rename, export path, editing a cell, a password, the connection form's
+  fields). A yes/no question takes its letter as the answer: `n` still
+  says no. A movement key with Ctrl, Alt or ⌘, or a key like `F7`, moves
+  the cursor in the editor while typing too (as its arrow), but not in the
+  one-line boxes, whose editing keys stay theirs.
+- The arrows always move, and can't be given to a movement. `h j k l` keep
+  moving unless you bind them to something else.
+- A key bound to a movement stops doing what it did before (`move_right =
+  "i"` and `i` no longer starts typing). Bind that action to a key you
+  freed: `start_typing = "l"`.
+- A key bound both to a movement and to an action is reported at startup:
+  the action keeps it in its pane, the movement has it everywhere else.
+
+The `?` menu lists the movements with their keys, yours first. The hint
+bar shows your key for an action when you gave it one (`Type (l)`).
+
+For example, the Colemak-DH layout, moving with `m n e i` on its home
+row, with the commands those keys had moved to `h j k l`:
+
+```toml
+[keys]
+move_left = "m"
+move_down = "n"
+move_up = "e"
+move_right = "i"
+# what m n e i did, now on h j k l
+catalog_menu = "h"      # catalog: m
+new_connection = "k"    # anywhere: n
+find_next = "k"         # editor: n (in the editor, its own key wins)
+edit_connection = "j"   # catalog: e
+edit_cell = "j"         # results: e
+start_typing = "l"      # editor: i
+insert_name = "l"       # catalog: i
+```
+
+A few displaced commands have no action name yet: vim's `e` (end of word,
+and `de`, `ye`) in the editor, `m` (lines or bars) on a chart (a click on
+`As` does it), and in the connections list `n` (new) and `e` (edit), which
+its bottom border also offers as buttons. In the catalog's actions menu
+the letters `i`, `n` and `e` move instead of picking, as `↑↓` and `Enter`
+still do.
 
 ### Modeless keys
 

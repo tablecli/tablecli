@@ -2203,3 +2203,312 @@ fn huge_plans_draw_within_a_frame() {
         );
     }
 }
+
+// ----- movement keys of `[keys]` (`move_down = "n"`) ------------------------
+
+/// A keymap from `[keys]` entries, which must all apply.
+fn keymap_of(entries: &[(&str, &str)]) -> crate::keymap::Keymap {
+    let keys: BTreeMap<String, tablecli_store::KeyList> = entries
+        .iter()
+        .map(|(name, key)| {
+            (
+                (*name).to_owned(),
+                tablecli_store::KeyList::One((*key).into()),
+            )
+        })
+        .collect();
+    let (map, errors) =
+        crate::keymap::Keymap::from_settings(&keys, tablecli_store::KeyPreset::Default);
+    assert!(errors.is_empty(), "{errors:?}");
+    map
+}
+
+/// The Colemak-DH home row, `m n e i`, for `h j k l`.
+fn colemak() -> crate::keymap::Keymap {
+    keymap_of(&[
+        ("move_left", "m"),
+        ("move_down", "n"),
+        ("move_up", "e"),
+        ("move_right", "i"),
+    ])
+}
+
+fn cursor(h: &Harness) -> (usize, usize) {
+    let r = h.app.tabs[0].results();
+    (r.cursor_row(), r.cursor_col())
+}
+
+#[test]
+fn movement_keys_move_the_grid() {
+    let mut h = grid_harness();
+    h.app.keymap = colemak();
+    h.keys("nn");
+    assert_eq!(cursor(&h), (2, 0));
+    h.keys("ii");
+    assert_eq!(cursor(&h), (2, 2));
+    h.keys("e");
+    assert_eq!(cursor(&h), (1, 2));
+    h.keys("m");
+    assert_eq!(cursor(&h), (1, 1));
+    // The built-in keys and the arrows keep moving.
+    h.keys("j");
+    h.key(KeyCode::Left);
+    assert_eq!(cursor(&h), (2, 0));
+    // `V` then a movement selects, as with `j`.
+    h.keys("Vn");
+    assert!(h.app.tabs[0].results().selection().is_some());
+}
+
+#[test]
+fn movement_keys_move_the_catalog() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    h.app.keymap = colemak();
+    for (i, name) in ["one", "two", "three"].into_iter().enumerate() {
+        h.app
+            .catalog
+            .add_session(i, name.into(), String::new(), false);
+    }
+    h.app.set_focus(Focus::Catalog);
+    let selected = |h: &Harness| h.app.catalog.selection().map(|s| s.name);
+    assert_eq!(selected(&h).as_deref(), Some("one"));
+    h.keys("nn");
+    assert_eq!(selected(&h).as_deref(), Some("three"));
+    h.keys("e");
+    assert_eq!(selected(&h).as_deref(), Some("two"));
+    h.keys("k");
+    assert_eq!(selected(&h).as_deref(), Some("one"));
+}
+
+/// The editor in NORMAL mode on six lines, cursor on the first.
+fn editor_harness(keymap: crate::keymap::Keymap) -> Harness {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    h.app.keymap = keymap;
+    h.app.set_focus(Focus::Editor);
+    h.app.tabs[0].editor.set_text("l0\nl1\nl2\nl3\nl4\nl5");
+    h.app.tabs[0].editor.jump_to(0, 0);
+    h.app.insert = false;
+    h.draw();
+    h
+}
+
+fn editor_row(h: &Harness) -> usize {
+    h.app.tabs[0].editor.textarea().cursor().0
+}
+
+#[test]
+fn movement_keys_keep_the_editors_grammar() {
+    let mut h = editor_harness(colemak());
+    h.keys("n");
+    assert_eq!(editor_row(&h), 1, "plain");
+    h.keys("4n");
+    assert_eq!(editor_row(&h), 5, "with a count");
+    h.keys("e");
+    assert_eq!(editor_row(&h), 4);
+    h.keys("i");
+    assert!(!h.app.is_inserting(), "`i` moves right, it doesn't type");
+    // An operator with the movement: `dn` deletes this line and the next,
+    // as `dj` does.
+    let mut h = editor_harness(colemak());
+    h.keys("n");
+    h.keys("dn");
+    assert_eq!(h.app.tabs[0].editor.text(), "l0\nl3\nl4\nl5");
+    // `V`, a movement, then `d`.
+    let mut h = editor_harness(colemak());
+    h.keys("Vnd");
+    assert_eq!(h.app.tabs[0].editor.text(), "l2\nl3\nl4\nl5");
+    // In INSERT mode the letters are text.
+    let mut h = editor_harness(colemak());
+    h.app.insert = true;
+    h.app.tabs[0].editor.set_text("");
+    h.keys("mine");
+    assert_eq!(h.app.tabs[0].editor.text(), "mine");
+}
+
+/// The reporter's case and the fix together: `n` moves, `j` types.
+#[test]
+fn a_movement_key_and_an_action_on_the_built_in_key() {
+    let mut h = editor_harness(keymap_of(&[("move_down", "n"), ("start_typing", "j")]));
+    assert!(h.contains("Type (j)"), "the hint: {}", h.screen());
+    h.keys("n");
+    assert_eq!(editor_row(&h), 1);
+    assert!(!h.app.is_inserting());
+    h.keys("j");
+    assert!(h.app.is_inserting(), "j starts typing");
+}
+
+/// `start_typing = "j"` alone, as reported: `j` types in the editor and
+/// still moves in the catalog and the results (an editor action acts in
+/// the editor only).
+#[test]
+fn start_typing_on_j_alone_behaves_as_before() {
+    let map = || keymap_of(&[("start_typing", "j")]);
+    let mut h = editor_harness(map());
+    h.keys("j");
+    assert!(h.app.is_inserting());
+    assert_eq!(editor_row(&h), 0);
+    let mut h = grid_harness();
+    h.app.keymap = map();
+    h.keys("j");
+    assert_eq!(cursor(&h), (1, 0));
+}
+
+#[test]
+fn movement_keys_move_in_a_list() {
+    let mut h = grid_harness();
+    h.app.keymap = colemak();
+    h.keys("X");
+    let selected = |h: &Harness| match &h.app.overlay {
+        Some(Overlay::Columns { selected }) => *selected,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(selected(&h), 0);
+    h.keys("nn");
+    assert_eq!(selected(&h), 2);
+    h.keys("e");
+    assert_eq!(selected(&h), 1);
+}
+
+#[test]
+fn movement_keys_type_in_text_boxes() {
+    let mut h = grid_harness();
+    h.app.keymap = colemak();
+    // The filter bar.
+    h.keys("/mine");
+    assert!(
+        matches!(&h.app.overlay, Some(Overlay::Filter { text, .. }) if text == "mine"),
+        "{:?}",
+        h.app.overlay
+    );
+    h.key(KeyCode::Esc);
+    // The command palette.
+    h.keys(":mine");
+    assert!(
+        matches!(&h.app.overlay, Some(Overlay::Command { text, .. }) if text == "mine"),
+        "{:?}",
+        h.app.overlay
+    );
+    h.key(KeyCode::Esc);
+    // The `?` menu's filter.
+    h.keys("?n");
+    assert!(
+        matches!(&h.app.overlay, Some(Overlay::Keys { filter, .. }) if filter == "n"),
+        "{:?}",
+        h.app.overlay
+    );
+}
+
+/// `n` answers no, whatever it moves elsewhere.
+#[test]
+fn movement_keys_still_answer_a_question() {
+    let mut h = grid_harness();
+    h.app.keymap = colemak();
+    h.keys("q");
+    assert!(asks_to_quit(&h));
+    h.keys("n");
+    assert!(h.app.overlay.is_none(), "{:?}", h.app.overlay);
+    assert!(!h.app.should_quit);
+    assert_eq!(cursor(&h), (0, 0), "nor did it move");
+}
+
+/// The connection form's fields take text; its open dropdown moves.
+#[test]
+fn the_connection_form_decides_by_what_is_focused() {
+    use crate::keymap::KeyContext;
+    let mut h = grid_harness();
+    h.app.keymap = colemak();
+    h.app.open_new_form();
+    // It opens on the name: typed.
+    assert_eq!(h.app.key_context(), KeyContext::Literal);
+    h.keys("mine");
+    assert_eq!(h.app.form.as_ref().map(|f| f.name()), Some("mine"));
+    // The database's dropdown: a list.
+    h.key(KeyCode::Up);
+    h.key(KeyCode::Enter);
+    assert!(h.app.form.as_ref().is_some_and(|f| f.choosing()));
+    assert_eq!(h.app.key_context(), KeyContext::Commands);
+    h.key(KeyCode::Esc);
+    assert!(h.app.form.is_some(), "Esc closed the dropdown only");
+    assert_eq!(h.app.key_context(), KeyContext::Literal);
+}
+
+/// Every overlay a paste types into is one where nothing is translated.
+#[test]
+fn overlays_that_take_text_translate_nothing() {
+    use crate::keymap::KeyContext;
+    let overlays = [
+        Overlay::Keys {
+            filter: String::new(),
+            selected: 0,
+        },
+        Overlay::RenameTab {
+            tab: 0,
+            text: String::new(),
+        },
+        Overlay::Find {
+            text: String::new(),
+        },
+        Overlay::Filter {
+            text: String::new(),
+            before: String::new(),
+        },
+        Overlay::JumpColumn {
+            text: String::new(),
+            before: 0,
+        },
+        Overlay::Command {
+            text: String::new(),
+            selected: 0,
+        },
+        Overlay::EditCell {
+            column: String::new(),
+            null: false,
+            text: String::new(),
+        },
+        Overlay::TabList {
+            query: String::new(),
+            selected: 0,
+        },
+        Overlay::DiagramFind {
+            query: String::new(),
+            selected: 0,
+        },
+        Overlay::Connections {
+            filter: Some(String::new()),
+            selected: 0,
+        },
+        Overlay::CopyAs,
+        Overlay::About,
+    ];
+    for o in &overlays {
+        assert_eq!(o.key_context(), KeyContext::Literal, "{o:?}");
+    }
+    for o in [
+        Overlay::Connections {
+            filter: None,
+            selected: 0,
+        },
+        Overlay::Columns { selected: 0 },
+        Overlay::CatalogMenu { selected: 0 },
+    ] {
+        assert!(!o.takes_text());
+        assert_eq!(o.key_context(), KeyContext::Commands, "{o:?}");
+    }
+}
+
+#[test]
+fn the_keys_menu_lists_the_movements_with_their_keys() {
+    let mut h = grid_harness();
+    h.app.keymap = colemak();
+    h.keys("?");
+    h.keys("move");
+    for row in ["m, ← h", "n, ↓ j", "e, ↑ k", "i, → l"] {
+        assert!(h.contains(row), "{row}\n{}", h.screen());
+    }
+    // Run from the menu, a movement moves the pane.
+    h.keys(" down");
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+    assert_eq!(cursor(&h), (1, 0));
+}

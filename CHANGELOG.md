@@ -11,6 +11,12 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+- **Moving with other keys**: `move_left`, `move_down`, `move_up` and
+  `move_right` in `[keys]` give `h j k l` to the keys of another layout
+  (Colemak-DH's `m n e i`), in every pane and list, with counts and
+  operators, never while typing. The hint bar shows your own key for an
+  action.
+
 ## [0.3.1] - 2026-12-09
 
 The first release with MongoDB: 0.3.0 was tagged but never built (its
@@ -287,6 +293,26 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-13 — Movement keys in `[keys]`, translated where keys arrive
+
+Someone on the Colemak-DH layout bound `start_typing = "j"` and found
+that `j` still moved in the catalog and the results: an action's key acts
+in its pane only, and moving was not an action at all, so `h j k l`
+could not be moved. `move_left`, `move_down`, `move_up` and `move_right`
+now give them other keys. A key bound to one becomes the built-in key
+where key events enter the app, decided once by what keys mean there:
+commands (a pane in NORMAL mode, a list), the typing editor (a chord
+becomes the arrow, a letter stays text), or literal (text boxes,
+questions, letter choices: nothing changes, so `n` still answers no).
+Every overlay decides in one `match` without a catch-all. A translated
+key skips the user's action keys (`move_down = "n"` with `start_typing =
+"j"` works), and a key bound to both is reported at startup, the action
+keeping it in its pane. The `?` menu lists the movements with their keys,
+and the hint bar shows the user's own key for an action (`Type (j)`, not
+`Type (i)`). No Colemak-DH preset: `docs/usage.md` has the settings as an
+example. Translating rather than turning every movement into an action:
+see [ADR 0028](docs/decisions/0028-movement-keys-are-translated.md).
 
 ### 2026-12-09 — Release 0.3.1 is out
 

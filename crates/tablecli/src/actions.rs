@@ -186,6 +186,12 @@ pub(crate) enum Action {
     DashboardRowMenu,
     /// Row action N of the dashboard page shown (from the hint bar).
     DashboardRowPick(usize),
+    /// The movements (`h j k l`), listed in the `?` menu with their keys;
+    /// run from it, they move as the arrow does.
+    MoveLeft,
+    MoveDown,
+    MoveUp,
+    MoveRight,
 }
 
 /// Registry entry.
@@ -711,6 +717,13 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         false,
     ),
     a(A::Quit, S::Global, "q ^C", "Quit", true),
+    // The movements, last in the `?` menu's global keys: `move_left` …
+    // in `[keys]` give them other keys (`keymap::Move`), which stand for
+    // `h j k l` where they arrive.
+    a(A::MoveLeft, S::Global, "← h", "Move left", false),
+    a(A::MoveDown, S::Global, "↓ j", "Move down", false),
+    a(A::MoveUp, S::Global, "↑ k", "Move up", false),
+    a(A::MoveRight, S::Global, "→ l", "Move right", false),
 ];
 
 /// How the run shortcut is shown: Ctrl+Enter where the terminal tells it
@@ -1000,6 +1013,12 @@ impl App {
             A::ChartUp => self.open_chart_pick(crate::chart::Pick::Up),
             A::ChartAs => self.open_chart_pick(crate::chart::Pick::As),
             A::ChartRow => self.chart_row(),
+            A::MoveLeft | A::MoveDown | A::MoveUp | A::MoveRight => {
+                use crossterm::event::{KeyEvent, KeyModifiers};
+                if let Some(m) = crate::keymap::Move::from_action(action) {
+                    self.on_key(KeyEvent::new(m.arrow(), KeyModifiers::NONE));
+                }
+            }
         }
     }
 }
