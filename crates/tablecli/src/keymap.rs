@@ -8,6 +8,13 @@
 //! `key_preset = "modeless"` adds a second layer under the user's keys
 //! ([`MODELESS`]): Ctrl and function keys like GUI editors, with an editor
 //! that always types (the app checks [`Keymap::modeless`]).
+//!
+//! The four movements (`move_left`, `move_down`, `move_up`, `move_right`)
+//! are not actions: the panes and lists match `h j k l` in their own code.
+//! A key bound to one is translated, where keys arrive, into the built-in
+//! key it stands for ([`Keymap::translate`]), so every place that moves
+//! with `j` moves with it, counts and operators included. Where letters
+//! are text ([`KeyContext::Literal`]) nothing is translated.
 
 use std::collections::BTreeMap;
 
@@ -180,6 +187,93 @@ pub(crate) const MODELESS: &[(&str, &[&str])] = &[
     ("prev_result", &["j"]),
 ];
 
+/// A movement that `[keys]` can give other keys: the built-in `h j k l`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Move {
+    Left,
+    Down,
+    Up,
+    Right,
+}
+
+impl Move {
+    pub(crate) const ALL: [Self; 4] = [Self::Left, Self::Down, Self::Up, Self::Right];
+
+    /// Its name in `[keys]`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Left => "move_left",
+            Self::Down => "move_down",
+            Self::Up => "move_up",
+            Self::Right => "move_right",
+        }
+    }
+
+    /// The built-in key, where letters are commands.
+    pub(crate) fn letter(self) -> char {
+        match self {
+            Self::Left => 'h',
+            Self::Down => 'j',
+            Self::Up => 'k',
+            Self::Right => 'l',
+        }
+    }
+
+    /// The arrow, which moves where a letter would be typed.
+    pub(crate) fn arrow(self) -> KeyCode {
+        match self {
+            Self::Left => KeyCode::Left,
+            Self::Down => KeyCode::Down,
+            Self::Up => KeyCode::Up,
+            Self::Right => KeyCode::Right,
+        }
+    }
+
+    /// Its entry in the `?` menu.
+    pub(crate) fn action(self) -> Action {
+        match self {
+            Self::Left => Action::MoveLeft,
+            Self::Down => Action::MoveDown,
+            Self::Up => Action::MoveUp,
+            Self::Right => Action::MoveRight,
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    pub(crate) fn from_action(action: Action) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.action() == action)
+    }
+}
+
+/// What the keys pressed mean where they arrive, which decides whether a
+/// movement key of `[keys]` is translated ([`Keymap::translate`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyContext {
+    /// Letters are commands (a pane in NORMAL mode, a list): a movement
+    /// key becomes its letter, `h j k l`.
+    Commands,
+    /// The editor typing (INSERT, or always in the modeless preset): a
+    /// plain character is text; a movement key with Ctrl, Alt or ⌘, or a
+    /// key like F7, becomes its arrow.
+    Typing,
+    /// Keys mean themselves: a one-line text box, a yes/no question, a
+    /// list whose letters pick an entry. Nothing is translated, as
+    /// `[keys]` doesn't act there either.
+    Literal,
+}
+
+/// A key bound to a movement in `[keys]`.
+#[derive(Debug)]
+struct MoveBinding {
+    chord: Chord,
+    to: Move,
+    /// As written, for the `?` menu.
+    text: String,
+}
+
 struct Binding {
     chord: Chord,
     action: Action,
@@ -203,6 +297,8 @@ pub(crate) struct Keymap {
     /// Keys that accept a completion (`accept_completion` in `[keys]`);
     /// empty means the default, Tab and Enter.
     accept: Vec<Chord>,
+    /// Keys the user gave the movements (`move_down = "n"`).
+    moves: Vec<MoveBinding>,
 }
 
 /// The registry entry for an action name. `run` is listed for the editor
@@ -241,6 +337,19 @@ impl Keymap {
                 }
                 continue;
             }
+            // Not an action either: a key that stands for `h j k l`.
+            if let Some(to) = Move::from_name(name) {
+                let texts = match list {
+                    KeyList::One(k) => std::slice::from_ref(k),
+                    KeyList::Many(ks) => ks.as_slice(),
+                };
+                for text in texts {
+                    if let Err(e) = map.add_move(text, to) {
+                        errors.push(format!("[keys] {name}: {e}"));
+                    }
+                }
+                continue;
+            }
             let Some(info) = find_action(name) else {
                 errors.push(format!(
                     "[keys] unknown action “{name}” (the ? menu lists them)"
@@ -256,6 +365,22 @@ impl Keymap {
                     Ok(()) => {}
                     Err(e) => errors.push(format!("[keys] {name}: {e}")),
                 }
+            }
+        }
+        // A key both moves and runs one of the user's actions: the action
+        // keeps it where it works (its pane), the movement everywhere else.
+        for m in &map.moves {
+            for b in map.bindings.iter().filter(|b| b.chord == m.chord) {
+                let action = action_name(b.action);
+                let where_ = match b.scope {
+                    Scope::Global => "everywhere".to_owned(),
+                    scope => format!("in the {} pane", scope.title().to_lowercase()),
+                };
+                errors.push(format!(
+                    "[keys] “{}” is bound to {} and to {action}: {action} wins {where_}",
+                    m.text,
+                    m.to.name(),
+                ));
             }
         }
         if map.modeless {
@@ -286,6 +411,80 @@ impl Keymap {
             preset,
         });
         Ok(())
+    }
+
+    /// Gives movement `to` the key `text`. Arrows always move, so they
+    /// can't be given; nor can Ctrl+C, which cancels a running statement
+    /// whatever it is bound to; nor a key another movement has.
+    fn add_move(&mut self, text: &str, to: Move) -> Result<(), String> {
+        let chord = parse_chord(text)?;
+        if matches!(
+            chord.code,
+            KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right
+        ) {
+            return Err(format!(
+                "“{}”: the arrows always move, and can't be given",
+                text.trim()
+            ));
+        }
+        if chord.code == KeyCode::Char('c') && chord.mods == KeyModifiers::CONTROL {
+            return Err("ctrl+c cancels a running statement and can't move".into());
+        }
+        if let Some(other) = self.moves.iter().find(|m| m.chord == chord) {
+            return Err(format!("“{}” is already {}", text.trim(), other.to.name()));
+        }
+        self.moves.push(MoveBinding {
+            chord,
+            to,
+            text: text.trim().to_owned(),
+        });
+        Ok(())
+    }
+
+    /// The built-in key that `key` stands for, when the user bound it to a
+    /// movement and `context` lets it move: `h j k l` where letters are
+    /// commands, the arrow in the typing editor for a key with Ctrl, Alt
+    /// or ⌘ or a key like F7 (a plain character there is text). `None`:
+    /// the key is not a movement here and goes on as it is.
+    ///
+    /// `actions_in` is the focused pane when the user's own action keys
+    /// act on this key (no dialog open): an action bound to the same key
+    /// in that pane wins over the movement (the conflict was reported at
+    /// start).
+    pub(crate) fn translate(
+        &self,
+        key: &KeyEvent,
+        context: KeyContext,
+        actions_in: Option<Focus>,
+    ) -> Option<KeyEvent> {
+        if self.moves.is_empty() || context == KeyContext::Literal {
+            return None;
+        }
+        let chord = Chord::from_event(key);
+        let to = self.moves.iter().find(|m| m.chord == chord)?.to;
+        let typing = context == KeyContext::Typing;
+        if typing && chord.is_plain_char() {
+            return None;
+        }
+        if let Some(focus) = actions_in
+            && matches!(self.lookup_bound(key, focus, typing), Some((_, false)))
+        {
+            return None;
+        }
+        Some(if typing {
+            KeyEvent::new(to.arrow(), KeyModifiers::NONE)
+        } else {
+            KeyEvent::new(KeyCode::Char(to.letter()), KeyModifiers::NONE)
+        })
+    }
+
+    /// The user's own first key for `action` (not the preset's), as
+    /// written, for the hint bar.
+    pub(crate) fn user_key(&self, action: Action) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|b| b.action == action && !b.preset)
+            .map(|b| b.text.as_str())
     }
 
     /// The modeless preset is on: the editor has no NORMAL mode.
@@ -336,6 +535,14 @@ impl Keymap {
     /// The configured keys for `action` (user's first, then the preset's),
     /// as written, for the `?` menu.
     pub(crate) fn keys_for(&self, action: Action) -> Vec<&str> {
+        if let Some(to) = Move::from_action(action) {
+            return self
+                .moves
+                .iter()
+                .filter(|m| m.to == to)
+                .map(|m| m.text.as_str())
+                .collect();
+        }
         let mut found: Vec<&Binding> = self
             .bindings
             .iter()
@@ -614,6 +821,210 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn keys(entries: &[(&str, &[&str])]) -> BTreeMap<String, KeyList> {
+        entries
+            .iter()
+            .map(|(name, texts)| {
+                let list = match texts {
+                    [one] => KeyList::One((*one).to_owned()),
+                    many => KeyList::Many(many.iter().map(|t| (*t).to_owned()).collect()),
+                };
+                ((*name).to_owned(), list)
+            })
+            .collect()
+    }
+
+    fn plain(c: char) -> KeyEvent {
+        ev(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+
+    /// The Colemak-DH layout's home row: `m n e i` for `h j k l`.
+    fn colemak() -> Keymap {
+        let (map, errors) = Keymap::from_settings(
+            &keys(&[
+                ("move_left", &["m"]),
+                ("move_down", &["n", "ctrl+n"]),
+                ("move_up", &["e"]),
+                ("move_right", &["i", "f7"]),
+            ]),
+            KeyPreset::Default,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        map
+    }
+
+    #[test]
+    fn movement_keys_parse_and_are_listed() {
+        let map = colemak();
+        assert_eq!(map.keys_for(Action::MoveDown), vec!["n", "ctrl+n"]);
+        assert_eq!(map.keys_for(Action::MoveLeft), vec!["m"]);
+        // Not actions: nothing to look up.
+        assert_eq!(map.lookup(&plain('n'), Focus::Catalog, false), None);
+        for m in Move::ALL {
+            assert_eq!(Move::from_name(m.name()), Some(m));
+            assert_eq!(action_name(m.action()), m.name(), "the ? menu's name");
+        }
+    }
+
+    #[test]
+    fn movement_keys_that_cannot_be_given_are_reported() {
+        let (map, errors) = Keymap::from_settings(
+            &keys(&[
+                ("move_down", &["n", "down", "ctrl+c", "ctrl+"]),
+                ("move_up", &["n", "e"]),
+            ]),
+            KeyPreset::Default,
+        );
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("arrows")), "{errors:?}");
+        assert!(errors.iter().any(|e| e.contains("ctrl+c")), "{errors:?}");
+        assert!(
+            errors.iter().any(|e| e.contains("already move_down")),
+            "{errors:?}"
+        );
+        // The rest applies.
+        assert_eq!(map.keys_for(Action::MoveDown), vec!["n"]);
+        assert_eq!(map.keys_for(Action::MoveUp), vec!["e"]);
+    }
+
+    #[test]
+    fn movement_keys_become_the_built_in_key_where_letters_are_commands() {
+        let map = colemak();
+        let to = |key: KeyEvent, context| map.translate(&key, context, None);
+        for (c, letter) in [('m', 'h'), ('n', 'j'), ('e', 'k'), ('i', 'l')] {
+            assert_eq!(to(plain(c), KeyContext::Commands), Some(plain(letter)));
+        }
+        let ctrl_n = ev(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert_eq!(to(ctrl_n, KeyContext::Commands), Some(plain('j')));
+        // Shift is part of the character: `N` is not `n`.
+        assert_eq!(to(plain('N'), KeyContext::Commands), None);
+        // Keys no movement has, the built-in ones included, go on as they are.
+        assert_eq!(to(plain('j'), KeyContext::Commands), None);
+        assert_eq!(to(plain('x'), KeyContext::Commands), None);
+    }
+
+    #[test]
+    fn movement_keys_are_text_where_text_is_typed() {
+        let map = colemak();
+        let to = |key: KeyEvent, context| map.translate(&key, context, None);
+        let ctrl_n = ev(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        let f7 = ev(KeyCode::F(7), KeyModifiers::NONE);
+        // The typing editor: plain characters are text; a chord or a
+        // function key moves, as its arrow.
+        assert_eq!(to(plain('n'), KeyContext::Typing), None);
+        assert_eq!(
+            to(ctrl_n, KeyContext::Typing),
+            Some(ev(KeyCode::Down, KeyModifiers::NONE))
+        );
+        assert_eq!(
+            to(f7, KeyContext::Typing),
+            Some(ev(KeyCode::Right, KeyModifiers::NONE))
+        );
+        // Text boxes and questions: nothing at all (Ctrl+N keeps its
+        // meaning in the lists filtered by a box).
+        for key in [plain('n'), ctrl_n, f7] {
+            assert_eq!(to(key, KeyContext::Literal), None, "{key:?}");
+        }
+        // Without movement keys, nothing either.
+        let (none, _) = Keymap::from_settings(&BTreeMap::new(), KeyPreset::Default);
+        assert_eq!(
+            none.translate(&plain('j'), KeyContext::Commands, None),
+            None
+        );
+    }
+
+    /// `move_down = "n"` with `start_typing = "j"`: `n` moves, `j` types.
+    /// A key bound to both a movement and an action is reported; the
+    /// action keeps it in its pane.
+    #[test]
+    fn actions_and_movements_together_and_their_conflicts() {
+        let (map, errors) = Keymap::from_settings(
+            &keys(&[("move_down", &["n"]), ("start_typing", &["j"])]),
+            KeyPreset::Default,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            map.translate(&plain('n'), KeyContext::Commands, Some(Focus::Editor)),
+            Some(plain('j'))
+        );
+        assert_eq!(
+            map.translate(&plain('j'), KeyContext::Commands, Some(Focus::Editor)),
+            None
+        );
+        assert_eq!(
+            map.lookup(&plain('j'), Focus::Editor, false),
+            Some(Action::StartTyping)
+        );
+
+        let (map, errors) = Keymap::from_settings(
+            &keys(&[
+                ("move_down", &["n"]),
+                ("find_next", &["n"]),
+                ("move_up", &["ctrl+e"]),
+                ("history", &["ctrl+e"]),
+            ]),
+            KeyPreset::Default,
+        );
+        assert_eq!(errors.len(), 2, "{errors:?}");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("move_down and to find_next")
+                    && e.contains("find_next wins in the editor pane")),
+            "{errors:?}"
+        );
+        assert!(
+            errors.iter().any(|e| e.contains("history wins everywhere")),
+            "{errors:?}"
+        );
+        // `n`: find_next in the editor, a movement in the other panes and
+        // in a list (where actions don't act).
+        let n = plain('n');
+        assert_eq!(
+            map.translate(&n, KeyContext::Commands, Some(Focus::Editor)),
+            None
+        );
+        assert_eq!(
+            map.translate(&n, KeyContext::Commands, Some(Focus::Catalog)),
+            Some(plain('j'))
+        );
+        assert_eq!(
+            map.translate(&n, KeyContext::Commands, None),
+            Some(plain('j'))
+        );
+        let ctrl_e = ev(KeyCode::Char('e'), KeyModifiers::CONTROL);
+        assert_eq!(
+            map.translate(&ctrl_e, KeyContext::Typing, Some(Focus::Editor)),
+            None
+        );
+    }
+
+    /// The preset's keys don't count as conflicts: a movement wins over
+    /// them (the modeless preset gives `j`/`k` to the result sets).
+    #[test]
+    fn movements_win_over_the_preset() {
+        let (map, errors) =
+            Keymap::from_settings(&keys(&[("move_down", &["ctrl+k"])]), KeyPreset::Modeless);
+        assert!(errors.is_empty(), "{errors:?}");
+        let ctrl_k = ev(KeyCode::Char('k'), KeyModifiers::CONTROL);
+        assert_eq!(
+            map.translate(&ctrl_k, KeyContext::Typing, Some(Focus::Editor)),
+            Some(ev(KeyCode::Down, KeyModifiers::NONE))
+        );
+    }
+
+    #[test]
+    fn the_hint_shows_the_users_own_key() {
+        let (map, _) = Keymap::from_settings(
+            &keys(&[("start_typing", &["j"]), ("history", &["ctrl+h"])]),
+            KeyPreset::Modeless,
+        );
+        assert_eq!(map.user_key(Action::StartTyping), Some("j"));
+        // The preset's keys are not the user's own.
+        assert_eq!(map.user_key(Action::FormatSql), None);
+        assert_eq!(map.user_key(Action::History), Some("ctrl+h"));
     }
 
     #[test]

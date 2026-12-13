@@ -803,6 +803,11 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     }
 
     let row_hints = dashboard::row_hints(app);
+    // The user's own key for a hint's action (`start_typing = "j"` shows
+    // `Type (j)`), in place of the built-in one.
+    let own_keys: Vec<Option<String>> = crate::actions::hints(app.scope())
+        .map(|i| app.keymap.user_key(i.action).map(str::to_owned))
+        .collect();
     // Hints: (keys, label, action to run on click).
     let mut hints: Vec<(&str, &str, Option<crate::actions::Action>)> =
         if app.overlay.is_some() || app.form.is_some() {
@@ -831,9 +836,10 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
             ]
         } else {
             let mut hints: Vec<_> = crate::actions::hints(app.scope())
-                .map(|i| {
+                .zip(&own_keys)
+                .map(|(i, own)| {
                     let (label, key) = crate::actions::hint_text(i);
-                    (key, label, Some(i.action))
+                    (own.as_deref().unwrap_or(key), label, Some(i.action))
                 })
                 .collect();
             // A dashboard row's actions, first.

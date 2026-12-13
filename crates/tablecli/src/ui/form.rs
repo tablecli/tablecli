@@ -385,6 +385,12 @@ impl ConnectionForm {
         FormAction::None
     }
 
+    /// A dropdown is open: its list moves with `j`/`k`, and nothing is
+    /// typed into a field.
+    pub(crate) fn choosing(&self) -> bool {
+        self.dropdown.is_some()
+    }
+
     /// Opens the dropdown for the focused choice row (flags just toggle).
     fn open_dropdown(&mut self) {
         let (labels, selected): (Vec<String>, usize) = match self.focus {

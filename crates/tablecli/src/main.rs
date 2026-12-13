@@ -877,10 +877,10 @@ async fn run(
     tracing::debug!(us = since_boot(), "start: state opened, layout loaded");
     app.init_connections(target);
     tracing::debug!(us = since_boot(), "start: connections listed");
-    for notice in notices {
+    for notice in &notices {
         tracing::warn!("{notice}");
-        app.status = Some(app::Outcome::Error(notice));
     }
+    app.show_startup_notices(&notices);
 
     // From here a signal ends the loop like quitting (`SIGINT` included:
     // in raw mode the keyboard can't send it, so it comes from outside).

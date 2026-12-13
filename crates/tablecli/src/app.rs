@@ -353,6 +353,48 @@ impl Overlay {
                 | Self::History { .. }
         )
     }
+
+    /// What its keys mean, for the movement keys of `[keys]`
+    /// ([`crate::keymap::Keymap::translate`]). Every overlay decides here,
+    /// with no catch-all arm, so a new one has to.
+    pub(crate) fn key_context(&self) -> crate::keymap::KeyContext {
+        use crate::keymap::KeyContext::{Commands, Literal};
+        match self {
+            // One-line text boxes (and the lists filtered by one): every
+            // character is text.
+            Self::Keys { .. }
+            | Self::RenameTab { .. }
+            | Self::Export { .. }
+            | Self::Find { .. }
+            | Self::CatalogSearch { .. }
+            | Self::Saved { .. }
+            | Self::EditCell { .. }
+            | Self::Filter { .. }
+            | Self::JumpColumn { .. }
+            | Self::Command { .. }
+            | Self::Password { .. }
+            | Self::History { .. }
+            | Self::DiagramFind { .. }
+            | Self::TabList { .. }
+            | Self::Connections {
+                filter: Some(_), ..
+            } => Literal,
+            // Questions and letter choices with nothing to move: a letter
+            // is an answer (`n` must still say no).
+            Self::Confirm { .. } | Self::Alert { .. } | Self::About | Self::CopyAs => Literal,
+            // Lists and views that move with `h j k l`.
+            Self::Cell { .. }
+            | Self::CatalogMenu { .. }
+            | Self::Columns { .. }
+            | Self::References { .. }
+            | Self::Themes { .. }
+            | Self::DiagramChoose { .. }
+            | Self::ChartPick { .. }
+            | Self::RowActions { .. }
+            | Self::Maintenance { .. }
+            | Self::Connections { filter: None, .. } => Commands,
+        }
+    }
 }
 
 /// Text typed into the password prompt; never printed by `Debug`.
@@ -1939,7 +1981,46 @@ impl App {
         }
     }
 
+    /// What keys mean where they arrive now, for the movement keys of
+    /// `[keys]`: the open form or overlay decides, else the editor typing,
+    /// else a pane in NORMAL mode.
+    pub(crate) fn key_context(&self) -> crate::keymap::KeyContext {
+        use crate::keymap::KeyContext;
+        if let Some(form) = &self.form {
+            // The fields take text; an open dropdown is a list.
+            return if form.choosing() {
+                KeyContext::Commands
+            } else {
+                KeyContext::Literal
+            };
+        }
+        if let Some(overlay) = &self.overlay {
+            return overlay.key_context();
+        }
+        if self.is_inserting() {
+            KeyContext::Typing
+        } else {
+            KeyContext::Commands
+        }
+    }
+
+    /// Every key event enters here (from the terminal, and from tests).
+    /// A key the user bound to a movement first becomes the built-in key
+    /// it stands for, so all the code below sees `j` (or `↓` while typing)
+    /// and counts, operators and lists work with it unchanged.
     pub(crate) fn on_key(&mut self, key: KeyEvent) {
+        let context = self.key_context();
+        // The user's action keys act only with no form or overlay open.
+        let actions_in = (self.form.is_none() && self.overlay.is_none()).then_some(self.focus);
+        match self.keymap.translate(&key, context, actions_in) {
+            Some(moved) => self.on_key_as(moved, true),
+            None => self.on_key_as(key, false),
+        }
+    }
+
+    /// [`App::on_key`] after the translation; `moved`: `key` stands for a
+    /// key the user bound to a movement, which skips their action keys.
+    fn on_key_as(&mut self, key: KeyEvent, moved: bool) {
         let ctrl = crate::keys::cmd(&key);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
 
@@ -2018,8 +2099,9 @@ impl App {
             }
         }
 
-        // The user's own bindings come first, then the preset's.
-        if let Some(action) = self.keymap.lookup(&key, self.focus, self.is_inserting()) {
+        // The user's own bindings come first, then the preset's. A key
+        // that stands for a movement is the built-in key, not a binding.
+        if !moved && let Some(action) = self.keymap.lookup(&key, self.focus, self.is_inserting()) {
             self.perform(action);
             return;
         }
@@ -3156,6 +3238,35 @@ impl App {
                 *items = new_items;
             }
         }
+    }
+
+    /// Shows what went wrong while starting (the settings file, `[keys]`,
+    /// a theme, the log, the saved connections), all of it in one message
+    /// to acknowledge. The status line holds one message and "Connected
+    /// to …" replaces it at once, so there a mistake in the settings went
+    /// by unseen.
+    pub(crate) fn show_startup_notices(&mut self, notices: &[String]) {
+        if notices.is_empty() {
+            return;
+        }
+        let many = notices.len() > 1;
+        let mut lines = Vec::new();
+        for notice in notices {
+            for (i, line) in crate::ui::dashboard::wrap(notice, 74)
+                .into_iter()
+                .enumerate()
+            {
+                lines.push(match (many, i) {
+                    (false, _) => line,
+                    (true, 0) => format!("• {line}"),
+                    (true, _) => format!("  {line}"),
+                });
+            }
+        }
+        self.push_overlay(Overlay::Alert {
+            title: "While starting".into(),
+            message: lines.join("\n"),
+        });
     }
 
     /// Opens `overlay` on top of the current one, which comes back when it
