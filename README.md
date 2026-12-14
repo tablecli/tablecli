@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="docs/usage.md">usage &amp; keys</a> · <a href="docs/benchmarks.md">benchmarks</a> · <a href="docs/comparison.md">comparison</a> · <a href="CHANGELOG.md">changelog</a>
+  <a href="https://tablecli.github.io">website</a> · <a href="#install">install</a> · <a href="#quick-start">quick start</a> · <a href="docs/usage.md">usage &amp; keys</a> · <a href="docs/benchmarks.md">benchmarks</a> · <a href="docs/comparison.md">comparison</a> · <a href="CHANGELOG.md">changelog</a>
 </p>
 
 ---

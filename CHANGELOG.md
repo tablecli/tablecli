@@ -306,6 +306,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-14 — A website, linked from the README
+
+- **What:** the README's row of links starts with the website,
+  <https://tablecli.github.io>: one page with the pitch, the install
+  commands, the databases and a recording of each thing tablecli does. It
+  lives in its own repository, `tablecli/tablecli.github.io`, served by
+  GitHub Pages.
+- **Why:** a page of its own is easier to share and to take in at a glance
+  than a repository. A separate repository gives it the organization's root
+  address and keeps its commits and recordings out of this history. It is
+  plain HTML and CSS with no build step and asks nothing of any other site.
+
 ### 2026-12-14 — Recording scripts for editing, files and MongoDB
 
 - **What:** three tapes in `docs/demo/`: `edit.tape` (a foreign key followed,
