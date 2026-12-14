@@ -306,6 +306,17 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-14 — The tour recording's script follows the catalog again, and a script for the diagram
+
+- **What:** `docs/demo/demo.tape` goes down three rows to reach `main`, not
+  one; a new `docs/demo/erd.tape` records the ER diagram (draw, find a table,
+  around it, keys only, open its rows).
+- **Why:** the catalog gained a Dashboard and a Diagram row under each
+  connection, so the tour's script opened the dashboard where it meant to
+  expand the schema: found re-recording with 0.3.2 for the website. The
+  diagram had no recording of its own. The GIFs in the README are not
+  re-recorded in this commit.
+
 ### 2026-12-14 — Release 0.3.2 is out
 
 Published from the `v0.3.2` tag: five archives, both installers and the

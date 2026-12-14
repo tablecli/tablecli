@@ -31,6 +31,11 @@ The tape starts the server and removes it at the end.
 plan of a three-table join as a tree (`X`), then the analysed plan
 (`:explain analyze`) with time, rows and loops per step.
 
+`erd.tape` records `erd.gif` on the shop database: `:erd` draws its tables
+and foreign keys, `/` finds a table, `a` redraws the diagram around it, `d`
+shows only the keys, and Enter opens a table's rows. Its GIF is not
+committed: the tape is the source of the website's diagram recording.
+
 `demo.gif` is committed and shown at the top of the README. Re-record it
 when the UI changes visibly, rather than on every change: each version
 stays in git history (about 3 MB).

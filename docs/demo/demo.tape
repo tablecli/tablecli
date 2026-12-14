@@ -41,9 +41,10 @@ Escape
 Sleep 500ms
 Type "1"
 Sleep 1s
-# Cursor starts on the database: down to `main`, expand it, down to `orders`,
-# expand its columns, then Enter opens the table in a new tab.
-Type "j"
+# Cursor starts on the database: down past its Dashboard and Diagram rows to
+# `main`, expand it, down to `orders`, expand its columns, then Enter opens
+# the table in a new tab.
+Type@250ms "jjj"
 Sleep 400ms
 Type "l"
 Sleep 1.5s
