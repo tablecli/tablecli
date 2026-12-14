@@ -306,6 +306,20 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-14 — Recording scripts for editing, files and MongoDB
+
+- **What:** three tapes in `docs/demo/`: `edit.tape` (a foreign key followed,
+  cells edited, the statements reviewed and applied), `files.tape` (a folder
+  of CSV, Parquet and JSON Lines files, a join across two formats, a chart)
+  and `mongodb.tape` (a collection, a nested document, a `find` with its
+  plan, an aggregate as a chart), with `make-demo-files.sh` and
+  `make-demo-mongo.sh` for their data.
+- **Why:** the website shows one recording per thing tablecli does, and
+  these three had none. Like `erd.tape`, their GIFs are not committed: the
+  README has four already, and each costs megabytes of history. The files
+  demo lives at a fixed `/tmp/tablecli-demo` because the statements show
+  the folder's path, and a temporary directory's is long and says nothing.
+
 ### 2026-12-14 — The README's recordings are made again with 0.3.2
 
 - **What:** `demo.gif`, `dashboard.gif`, `chart.gif` and `explain.gif` are

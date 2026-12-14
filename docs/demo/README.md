@@ -33,8 +33,28 @@ plan of a three-table join as a tree (`X`), then the analysed plan
 
 `erd.tape` records `erd.gif` on the shop database: `:erd` draws its tables
 and foreign keys, `/` finds a table, `a` redraws the diagram around it, `d`
-shows only the keys, and Enter opens a table's rows. Its GIF is not
-committed: the tape is the source of the website's diagram recording.
+shows only the keys, and Enter opens a table's rows.
+
+`edit.tape` records `edit.gif` on the shop database: `o` follows a foreign
+key to the row it points to, `e` edits two cells, `w` reviews the statements
+and `y` applies them, then `O` opens the rows that reference the row.
+
+`files.tape` records `files.gif`: a folder of CSV, Parquet and JSON Lines
+files that `make-demo-files.sh` writes from the shop database (it needs the
+DuckDB plugin beside `tablecli`), a file opened like a table, a join across
+a Parquet and a JSON Lines file, and its result as a chart. The folder is made at
+`/tmp/tablecli-demo`, a short path because the statements show it, and
+removed at the end.
+
+`mongodb.tape` records `mongodb.gif` on a throwaway MongoDB that
+`make-demo-mongo.sh start` runs in a container (Docker; pull `mongo:8`
+first; it needs the MongoDB plugin beside `tablecli`): a collection's
+documents, a nested document as a tree, a `find` with its plan, and an
+aggregate as a chart. The tape starts the server and removes it at the end.
+
+The GIFs of these four tapes are not committed: the tapes are the source of
+the website's recordings (its repository's `tools/record.py` turns a tape
+into the site's version).
 
 `demo.gif` is committed and shown at the top of the README. Re-record it
 when the UI changes visibly, rather than on every change: each version
