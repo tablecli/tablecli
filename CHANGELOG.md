@@ -306,6 +306,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-14 — The README's recordings are made again with 0.3.2
+
+- **What:** `demo.gif`, `dashboard.gif`, `chart.gif` and `explain.gif` are
+  recorded again from their tapes with the 0.3.2 release.
+- **Why:** they showed 0.1.0-rc.3: no Dashboard and Diagram rows in the
+  catalog, no Dashboard button, no Grid and Chart labels on the results.
+  The demo folder's own rule is to record again when the UI changes
+  visibly.
+
 ### 2026-12-14 — The tour recording's script follows the catalog again, and a script for the diagram
 
 - **What:** `docs/demo/demo.tape` goes down three rows to reach `main`, not
