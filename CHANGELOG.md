@@ -316,6 +316,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-15 — 0.3.3 is published
+
+- **What:** the `v0.3.3` tag built and published the five archives, both
+  installers and the Homebrew formula. Checked afterwards: the installer
+  in fresh Rocky Linux 8 and Ubuntu 22.04 containers on both
+  architectures, the formula's checksums, and the fix itself with the
+  published Apple silicon binary through a PgBouncer in transaction mode
+  with prepared statements (`docs/plans/release-0.3.3.md`, step 4).
+- **Why:** recorded so the state of the release is in the repository:
+  what was run after publishing, and what was not (a Neon database
+  itself, the Windows and Intel macOS archives).
+
 ### 2026-12-15 — Version 0.3.3: the PgBouncer fix, released by itself
 
 - **What:** version 0.3.3, holding the fix for statements read through

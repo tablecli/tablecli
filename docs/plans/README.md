@@ -267,6 +267,7 @@ release was made again as 0.3.1: see
 One fix, released by itself: statements read through PgBouncer in
 transaction mode with prepared statements (Neon's pooled endpoints)
 failed after the first: see [release-0.3.3.md](release-0.3.3.md).
+Published on 2026-12-15.
 
 ## Release 0.3.2
 

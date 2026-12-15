@@ -12,9 +12,9 @@ does not work with their database.
 |---|---|---|
 | 1 | Checks before the version is set | Done |
 | 2 | Set the version, with its release notes | Done |
-| 3 | Tag, and watch the release build | To do |
-| 4 | Check what was published | To do |
-| 5 | Say that it is out | To do |
+| 3 | Tag, and watch the release build | Done |
+| 4 | Check what was published | Done |
+| 5 | Say that it is out | Done |
 
 ## 1. Checks before the version is set
 
@@ -60,6 +60,29 @@ push origin v0.3.3`.
   another.
 - The Homebrew formula in the tap is at 0.3.3 with the checksums of the
   published archives.
+
+Done on 2026-12-15, within the hour after the version was set:
+
+- the `v0.3.3` release run built the five targets and published; the
+  page has the five archives, their checksums, both installers, the
+  formula and the notes, and `releases/latest` points at it;
+- the shell installer (the one `releases/latest` serves), in fresh
+  containers of Rocky Linux 8 and Ubuntu 22.04, x86_64 and arm64 (four
+  runs): three executables installed, `tablecli --version` says 0.3.3,
+  both plugins listed, a statement against SQLite and a DuckDB file
+  through its plugin;
+- the archive for Apple silicon (its checksum the published one) in a
+  scratch directory, through a PgBouncer 1.26 in transaction mode with
+  `max_prepared_statements`, in front of Postgres 17: statements of
+  three, five and one columns with a row limit from the command line,
+  and in the TUI three tables, the first again and the dashboard, all
+  with their own columns; the same steps with the 0.3.2 build show the
+  error three times;
+- the formula in the tap is at 0.3.3, its four checksums those of the
+  published archives.
+
+Not tried: a Neon database itself, the Windows archive and the macOS one
+for Intel (built, not run); `brew upgrade` on a machine.
 
 ## 5. Say that it is out
 
