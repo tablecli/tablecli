@@ -32,8 +32,9 @@ mod decode;
 mod notices;
 mod tls;
 
+use std::hash::BuildHasher;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use futures_util::{StreamExt, pin_mut};
 use tablecli_core::{
@@ -207,6 +208,7 @@ impl Adapter for PostgresAdapter {
             zone: std::sync::Mutex::new(zone),
             transport,
             notices,
+            fetches: FetchTexts::new(),
         }))
     }
 }
@@ -320,6 +322,8 @@ struct PgConnection {
     /// The server's notices, for the statement running (follows
     /// reconnects).
     notices: Arc<Notices>,
+    /// A new text for every `FETCH` the cursor path prepares.
+    fetches: FetchTexts,
 }
 
 /// The session's time zone (`SHOW TimeZone`); `None` for UTC or one the
@@ -534,6 +538,45 @@ const FETCH_ROWS: usize = 1000;
 /// session, so one name is enough.
 const CURSOR: &str = "tablecli_cursor";
 
+/// The text of each `FETCH` a connection prepares, a new one every time.
+///
+/// A prepared `FETCH`'s columns are fixed when the server parses it, from
+/// the cursor declared then. Straight to Postgres every prepare is a new
+/// statement, parsed afresh; but a pooler with protocol-level prepared
+/// statements (PgBouncer's `max_prepared_statements`, as on hosted pooled
+/// endpoints) shares a server's prepared statements by their text, across
+/// its clients: a text it has seen is not parsed again, and describes the
+/// earlier cursor's columns. A comment that differs each time (random per
+/// connection, so two clients behind one pooler differ too, and counted)
+/// makes every text new. A comment rather than a cursor name of its own:
+/// since Postgres 16 `pg_stat_statements` tells utility statements apart
+/// by their parse tree, which a comment leaves alone, so they stay one
+/// entry where a varying cursor name could add one per statement run.
+struct FetchTexts {
+    token: u64,
+    next: AtomicU64,
+}
+
+impl FetchTexts {
+    fn new() -> Self {
+        // `RandomState` is seeded at random, per process and per instance.
+        let token = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
+        Self {
+            token,
+            next: AtomicU64::new(0),
+        }
+    }
+
+    /// `FETCH FORWARD … FROM` the cursor, with a comment not used before.
+    fn next(&self) -> String {
+        let n = self.next.fetch_add(1, Ordering::Relaxed);
+        format!(
+            "FETCH FORWARD {FETCH_ROWS} FROM {CURSOR} /* tablecli {:016x}-{n} */",
+            self.token
+        )
+    }
+}
+
 /// The first word of `sql`, lower-cased (`(` for a parenthesised query).
 fn first_word(sql: &str) -> Option<String> {
     tablecli_core::tokenize(sql, Dialect::Postgres)
@@ -711,10 +754,9 @@ impl PgConnection {
             // reports a genuine error in the statement).
             return execute_plain(client, sql, sink, zone, in_tx).await;
         }
-        let fetch_sql = format!("FETCH FORWARD {FETCH_ROWS} FROM {CURSOR}");
         let prepared = notices
             .quietly(async {
-                let fetch = client.prepare(&fetch_sql).await?;
+                let fetch = client.prepare(&self.fetches.next()).await?;
                 let shape = Shape::of(fetch.columns());
                 Ok::<_, tokio_postgres::Error>((fetch, shape))
             })
@@ -737,7 +779,8 @@ impl PgConnection {
                 let redeclared = notices
                     .quietly(async {
                         client.batch_execute(&redeclare).await?;
-                        client.prepare(&fetch_sql).await
+                        // Over the other cursor: a text of its own.
+                        client.prepare(&self.fetches.next()).await
                     })
                     .await;
                 match redeclared {

@@ -33,6 +33,9 @@ pub struct TestDb {
     /// Where to connect, in the adapter's URL syntax.
     pub url: String,
     _container: Option<ContainerAsync<GenericImage>>,
+    /// The server a proxy container forwards to ([`pgbouncer`]), kept
+    /// running as long as the proxy.
+    _upstream: Option<Box<TestDb>>,
 }
 
 impl TestDb {
@@ -89,6 +92,7 @@ fn from_env(var: &str) -> Option<TestDb> {
     std::env::var(var).ok().map(|url| TestDb {
         url,
         _container: None,
+        _upstream: None,
     })
 }
 
@@ -172,6 +176,55 @@ pub async fn postgres_with(settings: &[&str]) -> Option<TestDb> {
     Some(TestDb {
         url: format!("postgres://tablecli:tablecli@{host}:{port}/tablecli_test?sslmode=disable"),
         _container: Some(c),
+        _upstream: None,
+    })
+}
+
+/// PgBouncer in transaction pooling mode with protocol-level prepared
+/// statements (`max_prepared_statements`), as hosted poolers run it, in
+/// front of a [`postgres`] container of its own. The URL is PgBouncer's.
+/// `TABLECLI_TEST_PGBOUNCER_URL` to use your own pooler; skipped when
+/// Postgres itself comes from `TABLECLI_TEST_POSTGRES_URL` (there is no
+/// container to put PgBouncer in front of).
+pub async fn pgbouncer() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_PGBOUNCER_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    let upstream = postgres().await?;
+    let Some(pg) = upstream._container.as_ref() else {
+        eprintln!("skipping: {VAR} is not set and Postgres is not a container started here");
+        return None;
+    };
+    // Containers on Docker's default network reach each other by address.
+    let pg_host = match pg.get_bridge_ip_address().await {
+        Ok(ip) => ip.to_string(),
+        Err(e) if mode() == Mode::Required => {
+            panic!("could not find the Postgres container's address: {e}")
+        }
+        Err(e) => {
+            eprintln!("skipping: {VAR} is not set and the Postgres container has no address ({e})");
+            return None;
+        }
+    };
+    // The image writes its configuration from these. One server connection
+    // (`DEFAULT_POOL_SIZE`), so every transaction of a test lands on the
+    // same one, as it would on a quiet pooler.
+    let image = GenericImage::new("edoburu/pgbouncer", "latest")
+        .with_exposed_port(5432.tcp())
+        .with_wait_for(WaitFor::message_on_stderr("process up"))
+        .with_env_var("DB_HOST", pg_host)
+        .with_env_var("DB_USER", "tablecli")
+        .with_env_var("DB_PASSWORD", "tablecli")
+        .with_env_var("AUTH_TYPE", "scram-sha-256")
+        .with_env_var("POOL_MODE", "transaction")
+        .with_env_var("MAX_PREPARED_STATEMENTS", "200")
+        .with_env_var("DEFAULT_POOL_SIZE", "1");
+    let (c, host, port) = start("PgBouncer", VAR, image, 5432).await?;
+    Some(TestDb {
+        url: format!("postgres://tablecli:tablecli@{host}:{port}/tablecli_test?sslmode=disable"),
+        _container: Some(c),
+        _upstream: Some(Box::new(upstream)),
     })
 }
 
@@ -209,6 +262,7 @@ pub async fn mysql_with(options: &[&str]) -> Option<TestDb> {
     Some(TestDb {
         url: format!("mysql://root:tablecli@{host}:{port}/mysql?tls=disable"),
         _container: Some(c),
+        _upstream: None,
     })
 }
 
@@ -226,6 +280,7 @@ pub async fn dynamodb() -> Option<TestDb> {
     Some(TestDb {
         url: format!("http://{host}:{port}"),
         _container: Some(c),
+        _upstream: None,
     })
 }
 
@@ -245,6 +300,7 @@ pub async fn s3() -> Option<TestDb> {
     Some(TestDb {
         url: format!("http://{host}:{port}"),
         _container: Some(c),
+        _upstream: None,
     })
 }
 
@@ -264,6 +320,7 @@ pub async fn clickhouse() -> Option<TestDb> {
     Some(TestDb {
         url: format!("clickhouse://tablecli:tablecli@{host}:{port}/default"),
         _container: Some(c),
+        _upstream: None,
     })
 }
 
@@ -299,6 +356,7 @@ pub async fn sqlserver() -> Option<TestDb> {
     Some(TestDb {
         url: format!("sqlserver://sa:{password}@{host}:{port}/master?trustServerCertificate=true"),
         _container: Some(c),
+        _upstream: None,
     })
 }
 
@@ -327,6 +385,7 @@ pub async fn mongodb(version: &str) -> Option<TestDb> {
     Some(TestDb {
         url: format!("mongodb://{MONGODB_USER}:{MONGODB_USER}@{host}:{port}/?authSource=admin"),
         _container: Some(c),
+        _upstream: None,
     })
 }
 
@@ -401,6 +460,7 @@ pub async fn mongodb_replica_set(version: &str) -> Option<TestDb> {
             "mongodb://{MONGODB_USER}:{MONGODB_USER}@127.0.0.1:{port}/?authSource=admin&replicaSet=rs0"
         ),
         _container: Some(c),
+        _upstream: None,
     })
 }
 

@@ -11,6 +11,14 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+- **Fixed:** through PgBouncer in transaction pooling mode with prepared
+  statements, as on Neon's pooled endpoints, the first table opened showed
+  its rows and every later one with a different number of columns failed
+  with "DataRow field count does not match the number of columns" (one with
+  as many columns of other types could show wrong values). Each statement
+  now fetches its rows with a statement text of its own, which a pooler
+  can't confuse with an earlier one's.
+
 ## [0.3.2] - 2026-12-13
 
 - **Moving with other keys**: `move_left`, `move_down`, `move_up` and
@@ -305,6 +313,36 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-15 — Every prepared FETCH has a text of its own
+
+- **What:** the Postgres adapter's cursor path (a row-limited `SELECT`, as
+  when a table is opened) prepares `FETCH FORWARD 1000 FROM tablecli_cursor`
+  with a comment that is new every time: a random token per connection and
+  a counter (`/* tablecli <token>-<n> */`). Both prepares of a statement
+  (the first, and the one after the cursor is declared again with columns
+  cast to text) get their own. `tablecli-testdb` gains `pgbouncer()`:
+  PgBouncer in transaction mode with `max_prepared_statements`, in front of
+  a Postgres container of its own (or `TABLECLI_TEST_PGBOUNCER_URL`), and a
+  test runs statements of different shapes one after another through it.
+- **Why:** a prepared `FETCH` is a utility statement whose result columns
+  Postgres fixes when it parses it, from the cursor declared then. Straight
+  to Postgres each prepare is a new statement, parsed afresh. PgBouncer
+  with protocol-level prepared statements shares a server's prepared
+  statements by their text, across clients: the same `FETCH` text was not
+  parsed again and described the cursor of an earlier statement (another
+  client's, even), so the rows did not match the columns: an error when
+  their number differed, wrong values when only the types did. A random
+  token keeps two tablecli clients behind one pooler apart. A comment
+  rather than a cursor name of its own because, from Postgres 16,
+  `pg_stat_statements` identifies utility statements by their parse tree,
+  which a comment does not change: the `FETCH`es stay one entry instead of
+  possibly one per statement run. The other statements the adapter
+  prepares have one shape per text (catalog and dashboard queries) or are
+  the user's own text, which Postgres revalidates: if a table's columns
+  change between two runs of the same text through such a pooler, the
+  second fails with "cached plan must not change result type" rather than
+  showing wrong rows, and is left as it is.
 
 ### 2026-12-14 — A website, linked from the README
 

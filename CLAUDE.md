@@ -60,6 +60,8 @@ testcontainers (`crates/tablecli-testdb`) when Docker is running, or use
 `TABLECLI_TEST_SQLSERVER_URL` / `TABLECLI_TEST_DYNAMODB_ENDPOINT` / `TABLECLI_TEST_S3_ENDPOINT` when set;
 otherwise they are skipped (the SQL Server image is amd64 only: emulated,
 and slower to start, on Apple silicon).
+The PgBouncer test (transaction pooling with prepared statements, in front
+of a Postgres container) uses `TABLECLI_TEST_PGBOUNCER_URL` when set.
 `TABLECLI_TEST_CONTAINERS=0` turns containers off, `=1` requires them. Keychain tests are `#[ignore]`d; run them
 locally with `cargo test -p tablecli-store -- --ignored`.
 
