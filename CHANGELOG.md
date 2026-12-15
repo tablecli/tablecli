@@ -11,6 +11,8 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-15
+
 - **Fixed:** through PgBouncer in transaction pooling mode with prepared
   statements, as on Neon's pooled endpoints, the first table opened showed
   its rows and every later one with a different number of columns failed
@@ -313,6 +315,17 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-15 — Version 0.3.3: the PgBouncer fix, released by itself
+
+- **What:** version 0.3.3, holding the fix for statements read through
+  PgBouncer in transaction mode with prepared statements. Its plan and
+  checks are in `docs/plans/release-0.3.3.md`.
+- **Why:** a patch for one fix because of whom it stops. Hosted Postgres
+  hands out a pooled connection string first (Neon's is such a PgBouncer),
+  and with it 0.3.2 showed the first table and failed on the next: to
+  someone trying tablecli on that database, it does not work. Waiting for
+  the next feature release would leave that as the first impression.
 
 ### 2026-12-15 — Every prepared FETCH has a text of its own
 

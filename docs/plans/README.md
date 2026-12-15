@@ -262,6 +262,12 @@ password, which made GitHub drop the plan the builds read), so the
 release was made again as 0.3.1: see
 [release-0.3.0.md](release-0.3.0.md). Published on 2026-12-09.
 
+## Release 0.3.3
+
+One fix, released by itself: statements read through PgBouncer in
+transaction mode with prepared statements (Neon's pooled endpoints)
+failed after the first: see [release-0.3.3.md](release-0.3.3.md).
+
 ## Release 0.3.2
 
 The movement keys of `[keys]` (ADR 0028) and the message that lists what
