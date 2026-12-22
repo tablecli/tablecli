@@ -24,6 +24,7 @@ tablecli --max-result-mb 64 app.db         # cap memory per result (default 256 
 tablecli --read-only postgres://me@prod/app # refuse anything that writes (see below)
 tablecli --timeout 30 app.db               # cancel statements running longer than 30 s
 tablecli --adapters                        # list adapters: built in and plugins
+tablecli --connections                     # list saved connections (--format csv, tsv, json, jsonl)
 tablecli --demo                            # a small demo shop database to try things on
 tablecli app.db -e "select * from users"   # no TUI: run SQL, print results (below)
 ```
@@ -72,6 +73,29 @@ tablecli app.db < migrate.sql                             # or redirected
   exit code. (Unix; on Windows `Ctrl+C` ends the process as before.)
 - `--password-stdin` reads the password from the first line of stdin (for
   CI: `echo "$DB_PASSWORD" | tablecli postgres://app@db/app --password-stdin -f q.sql`).
+
+### Listing saved connections
+
+`tablecli --connections` prints the saved connections, in the order of
+`connections.toml`, and ends, for shell completion, pickers and terminal
+multiplexers. It prints each one's name, adapter and environment (`dev`,
+`staging`, `prod`, or empty), nothing else of its settings, and never asks
+the keychain. Aligned columns by default; `--format` gives `csv` or `tsv`
+with a header line, `json` (one array) or `jsonl` (one object per line):
+
+```sh
+$ tablecli --connections --format json
+[
+{"name":"local pg","adapter":"postgres","environment":"dev"},
+{"name":"prod orders","adapter":"mysql","environment":"prod"},
+{"name":"app","adapter":"sqlite","environment":null}
+]
+$ tablecli "$(tablecli --connections --format tsv | tail -n +2 | cut -f1 | fzf)"
+```
+
+A `connections.toml` that doesn't parse is an error (exit code 1, the
+reason on stderr); none at all is an empty list. A project's connections
+(`.tablecli/connections.toml`) are not listed.
 
 ### Environment variables in settings
 

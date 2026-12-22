@@ -11,6 +11,12 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Added
+
+- **`tablecli --connections`** lists the saved connections (name, adapter,
+  environment) and ends, as aligned columns or with `--format` as csv,
+  tsv, json or jsonl: for shell completion, fzf and terminal multiplexers.
+
 ## [0.3.3] - 2026-12-15
 
 - **Fixed:** through PgBouncer in transaction pooling mode with prepared
@@ -315,6 +321,31 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-22 — --connections lists the saved connections
+
+- **What:** `tablecli --connections` prints the connections of the user's
+  `connections.toml`, in the file's order, one per line, and ends. Each
+  has three fields: `name`, `adapter` and `environment` (empty, or `null`
+  in JSON, when none is set). Aligned columns without a header by
+  default; `--format csv` and `tsv` add a header line, `json` is one array
+  of objects and `jsonl` one object per line, all written by the
+  exporter that `-e`/`-f` use, so quoting and escaping are the same. A
+  file that doesn't parse is an error on stderr with exit code 1, as at
+  startup; no file is an empty list. It can't be combined with a target,
+  `-e`, `-f` or `--demo`. Project connections are not listed.
+- **Why:** a saved connection could be opened by name, but nothing listed
+  the names, so shells, fzf pickers, completion scripts and multiplexers
+  had to parse the TOML themselves. Only three fields, because the other
+  options say where a connection goes and as whom (a host, a user, a
+  file's path, a `password_command`), and a list made to be piped into
+  other programs, logs and screen shares has no reason to carry them; the
+  keychain is never asked. It runs before logging starts and plugins are
+  probed, like `--paths`: a completion script calls it on every Tab, so it
+  must be instant, and it then creates no log, state folder or anything
+  else. Project connections are left out for now: listing them needs the
+  trust check, which opens `state.db`, and a name an untrusted project
+  defines can't be opened, so listing it would offer what fails.
 
 ### 2026-12-15 — 0.3.3 is published
 

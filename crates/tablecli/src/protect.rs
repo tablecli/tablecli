@@ -64,6 +64,15 @@ impl Env {
         }
     }
 
+    /// The value stored under [`ENVIRONMENT_OPTION`].
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Staging => "staging",
+            Self::Prod => "prod",
+        }
+    }
+
     pub(crate) fn badge(self) -> &'static str {
         match self {
             Self::Dev => " DEV ",

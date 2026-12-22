@@ -34,6 +34,19 @@ pub(crate) enum OutputFormat {
     Jsonl,
 }
 
+impl OutputFormat {
+    /// The exporter's format for it (`None`: the table, printed here).
+    pub(crate) fn file_format(self) -> Option<Format> {
+        match self {
+            OutputFormat::Table => None,
+            OutputFormat::Csv => Some(Format::Csv),
+            OutputFormat::Tsv => Some(Format::Tsv),
+            OutputFormat::Json => Some(Format::Json),
+            OutputFormat::Jsonl => Some(Format::Jsonl),
+        }
+    }
+}
+
 /// Rows kept for the table format when `--limit` is not given.
 pub(crate) const TABLE_LIMIT: u64 = 10_000;
 
@@ -274,13 +287,7 @@ impl Printer {
     }
 
     fn file_format(&self) -> Option<Format> {
-        match self.format {
-            OutputFormat::Table => None,
-            OutputFormat::Csv => Some(Format::Csv),
-            OutputFormat::Tsv => Some(Format::Tsv),
-            OutputFormat::Json => Some(Format::Json),
-            OutputFormat::Jsonl => Some(Format::Jsonl),
-        }
+        self.format.file_format()
     }
 
     /// Writes what the writer buffered to `out`.

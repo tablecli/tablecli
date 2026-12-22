@@ -40,6 +40,7 @@ mod protect;
 mod references;
 mod registry;
 mod saved;
+mod saved_list;
 mod search;
 mod shell;
 mod signals;
@@ -130,6 +131,11 @@ struct Cli {
     /// Print where tablecli keeps its files (config, state, log) and exit.
     #[arg(long)]
     paths: bool,
+
+    /// List the saved connections (name, adapter, environment) and exit;
+    /// `--format` as for -e/-f, aligned columns by default.
+    #[arg(long, conflicts_with_all = ["target", "execute", "file", "demo"])]
+    connections: bool,
 
     /// Write a debug log: a level (`debug`, `info`, …) for tablecli, or a
     /// full filter (`info,tokio_postgres=debug`). Also `TABLECLI_LOG`.
@@ -233,6 +239,14 @@ fn paths_text() -> String {
     )
 }
 
+/// The user's saved connections (`connections.toml` in the config
+/// directory; no file is none), or why they can't be read.
+fn saved_profiles() -> Result<tablecli_store::Profiles, String> {
+    let dir = tablecli_store::config_dir()
+        .ok_or_else(|| tablecli_store::StoreError::NoConfigDir.to_string())?;
+    tablecli_store::Profiles::load(&dir).map_err(|e| e.to_string())
+}
+
 fn main() -> ExitCode {
     // Leaked once: clap wants a 'static long version.
     let long: &'static str = Box::leak(long_version().into_boxed_str());
@@ -242,6 +256,11 @@ fn main() -> ExitCode {
     if cli.paths {
         println!("{}", paths_text());
         return ExitCode::SUCCESS;
+    }
+
+    // Before logging and plugins: instant, and nothing is created.
+    if cli.connections {
+        return saved_list::print(cli.format);
     }
 
     // Logging problems are shown in the app, never fatal.
@@ -279,15 +298,9 @@ fn main() -> ExitCode {
 
     // Saved connections. A broken file disables saving rather than being
     // overwritten; the reason is shown in the status bar.
-    let (profiles, load_error) = match tablecli_store::config_dir() {
-        Some(dir) => match tablecli_store::Profiles::load(&dir) {
-            Ok(p) => (Some(p), None),
-            Err(e) => (None, Some(e.to_string())),
-        },
-        None => (
-            None,
-            Some(tablecli_store::StoreError::NoConfigDir.to_string()),
-        ),
+    let (profiles, load_error) = match saved_profiles() {
+        Ok(p) => (Some(p), None),
+        Err(e) => (None, Some(e)),
     };
 
     if cli.demo {
