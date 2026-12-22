@@ -16,6 +16,11 @@ new entries go at its top as `### date — title`.
 - **`tablecli --connections`** lists the saved connections (name, adapter,
   environment) and ends, as aligned columns or with `--format` as csv,
   tsv, json or jsonl: for shell completion, fzf and terminal multiplexers.
+- **Rex: connections in the command palette and in a pane.** Two Lua
+  files in `contrib/rex` for the Rex terminal multiplexer: an action that
+  picks a saved connection (or takes a file or a URL) and opens it in a
+  new tab, and a pane that lists the saved connections and opens one with
+  Enter. The pane needs Rex Server 1.1, whose block API is experimental.
 
 ## [0.3.3] - 2026-12-15
 
@@ -321,6 +326,48 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-22 — Rex: a palette action and a connections pane, in contrib
+
+- **What:** `contrib/rex/tablecli.lua` and `contrib/rex/tablecli_block.lua`,
+  loaded from a Rex config with one `dofile`. The first adds two actions:
+  "tablecli: Open Database…", a picker of the saved connections that also
+  takes a typed file or URL and opens the choice in a new tab, and
+  "tablecli: Connections Pane", which shows or hides a pane beside the
+  focused block. The second is that pane, a block Rex draws itself: the
+  saved connections with adapter and environment, keys and mouse to move
+  and open, a prompt for a file or URL, and two methods (`refresh`,
+  `open`) other tools can call. Documented in `docs/usage.md`.
+- **Why:** a multiplexer is where a database browser gets opened from,
+  and Rex's Lua blocks make a native pane a couple of hundred lines. It
+  builds on what is already there: `--connections` gives the list, and
+  the status reports of milestone 37 already tell Rex what each tablecli
+  tab is doing.
+- **Why in `contrib`, outside the build:** the pane uses Rex Server 1.1's
+  Lua block API, which Rex calls experimental and has not documented
+  yet; it was written from a published example and checked by running
+  it. Nothing in tablecli depends on these files, no release carries
+  them, and a change in Rex breaks only them.
+- **Only names leave tablecli:** both files run `tablecli --connections
+  --format json` and pass the chosen name back as tablecli's argument.
+  They never read `connections.toml`, so hosts, users and
+  `password_command` stay out of Rex, and a typed URL goes to tablecli
+  as an argument without being stored.
+- **Rex's PATH:** the server's own `PATH` can lack Homebrew or Nix. The
+  pane runs tablecli with the login shell's `PATH`; the palette action
+  tries Rex's own first and then a command in the session.
+- **Checked:** on a Rex server of its own (1.1.0-preview.2, separate
+  socket, state and config) with a build of this commit and a scratch
+  config of three saved connections, reading the pane's screen as text:
+  the list, moving, Enter opening a SQLite connection in a new tab
+  (tablecli's interface came up connected), a name with an accent and
+  quotes, the typed prompt, the `open` method with a path holding a
+  space, the pane shown and hidden by its action, panes of 24x5 and
+  60x3, and the three states without a list (program missing, a tablecli
+  without `--connections`, no saved connections). **Not checked:** the
+  pane in the Rex app's window (colours, the mouse), the picker of the
+  palette action (it needs the app; its list and its opening of a tab
+  were run through `rex do`), and Rex Server 1.0.
 
 ### 2026-12-22 — --connections lists the saved connections
 

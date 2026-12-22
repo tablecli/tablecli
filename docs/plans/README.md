@@ -275,6 +275,15 @@ The movement keys of `[keys]` (ADR 0028) and the message that lists what
 went wrong while starting, as a patch: see
 [release-0.3.2.md](release-0.3.2.md). Published on 2026-12-14.
 
+## Milestone 38
+
+Rex (done): `tablecli --connections` lists the saved connections for
+shells and pickers, and `contrib/rex` holds a palette action and a
+connections pane for the Rex multiplexer that open one. Small, and done
+before MongoDB writing (milestone 35), as milestone 37 was. Left for
+later: the pane showing which connections are open and their state, and
+resuming tablecli after a Rex restart (OSC 7577).
+
 ## Milestone 37
 
 The terminal is told what tablecli is doing (done), through the Program

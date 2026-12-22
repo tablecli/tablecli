@@ -1060,6 +1060,45 @@ nothing on the pane. Its reports go to standard error only when that is
 a terminal (and `TERM` is not unset, empty or `dumb`), never into a file
 or a pipe.
 
+### Rex: connections in the palette and in a pane
+
+For the [Rex](https://www.superlogical.com/rex) terminal multiplexer,
+[`contrib/rex`](../contrib/rex) holds two Lua files that open your saved
+connections without typing a command. Keep them together and load the
+first from your Rex config (`~/.config/rex/init.lua`), then run
+`rex config reload`:
+
+```lua
+dofile("/path/to/tablecli/contrib/rex/tablecli.lua")
+```
+
+It adds two actions to Rex's command palette:
+
+| Action | What it does |
+|---|---|
+| tablecli: Open Database… | A picker of your saved connections, which also takes a file or a URL typed in its place; the choice opens in a new tab (`shift+cmd+b`) |
+| tablecli: Connections Pane | Shows or hides a pane beside the focused block that lists your saved connections with their adapter and environment |
+
+In the pane, `j`/`k` or the arrows move, `enter` opens the connection in
+a new tab, `o` asks for a file or a URL, `r` reads the list again and `q`
+closes the pane; a click selects a row and a click on the selected row
+opens it. The pane is also a block other tools can drive:
+`rex block call -b tablecli-connections open '{"target":"local pg"}'`.
+
+To use another program path or no key, set this before the `dofile`:
+
+```lua
+tablecli_rex = { program = "/opt/homebrew/bin/tablecli", key = false }
+```
+
+Both read the list from `tablecli --connections` (above), so they see
+names, adapters and environments, never a host or a password; tablecli
+asks for what it needs once it has opened. The palette action works on
+Rex Server 1.0; the pane needs Rex Server 1.1, whose Lua block API Rex
+calls experimental, so the pane may need changes when Rex changes it.
+With the status reports above, Rex's sidebar also shows what each
+tablecli tab is doing.
+
 ### Themes
 
 `theme` can be `dark`, `light` or a preset: `nord`, `gruvbox`, `dracula`,
