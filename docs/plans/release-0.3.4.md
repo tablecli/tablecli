@@ -22,7 +22,12 @@ dropped the rest, so "require" was not enforced.
 - `channel_binding` = `disable`, `prefer` (the default, as libpq) or
   `require`, from the URL and as a connection option in the form.
 - Any other URL option is named once in a startup message
-  ("ignored: …"); the connection still opens.
+  ("URL options ignored: …", keys only); the connection still opens.
+- Tried by hand on a Postgres with TLS: `require` connects with SCRAM,
+  and is refused when the server authenticates without binding
+  (password authentication) or when `sslmode` is `disable`. The test
+  container has no TLS, so the success of `require` has no automated
+  test.
 - The documentation's Postgres examples say to put a URL with `?` or
   `&` in single quotes.
 
@@ -30,7 +35,7 @@ dropped the rest, so "require" was not enforced.
 
 | # | Step | Status |
 |---|---|---|
-| 1 | The Postgres URL fix on `main`, CI green | Planned |
+| 1 | The Postgres URL fix on `main`, CI green | On `main` (2026-12-23) |
 | 2 | Version 0.3.4 and its notes, in one commit | Planned |
 | 3 | Checks before the tag (notes, the release plan the build makes) | Planned |
 | 4 | Tag `v0.3.4`, the release build | Planned |
