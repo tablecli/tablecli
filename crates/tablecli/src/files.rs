@@ -47,6 +47,12 @@ pub(crate) enum Command {
     /// `:erd [name[+] …]`: the selected database's tables and foreign
     /// keys, all of them or only the named ones (`+`: and the tables one step around, `++` two).
     Diagram(Vec<tablecli_core::erd::Pick>),
+    /// `:diff [left] right`: two schemas compared (`schema_diff.rs`);
+    /// without `left`, the schema in view.
+    SchemaDiff {
+        left: Option<crate::schema_diff::Side>,
+        right: crate::schema_diff::Side,
+    },
     /// `:suspend`: back to the shell until `fg`.
     Suspend,
     /// `:theme [name]`: pick or set the colour theme.
@@ -134,7 +140,12 @@ pub(crate) fn parse_command(text: &str) -> Result<Command, String> {
         "erd" | "diagram" => Ok(Command::Diagram(tablecli_core::erd::Pick::parse(
             arg.as_deref().unwrap_or_default(),
         ))),
-        "compare" | "diff" => {
+        "diff" => {
+            let (left, right) =
+                crate::schema_diff::parse_sides(arg.as_deref().unwrap_or_default())?;
+            Ok(Command::SchemaDiff { left, right })
+        }
+        "compare" => {
             let arg = arg.unwrap_or_default();
             let (tab, key) = match arg
                 .split_once("by ")
@@ -211,6 +222,7 @@ impl App {
             Ok(Command::Dashboard) => self.open_dashboard(),
             Ok(Command::Diagram(picks)) => self.open_diagram(picks),
             Ok(Command::Compare { tab, key }) => self.compare(tab, key),
+            Ok(Command::SchemaDiff { left, right }) => self.open_schema_diff(left, right),
             Ok(Command::Suspend) => self.suspend = cfg!(unix),
             Ok(Command::Column(name)) => {
                 if self.jump_to_column(&name) {

@@ -183,6 +183,18 @@ pub(crate) enum Msg {
         tab: u64,
         msg: crate::dashboard::DashMsg,
     },
+    /// A step of a `:diff` read, for the status bar (`schema_diff.rs`).
+    SchemaDiffProgress {
+        job: u64,
+        text: String,
+    },
+    /// A `:diff` read: both sides compared, or why not.
+    SchemaDiff {
+        job: u64,
+        /// The session `:diff` was typed on (the left side's, unless named).
+        session: SessionId,
+        result: Result<Box<crate::schema_diff::Loaded>, String>,
+    },
     /// The maintenance actions for an object, read (`maintenance.rs`).
     Maintenance {
         session: SessionId,
@@ -720,6 +732,10 @@ pub(crate) struct App {
     pub(crate) export: Option<crate::export::Job>,
     /// The format picked in the last export (the next one starts there).
     pub(crate) export_format: crate::export::Format,
+    /// A `:diff` being read (`schema_diff.rs`).
+    pub(crate) schema_diff_job: Option<crate::schema_diff::DiffJob>,
+    /// The last `:diff` read's number.
+    pub(crate) schema_diff_next: u64,
     /// A running `:import`.
     pub(crate) import: Option<crate::import::ImportJob>,
     /// Tabs as last written to `state.db`, per connection key.
@@ -815,6 +831,8 @@ impl App {
             export: None,
             export_format: crate::export::Format::Csv,
             import: None,
+            schema_diff_job: None,
+            schema_diff_next: 0,
             saved_tabs: std::collections::HashMap::new(),
             status: None,
             areas: Areas::default(),
@@ -1066,6 +1084,12 @@ impl App {
                 tab,
                 result,
             } => self.on_diagram(session, title, tab, result),
+            Msg::SchemaDiffProgress { job, text } => self.on_schema_diff_progress(job, text),
+            Msg::SchemaDiff {
+                job,
+                session,
+                result,
+            } => self.on_schema_diff(job, session, result),
             Msg::Ddl {
                 title,
                 dialect,
@@ -2036,6 +2060,10 @@ impl App {
         }
         if self.overlay.is_some() {
             self.on_overlay_key(key);
+            return;
+        }
+        // Esc stops a `:diff` being read, wherever the keys are.
+        if key.code == KeyCode::Esc && self.cancel_schema_diff() {
             return;
         }
 
@@ -4413,6 +4441,9 @@ impl App {
             .is_some_and(|r| r.waiting.is_some())
         {
             self.give_up_waiting(self.tab);
+            return;
+        }
+        if self.tabs[self.tab].running.is_none() && self.cancel_schema_diff() {
             return;
         }
         if self.tabs[self.tab].running.is_none() && self.cancel_import() {

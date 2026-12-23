@@ -24,6 +24,8 @@ pub(crate) enum Scope {
     /// The results pane showing a dashboard (`dashboard.rs`); on a rows
     /// page the grid's keys apply too.
     Dashboard,
+    /// The results pane showing a schema diff (`:diff`).
+    SchemaDiff,
 }
 
 impl Scope {
@@ -45,12 +47,16 @@ impl Scope {
             Self::Message => "Message",
             Self::Chart => "Chart",
             Self::Dashboard => "Dashboard",
+            Self::SchemaDiff => "Schema diff",
         }
     }
 
     /// A results view other than the grid: the grid's keys don't apply.
     pub(crate) fn replaces_grid(self) -> bool {
-        matches!(self, Self::Diagram | Self::Message | Self::Chart)
+        matches!(
+            self,
+            Self::Diagram | Self::Message | Self::Chart | Self::SchemaDiff
+        )
     }
 }
 
@@ -164,6 +170,14 @@ pub(crate) enum Action {
     /// Undoes `DiagramBack` (`Forward ›`).
     DiagramForward,
     MessageCopy,
+    /// A schema diff's script in a new editor tab.
+    SchemaDiffScript,
+    /// A schema diff's tables alike on both sides listed, or hidden.
+    SchemaDiffUnchanged,
+    /// A schema diff's tables filtered by name.
+    SchemaDiffFilter,
+    /// A schema diff's keys to its list or its details.
+    SchemaDiffSide,
     TabList,
     /// The shown result set as a chart, or back to its grid.
     ToggleChart,
@@ -581,6 +595,35 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
         "Copy the Mermaid text",
         true,
     ),
+    // Schema diff (`:diff`)
+    a(
+        A::SchemaDiffScript,
+        S::SchemaDiff,
+        "s",
+        "Schema diff: the script that turns the left side into the right one, in a new tab (not run)",
+        true,
+    ),
+    a(
+        A::SchemaDiffUnchanged,
+        S::SchemaDiff,
+        "u",
+        "Show or hide the tables alike on both sides",
+        true,
+    ),
+    a(
+        A::SchemaDiffFilter,
+        S::SchemaDiff,
+        "/",
+        "Filter the tables by name (Enter keeps it, Esc clears it)",
+        true,
+    ),
+    a(
+        A::SchemaDiffSide,
+        S::SchemaDiff,
+        "Tab ⏎ h l",
+        "Keys to the details (j k scroll them) or back to the list",
+        false,
+    ),
     // Message (an outcome or an error in the results pane)
     a(A::MessageCopy, S::Message, "y", "Copy the message", true),
     // Dashboard
@@ -790,6 +833,9 @@ pub(crate) fn hint_text(info: &ActionInfo) -> (&'static str, &'static str) {
         A::DiagramSteps => ("Around", "s"),
         A::DiagramJump => ("Jump", "a"),
         A::DiagramBack => ("Back", "b"),
+        A::SchemaDiffScript => ("Script", "s"),
+        A::SchemaDiffUnchanged => ("Alike", "u"),
+        A::SchemaDiffFilter => ("Filter", "/"),
         _ => (info.label, info.keys),
     }
 }
@@ -960,6 +1006,10 @@ impl App {
             A::DiagramJump => self.diagram_jump(),
             A::DiagramBack => self.diagram_back(false),
             A::DiagramForward => self.diagram_back(true),
+            A::SchemaDiffScript
+            | A::SchemaDiffUnchanged
+            | A::SchemaDiffFilter
+            | A::SchemaDiffSide => self.schema_diff_action(action),
             A::MessageCopy if self.tabs[self.tab].dashboard_shown().is_some() => {
                 match self.tabs[self.tab]
                     .dashboard_shown()

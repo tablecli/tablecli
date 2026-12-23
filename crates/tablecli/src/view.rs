@@ -50,6 +50,8 @@ pub(crate) enum View {
     Text(TextView),
     /// An ER diagram (`:erd`, `erd.rs`; drawn by `ui/diagram.rs`).
     Diagram(Box<crate::erd::DiagramView>),
+    /// Two schemas compared (`:diff`, `schema_diff.rs`).
+    SchemaDiff(Box<crate::schema_diff::DiffView>),
 }
 
 impl View {
@@ -60,6 +62,7 @@ impl View {
             Self::Grid => None,
             Self::Text(t) => Some(t),
             Self::Diagram(d) => Some(d.as_mut()),
+            Self::SchemaDiff(d) => Some(d.as_mut()),
         }
     }
 
@@ -84,6 +87,7 @@ impl View {
             Self::Grid => None,
             Self::Text(t) => Some(t.scope()),
             Self::Diagram(d) => Some(d.scope()),
+            Self::SchemaDiff(d) => Some(d.scope()),
         }
     }
 
@@ -93,6 +97,7 @@ impl View {
             Self::Grid => None,
             Self::Text(t) => t.saved(),
             Self::Diagram(d) => d.saved(),
+            Self::SchemaDiff(d) => d.saved(),
         }
     }
 
@@ -100,7 +105,7 @@ impl View {
     pub(crate) fn message_text(&self) -> Option<&str> {
         match self {
             Self::Text(t) => Some(&t.text),
-            Self::Grid | Self::Diagram(_) => None,
+            Self::Grid | Self::Diagram(_) | Self::SchemaDiff(_) => None,
         }
     }
 
@@ -109,7 +114,7 @@ impl View {
     pub(crate) fn message(&self) -> Option<&TextView> {
         match self {
             Self::Text(t) => Some(t),
-            Self::Grid | Self::Diagram(_) => None,
+            Self::Grid | Self::Diagram(_) | Self::SchemaDiff(_) => None,
         }
     }
 }

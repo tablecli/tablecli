@@ -13,6 +13,15 @@ new entries go at its top as `### date — title`.
 
 ### Added
 
+- **Schema diff: `:diff public staging:public`.** Two schemas, of one
+  connection or of two (Postgres and DuckDB schemas, MySQL databases,
+  SQLite databases and attached ones), compared table by table on a page
+  of their own: tables added, removed and changed, and for each its
+  columns, keys, indexes, checks, triggers and comments, the two
+  definitions one above the other. `s` puts the script that turns one
+  into the other in a new editor tab; nothing runs it. Another saved
+  connection is opened read-only for the reading.
+
 - **`tablecli --connections`** lists the saved connections (name, adapter,
   environment) and ends, as aligned columns or with `--format` as csv,
   tsv, json or jsonl: for shell completion, fzf and terminal multiplexers.
@@ -350,6 +359,48 @@ columns and nothing else (no engine, keys, parts or sizes), there is no
 dashboard, the plan is plain text, and a server error is printed as raw
 JSON. It is put ahead of MongoDB writing because tablecli is not to be
 shown to ClickHouse users as it is.
+### 2026-12-23 — Schema diff: `:diff` and its page (33.3, 33.4)
+
+`:diff [left] right` compares two schemas table by table on a page of
+its own, and `s` there puts the script that turns the left side into the
+right one in a new editor tab. Nothing is run; both sides are only read.
+
+- **Syntax.** A side is `schema` (of this connection) or
+  `connection:schema`; a name with spaces, a colon or a quote is written
+  in double quotes, `""` for a quote inside (`"my db":public`). With one
+  side, it is the right one and the left is the schema in view: the
+  schema (or database) the catalog's selection is in, else the
+  connection's only one. "This connection" is the selection's, else the
+  active one. A connection is named by its catalog label, saved or open
+  in this run, exactly or ignoring case when only one matches.
+- **`:diff` was an undocumented alias of `:compare`**; it is now the
+  schema diff, and `:compare` is unchanged.
+- **Another connection** already open is read on its open connection
+  and left open (a DuckDB file stays unlocked, a typed password is
+  reused); otherwise it is opened with the read-only option for the
+  reading and closed after, whatever happened. An untrusted project's
+  connection is refused. A connection whose password is typed when
+  opened is refused with a line saying to open it once in the catalog or
+  save the password: a prompt inside the flow would connect the catalog's
+  session as a side effect, which is left for later.
+- **Tables a side can't read** are left out on both sides (else they
+  would look added or removed) and named at the top of the page.
+- **Reading** is off the UI thread with "n of m tables" in the status
+  bar; Esc (before any pane takes it) or the cancel action stops it, the
+  connecting too. One diff reads at a time.
+- **The page** (`View::SchemaDiff`, scope "Schema diff"): tables marked
+  `+ - ~` with counts, alike ones (`=`) behind `u`; the selected table's
+  differences grouped, left definition above right; `Tab` between list
+  and details, `/` an in-page filter (the app has no shared one), a
+  plain "alike" page when nothing differs. Colours are the theme's
+  success, error and accent. Names from the database go through
+  `ui::printable`. The tab's editor says how to read it again, since the
+  page isn't saved with the tab.
+- **The script** is for the left side's connection and dialect; between
+  two dialects, or for one without scripts, a one-line message instead.
+- No completion of the arguments (the palette completes command names
+  only). Known gaps are listed in the plan's "Left for later".
+
 ### 2026-12-23 — Schema diff: DuckDB's `main`, and the left side's database in the script
 
 DuckDB marks its default schema `main` internal, so the catalog shows it

@@ -13,8 +13,8 @@ nothing in a terminal does it across the databases tablecli opens.
 |---|---|---|
 | 33.1 | The diff itself, in core: two snapshots in, what was added, removed and changed out | Done 2026-12-23 |
 | 33.2 | The script, in core: a diff and a dialect in, statements out | Done 2026-12-23 |
-| 33.3 | Reading a snapshot: a schema of this connection, or of a saved one | Planned |
-| 33.4 | `:diff` and its page | Planned |
+| 33.3 | Reading a snapshot: a schema of this connection, or of a saved one | Done 2026-12-23 |
+| 33.4 | `:diff` and its page | Done 2026-12-23 |
 | 33.5 | Documentation, a recording, the feature checklist | Planned |
 | 33.6 | A folder of SQL files as a side, and a headless form | Planned |
 | 33.7 | Postgres in depth: views, functions, enums, sequences, policies, grants | Planned |
@@ -113,3 +113,16 @@ this repository.
 
 - MongoDB (validation and indexes) and DynamoDB.
 - Renames, from a hint the user gives.
+- SQLite's CHECK constraints and triggers: `table_info` doesn't read them
+  on SQLite, so a SQLite diff doesn't see them change.
+- Keys bound in `[keys]` to the page's actions (`schema_diff_script` …):
+  the keymap looks up only the focused pane's scope, so they don't act
+  (the page's built-in keys do; the diagram's actions are the same).
+- Completion of `:diff`'s arguments (schemas, connection names): the
+  palette completes command names only.
+- A password typed inside the flow: a connection whose password is typed
+  when opened is refused with a line saying to open it once in the
+  catalog (or save the password), then `:diff` again.
+- The script's first line names the schemas only (`Turns "main" into
+  "main"` for two DuckDB databases' `main`), though its statements name
+  the database.

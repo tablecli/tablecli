@@ -77,7 +77,7 @@ pub(crate) fn clone_secrets(s: &BTreeMap<String, SecretString>) -> BTreeMap<Stri
 /// failed", MySQL "Access denied". Only connect errors count (`Error::Connect`
 /// displays as "connection failed: …"): a config error that mentions the
 /// Password field, such as ODBC refusing `PWD=`, isn't fixed by a prompt.
-fn wants_password(error: &str) -> bool {
+pub(crate) fn wants_password(error: &str) -> bool {
     let e = error.to_ascii_lowercase();
     e.starts_with("connection failed:")
         && (e.contains("password")
@@ -353,7 +353,7 @@ impl App {
 
     /// Registers a session and its catalog root; connects right away when
     /// `expand` is set.
-    fn add_session(&mut self, session: Session, expand: bool) -> SessionId {
+    pub(crate) fn add_session(&mut self, session: Session, expand: bool) -> SessionId {
         let id = self.sessions.len();
         let detail = session.adapter.info().id.to_owned();
         let label = session.label.clone();

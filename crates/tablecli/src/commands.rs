@@ -59,6 +59,12 @@ pub(crate) static COMMANDS: &[CommandInfo] = &[
         "Compare two result sets in a new tab",
     ),
     c(
+        "diff",
+        "[left] right",
+        true,
+        "Compare two schemas (public, or connection:schema): their tables side by side, and a script",
+    ),
+    c(
         "erd",
         "[table[+] …]",
         false,

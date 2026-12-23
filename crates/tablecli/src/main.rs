@@ -41,6 +41,7 @@ mod references;
 mod registry;
 mod saved;
 mod saved_list;
+mod schema_diff;
 mod search;
 mod shell;
 mod signals;

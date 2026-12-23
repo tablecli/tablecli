@@ -144,9 +144,10 @@ fn view_kind(v: &View) -> usize {
         View::Grid => 0,
         View::Text(_) => 1,
         View::Diagram(_) => 2,
+        View::SchemaDiff(_) => 3,
     }
 }
-const VIEW_KINDS: usize = 3;
+const VIEW_KINDS: usize = 4;
 
 /// The app on a SQLite database full of [`NASTY`] names and values, and
 /// the terminal it draws to.
@@ -335,6 +336,18 @@ impl Screen {
             view.back.push(view.stop());
             view.forward.push(view.stop());
         }
+        // A schema diff: the table only on the left, its columns, keys and
+        // index shown in full.
+        s.app
+            .run(vec!["ATTACH DATABASE ':memory:' AS empty".to_owned()]);
+        s.settle().await;
+        s.app.run_command(":diff main empty");
+        s.settle().await;
+        assert!(
+            matches!(s.app.tabs[s.app.tab].view, View::SchemaDiff(_)),
+            "{:?}",
+            s.app.status
+        );
         // A message in a third.
         s.app.new_tab(Some(NASTY.into()));
         s.app.tabs[s.app.tab].show_message(Tone::Error, NASTY);
