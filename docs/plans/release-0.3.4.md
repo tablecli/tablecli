@@ -1,6 +1,6 @@
 # Release 0.3.4
 
-What has been merged since 0.3.3 (2026-12-20), released as a patch.
+What has been merged since 0.3.3 (2026-12-15), released as a patch.
 
 ## What it carries
 
@@ -9,6 +9,8 @@ What has been merged since 0.3.3 (2026-12-20), released as a patch.
 - `contrib/rex/`: a command-palette action and a connections pane for
   Rex (milestone 38). They need `--connections`, so they need this
   release.
+- The first three commits of schema diff (milestone 33) are in the
+  source and reach nothing a user can run yet.
 - Postgres URLs: `channel_binding` is honoured, and an option tablecli
   does not understand is named in a message, where it was dropped
   without a word (below).
@@ -35,8 +37,8 @@ dropped the rest, so "require" was not enforced.
 
 | # | Step | Status |
 |---|---|---|
-| 1 | The Postgres URL fix on `main`, CI green | On `main` (2026-12-23) |
-| 2 | Version 0.3.4 and its notes, in one commit | Planned |
+| 1 | The Postgres URL fix on `main`, CI green | Done (2026-12-23) |
+| 2 | Version 0.3.4 and its notes, in one commit | Done (2026-12-23) |
 | 3 | Checks before the tag (notes, the release plan the build makes) | Planned |
 | 4 | Tag `v0.3.4`, the release build | Planned |
 | 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |

@@ -11,6 +11,8 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-23
+
 ### Added
 
 - **`tablecli --connections`** lists the saved connections (name, adapter,
@@ -337,6 +339,16 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Version 0.3.4: saved connections listed, Rex, channel binding
+
+- **What:** version 0.3.4. `--connections`, the Rex files in
+  `contrib/rex`, and Postgres URLs whose `channel_binding` is honoured.
+  Its plan and checks are in `docs/plans/release-0.3.4.md`.
+- **Why now:** the Rex files need `--connections` from a released
+  tablecli to be of use to anyone, and the URL a hosted Postgres hands
+  out asked for channel binding that was not enforced. The first schema
+  diff commits are in the source and reach nothing a user can run.
 
 ### 2026-12-23 — Schema diff plan: SQL files as a side, Postgres in depth, a crate later
 

@@ -262,6 +262,12 @@ password, which made GitHub drop the plan the builds read), so the
 release was made again as 0.3.1: see
 [release-0.3.0.md](release-0.3.0.md). Published on 2026-12-09.
 
+## Release 0.3.4
+
+`--connections`, the Rex files in `contrib/rex`, and Postgres URLs whose
+`channel_binding` is now honoured: see
+[release-0.3.4.md](release-0.3.4.md).
+
 ## Release 0.3.3
 
 One fix, released by itself: statements read through PgBouncer in
