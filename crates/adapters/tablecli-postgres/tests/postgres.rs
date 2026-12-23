@@ -1111,3 +1111,199 @@ async fn channel_binding_without_tls() {
     );
     assert!(err.to_string().contains("SCRAM-SHA-256-PLUS"), "{err}");
 }
+
+/// What a schema diff still lists, a line each: `table: kind name status`.
+fn diff_lines(d: &tablecli_core::schema_diff::SchemaDiff) -> Vec<String> {
+    use tablecli_core::schema_diff::{Diff, Status};
+    fn lines<T>(
+        out: &mut Vec<String>,
+        t: &str,
+        kind: &str,
+        ds: &[Diff<T>],
+        name: impl Fn(&T) -> String,
+    ) {
+        for d in ds {
+            out.push(format!("{t}: {kind} {} {:?}", name(d.either()), d.status()));
+        }
+    }
+    let mut out = Vec::new();
+    for t in &d.tables {
+        if t.status() != Status::Changed {
+            out.push(format!("{}: table {:?}", t.name, t.status()));
+            continue;
+        }
+        let (c, n) = (&t.changes, t.name.as_str());
+        for col in &c.columns {
+            let attrs = match col {
+                Diff::Changed(ch) => format!(" {:?}", ch.attributes()),
+                _ => String::new(),
+            };
+            out.push(format!(
+                "{n}: column {} {:?}{attrs}",
+                col.either().name,
+                col.status()
+            ));
+        }
+        if c.primary_key.is_some() {
+            out.push(format!("{n}: primary key Changed"));
+        }
+        lines(&mut out, n, "index", &c.indexes, |i| i.name.clone());
+        lines(&mut out, n, "key", &c.foreign_keys, |k| {
+            format!("{:?}", k.name)
+        });
+        lines(&mut out, n, "check", &c.checks, |x| x.0.clone());
+        lines(&mut out, n, "trigger", &c.triggers, |x| x.0.clone());
+        lines(&mut out, n, "comment", &c.comments, |x| x.0.clone());
+    }
+    out
+}
+
+/// A schema diff's script, run on a real server: two schemas read with
+/// `table_info`, compared; the script's statements run on the left one,
+/// which then differs only by the steps left commented out (data they would
+/// lose); those run too, nothing differs. The rows survive.
+#[tokio::test]
+async fn a_schema_diff_script_makes_one_schema_the_other() {
+    use tablecli_core::schema_diff::{Snapshot, StepKind, diff, script};
+    use tablecli_core::{Dialect, split_statements, table_info};
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let left_schema = Schema::new(&conn, "diff_l").await;
+    let right_schema = Schema::new(&conn, "diff_r").await;
+    let (l, r) = (left_schema.name.clone(), right_schema.name.clone());
+    let mut setup = Vec::new();
+    for s in [&l, &r] {
+        setup.push(format!(
+            "CREATE FUNCTION {s}.touch() RETURNS trigger LANGUAGE plpgsql AS \
+             $$ BEGIN NEW.n := NEW.n; RETURN NEW; END $$"
+        ));
+    }
+    setup.extend([
+        // The left side.
+        format!(
+            "CREATE TABLE {l}.users (id int PRIMARY KEY, email text, legacy text, \
+             n integer DEFAULT 1, req text, note text, \
+             CONSTRAINT users_n_pos CHECK (n > 0))"
+        ),
+        format!("CREATE INDEX users_email ON {l}.users (email)"),
+        format!("CREATE INDEX users_old ON {l}.users (legacy)"),
+        format!("COMMENT ON COLUMN {l}.users.note IS 'old'"),
+        format!(
+            "CREATE TABLE {l}.orders (id int PRIMARY KEY, user_id int, \
+             CONSTRAINT orders_user FOREIGN KEY (user_id) REFERENCES {l}.users (id))"
+        ),
+        format!("CREATE TABLE {l}.old_table (x int)"),
+        format!("INSERT INTO {l}.users VALUES (1, 'a@x.dev', 'l', 5, 'r', 'n')"),
+        format!("INSERT INTO {l}.orders VALUES (1, 1)"),
+        // The right side.
+        format!(
+            "CREATE TABLE {r}.users (id int PRIMARY KEY, email text, \
+             n bigint DEFAULT 2, req text NOT NULL, note text, \"Name\" text DEFAULT 'anon', \
+             CONSTRAINT users_n_nonneg CHECK (n >= 0))"
+        ),
+        format!("CREATE UNIQUE INDEX users_email ON {r}.users (email)"),
+        format!("CREATE INDEX users_name ON {r}.users (lower(\"Name\"))"),
+        format!("COMMENT ON COLUMN {r}.users.note IS 'it''s new'"),
+        format!(
+            "CREATE TRIGGER users_touch BEFORE UPDATE ON {r}.users \
+             FOR EACH ROW EXECUTE FUNCTION {r}.touch()"
+        ),
+        format!("CREATE TABLE {r}.items (id int PRIMARY KEY, sku text NOT NULL UNIQUE)"),
+        format!(
+            "CREATE TABLE {r}.orders (id int PRIMARY KEY, user_id int, item_id int, \
+             CONSTRAINT orders_item FOREIGN KEY (item_id) REFERENCES {r}.items (id))"
+        ),
+    ]);
+    for sql in &setup {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    let snapshot = async |schema: &str| -> Snapshot {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT table_name FROM information_schema.tables \
+                 WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' ORDER BY 1"
+            ),
+            None,
+        )
+        .await
+        .expect("tables");
+        let mut tables = Vec::new();
+        for row in rows {
+            let name = row[0].to_string();
+            let path = ObjectPath::root()
+                .child(ObjectKind::Schema, schema)
+                .child(ObjectKind::Table, &name);
+            let info = table_info(conn.as_ref(), Dialect::Postgres, &path)
+                .await
+                .expect("structure")
+                .expect("a table");
+            tables.push((name, info));
+        }
+        Snapshot::new(schema, tables)
+    };
+    let right = snapshot(&r).await;
+    let d = diff(&snapshot(&l).await, &right);
+    let s = script(&d, Dialect::Postgres).expect("a script");
+    let text = s.render();
+    assert_eq!(s.counts().cannot, 0, "{text}");
+    for st in split_statements(&text, Dialect::Postgres) {
+        run(&conn, st.text(&text), None)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}\n{text}", st.text(&text)));
+    }
+    // What is left is what was commented out.
+    let after = diff(&snapshot(&l).await, &right);
+    assert_eq!(
+        diff_lines(&after),
+        [
+            "old_table: table Removed",
+            "users: column legacy Removed",
+            "users: column n Changed [Type]",
+            "users: column req Changed [Nullability]",
+        ],
+        "{text}"
+    );
+    let (_, _, rows) = run(
+        &conn,
+        &format!("SELECT u.email, u.legacy, u.n, u.\"Name\", o.user_id FROM {l}.users u JOIN {l}.orders o ON o.user_id = u.id"),
+        None,
+    )
+    .await
+    .expect("rows");
+    assert_eq!(
+        rows,
+        [vec![
+            Value::text("a@x.dev"),
+            Value::text("l"),
+            Value::Int(5),
+            Value::text("anon"),
+            Value::Int(1)
+        ]]
+    );
+    for st in &s.steps {
+        if let StepKind::Commented { sql, .. } = &st.kind {
+            run(&conn, sql, None).await.expect(sql);
+        }
+    }
+    let after = diff(&snapshot(&l).await, &right);
+    assert!(after.is_empty(), "{:?}", diff_lines(&after));
+    // The trigger was made in the left schema, calling its function.
+    let (_, _, rows) = run(
+        &conn,
+        &format!(
+            "SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t \
+             WHERE t.tgrelid = '{l}.users'::regclass AND NOT t.tgisinternal"
+        ),
+        None,
+    )
+    .await
+    .expect("trigger");
+    assert!(
+        rows[0][0].to_string().contains(&format!("{l}.touch()")),
+        "{rows:?}"
+    );
+    left_schema.drop().await;
+    right_schema.drop().await;
+}

@@ -1343,3 +1343,179 @@ async fn keys_across_databases() {
             .expect("cleanup");
     }
 }
+
+/// What a schema diff still lists, a line each: `table: kind name status`.
+fn diff_lines(d: &tablecli_core::schema_diff::SchemaDiff) -> Vec<String> {
+    use tablecli_core::schema_diff::{Diff, Status};
+    fn lines<T>(
+        out: &mut Vec<String>,
+        t: &str,
+        kind: &str,
+        ds: &[Diff<T>],
+        name: impl Fn(&T) -> String,
+    ) {
+        for d in ds {
+            out.push(format!("{t}: {kind} {} {:?}", name(d.either()), d.status()));
+        }
+    }
+    let mut out = Vec::new();
+    for t in &d.tables {
+        if t.status() != Status::Changed {
+            out.push(format!("{}: table {:?}", t.name, t.status()));
+            continue;
+        }
+        let (c, n) = (&t.changes, t.name.as_str());
+        for col in &c.columns {
+            let attrs = match col {
+                Diff::Changed(ch) => format!(" {:?}", ch.attributes()),
+                _ => String::new(),
+            };
+            out.push(format!(
+                "{n}: column {} {:?}{attrs}",
+                col.either().name,
+                col.status()
+            ));
+        }
+        if c.primary_key.is_some() {
+            out.push(format!("{n}: primary key Changed"));
+        }
+        lines(&mut out, n, "index", &c.indexes, |i| i.name.clone());
+        lines(&mut out, n, "key", &c.foreign_keys, |k| {
+            format!("{:?}", k.name)
+        });
+        lines(&mut out, n, "check", &c.checks, |x| x.0.clone());
+        lines(&mut out, n, "trigger", &c.triggers, |x| x.0.clone());
+        lines(&mut out, n, "comment", &c.comments, |x| x.0.clone());
+    }
+    out
+}
+
+/// A schema diff's script, run on a real server: two databases read with
+/// `table_info`, compared; the script's statements run on the left one,
+/// which then differs only by the steps left commented out (data they would
+/// lose, or a column restated whole) and the trigger MySQL's catalog gives
+/// no definition of; the commented ones run too, only that trigger differs.
+/// The rows survive.
+#[tokio::test]
+async fn a_schema_diff_script_makes_one_database_the_other() {
+    use tablecli_core::schema_diff::{Snapshot, StepKind, diff, script};
+    use tablecli_core::{Dialect, split_statements, table_info};
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let l = fresh_db(&conn, "diff_l").await;
+    let r = fresh_db(&conn, "diff_r").await;
+    for sql in [
+        // The left side.
+        format!(
+            "CREATE TABLE {l}.users (id INT PRIMARY KEY, email VARCHAR(100), \
+             legacy VARCHAR(10), n INT DEFAULT 1, req VARCHAR(10), \
+             note VARCHAR(10) COMMENT 'old', INDEX users_email (email), \
+             INDEX users_old (legacy), CONSTRAINT users_n_pos CHECK (n > 0))"
+        ),
+        format!(
+            "CREATE TABLE {l}.orders (id INT PRIMARY KEY, user_id INT, \
+             CONSTRAINT orders_user FOREIGN KEY (user_id) REFERENCES {l}.users (id))"
+        ),
+        format!("CREATE TABLE {l}.old_table (x INT)"),
+        format!("INSERT INTO {l}.users VALUES (1, 'a@x.dev', 'l', 5, 'r', 'n')"),
+        format!("INSERT INTO {l}.orders VALUES (1, 1)"),
+        // The right side.
+        format!(
+            "CREATE TABLE {r}.users (id INT PRIMARY KEY, email VARCHAR(100), \
+             n BIGINT DEFAULT 2, req VARCHAR(10) NOT NULL, \
+             note VARCHAR(10) COMMENT 'it''s new', `Name` VARCHAR(20) DEFAULT 'anon', \
+             created DATETIME DEFAULT CURRENT_TIMESTAMP, \
+             UNIQUE INDEX users_email (email), INDEX users_name (`Name`), \
+             CONSTRAINT users_n_nonneg CHECK (n >= 0))"
+        ),
+        format!(
+            "CREATE TRIGGER {r}.users_touch BEFORE UPDATE ON {r}.users \
+             FOR EACH ROW SET NEW.n = NEW.n"
+        ),
+        format!("CREATE TABLE {r}.items (id INT PRIMARY KEY, sku VARCHAR(20) NOT NULL UNIQUE)"),
+        format!(
+            "CREATE TABLE {r}.orders (id INT PRIMARY KEY, user_id INT, item_id INT, \
+             CONSTRAINT orders_item FOREIGN KEY (item_id) REFERENCES {r}.items (id))"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let snapshot = async |db: &str| -> Snapshot {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT TABLE_NAME FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA = '{db}' AND TABLE_TYPE = 'BASE TABLE' ORDER BY 1"
+            ),
+            None,
+        )
+        .await
+        .expect("tables");
+        let mut tables = Vec::new();
+        for row in rows {
+            let name = row[0].to_string();
+            let path = ObjectPath::root()
+                .child(ObjectKind::Database, db)
+                .child(ObjectKind::Table, &name);
+            let info = table_info(conn.as_ref(), Dialect::MySql, &path)
+                .await
+                .expect("structure")
+                .expect("a table");
+            tables.push((name, info));
+        }
+        Snapshot::new(db, tables)
+    };
+    let right = snapshot(&r).await;
+    let d = diff(&snapshot(&l).await, &right);
+    let s = script(&d, Dialect::MySql).expect("a script");
+    let text = s.render();
+    for st in split_statements(&text, Dialect::MySql) {
+        run(&conn, st.text(&text), None)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}\n{text}", st.text(&text)));
+    }
+    let cannot = "users: trigger users_touch Added";
+    let after = diff(&snapshot(&l).await, &right);
+    assert_eq!(
+        diff_lines(&after),
+        [
+            "old_table: table Removed",
+            "users: column legacy Removed",
+            "users: column n Changed [Type, Default]",
+            "users: column req Changed [Nullability]",
+            cannot,
+            "users: comment note Changed",
+        ],
+        "{text}"
+    );
+    let (_, _, rows) = run(
+        &conn,
+        &format!(
+            "SELECT u.email, u.legacy, u.n, u.`Name`, o.user_id \
+             FROM {l}.users u JOIN {l}.orders o ON o.user_id = u.id"
+        ),
+        None,
+    )
+    .await
+    .expect("rows");
+    assert_eq!(
+        rows,
+        [vec![
+            Value::text("a@x.dev"),
+            Value::text("l"),
+            Value::Int(5),
+            Value::text("anon"),
+            Value::Int(1)
+        ]]
+    );
+    for st in &s.steps {
+        if let StepKind::Commented { sql, .. } = &st.kind {
+            run(&conn, sql, None).await.expect(sql);
+        }
+    }
+    assert_eq!(diff_lines(&diff(&snapshot(&l).await, &right)), [cannot]);
+    for db in [&l, &r] {
+        let _ = run(&conn, &format!("DROP DATABASE {db}"), None).await;
+    }
+}

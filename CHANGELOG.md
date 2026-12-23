@@ -338,6 +338,32 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-23 — Schema diff: the script, checked on Postgres and MySQL
+
+The script is now run end to end against real servers, as it already was
+on SQLite and DuckDB. Each test sets up two schemas (Postgres) or two
+databases (MySQL) that differ in every way the script handles, reads
+both with `table_info`, and runs the script's statements on the left
+side. What still differs is then exactly the commented-out steps, and
+the rows survive. Running the commented steps too leaves nothing that
+differs, except, on MySQL, a trigger whose definition MySQL's catalog
+doesn't give (a `Cannot` step). The tests passed on Postgres 15, 17 and
+19, on MySQL 8.4, and on MariaDB 10.11 and 11. Two corrections came out
+of this:
+
+- Postgres prints a trigger's definition with its schema
+  (`ON staging.users … EXECUTE FUNCTION staging.touch()`) when the schema
+  isn't on the search path. Taken as read, the script would have created
+  the trigger on the right side, and the diff would never have matched
+  two identical schemas. Now the diff compares a trigger's definition
+  without its own schema's name, and the script writes the left schema in
+  its place. Other schemas a definition names are kept. This is a
+  decision: two schemas that mirror each other call their own functions,
+  and that is what this assumes.
+- MariaDB reads a nullable column without a default as `DEFAULT NULL`.
+  The diff now treats `DEFAULT NULL` as no default, so `NOT NULL` alone
+  isn't also reported as a default change.
+
 ### 2026-12-23 — Postgres: channel_binding is honoured, ignored URL options are named
 
 Hosted Postgres services hand out URLs ending

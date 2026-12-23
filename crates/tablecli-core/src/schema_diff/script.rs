@@ -174,7 +174,7 @@ fn notes(d: Dialect) -> &'static [&'static str] {
         Dialect::Postgres => &[
             "Not read, so not written: identity columns, sequences, index methods,",
             "orders and predicates, and the types and functions columns and triggers use.",
-            "Triggers are written as read: one may name the other side's schema.",
+            "Triggers are written as read, the right side's schema named as the left's.",
         ],
         Dialect::MySql => &[
             "Not read, so not written: AUTO_INCREMENT, ON UPDATE, character sets and",
@@ -206,6 +206,7 @@ pub fn script(diff: &SchemaDiff, dialect: Dialect) -> Result<Script, NoScript> {
     let mut w = Writer {
         d: dialect,
         schema: &diff.left_schema,
+        right_schema: &diff.right_schema,
         steps: Vec::new(),
     };
     let changed: Vec<(&TableDiff, &TableInfo, &TableChanges)> = diff
@@ -484,6 +485,8 @@ struct Writer<'a> {
     d: Dialect,
     /// The left side's schema, which tables are named in.
     schema: &'a str,
+    /// The right side's schema, which its definitions may name.
+    right_schema: &'a str,
     steps: Vec<Step>,
 }
 
@@ -1097,7 +1100,18 @@ impl Writer<'_> {
 
     fn create_trigger(&mut self, table: &str, (name, def): &(String, String)) {
         if is_definition(def) {
-            return self.run(table, statement(def));
+            // What the definition names in its own schema goes in the left
+            // one (Postgres names a schema not on the search path).
+            let def = if self.schema.is_empty() || self.right_schema == self.schema {
+                def.clone()
+            } else {
+                super::replace_schema(
+                    def,
+                    self.right_schema,
+                    &format!("{}.", self.ident(self.schema)),
+                )
+            };
+            return self.run(table, statement(&def));
         }
         let why = format!(
             "{table}: trigger {name} is read only as \"{}\", not its definition: \

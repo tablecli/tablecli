@@ -158,7 +158,7 @@ impl Change<ColumnInfo> {
         [
             (l.type_name != r.type_name, ColumnAttribute::Type),
             (l.nullable != r.nullable, ColumnAttribute::Nullability),
-            (l.default != r.default, ColumnAttribute::Default),
+            (default_of(l) != default_of(r), ColumnAttribute::Default),
             (l.primary_key != r.primary_key, ColumnAttribute::PrimaryKey),
         ]
         .into_iter()
@@ -291,6 +291,7 @@ pub fn diff(left: &Snapshot, right: &Snapshot) -> SchemaDiff {
         map
     };
     let (mut l, r) = (by_name(left), by_name(right));
+    let (left_schema, right_schema) = (&left.schema, &right.schema);
     let mut out = SchemaDiff {
         left_schema: left.schema.clone(),
         right_schema: right.schema.clone(),
@@ -305,7 +306,7 @@ pub fn diff(left: &Snapshot, right: &Snapshot) -> SchemaDiff {
                 changes: TableChanges::default(),
             }),
             Some(left) => {
-                let changes = table_changes(&left, &right);
+                let changes = changes_in(&left, &right, left_schema, right_schema);
                 if changes.is_empty() {
                     out.unchanged.push(name);
                 } else {
@@ -330,8 +331,25 @@ pub fn diff(left: &Snapshot, right: &Snapshot) -> SchemaDiff {
     out
 }
 
-/// What differs between two definitions of one table.
+/// What differs between two definitions of one table, both read in the
+/// same schema (or with no schema named in their definitions).
 pub fn table_changes(left: &TableInfo, right: &TableInfo) -> TableChanges {
+    changes_in(left, right, "", "")
+}
+
+/// What differs between two definitions of one table, the left read in
+/// `left_schema` and the right in `right_schema`: a trigger's definition
+/// naming its own schema (Postgres writes `ON staging.orders` for a schema
+/// not on the search path) is compared without that name.
+fn changes_in(
+    left: &TableInfo,
+    right: &TableInfo,
+    left_schema: &str,
+    right_schema: &str,
+) -> TableChanges {
+    let same_trigger = |a: &Named, b: &Named| {
+        replace_schema(&a.1, left_schema, "") == replace_schema(&b.1, right_schema, "")
+    };
     let pk =
         |t: &TableInfo| -> Vec<String> { t.primary_key().into_iter().map(str::to_owned).collect() };
     let (lpk, rpk) = (pk(left), pk(right));
@@ -339,7 +357,7 @@ pub fn table_changes(left: &TableInfo, right: &TableInfo) -> TableChanges {
         t.indexes.iter().filter(|i| !i.primary).cloned().collect()
     };
     TableChanges {
-        columns: by_name(&left.columns, &right.columns, |c| &c.name, |a, b| a == b),
+        columns: by_name(&left.columns, &right.columns, |c| &c.name, same_column),
         primary_key: (lpk != rpk).then_some(Change {
             left: lpk,
             right: rpk,
@@ -347,13 +365,66 @@ pub fn table_changes(left: &TableInfo, right: &TableInfo) -> TableChanges {
         indexes: by_name(&indexes(left), &indexes(right), |i| &i.name, same_index),
         foreign_keys: foreign_keys(&left.foreign_keys, &right.foreign_keys),
         checks: by_name(&left.checks, &right.checks, |n| &n.0, |a, b| a == b),
-        triggers: by_name(&left.triggers, &right.triggers, |n| &n.0, |a, b| a == b),
+        triggers: by_name(&left.triggers, &right.triggers, |n| &n.0, same_trigger),
         comments: by_name(&left.comments, &right.comments, |n| &n.0, |a, b| a == b),
         rowid: (left.rowid != right.rowid).then_some(Change {
             left: left.rowid,
             right: right.rowid,
         }),
     }
+}
+
+/// `text` with each `schema.` (or `"schema".`) that starts a qualified
+/// name replaced by `with`; unchanged for an empty `schema`. Text in quotes
+/// other than the schema's own is left alone.
+pub(crate) fn replace_schema(text: &str, schema: &str, with: &str) -> String {
+    if schema.is_empty() {
+        return text.to_owned();
+    }
+    let quoted = format!("\"{}\".", schema.replace('"', "\"\""));
+    let bare = format!("{schema}.");
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '"' | '\'' | '.');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut prev: Option<char> = None;
+    let mut in_string = false;
+    while let Some(c) = rest.chars().next() {
+        if c == '\'' {
+            in_string = !in_string;
+        }
+        if !in_string && !prev.is_some_and(word) {
+            let hit = [&quoted, &bare]
+                .into_iter()
+                .find(|p| rest.starts_with(p.as_str()));
+            if let Some(p) = hit {
+                out.push_str(with);
+                rest = &rest[p.len()..];
+                prev = Some('.');
+                continue;
+            }
+        }
+        out.push(c);
+        prev = Some(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// A column's default, `DEFAULT NULL` being none (MariaDB reads a nullable
+/// column without a default as `NULL`).
+fn default_of(c: &ColumnInfo) -> Option<&str> {
+    c.default
+        .as_deref()
+        .filter(|d| !d.trim().eq_ignore_ascii_case("null"))
+}
+
+/// Two columns alike, `DEFAULT NULL` being no default.
+fn same_column(a: &ColumnInfo, b: &ColumnInfo) -> bool {
+    a.name == b.name
+        && a.type_name == b.type_name
+        && a.nullable == b.nullable
+        && a.primary_key == b.primary_key
+        && default_of(a) == default_of(b)
 }
 
 /// An index's definition, without what it says about its use.
@@ -653,6 +724,15 @@ mod tests {
             }),
             [ColumnAttribute::Type, ColumnAttribute::Default]
         );
+        // `DEFAULT NULL` is no default.
+        let null_default = TableInfo {
+            columns: vec![ColumnInfo {
+                default: Some("NULL".into()),
+                ..col("n", "integer")
+            }],
+            ..TableInfo::default()
+        };
+        assert!(table_changes(&base(), &null_default).is_empty());
         // Type names are compared as given.
         assert_eq!(
             one(|c| c.type_name = "INTEGER".into()),
@@ -932,6 +1012,46 @@ mod tests {
         let left = snap("a", vec![("t", users()), ("t", orders())]);
         let right = snap("b", vec![("t", users())]);
         assert!(diff(&left, &right).is_empty());
+    }
+
+    #[test]
+    fn triggers_naming_their_own_schema_are_alike() {
+        let t = |def: &str| TableInfo {
+            triggers: vec![("tr".into(), def.into())],
+            ..TableInfo::default()
+        };
+        let def = |s: &str| {
+            format!(
+                "CREATE TRIGGER tr BEFORE UPDATE ON {s}.t FOR EACH ROW EXECUTE FUNCTION {s}.f()"
+            )
+        };
+        let d = diff(
+            &snap("dev", vec![("t", t(&def("dev")))]),
+            &snap("Prod", vec![("t", t(&def("\"Prod\"")))]),
+        );
+        assert!(d.is_empty(), "{d:?}");
+        // Another schema named is a change.
+        let d = diff(
+            &snap("dev", vec![("t", t(&def("dev")))]),
+            &snap("prod", vec![("t", t(&def("other")))]),
+        );
+        assert_eq!(d.tables.len(), 1);
+    }
+
+    #[test]
+    fn schema_names_are_replaced_where_they_qualify_a_name() {
+        let r = |text: &str| replace_schema(text, "s", "\"l\".");
+        assert_eq!(
+            r("ON s.t EXECUTE FUNCTION s.f()"),
+            "ON \"l\".t EXECUTE FUNCTION \"l\".f()"
+        );
+        assert_eq!(r("ON \"s\".t"), "ON \"l\".t");
+        // Not inside another name, a literal or a quoted name.
+        assert_eq!(
+            r("ON xs.t, s_s.t, 's.t', \"a s\".t, a.s.t"),
+            "ON xs.t, s_s.t, 's.t', \"a s\".t, a.s.t"
+        );
+        assert_eq!(replace_schema("s.t", "", "x"), "s.t");
     }
 
     #[test]
