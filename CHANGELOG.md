@@ -11,6 +11,8 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-23
+
 ### Added
 
 - **Schema diff: `:diff public staging:public`.** Two schemas, of one
@@ -381,6 +383,19 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Release 0.3.4 carries schema diff and the ClickHouse work
+
+The hold of earlier today is lifted: `:diff` and its page are in (33.3
+and 33.4), and so are the first two tasks of the ClickHouse milestone
+(39.1 and 39.2: errors as the server wrote them, the catalog, the
+structure page), finished the same day. The ClickHouse work is taken
+in because its raw-JSON error was a fault worth a release by itself; it
+touches what all databases share (how a row is identified for editing,
+rows received before an error), so the whole workspace's tests were run
+with every container before it was merged. The release keeps its
+number although it adds features: before 1.0 the third number carries
+them here as the second does, and the version was already set.
 
 ### 2026-12-23 — Rows received before an error stay
 

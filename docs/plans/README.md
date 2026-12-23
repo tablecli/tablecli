@@ -264,8 +264,9 @@ release was made again as 0.3.1: see
 
 ## Release 0.3.4
 
-`--connections`, the Rex files in `contrib/rex`, and Postgres URLs whose
-`channel_binding` is now honoured: see
+Schema diff in the app (`:diff`), ClickHouse errors, catalog and
+structure page, `--connections`, the Rex files in `contrib/rex`, and
+Postgres URLs whose `channel_binding` is now honoured: see
 [release-0.3.4.md](release-0.3.4.md).
 
 ## Release 0.3.3

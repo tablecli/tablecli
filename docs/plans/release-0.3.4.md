@@ -9,8 +9,14 @@ What has been merged since 0.3.3 (2026-12-15), released as a patch.
 - `contrib/rex/`: a command-palette action and a connections pane for
   Rex (milestone 38). They need `--connections`, so they need this
   release.
-- The first three commits of schema diff (milestone 33) are in the
-  source and reach nothing a user can run yet.
+- Schema diff (milestone 33, tasks 33.1 to 33.4): `:diff` compares two
+  schemas of one connection or two on a page of its own, and puts the
+  script that turns one into the other in a new editor tab.
+- ClickHouse (milestone 39, tasks 39.1 and 39.2): an error is the
+  server's message, the catalog opens the URL's database and hides
+  inner tables, and the structure page shows engine, keys, sizes,
+  parts, skip indexes, a view's query and a dictionary's source.
+- Rows received before a statement's error are kept, on every database.
 - Postgres URLs: `channel_binding` is honoured, and an option tablecli
   does not understand is named in a message, where it was dropped
   without a word (below).
@@ -36,8 +42,9 @@ dropped the rest, so "require" was not enforced.
 ## Held for schema diff
 
 Decided on 2026-12-23, after step 3: the tag waits for milestone 33's
-`:diff` command and page (33.3 and 33.4). Steps 3 to 5 are run again
-then, on the commit that is tagged.
+`:diff` command and page (33.3 and 33.4). They were merged the same
+day, with the ClickHouse work; steps 3 to 5 are run on the commit that
+is tagged.
 
 ## Steps
 
