@@ -59,7 +59,14 @@ impl App {
         {
             return Err("Only tables can be edited, not views".into());
         }
-        let pk = info.primary_key();
+        if info.primary_key_not_unique() {
+            return Err(
+                "This table's primary key doesn't make its rows unique (many rows can share \
+                 a key), so a row can't be identified to edit it"
+                    .into(),
+            );
+        }
+        let pk = info.row_key();
         if pk.is_empty() {
             return Err("This table has no primary key, so rows can't be identified".into());
         }

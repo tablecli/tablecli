@@ -240,12 +240,13 @@ impl App {
             return;
         };
         let truncated = b_cut || a_cut;
-        // Without `by`, the table's primary key when both sides have it.
+        // Without `by`, the table's primary key when both sides have it
+        // (and it makes rows unique).
         let key = if key.is_empty() {
             self.result_source()
                 .and_then(|src| self.structure(src.session, &src.path))
                 .map(|info| {
-                    info.primary_key()
+                    info.row_key()
                         .into_iter()
                         .map(str::to_owned)
                         .collect::<Vec<_>>()

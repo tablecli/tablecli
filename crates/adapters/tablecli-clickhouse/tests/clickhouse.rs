@@ -529,3 +529,239 @@ async fn catalog_current_database_inner_tables_and_dictionaries() {
         .await
         .expect("cleanup");
 }
+
+/// The structure page's facts: columns with the kind of their default,
+/// comments, keys, skip indexes and projections, and as properties the
+/// engine, keys, TTL, settings, sizes and parts; a view's query, a
+/// materialized view's query and target (its own table or `TO`), a
+/// dictionary's source, layout and lifetime.
+#[tokio::test]
+async fn structure_of_tables_views_and_dictionaries() {
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let conn = connect_url(&db.url, false).await;
+    let name = format!("tablecli_struct_{}", std::process::id());
+    let source = dictionary_source(&db.url, &name, "users");
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {name}"),
+        format!("CREATE DATABASE {name}"),
+        format!(
+            "CREATE TABLE {name}.events (\
+               ts DateTime CODEC(Delta, ZSTD(3)), \
+               day Date MATERIALIZED toDate(ts) COMMENT 'Day of the event', \
+               user_id UInt64, kind LowCardinality(String) DEFAULT 'view', \
+               note Nullable(String), \
+               label String ALIAS concat(kind, ':', toString(user_id)), \
+               raw String EPHEMERAL, \
+               INDEX idx_user user_id TYPE minmax GRANULARITY 4, \
+               PROJECTION by_user (SELECT * ORDER BY user_id)) \
+             ENGINE = MergeTree PARTITION BY toYYYYMM(ts) ORDER BY (kind, user_id, ts) \
+             PRIMARY KEY (kind, user_id) SAMPLE BY user_id TTL ts + INTERVAL 1 YEAR \
+             SETTINGS index_granularity = 4096 COMMENT 'Things users did'"
+        ),
+        format!(
+            "INSERT INTO {name}.events (ts, user_id, kind) \
+             SELECT now() - number, number % 10, 'buy' FROM numbers(1000)"
+        ),
+        format!(
+            "CREATE TABLE {name}.users (id UInt64, name String, version UInt32) \
+             ENGINE = ReplacingMergeTree(version) ORDER BY id"
+        ),
+        format!("INSERT INTO {name}.users VALUES (1, 'one', 1), (2, 'two', 1)"),
+        format!("CREATE VIEW {name}.recent AS SELECT user_id FROM {name}.events"),
+        format!(
+            "CREATE MATERIALIZED VIEW {name}.daily ENGINE = SummingMergeTree ORDER BY day \
+             AS SELECT toDate(ts) AS day, count() AS n FROM {name}.events GROUP BY day"
+        ),
+        format!(
+            "CREATE TABLE {name}.totals (kind String, n UInt64) ENGINE = SummingMergeTree ORDER BY kind"
+        ),
+        format!(
+            "CREATE MATERIALIZED VIEW {name}.to_totals TO {name}.totals \
+             AS SELECT kind, count() AS n FROM {name}.events GROUP BY kind"
+        ),
+        format!(
+            "CREATE DICTIONARY {name}.names (id UInt64, name String) PRIMARY KEY id \
+             {source} LAYOUT(HASHED()) LIFETIME(MIN 0 MAX 300) COMMENT 'Names by id'"
+        ),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let dbp = ObjectPath::root().child(ObjectKind::Database, &name);
+    let info = |kind, rel: &str| {
+        let path = dbp.child(kind, rel);
+        let conn = conn.clone();
+        async move {
+            tablecli_core::table_info(conn.as_ref(), tablecli_core::Dialect::ClickHouse, &path)
+                .await
+                .expect("structure")
+                .expect("some")
+        }
+    };
+    let prop = |info: &tablecli_core::TableInfo, label: &str| {
+        info.properties
+            .iter()
+            .find(|(k, _)| k == label)
+            .map(|(_, v)| v.clone())
+    };
+
+    let events = info(ObjectKind::Table, "events").await;
+    assert!(events.unread.is_empty(), "{:?}", events.unread);
+    let col = |n: &str| {
+        events
+            .columns
+            .iter()
+            .find(|c| c.name == n)
+            .unwrap_or_else(|| panic!("{n}"))
+            .clone()
+    };
+    assert_eq!(col("ts").default, None, "no default");
+    assert_eq!(col("kind").default.as_deref(), Some("'view'"));
+    assert_eq!(
+        col("day").default_note().as_deref(),
+        Some("materialized toDate(ts)")
+    );
+    assert_eq!(
+        col("label").default.as_deref(),
+        Some("ALIAS concat(kind, ':', toString(user_id))")
+    );
+    assert!(
+        col("raw")
+            .default
+            .as_deref()
+            .is_some_and(|d| d.starts_with("EPHEMERAL"))
+    );
+    assert!(col("note").nullable && !col("ts").nullable);
+    assert!(col("kind").primary_key && col("user_id").primary_key && !col("ts").primary_key);
+    assert!(
+        events
+            .comments
+            .contains(&("day".to_owned(), "Day of the event".to_owned()))
+    );
+    assert_eq!(events.primary_key(), ["kind", "user_id"]);
+    assert!(events.row_key().is_empty(), "the primary key isn't unique");
+    let skip = events
+        .indexes
+        .iter()
+        .find(|i| i.name == "idx_user")
+        .expect("skip index");
+    assert_eq!(skip.columns, ["user_id"]);
+    assert_eq!(
+        skip.spec.as_deref(),
+        Some("skip index minmax, granularity 4")
+    );
+    assert_eq!(prop(&events, "Engine").as_deref(), Some("MergeTree"));
+    assert_eq!(
+        prop(&events, "Sorting key").as_deref(),
+        Some("kind, user_id, ts")
+    );
+    assert_eq!(
+        prop(&events, "Primary key").as_deref(),
+        Some("kind, user_id")
+    );
+    assert_eq!(
+        prop(&events, "Partition key").as_deref(),
+        Some("toYYYYMM(ts)")
+    );
+    assert_eq!(prop(&events, "Sampling key").as_deref(), Some("user_id"));
+    assert!(
+        prop(&events, "TTL").is_some_and(|t| t.starts_with("ts + ")),
+        "{events:?}"
+    );
+    assert_eq!(
+        prop(&events, "Settings").as_deref(),
+        Some("index_granularity = 4096")
+    );
+    assert_eq!(
+        prop(&events, "Comment").as_deref(),
+        Some("Things users did")
+    );
+    assert_eq!(prop(&events, "Rows").as_deref(), Some("1000"));
+    assert!(prop(&events, "Size on disk").is_some());
+    assert!(
+        prop(&events, "Uncompressed").is_some_and(|u| u.contains("compression ratio")),
+        "{events:?}"
+    );
+    assert!(prop(&events, "Parts (active)").is_some_and(|p| p != "0"));
+    assert!(prop(&events, "Partitions").is_some());
+    assert_eq!(
+        prop(&events, "Projection by_user").as_deref(),
+        Some("SELECT * ORDER BY user_id")
+    );
+    assert!(prop(&events, "Codec of ts").is_some_and(|c| c.contains("ZSTD(3)")));
+
+    let users = info(ObjectKind::Table, "users").await;
+    assert_eq!(
+        prop(&users, "Engine").as_deref(),
+        Some("ReplacingMergeTree(version)")
+    );
+    assert_eq!(
+        prop(&users, "Primary key"),
+        None,
+        "the same as the sorting key"
+    );
+    assert_eq!(prop(&users, "Settings"), None, "only the default");
+
+    let recent = info(ObjectKind::View, "recent").await;
+    assert!(prop(&recent, "Query").is_some_and(|q| q.starts_with("SELECT user_id FROM")));
+    assert!(recent.indexes.is_empty());
+
+    let daily = info(ObjectKind::MaterializedView, "daily").await;
+    assert!(prop(&daily, "Query").is_some_and(|q| q.contains("GROUP BY day")));
+    assert!(
+        prop(&daily, "Target").is_some_and(|t| t.starts_with(".inner_id.")),
+        "{daily:?}"
+    );
+    assert_eq!(
+        prop(&daily, "Target engine").as_deref(),
+        Some("SummingMergeTree ORDER BY day")
+    );
+    let to_totals = info(ObjectKind::MaterializedView, "to_totals").await;
+    assert_eq!(
+        prop(&to_totals, "Target"),
+        Some(format!("{name}.totals")),
+        "{to_totals:?}"
+    );
+
+    // Not loaded yet: what its definition says.
+    let names = info(ObjectKind::Dictionary, "names").await;
+    assert_eq!(prop(&names, "Status").as_deref(), Some("NOT_LOADED"));
+    assert_eq!(
+        prop(&names, "Layout").as_deref(),
+        Some("HASHED()"),
+        "{names:?}"
+    );
+    assert_eq!(prop(&names, "Source").as_deref(), Some("CLICKHOUSE"));
+    assert_eq!(prop(&names, "Lifetime").as_deref(), Some("MIN 0 MAX 300"));
+    // Loaded: what the server says of it.
+    run(
+        &conn,
+        &format!("SYSTEM RELOAD DICTIONARY {name}.names"),
+        None,
+    )
+    .await
+    .expect("reload");
+    let names = info(ObjectKind::Dictionary, "names").await;
+    assert_eq!(prop(&names, "Layout").as_deref(), Some("Hashed"));
+    assert!(prop(&names, "Source").is_some_and(|s| s.contains("users")));
+    assert_eq!(prop(&names, "Lifetime").as_deref(), Some("0 to 300 s"));
+    assert_eq!(prop(&names, "Elements").as_deref(), Some("2"));
+    assert_eq!(prop(&names, "Key").as_deref(), Some("id"));
+    assert_eq!(prop(&names, "Comment").as_deref(), Some("Names by id"));
+    assert_eq!(names.primary_key(), ["id"]);
+
+    // No foreign keys to look for.
+    let incoming = tablecli_core::referencing(
+        conn.as_ref(),
+        tablecli_core::Dialect::ClickHouse,
+        &dbp.child(ObjectKind::Table, "users"),
+    )
+    .await
+    .expect("referencing");
+    assert!(incoming.is_empty());
+
+    run(&conn, &format!("DROP DATABASE {name}"), None)
+        .await
+        .expect("cleanup");
+}

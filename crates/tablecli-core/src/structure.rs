@@ -3,6 +3,8 @@
 //! dialect. Working at the dialect level means every adapter of a dialect,
 //! plugins included, gets it without code of its own.
 
+mod clickhouse;
+
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::task::Poll;
@@ -21,10 +23,34 @@ pub struct ColumnInfo {
     /// The declared type, as the database prints it.
     pub type_name: String,
     pub nullable: bool,
-    /// The default expression, as SQL text.
+    /// The default expression, as SQL text. Where the database has kinds
+    /// of defaults other than a plain one, the kind comes first as the
+    /// column definition writes it (ClickHouse: `MATERIALIZED toDate(ts)`,
+    /// `ALIAS concat(a, b)`, `EPHEMERAL`); see [`ColumnInfo::default_note`].
     pub default: Option<String>,
     /// Part of the primary key.
     pub primary_key: bool,
+}
+
+/// Words that start a column's generated value instead of a plain default
+/// ([`ColumnInfo::default`]).
+const DEFAULT_KINDS: [&str; 3] = ["MATERIALIZED", "ALIAS", "EPHEMERAL"];
+
+impl ColumnInfo {
+    /// The column's default as the structure page says it: `default 0`,
+    /// or for the other kinds the kind in lower case and the expression
+    /// (`materialized toDate(ts)`, `alias concat(a, b)`, `ephemeral`).
+    pub fn default_note(&self) -> Option<String> {
+        let d = self.default.as_deref()?;
+        for kind in DEFAULT_KINDS {
+            if let Some(rest) = d.strip_prefix(kind)
+                && (rest.is_empty() || rest.starts_with(' '))
+            {
+                return Some(format!("{}{rest}", kind.to_lowercase()));
+            }
+        }
+        Some(format!("default {d}"))
+    }
 }
 
 /// An index.
@@ -36,10 +62,12 @@ pub struct IndexInfo {
     pub unique: bool,
     /// The primary key's index.
     pub primary: bool,
-    /// The index as its database describes it, as relaxed Extended JSON
-    /// (MongoDB: a document of `listIndexes`, with its keys and their
-    /// kinds, and options such as `sparse`, `partialFilterExpression`,
-    /// `expireAfterSeconds`, `hidden`), for the structure page to show.
+    /// The index as its database describes it, for the structure page to
+    /// show: MongoDB, as relaxed Extended JSON (a document of
+    /// `listIndexes`, with its keys and their kinds, and options such as
+    /// `sparse`, `partialFilterExpression`, `expireAfterSeconds`,
+    /// `hidden`); ClickHouse, as text (`skip index minmax, granularity 4`,
+    /// or what its sparse primary index is).
     pub spec: Option<String>,
     /// Its size on disk in bytes, when the database says.
     pub size: Option<u64>,
@@ -116,6 +144,23 @@ pub struct TableInfo {
 }
 
 impl TableInfo {
+    /// The columns that identify one row: the primary key, unless the
+    /// database says it doesn't make rows unique (ClickHouse's sparse
+    /// primary key, an index with `primary` and not `unique`): then none,
+    /// and rows can't be edited or matched by key.
+    pub fn row_key(&self) -> Vec<&str> {
+        if self.primary_key_not_unique() {
+            return Vec::new();
+        }
+        self.primary_key()
+    }
+
+    /// Whether the table has a primary key that doesn't make its rows
+    /// unique (see [`TableInfo::row_key`]).
+    pub fn primary_key_not_unique(&self) -> bool {
+        self.indexes.iter().any(|i| i.primary && !i.unique)
+    }
+
     /// The primary key's columns, in key order.
     pub fn primary_key(&self) -> Vec<&str> {
         if let Some(index) = self.indexes.iter().find(|i| i.primary) {
@@ -819,11 +864,10 @@ async fn base_info(
         // A collection: its fields from a sample, its indexes (the header
         // marks the fields that lead one), its settings.
         Dialect::MongoDb => collection_info(conn, path).await,
-        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
-            information_schema(conn, dialect, path, &rel.name)
-                .await
-                .map(Some)
-        }
+        Dialect::ClickHouse => clickhouse::info(conn, path).await,
+        Dialect::DuckDb | Dialect::Ansi => information_schema(conn, dialect, path, &rel.name)
+            .await
+            .map(Some),
         Dialect::SqlServer => {
             let Some((sys, object)) = sql_server_object(path) else {
                 return Ok(None);
@@ -1008,7 +1052,9 @@ async fn collection_info(conn: &dyn Connection, path: &ObjectPath) -> Result<Opt
                 Some(IndexInfo {
                     primary: name == "_id_",
                     columns: mongo::document_keys(&key.to_string()),
-                    unique: matches!(column(&names, spec, "unique"), Some(Value::Bool(true))),
+                    // `_id` is unique, though `listIndexes` doesn't say so.
+                    unique: name == "_id_"
+                        || matches!(column(&names, spec, "unique"), Some(Value::Bool(true))),
                     spec: Some(row_document(&names, spec)),
                     name,
                     ..IndexInfo::default()
@@ -1148,7 +1194,9 @@ pub async fn referencing(
                  ORDER BY TABLE_SCHEMA, TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION"
             )
         }
-        Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse => {
+        // No foreign keys.
+        Dialect::ClickHouse => return Ok(Vec::new()),
+        Dialect::DuckDb | Dialect::Ansi => {
             let mut filter = format!("r.table_name = {table}");
             if let Some(s) = path.find(ObjectKind::Schema) {
                 filter.push_str(&format!(" AND r.table_schema = {}", q(s)?));
@@ -1371,6 +1419,57 @@ async fn information_schema(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_say_their_kind() {
+        let col = |d: Option<&str>| ColumnInfo {
+            name: "c".into(),
+            type_name: "Date".into(),
+            nullable: false,
+            default: d.map(str::to_owned),
+            primary_key: false,
+        };
+        assert_eq!(col(None).default_note(), None);
+        assert_eq!(
+            col(Some("now()")).default_note().as_deref(),
+            Some("default now()")
+        );
+        assert_eq!(
+            col(Some("MATERIALIZED toDate(ts)"))
+                .default_note()
+                .as_deref(),
+            Some("materialized toDate(ts)")
+        );
+        assert_eq!(
+            col(Some("EPHEMERAL")).default_note().as_deref(),
+            Some("ephemeral")
+        );
+        // A plain default that happens to start with the word.
+        assert_eq!(
+            col(Some("ALIASED()")).default_note().as_deref(),
+            Some("default ALIASED()")
+        );
+    }
+
+    #[test]
+    fn a_primary_key_that_is_not_unique_identifies_no_row() {
+        let index = |unique| IndexInfo {
+            name: "pk".into(),
+            columns: vec!["k".into()],
+            unique,
+            primary: true,
+            ..IndexInfo::default()
+        };
+        let mut info = TableInfo {
+            indexes: vec![index(true)],
+            ..TableInfo::default()
+        };
+        assert_eq!(info.row_key(), ["k"]);
+        info.indexes = vec![index(false)];
+        assert_eq!(info.primary_key(), ["k"], "still the primary key");
+        assert!(info.row_key().is_empty());
+        assert!(info.primary_key_not_unique());
+    }
 
     #[test]
     fn literals_escape_quotes() {

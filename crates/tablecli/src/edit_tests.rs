@@ -1058,3 +1058,49 @@ async fn an_apply_without_a_transaction_says_what_was_applied() {
         ["1|5", "2|2", "3|3"]
     );
 }
+
+/// 39.2: a ClickHouse table's primary key is sparse, not unique: its
+/// columns are marked, but a row can't be edited by it (an `UPDATE …
+/// WHERE key = …` could change many rows), and the reason is said.
+#[cfg(feature = "clickhouse")]
+#[tokio::test]
+async fn a_clickhouse_row_is_not_edited_by_a_key_that_is_not_unique() {
+    let Some((db, other)) = crate::testdb::clickhouse().await else {
+        return;
+    };
+    let name = format!("tablecli_edit_ch_{}", std::process::id());
+    exec(other.as_ref(), &format!("DROP DATABASE IF EXISTS {name}")).await;
+    exec(other.as_ref(), &format!("CREATE DATABASE {name}")).await;
+    exec(
+        other.as_ref(),
+        &format!("CREATE TABLE {name}.t (k UInt32, v String) ENGINE = MergeTree ORDER BY k"),
+    )
+    .await;
+    exec(
+        other.as_ref(),
+        &format!("INSERT INTO {name}.t VALUES (1, 'a'), (1, 'b')"),
+    )
+    .await;
+    let (mut app, mut rx) = app_on_target("clickhouse", &db.url).await;
+    let path = ObjectPath::root()
+        .child(ObjectKind::Database, &name)
+        .child(ObjectKind::Table, "t");
+    open_table(&mut app, &mut rx, path).await;
+    assert_eq!(shown(&app).len(), 2);
+    assert!(
+        app.column_marks()[0]
+            .as_deref()
+            .is_some_and(|m| m.starts_with("PK ")),
+        "the key's column is marked"
+    );
+    let err = app.edit_target().err().expect("refused");
+    assert!(err.contains("doesn't make its rows unique"), "{err}");
+    typing(&mut app, "le");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    assert!(
+        error(&app).contains("doesn't make its rows unique"),
+        "{}",
+        error(&app)
+    );
+    exec(other.as_ref(), &format!("DROP DATABASE {name}")).await;
+}

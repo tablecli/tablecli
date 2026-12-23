@@ -16,12 +16,14 @@ use crate::ui::json_tree::{Node, parse, read_extended};
 /// over several.
 const WIDTH: usize = 76;
 
-/// Whether `info` is a collection's (anything only a collection has).
+/// Whether `info` is a collection's: what only a collection has (a
+/// sample, options), or no columns with what a table may have too (parts
+/// not read, indexes described by the database, as ClickHouse's are).
 pub(crate) fn is_collection(info: &TableInfo) -> bool {
     info.sample.is_some()
         || info.collection_options.is_some()
-        || !info.unread.is_empty()
-        || info.indexes.iter().any(|i| i.spec.is_some())
+        || (info.columns.is_empty()
+            && (!info.unread.is_empty() || info.indexes.iter().any(|i| i.spec.is_some())))
 }
 
 /// The page's text.

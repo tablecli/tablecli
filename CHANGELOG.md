@@ -22,6 +22,18 @@ new entries go at its top as `### date — title`.
   into the other in a new editor tab; nothing runs it. Another saved
   connection is opened read-only for the reading.
 
+- **ClickHouse structure page (`I`).** Columns say the kind of their
+  default (`materialized toDate(ts)`, `alias …`, `ephemeral`) and no
+  longer end in an empty `default`; primary key columns are marked, and
+  the sparse primary key and skip indexes (type, granularity, size) are
+  listed. Under Properties: the engine with its arguments, sorting,
+  primary, partition and sampling keys, TTL, settings that are not
+  defaults, comment, rows, size on disk and uncompressed with the
+  compression ratio, active parts and partitions, projections and column
+  codecs. A view shows its query, a materialized view its query and the
+  table it writes to, a dictionary its source, layout, key, lifetime,
+  status, elements and memory. The line about diagrams and foreign keys
+  is no longer shown for databases without foreign keys.
 - **ClickHouse catalog:** the database of the URL or profile is listed
   first and opened on connect; a materialized view's hidden
   `.inner_id.…` table is no longer listed beside the tables; a
@@ -36,6 +48,14 @@ new entries go at its top as `### date — title`.
   picks a saved connection (or takes a file or a URL) and opens it in a
   new tab, and a pane that lists the saved connections and opens one with
   Enter. The pane needs Rex Server 1.1, whose block API is experimental.
+
+### Changed
+
+- **A ClickHouse table's rows are not edited by its primary key**, which
+  doesn't make rows unique (many rows can share one): editing says so
+  instead of sending an `UPDATE` that could change many rows. The facts
+  of a structure page are under "Properties" (a data file's still under
+  "File").
 
 ### Fixed
 
@@ -357,6 +377,43 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — ClickHouse structure: engine, keys, sizes, views and dictionaries (39.2)
+
+- **Where.** The structure page is read per dialect in core
+  (`table_info`), so ClickHouse gets its own module,
+  `structure/clickhouse.rs`, reading `system.columns` and `system.tables`
+  (needed) and `system.parts`, `system.data_skipping_indices`,
+  `system.projections`, `system.dictionaries` (each optional: refused,
+  or missing on an older server, it is a line under Not read). It
+  replaces the `information_schema` reading, which had no default kinds
+  and gave every column an empty default.
+- **Default kinds without a new field.** `ColumnInfo::default` carries
+  the kind before the expression (`MATERIALIZED toDate(ts)`), as the
+  column definition writes it, and `ColumnInfo::default_note()` says it
+  on the page. A field would have touched every adapter and the schema
+  diff; a diff of two kinds still shows as a changed default.
+- **The primary key is not a row key.** ClickHouse's primary key is
+  sparse and not unique. It is an `IndexInfo` with `primary` and not
+  `unique`, so the page and the grid's `PK` marks show it, and
+  `TableInfo::row_key()` (used by editing and by comparing results by
+  key) is empty for it: an edit is refused with the reason instead of an
+  `UPDATE … WHERE key = …` that could change many rows. MongoDB's `_id_`
+  index is now `unique` (it is; `listIndexes` doesn't say so), so its
+  key still identifies a document.
+- **Indexes carry text.** `IndexInfo::spec` was MongoDB's JSON only; a
+  ClickHouse skip index's type and granularity are text in it, and the
+  page shows a spec and size beside any index. A table with columns is
+  no longer mistaken for a collection because it has a spec or an
+  unread line.
+- **Properties.** The page's facts are under "Properties", except a data
+  file's, which stay under "File". A dictionary not loaded yet has an
+  empty source, layout and lifetime in `system.dictionaries`: they are
+  taken from its definition, the source by its kind only (its settings
+  may hold a password).
+- **The diagram hint** is shown where tables can have foreign keys,
+  `Dialect::has_foreign_keys()` (not ClickHouse, not MongoDB), and
+  `referencing` returns nothing on ClickHouse without asking.
 
 ### 2026-12-23 — ClickHouse: errors as the server wrote them; the catalog (39.1)
 

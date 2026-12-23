@@ -57,6 +57,12 @@ impl Dialect {
         }
     }
 
+    /// Whether its tables can have foreign keys (ClickHouse's and
+    /// MongoDB's can't), so a page can point at a diagram of them.
+    pub fn has_foreign_keys(self) -> bool {
+        !matches!(self, Self::ClickHouse | Self::MongoDb)
+    }
+
     /// Whether [`crate::format_sql`] formats this dialect's statements
     /// (MongoDB's are left as written).
     pub fn formats(self) -> bool {

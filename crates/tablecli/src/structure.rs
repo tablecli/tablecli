@@ -251,15 +251,22 @@ impl App {
     ) {
         match (result, then) {
             (Ok(Some(info)), StructureThen::Show { title }) => {
-                let mut text = structure_text(&info);
-                // Where to see the same as boxes and lines.
-                let table = path
-                    .relation()
-                    .is_some_and(|r| r.kind == tablecli_core::ObjectKind::Table);
-                let draws = self
-                    .sessions
-                    .get(session)
-                    .is_some_and(|s| crate::erd::draws(s.adapter.info()));
+                let kind = path.relation().map(|r| r.kind);
+                // A data file's facts are about the file.
+                let heading = if kind == Some(tablecli_core::ObjectKind::File) {
+                    "File"
+                } else {
+                    "Properties"
+                };
+                let mut text = structure_text_with(&info, heading);
+                // Where to see the same as boxes and lines: the tables it
+                // references and those referencing it, where tables have
+                // foreign keys.
+                let table = kind == Some(tablecli_core::ObjectKind::Table);
+                let draws = self.sessions.get(session).is_some_and(|s| {
+                    let info = s.adapter.info();
+                    crate::erd::draws(info) && info.dialect.has_foreign_keys()
+                });
                 if table && draws {
                     text.push_str(
                         "\n\nDiagram: a in the catalog (or Diagram around this table in its \
@@ -354,8 +361,15 @@ fn pad(text: &str, width: usize) -> String {
     format!("{text}{}", " ".repeat(width.saturating_sub(w)))
 }
 
-/// The structure as text for the viewer.
+/// The structure as text for the viewer, its facts under "Properties".
+#[cfg(test)]
 pub(crate) fn structure_text(info: &TableInfo) -> String {
+    structure_text_with(info, "Properties")
+}
+
+/// The structure as text, its facts ([`TableInfo::properties`]) under
+/// `heading`.
+pub(crate) fn structure_text_with(info: &TableInfo, heading: &str) -> String {
     if collection::is_collection(info) {
         return collection::text(info);
     }
@@ -387,8 +401,8 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
         if !c.nullable {
             notes.push("not null".to_owned());
         }
-        if let Some(d) = &c.default {
-            notes.push(format!("default {d}"));
+        if let Some(d) = c.default_note() {
+            notes.push(d);
         }
         if let Some(fk) = info.foreign_key_of(&c.name) {
             let i = fk.columns.iter().position(|x| *x == c.name).unwrap_or(0);
@@ -419,14 +433,27 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
     if !info.indexes.is_empty() {
         let _ = writeln!(out, "\nIndexes ({})", info.indexes.len());
         for i in &info.indexes {
-            let kind = if i.primary {
-                "primary key"
+            let mut notes = Vec::new();
+            if i.primary {
+                notes.push(if i.unique {
+                    "primary key".to_owned()
+                } else {
+                    "primary key, not unique".to_owned()
+                });
             } else if i.unique {
-                "unique"
-            } else {
-                ""
-            };
-            let _ = writeln!(out, "  {}  ({})  {kind}", i.name, i.columns.join(", "));
+                notes.push("unique".to_owned());
+            }
+            notes.extend(i.spec.clone());
+            if let Some(size) = i.size {
+                notes.push(crate::ui::dashboard::bytes(size as f64));
+            }
+            let _ = writeln!(
+                out,
+                "  {}  ({})  {}",
+                i.name,
+                i.columns.join(", "),
+                notes.join(", ")
+            );
         }
     }
     if !info.foreign_keys.is_empty() {
@@ -453,7 +480,7 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
         }
     }
     if !info.properties.is_empty() {
-        let _ = writeln!(out, "\nFile");
+        let _ = writeln!(out, "\n{heading}");
         let w = info
             .properties
             .iter()
@@ -461,7 +488,19 @@ pub(crate) fn structure_text(info: &TableInfo) -> String {
             .max()
             .unwrap_or(0);
         for (k, v) in &info.properties {
-            let _ = writeln!(out, "  {}  {v}", pad(k, w));
+            // A value of several lines (a query) keeps its lines, under
+            // the first.
+            let mut lines = v.lines();
+            let _ = writeln!(out, "  {}  {}", pad(k, w), lines.next().unwrap_or(""));
+            for line in lines {
+                let _ = writeln!(out, "  {}  {line}", " ".repeat(w));
+            }
+        }
+    }
+    if !info.unread.is_empty() {
+        let _ = writeln!(out, "\nNot read");
+        for line in &info.unread {
+            let _ = writeln!(out, "  {line}");
         }
     }
     if !info.triggers.is_empty() {
@@ -525,7 +564,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let text = structure_text(&info);
+        let text = structure_text_with(&info, "File");
         assert!(
             text.contains("\nFile\n  Format      parquet\n  Row groups  4"),
             "{text}"

@@ -963,6 +963,9 @@ async fn structure(url: &str, tag: &str) {
     assert_eq!(p.indexes.len(), 9, "{:?}", p.indexes);
     let id = index(&p, "_id_");
     assert!(id.primary && id.size.is_some_and(|n| n > 0), "{id:?}");
+    // `_id` is unique, so it identifies a document (compare by key).
+    assert!(id.unique, "{id:?}");
+    assert_eq!(p.row_key(), ["_id"]);
     let name_age = index(&p, "name_age");
     assert!(name_age.unique);
     assert_eq!(name_age.columns, ["name", "age"]);
