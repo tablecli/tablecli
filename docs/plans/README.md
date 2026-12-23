@@ -340,7 +340,8 @@ After release 0.3.2; each gets its own plan when its turn comes.
   writes its statements: keys as a tree, a key opened as rows by its
   type, commands in the editor, a dashboard from `INFO`, the slow log and
   the client list.
-- **Schema diff** (milestone 33): two schemas or databases, on one
+- **Schema diff** ([milestone 33](milestone-33.md), started
+  2026-12-23): two schemas or databases, on one
   connection or two, compared table by table from what the structure
   page already reads (columns, keys, indexes, checks, triggers): what was
   added, removed and changed, the definitions side by side. Then a script

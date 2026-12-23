@@ -327,6 +327,21 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-23 — Plans: schema diff (milestone 33) and release 0.3.4
+
+Schema diff gets its plan, [milestone-33.md](docs/plans/milestone-33.md),
+and is started beside the MongoDB work, not after it: its first two
+tasks (the diff and the script) are in core and touch nothing MongoDB
+writing will. Two choices in the plan: a renamed column is shown as a
+removal and an addition, because a guessed rename in a generated script
+loses data; and a step that loses data is written as a comment, so the
+script as given never drops anything.
+
+Release 0.3.4 ([release-0.3.4.md](docs/plans/release-0.3.4.md)) carries
+`--connections`, the Rex files and one fix it waits for: Postgres URLs
+with `channel_binding`, which hosted services hand out and tablecli
+dropped without a word.
+
 ### 2026-12-22 — Rex: a palette action and a connections pane, in contrib
 
 - **What:** `contrib/rex/tablecli.lua` and `contrib/rex/tablecli_block.lua`,

@@ -1,0 +1,37 @@
+# Release 0.3.4
+
+What has been merged since 0.3.3 (2026-12-20), released as a patch.
+
+## What it carries
+
+- `--connections`: the saved connections as a table, CSV, TSV, JSON or
+  JSON Lines (name, adapter, environment), for scripts and pickers.
+- `contrib/rex/`: a command-palette action and a connections pane for
+  Rex (milestone 38). They need `--connections`, so they need this
+  release.
+- Postgres URLs: `channel_binding` is honoured, and an option tablecli
+  does not understand is named in a message, where it was dropped
+  without a word (below).
+
+## The Postgres URL fix
+
+Hosted Postgres services hand out URLs ending in
+`?sslmode=require&channel_binding=require`. tablecli read `sslmode` and
+dropped the rest, so "require" was not enforced.
+
+- `channel_binding` = `disable`, `prefer` (the default, as libpq) or
+  `require`, from the URL and as a connection option in the form.
+- Any other URL option is named once in a startup message
+  ("ignored: …"); the connection still opens.
+- The documentation's Postgres examples say to put a URL with `?` or
+  `&` in single quotes.
+
+## Steps
+
+| # | Step | Status |
+|---|---|---|
+| 1 | The Postgres URL fix on `main`, CI green | Planned |
+| 2 | Version 0.3.4 and its notes, in one commit | Planned |
+| 3 | Checks before the tag (notes, the release plan the build makes) | Planned |
+| 4 | Tag `v0.3.4`, the release build | Planned |
+| 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |
