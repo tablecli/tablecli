@@ -405,3 +405,103 @@ async fn keys_of_several_columns() {
         [key("order_lines", &["sku"], &["sku"])]
     );
 }
+
+/// A schema diff's script, run: two databases read as core reads them
+/// (`table_info`), compared, and the script run on the left one makes it
+/// the right one, but for what it leaves commented out (data it would
+/// lose); running those too leaves nothing to tell them apart.
+#[tokio::test]
+async fn a_schema_diff_script_makes_one_database_the_other() {
+    use tablecli_core::schema_diff::{Snapshot, StepKind, diff, script};
+    use tablecli_core::{Dialect, split_statements, table_info};
+    let conn = open(":memory:").await;
+    for sql in [
+        "ATTACH ':memory:' AS r",
+        // The left side.
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT, legacy TEXT)",
+        "CREATE INDEX users_email ON users(email)",
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, total INT)",
+        "CREATE TABLE old_table (x INT)",
+        "INSERT INTO users (email, legacy) VALUES ('a@x.dev', 'l')",
+        // The right side.
+        "CREATE TABLE r.users (id INTEGER PRIMARY KEY, email TEXT, name TEXT DEFAULT 'anon')",
+        "CREATE UNIQUE INDEX r.users_email ON users(email)",
+        "CREATE INDEX r.users_name ON users(name)",
+        "CREATE TRIGGER r.users_touch AFTER INSERT ON users BEGIN SELECT 1; END",
+        "CREATE TABLE r.orders (id INTEGER PRIMARY KEY, total INT)",
+        // Named so that it sorts before the table its key points to.
+        "CREATE TABLE r.a_tags (id INTEGER PRIMARY KEY, item_id INT REFERENCES items(id))",
+        "CREATE TABLE r.items (id INTEGER PRIMARY KEY, \
+         order_id INT REFERENCES orders(id), sku TEXT NOT NULL UNIQUE)",
+        "CREATE TABLE r.kv (k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID",
+    ] {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    let snapshot = async |db: &str| -> Snapshot {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT name FROM {db}.sqlite_master WHERE type = 'table' \
+                 AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ),
+            None,
+        )
+        .await
+        .expect("tables");
+        let mut tables = Vec::new();
+        for r in rows {
+            let name = r[0].to_string();
+            let path = ObjectPath::root()
+                .child(ObjectKind::Database, db)
+                .child(ObjectKind::Table, &name);
+            let info = table_info(conn.as_ref(), Dialect::Sqlite, &path)
+                .await
+                .expect("structure")
+                .expect("a table");
+            tables.push((name, info));
+        }
+        Snapshot::new(db, tables)
+    };
+    let right = snapshot("r").await;
+    let d = diff(&snapshot("main").await, &right);
+    assert_eq!(d.counts().total(), 5, "{d:#?}");
+    let s = script(&d, Dialect::Sqlite).expect("a script");
+    assert_eq!(s.counts().cannot, 0, "{:#?}", s.steps);
+    // The rendered text, as the editor would run it.
+    let text = s.render();
+    for st in split_statements(&text, Dialect::Sqlite) {
+        run(&conn, st.text(&text), None)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", st.text(&text)));
+    }
+    let after = diff(&snapshot("main").await, &right);
+    let left_over: Vec<(String, usize)> = after
+        .tables
+        .iter()
+        .map(|t| (t.name.clone(), t.counts().total()))
+        .collect();
+    assert_eq!(
+        left_over,
+        [("old_table".to_owned(), 0), ("users".to_owned(), 1)],
+        "{after:#?}"
+    );
+    // The rows are still there.
+    let (_, _, rows) = run(&conn, "SELECT email, legacy, name FROM users", None)
+        .await
+        .expect("rows");
+    assert_eq!(
+        rows,
+        [vec![
+            Value::text("a@x.dev"),
+            Value::text("l"),
+            Value::text("anon")
+        ]]
+    );
+    // What was left commented out finishes it.
+    for st in &s.steps {
+        if let StepKind::Commented { sql, .. } = &st.kind {
+            run(&conn, sql, None).await.expect(sql);
+        }
+    }
+    assert!(diff(&snapshot("main").await, &right).is_empty());
+}

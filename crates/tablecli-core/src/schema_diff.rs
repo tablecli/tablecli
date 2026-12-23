@@ -25,9 +25,13 @@
 //!
 //! Every list is sorted by name, so the output is stable. Each changed
 //! thing keeps both its definitions: a page shows them side by side, and a
-//! script is written from the right one.
+//! script ([`script()`]) is written from the right one.
 //!
 //! [`table_info`]: crate::table_info
+
+mod script;
+
+pub use script::{NoScript, Script, Step, StepCounts, StepKind, script};
 
 use std::collections::BTreeMap;
 

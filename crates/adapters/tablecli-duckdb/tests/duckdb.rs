@@ -590,3 +590,95 @@ async fn keys_are_read_from_their_own_database() {
         }]
     );
 }
+
+/// A schema diff's script, run: two schemas read as core reads them
+/// (`table_info`), compared, and the script run on the left one makes it
+/// the right one, but for what it leaves commented out (data it would
+/// lose); running those too leaves nothing to tell them apart.
+#[tokio::test]
+async fn a_schema_diff_script_makes_one_schema_the_other() {
+    use tablecli_core::schema_diff::{Snapshot, StepKind, diff, script};
+    use tablecli_core::{Dialect, split_statements, table_info};
+    let conn = memory().await;
+    for sql in [
+        "CREATE SCHEMA r",
+        // The left side.
+        "CREATE TABLE main.users (id INTEGER PRIMARY KEY, email VARCHAR, \
+         n INTEGER DEFAULT 1, legacy VARCHAR, opt VARCHAR NOT NULL)",
+        "CREATE TABLE main.old_table (x INTEGER)",
+        "INSERT INTO main.users VALUES (1, 'a@x.dev', 5, 'l', 'o')",
+        // The right side.
+        "CREATE TABLE r.users (id INTEGER PRIMARY KEY, email VARCHAR, \
+         n BIGINT DEFAULT 2, opt VARCHAR, name VARCHAR DEFAULT 'anon')",
+        // Named so that it sorts before the table its key points to.
+        "CREATE TABLE r.orders (id INTEGER PRIMARY KEY, total INTEGER)",
+        "CREATE TABLE r.items (id INTEGER PRIMARY KEY, \
+         order_id INTEGER REFERENCES r.orders (id), sku VARCHAR NOT NULL)",
+        "CREATE TABLE r.a_notes (id INTEGER PRIMARY KEY, \
+         item_id INTEGER REFERENCES r.items (id))",
+    ] {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    let snapshot = async |schema: &str| -> Snapshot {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT table_name FROM information_schema.tables \
+                 WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' \
+                 ORDER BY table_name"
+            ),
+            None,
+        )
+        .await
+        .expect("tables");
+        let mut tables = Vec::new();
+        for r in rows {
+            let name = r[0].to_string();
+            let path = ObjectPath::root()
+                .child(ObjectKind::Database, "memory")
+                .child(ObjectKind::Schema, schema)
+                .child(ObjectKind::Table, &name);
+            let info = table_info(conn.as_ref(), Dialect::DuckDb, &path)
+                .await
+                .expect("structure")
+                .expect("a table");
+            tables.push((name, info));
+        }
+        Snapshot::new(schema, tables)
+    };
+    let right = snapshot("r").await;
+    let d = diff(&snapshot("main").await, &right);
+    let s = script(&d, Dialect::DuckDb).expect("a script");
+    assert_eq!(s.counts().cannot, 0, "{:#?}", s.steps);
+    let text = s.render();
+    for st in split_statements(&text, Dialect::DuckDb) {
+        run(&conn, st.text(&text), None)
+            .await
+            .unwrap_or_else(|e| panic!("{}: {e}", st.text(&text)));
+    }
+    let after = diff(&snapshot("main").await, &right);
+    let left_over: Vec<(String, usize)> = after
+        .tables
+        .iter()
+        .map(|t| (t.name.clone(), t.counts().total()))
+        .collect();
+    // The type of `n` and the column `legacy` wait, commented out.
+    assert_eq!(
+        left_over,
+        [("old_table".to_owned(), 0), ("users".to_owned(), 2)],
+        "{after:#?}"
+    );
+    for st in &s.steps {
+        if let StepKind::Commented { sql, .. } = &st.kind {
+            run(&conn, sql, None).await.expect(sql);
+        }
+    }
+    assert!(diff(&snapshot("main").await, &right).is_empty());
+    let (_, _, rows) = run(&conn, "SELECT n, opt, name FROM main.users", None)
+        .await
+        .expect("rows");
+    assert_eq!(
+        rows,
+        [vec![Value::Int(5), Value::text("o"), Value::text("anon")]]
+    );
+}

@@ -365,6 +365,46 @@ shown as startup messages in the interface and on standard error in a
 headless run, and carried by the plugin protocol's `parse_target` reply
 (`"notes"`, optional). Only Postgres fills it for now; other adapters can
 adopt it one at a time.
+### 2026-12-23 — Schema diff: the script, in core (33.2)
+
+`schema_diff::script` writes, from a diff and the left side's dialect,
+the statements that turn the left side into the right one, as steps
+(`Run`, `Commented` with a line saying why, `Cannot` with what to do
+instead) that render to one text for the editor. Postgres, MySQL, SQLite
+and DuckDB get scripts; every other dialect gets `NoScript`, which says
+so, never an empty script. Choices the plan left open:
+
+- The order: keys, triggers, checks and indexes that go are dropped
+  first; new tables are created; columns are added and changed; indexes,
+  checks and comments follow; keys are added once every table exists;
+  triggers last; dropped tables at the end, those pointing at others
+  first. SQLite and DuckDB can't add a key to a table later, so there a
+  new table carries its keys and the tables they point to are created
+  first.
+- "Never drops anything" is read as never drops data: a table or column
+  dropped, a type changed and a column made `NOT NULL` are commented out.
+  An index, key, check or trigger the right side lacks is dropped, since
+  no rows go with it and the right side doesn't have it.
+- Nothing is written that does more than was read. MySQL changes a column
+  only by restating it (`MODIFY COLUMN`), which would drop what tablecli
+  doesn't read (`AUTO_INCREMENT`, `ON UPDATE`, a character set), so those
+  steps are commented out too; a default alone changes with `ALTER COLUMN
+  … SET DEFAULT`. A trigger read only as when it fires (MySQL: `BEFORE
+  INSERT`), an index on an expression (MySQL, SQLite), a DuckDB index
+  (read as one text) and SQLite's own indexes of `UNIQUE` constraints are
+  comments to act on by hand; a changed one of these isn't dropped either.
+- MySQL reads a default as its value (`abc` for `DEFAULT 'abc'`): a
+  number, a quoted text, `NULL` and `CURRENT_TIMESTAMP` are written as
+  they are, anything else as a string. Other dialects' defaults are SQL as
+  read.
+- Tables are named in the left side's schema. The script's first lines
+  say, per dialect, what isn't read and so isn't written (Postgres:
+  identity columns, sequences, index methods).
+- No `CREATE TABLE` is rebuilt from `TableInfo` elsewhere (the Postgres
+  and SQL Server adapters build theirs from catalog queries), so this one
+  is new. The end-to-end checks run in the SQLite and DuckDB adapters'
+  tests, which have a database; core has no driver, not even for tests.
+
 ### 2026-12-23 — Schema diff: the diff, in core (33.1)
 
 `tablecli_core::schema_diff` compares two snapshots (a schema's name and
