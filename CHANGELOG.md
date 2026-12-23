@@ -58,6 +58,13 @@ new entries go at its top as `### date — title`.
   instead of sending an `UPDATE` that could change many rows. The facts
   of a structure page are under "Properties" (a data file's still under
   "File").
+- **Indexes on the structure page say more.** A Postgres index shows its
+  definition from its method on (`USING btree (placed_at DESC)`, `USING
+  gin (tags)`, `INCLUDE`, `WHERE …`), the index of a UNIQUE or EXCLUDE
+  constraint the constraint (`UNIQUE (sku)`); a MySQL index with a
+  prefix length, a descending part or a type other than BTREE shows its
+  type and key parts (`BTREE (`title`(20), `at` DESC)`, `FULLTEXT
+  (`body`)`).
 
 ### Fixed
 
@@ -383,6 +390,46 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Schema diff: indexes compared and written as defined
+
+Found by hand before the release: a Postgres index made `ON orders
+(placed_at DESC)` was listed as `orders_placed (placed_at)`, and the
+script created it ascending. Postgres indexes were read as their key
+columns only (`pg_get_indexdef` per column), which also lost NULLS
+FIRST/LAST, operator classes and collations, the method (`USING gin`),
+`INCLUDE` columns, `NULLS NOT DISTINCT` and a partial index's `WHERE`:
+a partial unique index would have been recreated as a full one, which
+can fail or refuse rows the right side accepts.
+
+- Postgres indexes are now read with their whole definition
+  (`pg_get_indexdef(oid)`) in `IndexInfo::spec`, compared with their
+  table's schema taken out (as triggers are), so two mirrored schemas
+  compare alike and a difference in order, method, predicate, `INCLUDE`
+  or operator class is a changed index. The script writes the
+  definition as read, the right side's schema named as the left's;
+  nothing is rebuilt from parts. The key columns stay as they were, for
+  the primary key and the pages.
+- The index of a UNIQUE or EXCLUDE constraint is read as the constraint
+  (`CONSTRAINT name UNIQUE (…)`, from `pg_get_constraintdef`), and
+  written as one: `ALTER TABLE … ADD CONSTRAINT`, `DROP CONSTRAINT`, or
+  in a new table's `CREATE TABLE`. Before, it was created as a plain
+  unique index, and dropping it with `DROP INDEX` failed (the
+  constraint needs it). A constraint on one side and a unique index of
+  the same name on the other is a change. The primary key is unchanged
+  (compared as its columns, written with `ADD PRIMARY KEY`).
+- MySQL had the same fault: an index's prefix lengths, `DESC` parts
+  (MySQL 8) and type (`FULLTEXT`, `SPATIAL`, `HASH`) were not read, so
+  a `DESC` index was created ascending and an index on a prefix of a
+  `TEXT` column could not be created at all. These are now read
+  (`SUB_PART`, `COLLATION`, `INDEX_TYPE`) into `spec` when an index has
+  any of them, compared, and written. A primary key's prefix lengths
+  and order still aren't, as the script's first lines say.
+- The structure page and the diff page show the definition (from its
+  method on), so a change in order alone shows on both sides.
+- Still not read for Postgres: an index's tablespace, and the types,
+  functions and operator classes it uses (they must exist on the left
+  side). Expression indexes on MySQL are still left to write by hand.
 
 ### 2026-12-23 — Release 0.3.4 carries schema diff and the ClickHouse work
 

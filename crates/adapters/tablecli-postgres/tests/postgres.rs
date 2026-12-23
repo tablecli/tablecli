@@ -1194,6 +1194,15 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
              CONSTRAINT orders_user FOREIGN KEY (user_id) REFERENCES {l}.users (id))"
         ),
         format!("CREATE TABLE {l}.old_table (x int)"),
+        // Indexes beyond their columns: order, predicate, method, operator
+        // class, INCLUDE, expressions, and constraints' own indexes.
+        format!(
+            "CREATE TABLE {l}.events (id int PRIMARY KEY, placed_at timestamptz, \
+             deleted_at timestamptz, email text, data jsonb, tags text[], n int, \
+             code text, CONSTRAINT events_n_key UNIQUE (n))"
+        ),
+        format!("CREATE INDEX events_flip ON {l}.events (placed_at, n)"),
+        format!("CREATE UNIQUE INDEX events_code ON {l}.events (code)"),
         format!("INSERT INTO {l}.users VALUES (1, 'a@x.dev', 'l', 5, 'r', 'n')"),
         format!("INSERT INTO {l}.orders VALUES (1, 1)"),
         // The right side.
@@ -1210,6 +1219,21 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
              FOR EACH ROW EXECUTE FUNCTION {r}.touch()"
         ),
         format!("CREATE TABLE {r}.items (id int PRIMARY KEY, sku text NOT NULL UNIQUE)"),
+        format!(
+            "CREATE TABLE {r}.events (id int PRIMARY KEY, placed_at timestamptz, \
+             deleted_at timestamptz, email text, data jsonb, tags text[], n int, \
+             code text, CONSTRAINT events_code UNIQUE NULLS NOT DISTINCT (code))"
+        ),
+        format!("CREATE INDEX events_placed ON {r}.events (placed_at DESC)"),
+        format!(
+            "CREATE UNIQUE INDEX events_live_email ON {r}.events (email) \
+             WHERE deleted_at IS NULL"
+        ),
+        format!("CREATE INDEX events_data ON {r}.events USING gin (data jsonb_path_ops)"),
+        format!("CREATE INDEX events_tags ON {r}.events USING gin (tags)"),
+        format!("CREATE INDEX events_cover ON {r}.events (n) INCLUDE (email)"),
+        format!("CREATE INDEX events_lower ON {r}.events ((lower(email)) text_pattern_ops)"),
+        format!("CREATE INDEX events_flip ON {r}.events (placed_at DESC NULLS LAST, n)"),
         format!(
             "CREATE TABLE {r}.orders (id int PRIMARY KEY, user_id int, item_id int, \
              CONSTRAINT orders_item FOREIGN KEY (item_id) REFERENCES {r}.items (id))"
@@ -1289,6 +1313,51 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
     }
     let after = diff(&snapshot(&l).await, &right);
     assert!(after.is_empty(), "{:?}", diff_lines(&after));
+    // Each index as the right side defines it, in the left schema; the
+    // constraints' indexes as constraints.
+    let defs = async |schema: &str| -> Vec<(String, String)> {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT c.relname, pg_get_indexdef(i.indexrelid) FROM pg_index i \
+                 JOIN pg_class c ON c.oid = i.indexrelid \
+                 JOIN pg_class t ON t.oid = i.indrelid \
+                 JOIN pg_namespace n ON n.oid = t.relnamespace \
+                 WHERE n.nspname = '{schema}' ORDER BY 1"
+            ),
+            None,
+        )
+        .await
+        .expect("indexes");
+        rows.iter()
+            .map(|r| {
+                let def = r[1].to_string().replace(&format!("{schema}."), "S.");
+                (r[0].to_string(), def)
+            })
+            .collect()
+    };
+    let (ld, rd) = (defs(&l).await, defs(&r).await);
+    assert_eq!(ld, rd);
+    assert!(
+        ld.iter()
+            .any(|(n, d)| n == "events_placed" && d.ends_with("(placed_at DESC)")),
+        "{ld:?}"
+    );
+    let constraints = async |schema: &str| -> Vec<String> {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT conname || ' ' || pg_get_constraintdef(c.oid) FROM pg_constraint c \
+                 JOIN pg_namespace n ON n.oid = c.connamespace \
+                 WHERE n.nspname = '{schema}' AND contype IN ('p', 'u', 'x') ORDER BY 1"
+            ),
+            None,
+        )
+        .await
+        .expect("constraints");
+        rows.iter().map(|r| r[0].to_string()).collect()
+    };
+    assert_eq!(constraints(&l).await, constraints(&r).await);
     // The trigger was made in the left schema, calling its function.
     let (_, _, rows) = run(
         &conn,

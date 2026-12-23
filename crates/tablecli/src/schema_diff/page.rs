@@ -308,13 +308,24 @@ fn column_text(c: &ColumnInfo) -> String {
     s
 }
 
+/// An index as the page shows it: a Postgres definition from its method
+/// on (where order, method and predicate show), else its columns and
+/// what else was read of it (MySQL: prefix lengths, order, type), which
+/// the diff compares too.
 fn index_text(i: &IndexInfo) -> String {
-    format!(
-        "{}{} ({})",
-        i.name,
-        if i.unique { " UNIQUE" } else { "" },
-        i.columns.join(", ")
-    )
+    let unique = if i.unique { " UNIQUE" } else { "" };
+    let note = i.spec_note();
+    if i.create_index_spec().is_some() {
+        return format!("{}{unique} {}", i.name, note.unwrap_or_default());
+    }
+    if i.constraint_spec().is_some() {
+        return format!("{} constraint {}", i.name, note.unwrap_or_default());
+    }
+    let text = format!("{}{unique} ({})", i.name, i.columns.join(", "));
+    match note {
+        Some(note) => format!("{text} {note}"),
+        None => text,
+    }
 }
 
 fn key_text(k: &ForeignKey) -> String {

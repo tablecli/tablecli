@@ -443,7 +443,7 @@ pub(crate) fn structure_text_with(info: &TableInfo, heading: &str) -> String {
             } else if i.unique {
                 notes.push("unique".to_owned());
             }
-            notes.extend(i.spec.clone());
+            notes.extend(i.spec_note().map(str::to_owned));
             if let Some(size) = i.size {
                 notes.push(crate::ui::dashboard::bytes(size as f64));
             }

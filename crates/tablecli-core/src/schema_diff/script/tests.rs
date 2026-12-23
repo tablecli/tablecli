@@ -857,3 +857,164 @@ fn new_tables_with_checks_comments_and_no_schema() {
         ]
     );
 }
+
+/// An index read with its Postgres definition (`spec`).
+fn pg_index(name: &str, columns: &[&str], unique: bool, spec: &str) -> IndexInfo {
+    IndexInfo {
+        spec: Some(spec.into()),
+        ..index(name, columns, unique)
+    }
+}
+
+#[test]
+fn postgres_indexes_are_written_from_their_definition() {
+    let t = |i: Vec<IndexInfo>| TableInfo {
+        columns: vec![col("placed_at", "timestamp"), col("email", "text")],
+        indexes: i,
+        ..TableInfo::default()
+    };
+    let placed = |schema: &str, order: &str| {
+        pg_index(
+            "orders_placed",
+            &["placed_at"],
+            false,
+            &format!("CREATE INDEX orders_placed ON {schema}.t USING btree (placed_at{order})"),
+        )
+    };
+    let partial = |schema: &str| {
+        pg_index(
+            "live_email",
+            &["email"],
+            true,
+            &format!(
+                "CREATE UNIQUE INDEX live_email ON {schema}.t USING btree (email) \
+                 WHERE (deleted_at IS NULL)"
+            ),
+        )
+    };
+    let st = steps(&script_of(
+        vec![("t", t(vec![placed("s", "")]))],
+        vec![("t", t(vec![placed("s2", " DESC"), partial("s2")]))],
+        Dialect::Postgres,
+    ));
+    assert_eq!(
+        st,
+        [
+            r#"RUN DROP INDEX "s"."orders_placed";"#,
+            r#"RUN CREATE UNIQUE INDEX live_email ON "s".t USING btree (email) WHERE (deleted_at IS NULL);"#,
+            r#"RUN CREATE INDEX orders_placed ON "s".t USING btree (placed_at DESC);"#,
+        ]
+    );
+    // The same definitions in two schemas are alike.
+    let d = diff(
+        &snap(
+            "s",
+            vec![("t", t(vec![placed("s", " DESC"), partial("s")]))],
+        ),
+        &snap(
+            "s2",
+            vec![("t", t(vec![placed("s2", " DESC"), partial("s2")]))],
+        ),
+    );
+    assert!(d.is_empty(), "{d:?}");
+    // In a new table too.
+    let d = diff(
+        &snap("s", vec![]),
+        &snap("s2", vec![("t", t(vec![partial("s2")]))]),
+    );
+    let st = steps(&script(&d, Dialect::Postgres).expect("a script"));
+    assert_eq!(
+        st[1],
+        r#"RUN CREATE UNIQUE INDEX live_email ON "s".t USING btree (email) WHERE (deleted_at IS NULL);"#
+    );
+}
+
+#[test]
+fn postgres_constraint_indexes_are_constraints() {
+    let t = |i: Vec<IndexInfo>| TableInfo {
+        columns: vec![col("sku", "text"), col("code", "text")],
+        indexes: i,
+        ..TableInfo::default()
+    };
+    let sku = pg_index(
+        "t_sku_key",
+        &["sku"],
+        true,
+        "CONSTRAINT t_sku_key UNIQUE (sku)",
+    );
+    let code = |spec: &str| pg_index("t_code", &["code"], true, spec);
+    let st = steps(&script_of(
+        vec![(
+            "t",
+            t(vec![
+                sku.clone(),
+                code("CREATE UNIQUE INDEX t_code ON s.t USING btree (code)"),
+            ]),
+        )],
+        vec![(
+            "t",
+            t(vec![code(
+                "CONSTRAINT t_code UNIQUE NULLS NOT DISTINCT (code)",
+            )]),
+        )],
+        Dialect::Postgres,
+    ));
+    assert_eq!(
+        st,
+        [
+            r#"RUN DROP INDEX "s"."t_code";"#,
+            r#"RUN ALTER TABLE "s"."t" DROP CONSTRAINT "t_sku_key";"#,
+            r#"RUN ALTER TABLE "s"."t" ADD CONSTRAINT t_code UNIQUE NULLS NOT DISTINCT (code);"#,
+        ]
+    );
+    // A new table has them inline.
+    let d = diff(&snap("s", vec![]), &snap("s2", vec![("t", t(vec![sku]))]));
+    let st = steps(&script(&d, Dialect::Postgres).expect("a script"));
+    assert_eq!(
+        st,
+        [
+            "RUN CREATE TABLE \"s\".\"t\" (\n    \"sku\" text,\n    \"code\" text,\n    \
+          CONSTRAINT t_sku_key UNIQUE (sku)\n);"
+        ]
+    );
+}
+
+#[test]
+fn mysql_indexes_keep_prefixes_order_and_type() {
+    let t = |i: Vec<IndexInfo>| TableInfo {
+        columns: vec![col("name", "text"), col("at", "datetime")],
+        indexes: i,
+        ..TableInfo::default()
+    };
+    let with = |name: &str, spec: &str| IndexInfo {
+        spec: Some(spec.into()),
+        ..index(name, &["name", "at"], false)
+    };
+    let st = steps(&script_of(
+        vec![("t", t(vec![index("by_at", &["at"], false)]))],
+        vec![(
+            "t",
+            t(vec![
+                IndexInfo {
+                    spec: Some("BTREE (`at` DESC)".into()),
+                    ..index("by_at", &["at"], false)
+                },
+                with("both", "BTREE (`name`(10), `at` DESC)"),
+                IndexInfo {
+                    spec: Some("FULLTEXT (`name`)".into()),
+                    ..index("words", &["name"], false)
+                },
+            ]),
+        )],
+        Dialect::MySql,
+    ));
+    assert_eq!(
+        st,
+        [
+            "RUN DROP INDEX `by_at` ON `s`.`t`;",
+            "RUN CREATE INDEX `both` ON `s`.`t` (`name`(10), `at` DESC);",
+            "RUN CREATE INDEX `by_at` ON `s`.`t` (`at` DESC);",
+            "RUN CREATE FULLTEXT INDEX `words` ON `s`.`t` (`name`);",
+        ]
+    );
+}

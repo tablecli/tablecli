@@ -15,8 +15,9 @@
 //! - What the dialect can't do in place (SQLite: most `ALTER TABLE`) is a
 //!   comment saying so, never a statement that does something else.
 //! - Definitions are written as read: types, defaults, checks and
-//!   triggers. What isn't read (identity columns, index methods) isn't
-//!   written; the script's first lines say what, for its dialect.
+//!   triggers, and on Postgres indexes. What isn't read (identity
+//!   columns, sequences) isn't written; the script's first lines say what,
+//!   for its dialect.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -172,13 +173,16 @@ fn push_comment(out: &mut String, text: &str) {
 fn notes(d: Dialect) -> &'static [&'static str] {
     match d {
         Dialect::Postgres => &[
-            "Not read, so not written: identity columns, sequences, index methods,",
-            "orders and predicates, and the types and functions columns and triggers use.",
-            "Triggers are written as read, the right side's schema named as the left's.",
+            "Not read, so not written: identity columns, sequences, index tablespaces,",
+            "and the types and functions columns, indexes and triggers use.",
+            "Indexes (method, order, INCLUDE, predicate) and triggers are written as",
+            "read, the right side's schema named as the left's; the index of a UNIQUE",
+            "or EXCLUDE constraint as the constraint.",
         ],
         Dialect::MySql => &[
-            "Not read, so not written: AUTO_INCREMENT, ON UPDATE, character sets and",
-            "index prefixes. A default is read as its value: text is written as a string.",
+            "Not read, so not written: AUTO_INCREMENT, ON UPDATE, character sets, and",
+            "a primary key's prefix lengths and order (other indexes keep theirs).",
+            "A default is read as its value: text is written as a string.",
         ],
         Dialect::Sqlite => &[
             "SQLite changes little of a table in place: what it can't is a comment",
@@ -677,8 +681,56 @@ impl Writer<'_> {
         }
     }
 
+    /// A definition of the right side, what it names in its own schema
+    /// named in the left one instead (Postgres names the schema of an
+    /// index's table, and of a trigger's when not on the search path).
+    fn in_left(&self, def: &str) -> String {
+        if self.schema.is_empty() || self.right_schema == self.schema {
+            def.to_owned()
+        } else {
+            super::replace_schema(
+                def,
+                self.right_schema,
+                &format!("{}.", self.ident(self.schema)),
+            )
+        }
+    }
+
+    /// Postgres: the index of a UNIQUE or EXCLUDE constraint, read as the
+    /// constraint (`CONSTRAINT name UNIQUE (…)`), which is added and
+    /// dropped as one.
+    fn pg_constraint<'i>(&self, i: &'i IndexInfo) -> Option<&'i str> {
+        (self.d == Dialect::Postgres)
+            .then(|| i.constraint_spec())
+            .flatten()
+    }
+
+    /// MySQL: an index's type and key parts, when read
+    /// ([`IndexInfo::spec`]: `BTREE (`name`(10), `at` DESC)`).
+    fn mysql_parts<'i>(&self, i: &'i IndexInfo) -> Option<(&'i str, &'i str)> {
+        if self.d != Dialect::MySql || i.columns.iter().any(|c| c == "(expression)") {
+            return None;
+        }
+        let (kind, parts) = i.spec.as_deref()?.split_once(" (")?;
+        let parts = parts.strip_suffix(')')?;
+        matches!(kind, "BTREE" | "HASH" | "FULLTEXT" | "SPATIAL" | "RTREE").then_some((kind, parts))
+    }
+
     /// `CREATE INDEX` for `i` of `table`, or why it can't be written.
+    /// MySQL writes an index's type and key parts (prefix lengths, `DESC`).
+    /// Postgres writes an index from its definition as read (method,
+    /// order, operator classes, `INCLUDE`, predicate), and the index of a
+    /// constraint as the constraint.
     fn create_index(&self, table: &str, i: &IndexInfo) -> Result<String, String> {
+        if self.d == Dialect::Postgres {
+            if let Some(def) = i.create_index_spec() {
+                return Ok(statement(&self.in_left(def)));
+            }
+            if let Some(def) = self.pg_constraint(i) {
+                let t = self.table(table);
+                return Ok(format!("ALTER TABLE {t} ADD {};", self.in_left(def).trim()));
+            }
+        }
         if self.is_constraint_index(i) {
             return Err(format!(
                 "{table}: index {} belongs to a UNIQUE constraint, which SQLite can't add \
@@ -686,8 +738,21 @@ impl Writer<'_> {
                 i.name
             ));
         }
-        let columns = self.index_columns(i)?;
         let unique = if i.unique { "UNIQUE " } else { "" };
+        if let Some((kind, parts)) = self.mysql_parts(i) {
+            let (what, using) = match kind {
+                "FULLTEXT" => ("FULLTEXT ", ""),
+                "SPATIAL" | "RTREE" => ("SPATIAL ", ""),
+                "HASH" => ("", " USING HASH"),
+                _ => ("", ""),
+            };
+            return Ok(format!(
+                "CREATE {unique}{what}INDEX {} ON {} ({parts}){using};",
+                self.ident(&i.name),
+                self.table(table)
+            ));
+        }
+        let columns = self.index_columns(i)?;
         // SQLite names the schema on the index, the others on the table.
         let (name, on) = match self.d {
             Dialect::Sqlite => (self.qualified(&i.name), self.ident(table)),
@@ -713,6 +778,11 @@ impl Writer<'_> {
             return self.cannot(table, why);
         }
         let sql = match self.d {
+            Dialect::Postgres if self.pg_constraint(i).is_some() => format!(
+                "ALTER TABLE {} DROP CONSTRAINT {};",
+                self.table(table),
+                self.ident(&i.name)
+            ),
             Dialect::MySql => format!(
                 "DROP INDEX {} ON {};",
                 self.ident(&i.name),
@@ -745,6 +815,8 @@ impl Writer<'_> {
         for i in info.indexes.iter().filter(|i| !i.primary) {
             if self.is_constraint_index(i) {
                 lines.push(format!("UNIQUE ({})", self.idents(&i.columns)));
+            } else if let Some(def) = self.pg_constraint(i) {
+                lines.push(self.in_left(def).trim().to_owned());
             } else {
                 later.push(i);
             }
@@ -1121,16 +1193,7 @@ impl Writer<'_> {
         if is_definition(def) {
             // What the definition names in its own schema goes in the left
             // one (Postgres names a schema not on the search path).
-            let def = if self.schema.is_empty() || self.right_schema == self.schema {
-                def.clone()
-            } else {
-                super::replace_schema(
-                    def,
-                    self.right_schema,
-                    &format!("{}.", self.ident(self.schema)),
-                )
-            };
-            return self.run(table, statement(&def));
+            return self.run(table, statement(&self.in_left(def)));
         }
         let why = format!(
             "{table}: trigger {name} is read only as \"{}\", not its definition: \

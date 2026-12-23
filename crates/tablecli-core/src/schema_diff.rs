@@ -20,6 +20,9 @@
 //! - The primary key is compared as a list of columns, in key order, once
 //!   for the table ([`TableChanges::primary_key`]); the primary key's index
 //!   is not compared as an index too (its name is the database's choice).
+//! - A Postgres index is compared by its whole definition (method, key
+//!   order, operator classes, `INCLUDE`, predicate), its table's schema
+//!   taken out; a UNIQUE or EXCLUDE constraint's index by the constraint.
 //! - Column order alone is not a change. Type names, defaults and
 //!   definitions are compared as the adapter gave them.
 //!
@@ -340,9 +343,9 @@ pub fn table_changes(left: &TableInfo, right: &TableInfo) -> TableChanges {
 }
 
 /// What differs between two definitions of one table, the left read in
-/// `left_schema` and the right in `right_schema`: a trigger's definition
-/// naming its own schema (Postgres writes `ON staging.orders` for a schema
-/// not on the search path) is compared without that name.
+/// `left_schema` and the right in `right_schema`: a trigger's or an
+/// index's definition naming its own schema (Postgres writes
+/// `ON staging.orders`) is compared without that name.
 fn changes_in(
     left: &TableInfo,
     right: &TableInfo,
@@ -364,7 +367,12 @@ fn changes_in(
             left: lpk,
             right: rpk,
         }),
-        indexes: by_name(&indexes(left), &indexes(right), |i| &i.name, same_index),
+        indexes: by_name(
+            &indexes(left),
+            &indexes(right),
+            |i| &i.name,
+            |a, b| same_index(a, left_schema, b, right_schema),
+        ),
         foreign_keys: foreign_keys(&left.foreign_keys, &right.foreign_keys),
         checks: by_name(&left.checks, &right.checks, |n| &n.0, |a, b| a == b),
         triggers: by_name(&left.triggers, &right.triggers, |n| &n.0, same_trigger),
@@ -429,9 +437,18 @@ fn same_column(a: &ColumnInfo, b: &ColumnInfo) -> bool {
         && default_of(a) == default_of(b)
 }
 
-/// An index's definition, without what it says about its use.
-fn same_index(a: &IndexInfo, b: &IndexInfo) -> bool {
-    a.columns == b.columns && a.unique == b.unique && a.primary == b.primary && a.spec == b.spec
+/// An index's definition, without what it says about its use; `a` read
+/// in `a_schema`, `b` in `b_schema`. A Postgres definition names its
+/// table's schema (`ON staging.orders`): it is compared without it.
+fn same_index(a: &IndexInfo, a_schema: &str, b: &IndexInfo, b_schema: &str) -> bool {
+    let spec = |i: &IndexInfo, schema: &str| match &i.spec {
+        Some(s) if i.spec_is_definition() => Some(replace_schema(s, schema, "")),
+        other => other.clone(),
+    };
+    a.columns == b.columns
+        && a.unique == b.unique
+        && a.primary == b.primary
+        && spec(a, a_schema) == spec(b, b_schema)
 }
 
 /// Things matched by `name` (the first of a name on each side), sorted by
@@ -862,6 +879,38 @@ mod tests {
             unreachable!()
         };
         assert!(ch.left.unique && !ch.right.unique);
+    }
+
+    #[test]
+    fn postgres_indexes_compare_by_definition_without_their_schema() {
+        let t = |schema: &str, def: &str| TableInfo {
+            columns: vec![col("at", "timestamp")],
+            indexes: vec![IndexInfo {
+                spec: Some(format!("CREATE INDEX i ON {schema}.t USING btree {def}")),
+                ..index("i", &["at"], false)
+            }],
+            ..TableInfo::default()
+        };
+        let d = diff(
+            &snap("dev", vec![("t", t("dev", "(at DESC)"))]),
+            &snap("Prod", vec![("t", t("\"Prod\"", "(at DESC)"))]),
+        );
+        assert!(d.is_empty(), "{d:?}");
+        // The order alone is a change, with both definitions.
+        let d = diff(
+            &snap("dev", vec![("t", t("dev", "(at)"))]),
+            &snap("prod", vec![("t", t("prod", "(at DESC)"))]),
+        );
+        let [Diff::Changed(ch)] = d.tables[0].changes.indexes.as_slice() else {
+            panic!("{d:?}");
+        };
+        assert!(ch.left.spec.as_deref().is_some_and(|s| s.ends_with("(at)")));
+        assert!(
+            ch.right
+                .spec
+                .as_deref()
+                .is_some_and(|s| s.ends_with("(at DESC)"))
+        );
     }
 
     #[test]

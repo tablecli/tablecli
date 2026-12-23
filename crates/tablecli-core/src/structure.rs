@@ -67,13 +67,72 @@ pub struct IndexInfo {
     /// `listIndexes`, with its keys and their kinds, and options such as
     /// `sparse`, `partialFilterExpression`, `expireAfterSeconds`,
     /// `hidden`); ClickHouse, as text (`skip index minmax, granularity 4`,
-    /// or what its sparse primary index is).
+    /// or what its sparse primary index is); Postgres, as its definition:
+    /// `CREATE INDEX name ON schema.table USING method (…) …` as
+    /// `pg_get_indexdef` writes it, or for the index of a UNIQUE or
+    /// EXCLUDE constraint `CONSTRAINT name UNIQUE (…)`, the constraint as
+    /// `pg_get_constraintdef` writes it. [`IndexInfo::spec_note`] is the
+    /// part the structure page shows.
     pub spec: Option<String>,
     /// Its size on disk in bytes, when the database says.
     pub size: Option<u64>,
     /// How often it was used since its server started, when the database
     /// says (MongoDB's `$indexStats`).
     pub uses: Option<IndexUses>,
+}
+
+impl IndexInfo {
+    /// Whether [`IndexInfo::spec`] is a Postgres definition: a statement
+    /// `CREATE … INDEX …`, or a constraint `CONSTRAINT name …`.
+    pub fn spec_is_definition(&self) -> bool {
+        self.create_index_spec().is_some() || self.constraint_spec().is_some()
+    }
+
+    /// The spec when it is a `CREATE [UNIQUE] INDEX` statement.
+    pub fn create_index_spec(&self) -> Option<&str> {
+        let s = self.spec.as_deref()?;
+        let upper = s.get(..13).map(str::to_ascii_uppercase)?;
+        (upper.starts_with("CREATE INDEX ") || upper.starts_with("CREATE UNIQUE")).then_some(s)
+    }
+
+    /// The spec when it is a constraint `CONSTRAINT name …`, the index of
+    /// a UNIQUE or EXCLUDE constraint.
+    pub fn constraint_spec(&self) -> Option<&str> {
+        let s = self.spec.as_deref()?;
+        s.starts_with("CONSTRAINT ").then_some(s)
+    }
+
+    /// The spec as the structure page shows it: a Postgres definition from
+    /// its method on (`USING btree (placed_at DESC)`), a constraint without
+    /// its name (`UNIQUE (email)`), any other spec as it is.
+    pub fn spec_note(&self) -> Option<&str> {
+        if let Some(def) = self.create_index_spec() {
+            return Some(def.find(" USING ").map_or(def, |at| &def[at + 1..]));
+        }
+        if let Some(def) = self.constraint_spec() {
+            let rest = &def["CONSTRAINT ".len()..];
+            // Past the name: quoted (`""` inside), or up to a space.
+            let after = if let Some(quoted) = rest.strip_prefix('"') {
+                let mut end = None;
+                let mut chars = quoted.char_indices().peekable();
+                while let Some((i, c)) = chars.next() {
+                    if c == '"' {
+                        if chars.peek().is_some_and(|(_, n)| *n == '"') {
+                            chars.next();
+                        } else {
+                            end = Some(i + 1);
+                            break;
+                        }
+                    }
+                }
+                end.map(|e| &quoted[e..])
+            } else {
+                rest.find(' ').map(|e| &rest[e..])
+            };
+            return Some(after.map_or(def, str::trim_start));
+        }
+        self.spec.as_deref()
+    }
 }
 
 /// How often an index was used ([`IndexInfo::uses`]).
@@ -365,11 +424,54 @@ fn group_indexes(rows: &[Vec<Value>]) -> Vec<IndexInfo> {
                 columns: vec![column],
                 unique: truthy(r.get(1)),
                 primary: truthy(r.get(2)),
+                spec: text(r.get(4)).filter(|s| !s.is_empty()),
                 ..IndexInfo::default()
             }),
         }
     }
     out
+}
+
+/// MySQL indexes with their [`IndexInfo::spec`] where their columns say
+/// too little: the index type and key parts (`FULLTEXT (`body`)`,
+/// `BTREE (`name`(10), `at` DESC)`) of an index with a prefix length, a
+/// descending part or a type other than BTREE. `rows` are the indexes'
+/// rows, `(name, unique, primary, column, _, prefix length, collation,
+/// type)`, one per key part in order.
+fn mysql_index_specs(mut indexes: Vec<IndexInfo>, rows: &[Vec<Value>]) -> Vec<IndexInfo> {
+    for index in &mut indexes {
+        let mut plain = true;
+        let mut kind = String::new();
+        let mut parts = Vec::new();
+        for r in rows
+            .iter()
+            .filter(|r| text(r.first()).as_ref() == Some(&index.name))
+        {
+            let Some(column) = text(r.get(3)) else {
+                // An expression: written by hand (its columns say so).
+                parts.clear();
+                break;
+            };
+            let mut part = Dialect::MySql.quote_ident(&column);
+            if let Some(len) = text(r.get(5)).filter(|l| !l.is_empty()) {
+                part.push_str(&format!("({len})"));
+                plain = false;
+            }
+            if text(r.get(6)).as_deref() == Some("D") {
+                part.push_str(" DESC");
+                plain = false;
+            }
+            kind = text(r.get(7)).unwrap_or_default();
+            if !kind.is_empty() && kind != "BTREE" {
+                plain = false;
+            }
+            parts.push(part);
+        }
+        if !plain && !parts.is_empty() {
+            index.spec = Some(format!("{kind} ({})", parts.join(", ")));
+        }
+    }
+    indexes
 }
 
 /// Groups rows `(name, ref schema, ref table, column, ref column)` into
@@ -759,12 +861,22 @@ async fn base_info(
                 ),
             )
             .await?;
+            // Each key column, and the whole definition: the index's
+            // `CREATE INDEX`, or for the index of a UNIQUE or EXCLUDE
+            // constraint the constraint (an index that can't be created or
+            // dropped as one). See `IndexInfo::spec`.
             let indexes = rows(
                 conn,
                 &format!(
                     "SELECT ic.relname, i.indisunique, i.indisprimary, \
-                     pg_get_indexdef(i.indexrelid, k.n, true) \
+                     pg_get_indexdef(i.indexrelid, k.n, true), \
+                     CASE WHEN c.contype IN ('u', 'x') \
+                     THEN 'CONSTRAINT ' || quote_ident(c.conname) || ' ' || \
+                     pg_get_constraintdef(c.oid) \
+                     ELSE pg_get_indexdef(i.indexrelid) END \
                      FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid \
+                     LEFT JOIN pg_constraint c ON c.conindid = i.indexrelid \
+                      AND c.conrelid = i.indrelid AND c.contype IN ('p', 'u', 'x') \
                      CROSS JOIN LATERAL generate_series(1, i.indnkeyatts::int) k(n) \
                      WHERE i.indrelid = {rel} ORDER BY i.indisprimary DESC, ic.relname, k.n"
                 ),
@@ -821,7 +933,8 @@ async fn base_info(
             let indexes = rows(
                 conn,
                 &format!(
-                    "SELECT INDEX_NAME, NON_UNIQUE = 0, INDEX_NAME = 'PRIMARY', COLUMN_NAME \
+                    "SELECT INDEX_NAME, NON_UNIQUE = 0, INDEX_NAME = 'PRIMARY', COLUMN_NAME, \
+                     NULL, SUB_PART, COLLATION, INDEX_TYPE \
                      FROM information_schema.STATISTICS \
                      WHERE TABLE_SCHEMA = {schema} AND TABLE_NAME = {table} \
                      ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX"
@@ -855,7 +968,7 @@ async fn base_info(
                         primary_key: truthy(r.get(4)),
                     })
                     .collect(),
-                indexes: group_indexes(&indexes),
+                indexes: mysql_index_specs(group_indexes(&indexes), &indexes),
                 foreign_keys: group_foreign_keys(&fks, db),
                 rowid: false,
                 ..TableInfo::default()
@@ -1651,14 +1764,84 @@ mod tests {
     }
 
     #[test]
+    fn index_specs_as_the_structure_page_shows_them() {
+        let i = |spec: &str| IndexInfo {
+            name: "Odd \"one\"".into(),
+            spec: Some(spec.into()),
+            ..IndexInfo::default()
+        };
+        let def = i("CREATE INDEX o ON public.orders USING btree (placed_at DESC)");
+        assert!(def.spec_is_definition() && def.constraint_spec().is_none());
+        assert_eq!(def.spec_note(), Some("USING btree (placed_at DESC)"));
+        let u = i("CREATE UNIQUE INDEX o ON s.t USING gin (tags) WHERE (x IS NULL)");
+        assert_eq!(u.spec_note(), Some("USING gin (tags) WHERE (x IS NULL)"));
+        let c = i("CONSTRAINT t_sku_key UNIQUE (sku)");
+        assert!(c.spec_is_definition() && c.create_index_spec().is_none());
+        assert_eq!(c.spec_note(), Some("UNIQUE (sku)"));
+        let quoted = i(r#"CONSTRAINT "Odd ""one""" EXCLUDE USING gist (r WITH &&)"#);
+        assert_eq!(quoted.spec_note(), Some("EXCLUDE USING gist (r WITH &&)"));
+        // Other specs are shown as they are.
+        let other = i("skip index minmax, granularity 4");
+        assert!(!other.spec_is_definition());
+        assert_eq!(other.spec_note(), Some("skip index minmax, granularity 4"));
+        assert_eq!(IndexInfo::default().spec_note(), None);
+    }
+
+    #[test]
+    fn mysql_indexes_say_prefixes_order_and_type() {
+        let t = |s: &str| Value::text(s);
+        let row = |name: &str, col: Option<&str>, len: Value, coll: &str, kind: &str| {
+            vec![
+                t(name),
+                Value::Int(0),
+                Value::Int(0),
+                col.map_or(Value::Null, t),
+                Value::Null,
+                len,
+                t(coll),
+                t(kind),
+            ]
+        };
+        let rows = [
+            row("both", Some("name"), Value::Int(10), "A", "BTREE"),
+            row("both", Some("at"), Value::Null, "D", "BTREE"),
+            row("plain", Some("at"), Value::Null, "A", "BTREE"),
+            row("words", Some("body"), Value::Null, "A", "FULLTEXT"),
+            row("expr", None, Value::Null, "D", "BTREE"),
+        ];
+        let idx = mysql_index_specs(group_indexes(&rows), &rows);
+        let specs: Vec<Option<&str>> = idx.iter().map(|i| i.spec.as_deref()).collect();
+        assert_eq!(
+            specs,
+            [
+                Some("BTREE (`name`(10), `at` DESC)"),
+                None,
+                Some("FULLTEXT (`body`)"),
+                None
+            ]
+        );
+    }
+
+    #[test]
     fn groups_keys_in_order() {
         let t = |s: &str| Value::text(s);
         let idx = group_indexes(&[
             vec![t("pk"), Value::Bool(true), Value::Bool(true), t("a")],
             vec![t("pk"), Value::Bool(true), Value::Bool(true), t("b")],
-            vec![t("ix"), Value::Int(0), Value::Int(0), Value::Null],
+            vec![
+                t("ix"),
+                Value::Int(0),
+                Value::Int(0),
+                Value::Null,
+                t("CREATE INDEX ix ON s.t USING btree (lower(a))"),
+            ],
         ]);
         assert_eq!(idx.len(), 2);
+        assert_eq!(idx[0].spec, None);
+        assert_eq!(
+            idx[1].spec.as_deref(),
+            Some("CREATE INDEX ix ON s.t USING btree (lower(a))")
+        );
         assert_eq!(idx[0].columns, ["a", "b"]);
         assert!(idx[0].primary && !idx[1].unique);
         assert_eq!(idx[1].columns, ["(expression)"]);

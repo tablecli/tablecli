@@ -1418,6 +1418,11 @@ async fn a_schema_diff_script_makes_one_database_the_other() {
              CONSTRAINT orders_user FOREIGN KEY (user_id) REFERENCES {l}.users (id))"
         ),
         format!("CREATE TABLE {l}.old_table (x INT)"),
+        // Indexes beyond their columns: prefix lengths, order, type.
+        format!(
+            "CREATE TABLE {l}.posts (id INT PRIMARY KEY, title VARCHAR(200), body TEXT, \
+             at DATETIME, INDEX posts_at (at))"
+        ),
         format!("INSERT INTO {l}.users VALUES (1, 'a@x.dev', 'l', 5, 'r', 'n')"),
         format!("INSERT INTO {l}.orders VALUES (1, 1)"),
         // The right side.
@@ -1434,6 +1439,11 @@ async fn a_schema_diff_script_makes_one_database_the_other() {
              FOR EACH ROW SET NEW.n = NEW.n"
         ),
         format!("CREATE TABLE {r}.items (id INT PRIMARY KEY, sku VARCHAR(20) NOT NULL UNIQUE)"),
+        format!(
+            "CREATE TABLE {r}.posts (id INT PRIMARY KEY, title VARCHAR(200), body TEXT, \
+             at DATETIME, INDEX posts_at (at DESC), INDEX posts_title (title(20), at DESC), \
+             INDEX posts_body (body(50)), FULLTEXT INDEX posts_words (body))"
+        ),
         format!(
             "CREATE TABLE {r}.orders (id INT PRIMARY KEY, user_id INT, item_id INT, \
              CONSTRAINT orders_item FOREIGN KEY (item_id) REFERENCES {r}.items (id))"
@@ -1515,6 +1525,28 @@ async fn a_schema_diff_script_makes_one_database_the_other() {
         }
     }
     assert_eq!(diff_lines(&diff(&snapshot(&l).await, &right)), [cannot]);
+    // The indexes as the right side has them.
+    let parts = async |db: &str| {
+        let (_, _, rows) = run(
+            &conn,
+            &format!(
+                "SELECT INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, SUB_PART, COLLATION, INDEX_TYPE \
+                 FROM information_schema.STATISTICS \
+                 WHERE TABLE_SCHEMA = '{db}' AND TABLE_NAME = 'posts' ORDER BY 1, 2"
+            ),
+            None,
+        )
+        .await
+        .expect("indexes");
+        rows
+    };
+    let (lp, rp) = (parts(&l).await, parts(&r).await);
+    assert_eq!(lp, rp);
+    assert!(
+        lp.iter()
+            .any(|r| r[0] == Value::text("posts_title") && r[3] == Value::Int(20)),
+        "{lp:?}"
+    );
     for db in [&l, &r] {
         let _ = run(&conn, &format!("DROP DATABASE {db}"), None).await;
     }
