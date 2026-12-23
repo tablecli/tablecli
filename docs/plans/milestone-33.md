@@ -16,6 +16,8 @@ nothing in a terminal does it across the databases tablecli opens.
 | 33.3 | Reading a snapshot: a schema of this connection, or of a saved one | Planned |
 | 33.4 | `:diff` and its page | Planned |
 | 33.5 | Documentation, a recording, the feature checklist | Planned |
+| 33.6 | A folder of SQL files as a side, and a headless form | Planned |
+| 33.7 | Postgres in depth: views, functions, enums, sequences, policies, grants | Planned |
 
 ## 33.1 The diff
 
@@ -72,9 +74,42 @@ the script in a new editor tab; nothing runs it.
 `docs/usage.md`, the README's feature list, the feature checklist, a
 recording for the site.
 
+## 33.6 SQL files as a side
+
+The declarative way of working: the schema is kept as SQL files, and the
+migration is what turns the live database into what the files say.
+`:diff public ./schema/` applies the files, in name order, to a database
+made for it and thrown away after, and compares with that.
+
+- SQLite and DuckDB: an in-memory database, no other program needed.
+- Postgres and MySQL: a server in a throwaway container, started and
+  removed by tablecli (it already lists local database containers); a
+  clear message when Docker is not there.
+- A headless form (`tablecli <connection> --diff <side>`), the script on
+  standard output and an exit code that says "they differ", for CI.
+- `similar` (Apache-2.0) for the changed lines of two definitions shown
+  side by side, here and on the page of 33.4.
+
+## 33.7 Postgres in depth
+
+What migra compared and this diff does not yet: views and materialized
+views, functions, enums and other types, sequences and identity columns,
+row-level security policies, extensions, grants. migra is deprecated
+(its author continues it inside a Python library); a project kept as
+SQL files with policies and functions has nothing in one binary today.
+This is the large task of the milestone and gets a plan of its own.
+
+## After the milestone: a crate of its own
+
+No maintained Rust library diffs schemas across several databases
+(looked up on 2026-12-23: the mature tools are Go and Python, the Rust
+crates are young, tied to their own schema files, or Postgres only).
+Once the page and the files side have settled what the diff must
+return, it moves to a crate of its own in this workspace, with its own
+small model and no tablecli dependency, published to crates.io from
+this repository.
+
 ## Left for later
 
-- A headless form (`--diff a b`, an exit code for "they differ") for CI.
-- Views, functions, sequences, types and grants.
 - MongoDB (validation and indexes) and DynamoDB.
 - Renames, from a hint the user gives.

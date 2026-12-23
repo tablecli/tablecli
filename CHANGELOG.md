@@ -338,6 +338,25 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-23 — Schema diff plan: SQL files as a side, Postgres in depth, a crate later
+
+Three additions to [milestone-33.md](docs/plans/milestone-33.md).
+
+- **SQL files as a side (33.6).** A schema kept as SQL files is applied
+  to a throwaway database (in memory for SQLite and DuckDB, a container
+  for Postgres and MySQL) and compared with the live one, with a
+  headless form for CI. The diff takes two snapshots and does not care
+  where they come from, so this is one more source, not a second tool.
+- **Postgres in depth (33.7).** Views, functions, enums, sequences,
+  policies and grants: what a project kept as SQL files needs before
+  this diff can stand in for migra, which is deprecated.
+- **No library to build on.** Existing schema diff tools are Go (Atlas,
+  sqldef, pg-schema-diff) or Python (migra); the Rust crates diff their
+  own schema model read by their own drivers, where tablecli already
+  reads structure for every adapter. So the diff is written here, and
+  moved to a crate of its own once its shape has settled. `similar` is
+  used for the text diff of two definitions.
+
 ### 2026-12-23 — Schema diff: the script, checked on Postgres and MySQL
 
 The script is now run end to end against real servers, as it already was
