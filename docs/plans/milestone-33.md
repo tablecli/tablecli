@@ -11,7 +11,7 @@ nothing in a terminal does it across the databases tablecli opens.
 
 | # | Task | Status |
 |---|---|---|
-| 33.1 | The diff itself, in core: two snapshots in, what was added, removed and changed out | Planned |
+| 33.1 | The diff itself, in core: two snapshots in, what was added, removed and changed out | Done 2026-12-23 |
 | 33.2 | The script, in core: a diff and a dialect in, statements out | Planned |
 | 33.3 | Reading a snapshot: a schema of this connection, or of a saved one | Planned |
 | 33.4 | `:diff` and its page | Planned |

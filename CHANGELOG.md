@@ -365,6 +365,33 @@ shown as startup messages in the interface and on standard error in a
 headless run, and carried by the plugin protocol's `parse_target` reply
 (`"notes"`, optional). Only Postgres fills it for now; other adapters can
 adopt it one at a time.
+### 2026-12-23 — Schema diff: the diff, in core (33.1)
+
+`tablecli_core::schema_diff` compares two snapshots (a schema's name and
+its tables, each a `TableInfo`) and lists the tables added, removed and
+changed; a changed table lists its columns, primary key, indexes,
+foreign keys, checks, triggers and column comments, each added, removed
+or changed with both definitions kept, for the page to show side by side
+and the script to be written from. Nothing reaches a user yet (that is
+33.4). Choices the plan left open:
+
+- Names match exactly: `Users` and `users` are two tables. Folding case
+  would pair what a case-sensitive database keeps apart, and two
+  databases of one kind spell their names alike.
+- Foreign keys match first by what they say (columns, and the schema,
+  table and columns they point to), then by name. SQLite names its keys
+  by position (`0`, `1`), so a name alone would pair unrelated keys; a key
+  that only changed its name is not reported.
+- The primary key is one table-level change (its columns in key order);
+  its index is not compared again as an index, since its name is the
+  database's choice (`users_pkey`, `PRIMARY`, SQLite's autoindex).
+- Left out as saying nothing about the schema: index size and uses, the
+  sample, `unread`, and `properties` (a data file's format, rows and
+  location). Kept: an index's `spec` (MongoDB's index definition) and
+  SQLite's `rowid` (`WITHOUT ROWID` is part of the table's definition).
+  `collection_options` is not compared yet: MongoDB is left for later.
+- Every list is sorted by name (keys without one by what they say), and
+  the tables alike on both sides are listed too, for a count.
 
 ### 2026-12-23 — Plans: schema diff (milestone 33) and release 0.3.4
 

@@ -15,6 +15,7 @@
 //! - [`Browser`]: the statements that browse a relation, as each dialect writes them.
 //! - [`mongo`]: MongoDB's statements (shell syntax): splitting, and what reads.
 //! - [`dashboard`]: the pages of a connection's dashboard, as data.
+//! - [`schema_diff`]: two schemas compared table by table.
 //! - [`ServerUrl`]: parses `scheme://user:pass@host:port/db?k=v` targets.
 //!
 //! This crate must not depend on any UI or database driver crate.
@@ -33,6 +34,7 @@ mod guard;
 pub mod mongo;
 mod options;
 mod sample;
+pub mod schema_diff;
 mod sink;
 mod structure;
 pub mod temporal;
