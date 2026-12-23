@@ -8,6 +8,13 @@
 //! query when the client goes away. Cancelling sends `KILL QUERY` for the
 //! statement's `query_id`. No session is used, so catalog loads run next to a
 //! running query (and `USE`/`SET` don't persist between statements).
+//!
+//! Errors: `http_write_exception_in_output_format=0` makes the server write
+//! an error as its text, not as a row of the output format. One found
+//! before the result started comes with an error status; one found after
+//! rows were sent arrives in the body, after the line `__exception__`
+//! (followed, from 25.11, by a tag that also closes it). The rows received
+//! before it are delivered, then the error is returned.
 
 mod value;
 
@@ -206,6 +213,7 @@ impl Server {
              &output_format_json_quote_decimals=1\
              &output_format_decimal_trailing_zeros=1\
              &output_format_json_quote_denormals=1\
+             &http_write_exception_in_output_format=0\
              &cancel_http_readonly_queries_on_client_close=1",
             self.base,
             encode(&self.database)
@@ -246,6 +254,9 @@ impl Server {
         // Names in the catalog are text, but ClickHouse allows any bytes in
         // them: what isn't UTF-8 is marked.
         while let Some(line) = lines.next_lossy()? {
+            if is_exception_marker(line.as_bytes()) {
+                return Err(lines.exception(&line));
+            }
             i += 1;
             if i <= 2 || line.is_empty() {
                 continue;
@@ -296,12 +307,53 @@ impl<R: Read> Lines<R> {
             .next()?
             .map(|l| String::from_utf8_lossy(l).into_owned()))
     }
+
+    /// The error that follows the `marker` line ([`is_exception_marker`]):
+    /// the rest of the body (at most 64 KiB), up to the closing marker.
+    fn exception(&mut self, marker: &str) -> Error {
+        let mut rest = Vec::new();
+        let _ = self.reader.by_ref().take(64 * 1024).read_to_end(&mut rest);
+        exception_text(marker, &String::from_utf8_lossy(&rest))
+    }
+}
+
+/// The line ClickHouse writes before an error that happened after the
+/// result started (`http_write_exception_in_output_format=0`): bare up to
+/// 25.10, `__exception__ <tag>` since. A row of the output format never
+/// starts with it.
+fn is_exception_marker(line: &[u8]) -> bool {
+    line == b"__exception__" || line.starts_with(b"__exception__ ")
+}
+
+/// The error in `body`, the text after the `marker` line: the message, then
+/// on servers that tag it (25.11 and later) a line `<length> <tag>` and the
+/// closing `__exception__`, which are dropped.
+fn exception_text(marker: &str, body: &str) -> Error {
+    let tag = marker.strip_prefix("__exception__").map(str::trim);
+    let mut lines: Vec<&str> = body.lines().collect();
+    while let Some(last) = lines.last() {
+        let last = last.trim();
+        let closing = last.is_empty()
+            || is_exception_marker(last.as_bytes())
+            || tag.is_some_and(|t| {
+                !t.is_empty()
+                    && last
+                        .split_once(' ')
+                        .is_some_and(|(n, rest)| rest == t && n.parse::<u64>().is_ok())
+            });
+        if !closing {
+            break;
+        }
+        lines.pop();
+    }
+    server_error(&lines.join("\n"))
 }
 
 /// `Code: 60. DB::Exception: Unknown table … (UNKNOWN_TABLE) (version …)`
 /// without the version noise.
 fn server_error(body: &str) -> Error {
-    let text = body.trim();
+    let text = message_of(body);
+    let text = text.trim();
     let text = text
         .split_once(" (version ")
         .map_or(text, |(head, _)| head)
@@ -316,21 +368,27 @@ fn server_error(body: &str) -> Error {
     })
 }
 
-/// An error written into the result stream after rows started: a bare
-/// `Code: …` line, `{"exception": "…"}`, or `["Code: … DB::Exception …"]`.
-fn exception(line: &str) -> Option<String> {
-    let line = line.trim();
-    if line.starts_with("Code: ") {
-        return Some(line.to_owned());
+/// The server's message in an error body. As text (what this adapter asks
+/// for) it is the body. Written in the output format instead (a server or
+/// proxy that ignores `http_write_exception_in_output_format`), it is the
+/// last line, `["Code: …"]` or `{"exception": "…"}`, after the names and
+/// types lines (`[]`): that line's text.
+fn message_of(body: &str) -> String {
+    let body = body.trim();
+    if body.starts_with("Code: ") || !body.starts_with(['[', '{']) {
+        return body.to_owned();
     }
-    match serde_json::from_str::<serde_json::Value>(line).ok()? {
-        serde_json::Value::Object(o) => o.get("exception").map(text),
-        serde_json::Value::Array(a) if a.len() == 1 => a[0]
-            .as_str()
-            .filter(|s| s.starts_with("Code: ") && s.contains("DB::Exception"))
-            .map(str::to_owned),
-        _ => None,
-    }
+    let in_format = body.lines().rev().find_map(|line| {
+        match serde_json::from_str::<serde_json::Value>(line.trim()).ok()? {
+            serde_json::Value::Object(o) => o.get("exception").map(text),
+            serde_json::Value::Array(a) => match a.as_slice() {
+                [serde_json::Value::String(s)] if s.contains("Exception") => Some(s.clone()),
+                _ => None,
+            },
+            _ => None,
+        }
+    });
+    in_format.unwrap_or_else(|| body.to_owned())
 }
 
 struct ChConnection {
@@ -375,6 +433,14 @@ fn execute(
     // The statement chose its own FORMAT: show its lines as text.
     let mut raw = false;
     while let Some(bytes) = lines.next()? {
+        if is_exception_marker(bytes) {
+            // An error after the result started: the rows before it are
+            // delivered, then it is the statement's outcome.
+            let marker = String::from_utf8_lossy(bytes).into_owned();
+            let error = lines.exception(&marker);
+            let _ = sink.finish(None);
+            return Err(error);
+        }
         // Names, types, and anything that isn't a row, as text.
         let text = || String::from_utf8_lossy(bytes);
         if names.is_none() {
@@ -411,12 +477,12 @@ fn execute(
             sink.set_columns(cols);
             continue;
         }
-        if let Some(e) = exception(&text()) {
-            return Err(server_error(&e));
-        }
         let Some(cells) = value::cells(bytes) else {
-            // An error after rows started arrives in the body.
-            return Err(server_error(&text()));
+            // Not a row: what the server wrote instead, as an error (after
+            // the rows before it).
+            let error = server_error(&text());
+            let _ = sink.finish(None);
+            return Err(error);
         };
         let values = cells
             .into_iter()
@@ -466,8 +532,13 @@ impl Connection for ChConnection {
         if !rel.kind.is_relation() {
             return Ok(None);
         }
+        let what = if rel.kind == ObjectKind::Dictionary {
+            "DICTIONARY"
+        } else {
+            "TABLE"
+        };
         let sql = format!(
-            "SHOW CREATE TABLE {}.{}",
+            "SHOW CREATE {what} {}.{}",
             Dialect::ClickHouse.quote_ident(&db.name),
             Dialect::ClickHouse.quote_ident(&rel.name)
         );
@@ -532,17 +603,36 @@ fn text(v: &serde_json::Value) -> String {
     }
 }
 
+/// The catalog kind of a `system.tables` engine.
+fn kind_of_engine(engine: &str) -> ObjectKind {
+    match engine {
+        "View" | "LiveView" | "WindowView" => ObjectKind::View,
+        "MaterializedView" => ObjectKind::MaterializedView,
+        "Dictionary" => ObjectKind::Dictionary,
+        _ => ObjectKind::Table,
+    }
+}
+
 fn children(server: &Server, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
     match parent.segments() {
         [] => {
             let rows = server.rows("SELECT name FROM system.databases ORDER BY name")?;
-            let (system, user): (Vec<String>, Vec<String>) = rows
+            let (system, mut user): (Vec<String>, Vec<String>) = rows
                 .iter()
                 .filter_map(|r| r.first().map(text))
                 .partition(|n| SYSTEM_DATABASES.contains(&n.as_str()));
+            // The connection's database first, and opened.
+            let current = &server.database;
+            if let Some(i) = user.iter().position(|n| n == current) {
+                let db = user.remove(i);
+                user.insert(0, db);
+            }
             Ok(user
                 .into_iter()
-                .map(|n| CatalogEntry::branch(ObjectKind::Database, n))
+                .map(|n| {
+                    let entry = CatalogEntry::branch(ObjectKind::Database, n.clone());
+                    if n == *current { entry.opened() } else { entry }
+                })
                 .chain(
                     system.into_iter().map(|n| {
                         CatalogEntry::branch(ObjectKind::Database, n).with_detail("system")
@@ -551,20 +641,22 @@ fn children(server: &Server, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
                 .collect())
         }
         [db] if db.kind == ObjectKind::Database => {
+            // Tables, then views, materialized views and dictionaries. A
+            // materialized view without `TO` keeps its rows in a hidden
+            // table (`.inner_id.<uuid>`, or `.inner.<view>` in an Ordinary
+            // database): it is shown as the view, not beside it.
             let rows = server.rows(&format!(
                 "SELECT name, engine, total_rows FROM system.tables WHERE database = {} \
-                 ORDER BY engine LIKE '%View', name",
+                 AND NOT (startsWith(name, '.inner_id.') OR startsWith(name, '.inner.')) \
+                 ORDER BY multiIf(engine = 'View', 1, engine = 'MaterializedView', 2, \
+                 engine = 'Dictionary', 3, 0), name",
                 literal(&db.name)
             ))?;
             Ok(rows
                 .iter()
                 .map(|r| {
                     let engine = r.get(1).map(text).unwrap_or_default();
-                    let kind = match engine.as_str() {
-                        "View" => ObjectKind::View,
-                        "MaterializedView" => ObjectKind::MaterializedView,
-                        _ => ObjectKind::Table,
-                    };
+                    let kind = kind_of_engine(&engine);
                     let name = r.first().map(text).unwrap_or_default();
                     CatalogEntry::branch(kind, name).with_detail(engine)
                 })
@@ -621,9 +713,30 @@ mod tests {
 
     #[test]
     fn exceptions_in_the_stream() {
-        assert!(exception("[1, \"x\"]").is_none());
-        assert!(exception("[\"Code: 394. DB::Exception: Query was cancelled.\"]").is_some());
-        assert!(exception("{\"exception\": \"Code: 1. DB::Exception: x\"}").is_some());
+        assert!(is_exception_marker(b"__exception__"));
+        assert!(is_exception_marker(b"__exception__ Ab3dEf9h"));
+        assert!(!is_exception_marker(b"[\"__exception__\"]"));
+        // Up to 25.10: the message after the marker.
+        let e = exception_text(
+            "__exception__",
+            "Code: 395. DB::Exception: Value passed to 'throwIf' function is non-zero. \
+             (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO) (version 25.8.33.6 (official build))\n",
+        );
+        assert_eq!(
+            e.to_string(),
+            "Code: 395. DB::Exception: Value passed to 'throwIf' function is non-zero. \
+             (FUNCTION_THROW_IF_VALUE_IS_NON_ZERO)"
+        );
+        // 25.11 and later: tagged, with its length and a closing marker.
+        let e = exception_text(
+            "__exception__ Ab3dEf9h",
+            "Code: 1. DB::Exception: x. (UNSUPPORTED_METHOD) (version 25.11.1.1)\n\
+             72 Ab3dEf9h\r\n__exception__\r\n",
+        );
+        assert_eq!(
+            e.to_string(),
+            "Code: 1. DB::Exception: x. (UNSUPPORTED_METHOD)"
+        );
         assert!(matches!(
             server_error("Code: 394. DB::Exception: Query was cancelled. (QUERY_WAS_CANCELLED)"),
             Error::Cancelled
@@ -641,5 +754,21 @@ mod tests {
             e.to_string(),
             "Code: 60. DB::Exception: Unknown table expression identifier 'nope'. (UNKNOWN_TABLE)"
         );
+        // Written in the output format (a server that ignores the setting):
+        // the names and types lines, then the message.
+        let e = server_error(
+            "[]\n[]\n[\"Code: 47. DB::Exception: Unknown expression identifier `nope`. \
+             (UNKNOWN_IDENTIFIER) (version 25.8.33.6 (official build))\"]\n",
+        );
+        assert_eq!(
+            e.to_string(),
+            "Code: 47. DB::Exception: Unknown expression identifier `nope`. (UNKNOWN_IDENTIFIER)"
+        );
+        assert_eq!(
+            server_error("{\"exception\": \"Code: 1. DB::Exception: x\"}").to_string(),
+            "Code: 1. DB::Exception: x"
+        );
+        assert_eq!(kind_of_engine("Dictionary"), ObjectKind::Dictionary);
+        assert_eq!(kind_of_engine("ReplacingMergeTree"), ObjectKind::Table);
     }
 }

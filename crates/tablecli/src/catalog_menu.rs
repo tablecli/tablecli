@@ -129,6 +129,7 @@ fn drop_keyword(kind: ObjectKind) -> Option<&'static str> {
         ObjectKind::Table => Some("TABLE"),
         ObjectKind::View => Some("VIEW"),
         ObjectKind::MaterializedView => Some("MATERIALIZED VIEW"),
+        ObjectKind::Dictionary => Some("DICTIONARY"),
         _ => None,
     }
 }

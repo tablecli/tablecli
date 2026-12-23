@@ -115,6 +115,7 @@ fn label(kind: ObjectKind) -> &'static str {
     match kind {
         ObjectKind::Table => "t",
         ObjectKind::View | ObjectKind::MaterializedView => "v",
+        ObjectKind::Dictionary => "dict",
         ObjectKind::Column => "col",
         ObjectKind::Schema => "sch",
         ObjectKind::Database => "db",
@@ -125,7 +126,10 @@ fn label(kind: ObjectKind) -> &'static str {
 
 fn rank(kind: ObjectKind) -> u8 {
     match kind {
-        ObjectKind::Table | ObjectKind::View | ObjectKind::MaterializedView => 0,
+        ObjectKind::Table
+        | ObjectKind::View
+        | ObjectKind::MaterializedView
+        | ObjectKind::Dictionary => 0,
         ObjectKind::Column => 1,
         ObjectKind::Schema | ObjectKind::Database => 2,
         _ => 3,

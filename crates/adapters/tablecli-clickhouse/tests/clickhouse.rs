@@ -27,6 +27,17 @@ async fn connect_url(url: &str, read_only: bool) -> Arc<dyn Connection> {
     .await
 }
 
+/// `SOURCE(CLICKHOUSE(…))` for a dictionary over `db.table`, as the test
+/// URL's user.
+fn dictionary_source(url: &str, db: &str, table: &str) -> String {
+    let u = tablecli_core::ServerUrl::parse(url).expect("test URL");
+    format!(
+        "SOURCE(CLICKHOUSE(DB '{db}' TABLE '{table}' USER '{}' PASSWORD '{}'))",
+        u.user.unwrap_or_else(|| "default".into()),
+        u.password.unwrap_or_default()
+    )
+}
+
 async fn run(
     conn: &Arc<dyn Connection>,
     sql: &str,
@@ -383,6 +394,138 @@ async fn bytes_that_are_not_text_and_wide_integers() {
         .expect("tables");
     assert_eq!(tables[0].name, "bad\u{fffd}name");
     run(&conn, &format!("DROP DATABASE {name}"), None)
+        .await
+        .expect("cleanup");
+}
+
+/// An error is the server's message, once: before the result started (an
+/// error status) and after rows were sent (in the body, after them): the
+/// rows received are delivered, never an error shown as a row.
+#[tokio::test]
+async fn errors_are_the_servers_message() {
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let conn = connect_url(&db.url, false).await;
+    let err = run(&conn, "SELECT nope FROM system.one", None)
+        .await
+        .expect_err("unknown column");
+    let text = err.to_string();
+    assert!(
+        text.starts_with("Code: 47. DB::Exception: ") && text.ends_with("(UNKNOWN_IDENTIFIER)"),
+        "{text}"
+    );
+    assert!(!text.contains('\n') && !text.contains("[]"), "{text}");
+
+    // Thrown after many blocks were sent: the rows before it arrive, then
+    // the error, and no row holds the message.
+    let (sink, mut rx) = RowSink::channel(None);
+    let collector = tokio::spawn(async move {
+        let mut rows: Vec<Vec<Value>> = Vec::new();
+        while let Some(ev) = rx.recv().await {
+            if let ResultEvent::Rows(r) = ev {
+                rows.extend(r.into_iter().map(Vec::from));
+            }
+        }
+        rows
+    });
+    let err = conn
+        .execute(
+            "SELECT number, toString(number) FROM numbers(1000000) \
+             WHERE throwIf(number = 300000) = 0 \
+             SETTINGS max_block_size = 1000, output_format_parallel_formatting = 0",
+            sink,
+        )
+        .await
+        .expect_err("thrown mid-stream");
+    let rows = collector.await.expect("collector");
+    let text = err.to_string();
+    assert!(
+        text.starts_with("Code: 395. DB::Exception: ")
+            && text.ends_with("(FUNCTION_THROW_IF_VALUE_IS_NON_ZERO)"),
+        "{text}"
+    );
+    assert!(!rows.is_empty(), "rows sent before the error are kept");
+    assert!(rows.len() <= 300_000, "{}", rows.len());
+    assert!(
+        rows.iter()
+            .all(|r| r.len() == 2 && !r[1].to_string().contains("Exception")),
+        "the error is not a row"
+    );
+    // A text that looks like an error is a row like any other.
+    let (_, _, rows) = run(
+        &conn,
+        "SELECT 'Code: 1. DB::Exception: not really' AS s",
+        None,
+    )
+    .await
+    .expect("a row");
+    assert_eq!(rows, [[Value::text("Code: 1. DB::Exception: not really")]]);
+}
+
+/// The catalog: the URL's database first and opened; a materialized
+/// view's hidden table not listed; a dictionary as a dictionary, opened
+/// with `SELECT *` and described with `SHOW CREATE DICTIONARY`.
+#[tokio::test]
+async fn catalog_current_database_inner_tables_and_dictionaries() {
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let admin = connect_url(&db.url, false).await;
+    let name = format!("tablecli_cat_{}", std::process::id());
+    let source = dictionary_source(&db.url, &name, "src");
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {name}"),
+        format!("CREATE DATABASE {name}"),
+        format!("CREATE TABLE {name}.src (k UInt64, v String) ENGINE = MergeTree ORDER BY k"),
+        format!("INSERT INTO {name}.src VALUES (1, 'one'), (2, 'two')"),
+        format!(
+            "CREATE MATERIALIZED VIEW {name}.agg ENGINE = SummingMergeTree ORDER BY k AS SELECT k, count() AS n FROM {name}.src GROUP BY k"
+        ),
+        format!(
+            "CREATE DICTIONARY {name}.names (k UInt64, v String) PRIMARY KEY k \
+             {source} \
+             LAYOUT(HASHED()) LIFETIME(MIN 0 MAX 300)"
+        ),
+    ] {
+        run(&admin, &sql, None).await.expect(&sql);
+    }
+    let url = db
+        .url
+        .strip_suffix("/default")
+        .map(|base| format!("{base}/{name}"))
+        .expect("the test URL names the default database");
+    let conn = connect_url(&url, false).await;
+    let root = conn.children(&ObjectPath::root()).await.expect("dbs");
+    assert_eq!(root[0].name, name, "the URL's database first");
+    assert!(root[0].open, "and opened");
+    assert!(root.iter().skip(1).all(|e| !e.open));
+
+    let dbp = ObjectPath::root().child(ObjectKind::Database, &name);
+    let rels = conn.children(&dbp).await.expect("objects");
+    assert_eq!(
+        rels.iter()
+            .map(|e| (e.kind, e.name.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (ObjectKind::Table, "src"),
+            (ObjectKind::MaterializedView, "agg"),
+            (ObjectKind::Dictionary, "names"),
+        ],
+        "no .inner_id. table"
+    );
+    let dict = dbp.child(ObjectKind::Dictionary, "names");
+    let sql = tablecli_core::Dialect::ClickHouse
+        .preview_sql(&dict, 10)
+        .expect("a SELECT");
+    let (_, _, rows) = run(&conn, &sql, None).await.expect(&sql);
+    assert_eq!(rows.len(), 2);
+    let ddl = conn.ddl(&dict).await.expect("ddl").expect("some");
+    assert!(ddl.starts_with("CREATE DICTIONARY"), "{ddl}");
+    let cols = conn.children(&dict).await.expect("columns");
+    assert_eq!(cols.len(), 2);
+
+    run(&admin, &format!("DROP DATABASE {name}"), None)
         .await
         .expect("cleanup");
 }

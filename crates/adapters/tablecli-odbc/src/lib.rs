@@ -333,6 +333,7 @@ impl BlockingConnection for OdbcConnection {
                 },
                 detail: None,
                 has_children: true,
+                open: false,
             }
             .with_schema_hint(schema)
         };
@@ -386,6 +387,7 @@ impl BlockingConnection for OdbcConnection {
                         kind: ObjectKind::Column,
                         detail: Some(ty),
                         has_children: false,
+                        open: false,
                     });
                 }
                 Ok(out)

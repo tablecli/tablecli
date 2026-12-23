@@ -55,6 +55,9 @@ pub enum ObjectKind {
     Trigger,
     /// A collection in a non-relational store (DynamoDB table, Mongo collection).
     Collection,
+    /// A dictionary (ClickHouse): keys and values loaded from a source and
+    /// kept in memory, read with `SELECT` like a table.
+    Dictionary,
     /// A data file read in place (CSV, Parquet, JSON…): its entry's name is
     /// its full location, which becomes a string literal in SQL
     /// (`FROM 's3://bucket/sales.parquet'`), and its label the file name.
@@ -65,7 +68,7 @@ pub enum ObjectKind {
 
 impl ObjectKind {
     /// Every kind, with its name in text (saved state, the plugin protocol).
-    const NAMES: [(ObjectKind, &'static str); 16] = [
+    const NAMES: [(ObjectKind, &'static str); 17] = [
         (Self::Database, "database"),
         (Self::Schema, "schema"),
         (Self::Folder, "folder"),
@@ -80,6 +83,7 @@ impl ObjectKind {
         (Self::Sequence, "sequence"),
         (Self::Trigger, "trigger"),
         (Self::Collection, "collection"),
+        (Self::Dictionary, "dictionary"),
         (Self::File, "file"),
         (Self::Other, "other"),
     ];
@@ -118,6 +122,7 @@ impl ObjectKind {
             Self::Sequence => "seq",
             Self::Trigger => "trg",
             Self::Collection => "coll",
+            Self::Dictionary => "dict",
             Self::File => "file",
             Self::Other => "",
         }
@@ -132,6 +137,7 @@ impl ObjectKind {
                 | Self::MaterializedView
                 | Self::ForeignTable
                 | Self::Collection
+                | Self::Dictionary
                 | Self::File
         )
     }
@@ -224,6 +230,9 @@ pub struct CatalogEntry {
     pub detail: Option<String>,
     /// Whether the node can be expanded.
     pub has_children: bool,
+    /// Whether the catalog opens the node when its parent first loads: the
+    /// database a connection was made to, among the server's others.
+    pub open: bool,
 }
 
 impl CatalogEntry {
@@ -235,6 +244,7 @@ impl CatalogEntry {
             kind,
             detail: None,
             has_children: true,
+            open: false,
         }
     }
 
@@ -246,6 +256,7 @@ impl CatalogEntry {
             kind,
             detail: None,
             has_children: false,
+            open: false,
         }
     }
 
@@ -253,6 +264,14 @@ impl CatalogEntry {
     #[must_use]
     pub fn with_label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Marks the node to be opened when its parent first loads
+    /// ([`CatalogEntry::open`]).
+    #[must_use]
+    pub fn opened(mut self) -> Self {
+        self.open = true;
         self
     }
 

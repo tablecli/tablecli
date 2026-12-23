@@ -55,7 +55,7 @@ Wrong or missing:
 
 | # | Task | Status |
 |---|---|---|
-| 39.1 | Errors as the server wrote them; the catalog (the URL's database first and open, inner tables hidden, dictionaries as dictionaries) | Planned |
+| 39.1 | Errors as the server wrote them; the catalog (the URL's database first and open, inner tables hidden, dictionaries as dictionaries) | Done 2026-12-23 |
 | 39.2 | Structure: engine and keys, TTL, sizes and parts, skip indexes, projections; a materialized view's query and target; a dictionary's source and layout | Planned |
 | 39.3 | Dashboard: running queries with progress and memory (kill one), merges and mutations under way, replication queues and delay, parts per table, disks, recent slow and failed queries from `system.query_log` | Planned |
 | 39.4 | The plan as a tree (`EXPLAIN PLAN` with `json = 1`, `indexes = 1`: parts and granules read against the total), and `EXPLAIN PIPELINE` kept as text | Planned |

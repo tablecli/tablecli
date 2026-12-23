@@ -22,6 +22,12 @@ new entries go at its top as `### date — title`.
   into the other in a new editor tab; nothing runs it. Another saved
   connection is opened read-only for the reading.
 
+- **ClickHouse catalog:** the database of the URL or profile is listed
+  first and opened on connect; a materialized view's hidden
+  `.inner_id.…` table is no longer listed beside the tables; a
+  dictionary is marked `dict` (not a table), opens with `SELECT *`, and
+  `s` shows its `CREATE DICTIONARY`. Plugins can mark an entry `"open"`
+  and use the `dictionary` kind.
 - **`tablecli --connections`** lists the saved connections (name, adapter,
   environment) and ends, as aligned columns or with `--format` as csv,
   tsv, json or jsonl: for shell completion, fzf and terminal multiplexers.
@@ -33,6 +39,11 @@ new entries go at its top as `### date — title`.
 
 ### Fixed
 
+- **ClickHouse: an error is the server's message.** A failed statement
+  printed raw lines of the result format (`[]`, `[]`, `["Code: 47. …"]`);
+  it now reads `Code: 47. DB::Exception: … (UNKNOWN_IDENTIFIER)`. An error
+  after rows were sent keeps the rows received and is reported after
+  them, never shown as a row.
 - **Postgres: `channel_binding` is honoured.** A hosted service's URL
   ending `?sslmode=require&channel_binding=require` now refuses a login
   that isn't bound to the TLS session; before, everything but `sslmode`
@@ -346,6 +357,35 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — ClickHouse: errors as the server wrote them; the catalog (39.1)
+
+- **Errors.** ClickHouse 25.x writes an error in the output format by
+  default (`http_write_exception_in_output_format=1`): the names and
+  types lines of `JSONCompactEachRowWithNamesAndTypes`, both `[]`, then
+  `["Code: …"]`. That whole body was taken as the message. The adapter
+  now asks for errors as text (`=0`): before the result started the body
+  is the message, and after rows were sent it follows a line
+  `__exception__` (with a tag that also closes it from 25.11), which no
+  row of the format can be. The old guess that a row of one string
+  starting `Code: … DB::Exception` was an error is gone: such a row is
+  data. A body in the output format (a proxy that drops the setting) is
+  still read for its message. An error after rows flushes the rows
+  received first, then fails the statement, as other adapters do.
+- **The connection's database first and opened.** Nothing in the
+  catalog let an adapter say which entry is the current one (DuckDB only
+  sorts its current database first), so `CatalogEntry` gets `open`: the
+  catalog opens such an entry when its parent first loads, once per
+  connection, so a refresh keeps what the user closed. It is general: a
+  MySQL or SQL Server URL's database could use it next. The plugin
+  protocol carries it as an optional `"open"`.
+- **Hidden tables and dictionaries.** A materialized view without `TO`
+  keeps its rows in `.inner_id.<uuid>` (`.inner.<name>` in an Ordinary
+  database); it is reached through the view, so it is not listed. A
+  dictionary is not a table (no inserts, a source and a lifetime), and
+  no kind fitted (`ForeignTable` says SQL/MED), so core gets
+  `ObjectKind::Dictionary` (`dict`): a relation, so it previews with
+  `SELECT *`, completes after `FROM` and drops with `DROP DICTIONARY`.
 
 ### 2026-12-23 — Plan: ClickHouse, past experimental (milestone 39)
 

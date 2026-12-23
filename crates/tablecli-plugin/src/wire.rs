@@ -283,6 +283,7 @@ pub fn entries_to_json(entries: &[CatalogEntry]) -> Json {
                 "kind": kind_name(e.kind),
                 "detail": e.detail,
                 "has_children": e.has_children,
+                "open": e.open,
             })
         })
         .collect()
@@ -307,6 +308,7 @@ pub fn entries_from_json(j: &Json) -> Result<Vec<CatalogEntry>, String> {
                     .get("has_children")
                     .and_then(Json::as_bool)
                     .unwrap_or(false),
+                open: e.get("open").and_then(Json::as_bool).unwrap_or(false),
             })
         })
         .collect()

@@ -143,7 +143,8 @@ formatted by the driver. Boxed slices instead of `String`/`Vec` keep a value at
 ### Catalog
 
 The catalog is a lazily-loaded tree. Each node is a `CatalogEntry { name, kind,
-detail, has_children }` and is addressed by an `ObjectPath` — a list of
+detail, has_children, open }` (`open`: opened when its parent first loads,
+such as the database a connection was made to) and is addressed by an `ObjectPath` — a list of
 `(ObjectKind, name)` segments such as `[Database "main", Table "users", Column
 "id"]`. The UI asks `children(path)` when a node expands. Paths are stable, so
 expanded state and cached nodes survive refreshes. `ObjectKind` covers relational

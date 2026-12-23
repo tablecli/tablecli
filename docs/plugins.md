@@ -288,8 +288,10 @@ entries:
 
 Kinds: `database`, `schema`, `folder`, `table`, `view`, `materialized_view`,
 `foreign_table`, `column`, `index`, `function`, `procedure`, `sequence`,
-`trigger`, `collection`. Columns (`kind: "column"`, with the type as
-`detail`) feed autocomplete.
+`trigger`, `collection`, `dictionary`, `file`. Columns (`kind: "column"`, with the type as
+`detail`) feed autocomplete. `"open": true` on an entry (optional) opens it
+when its parent first loads: the database the connection was made to,
+among the server's others.
 
 #### `ddl`
 

@@ -92,6 +92,10 @@ pub(crate) struct Catalog {
     offset: usize,
     page: usize,
     expanded: HashSet<(SessionId, ObjectPath)>,
+    /// Nodes whose children have loaded since the session connected: an
+    /// entry marked open ([`tablecli_core::CatalogEntry::open`]) opens on
+    /// the first load only, so a refresh keeps what the user closed.
+    loaded_once: HashSet<(SessionId, ObjectPath)>,
     /// Where the tree was last drawn, for mouse hit-testing.
     area: Rect,
 }
@@ -168,6 +172,7 @@ impl Catalog {
             }
         }
         self.expanded.retain(|(s, _)| *s != session);
+        self.loaded_once.retain(|(s, _)| *s != session);
         self.compact();
     }
 
@@ -175,6 +180,7 @@ impl Catalog {
     pub(crate) fn remove_session(&mut self, session: SessionId) {
         self.roots.retain(|&r| self.nodes[r].session != session);
         self.expanded.retain(|(s, _)| *s != session);
+        self.loaded_once.retain(|(s, _)| *s != session);
         self.compact();
     }
 
@@ -205,9 +211,15 @@ impl Catalog {
         match result {
             Ok(entries) => {
                 let depth = self.nodes[idx].depth + 1;
+                // The first load (not a refresh): entries the adapter marks
+                // open are opened, once; later the user's choice stands.
+                let first = self.loaded_once.insert((session, path.clone()));
                 let mut children = Vec::with_capacity(entries.len());
                 for entry in entries {
                     let child_path = path.child(entry.kind, entry.name.clone());
+                    if first && entry.open && entry.has_children {
+                        self.expanded.insert((session, child_path.clone()));
+                    }
                     let reopen = entry.has_children
                         && self.expanded.contains(&(session, child_path.clone()));
                     if reopen {
@@ -1005,6 +1017,48 @@ mod tests {
         );
         assert_eq!(follow.len(), 1, "main was expanded, so it reloads");
         assert_eq!(follow[0].path.to_string(), "main");
+    }
+
+    /// An entry the adapter marks open (the connection's database) opens
+    /// on the first load; a refresh after the user closed it keeps it
+    /// closed, and a reconnect opens it again.
+    #[test]
+    fn an_entry_marked_open_opens_on_the_first_load_only() {
+        let mut c = Catalog::default();
+        let root = ObjectPath::root();
+        let dbs = || {
+            vec![
+                CatalogEntry::branch(ObjectKind::Database, "logs").opened(),
+                CatalogEntry::branch(ObjectKind::Database, "other"),
+            ]
+        };
+        let req = c.add_session(0, "ch".into(), "clickhouse".into(), true);
+        assert!(req.is_some());
+        let follow = c.loaded(0, &root, Ok(dbs()));
+        assert_eq!(
+            follow
+                .iter()
+                .map(|r| r.path.to_string())
+                .collect::<Vec<_>>(),
+            ["logs"]
+        );
+        c.loaded(
+            0,
+            &follow[0].path,
+            Ok(entries(&[("events", ObjectKind::Table, true)])),
+        );
+        assert_eq!(lines(&mut c).len(), 4, "{:?}", lines(&mut c));
+        // Closed by the user, then refreshed: stays closed.
+        c.first();
+        c.move_by(1);
+        c.collapse();
+        c.refresh_session(0);
+        assert!(c.loaded(0, &root, Ok(dbs())).is_empty());
+        // Reconnected: opens again.
+        c.reset_session(0);
+        c.select_session(0);
+        c.expand();
+        assert_eq!(c.loaded(0, &root, Ok(dbs())).len(), 1);
     }
 
     #[test]
