@@ -11,8 +11,6 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
-## [0.3.4] - 2026-12-23
-
 ### Added
 
 - **`tablecli --connections`** lists the saved connections (name, adapter,
@@ -339,6 +337,14 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Release 0.3.4 waits for schema diff in the app
+
+The version is set and its checks passed, and the tag is not made yet:
+the release is to carry `:diff` and its page (33.3 and 33.4), so that
+schema diff is something a user can run when it is announced. The notes
+are under Unreleased again until then; whether the number stays 0.3.4
+is decided when it is cut.
 
 ### 2026-12-23 — Version 0.3.4: saved connections listed, Rex, channel binding
 

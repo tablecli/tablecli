@@ -33,12 +33,18 @@ dropped the rest, so "require" was not enforced.
 - The documentation's Postgres examples say to put a URL with `?` or
   `&` in single quotes.
 
+## Held for schema diff
+
+Decided on 2026-12-23, after step 3: the tag waits for milestone 33's
+`:diff` command and page (33.3 and 33.4). Steps 3 to 5 are run again
+then, on the commit that is tagged.
+
 ## Steps
 
 | # | Step | Status |
 |---|---|---|
 | 1 | The Postgres URL fix on `main`, CI green | Done (2026-12-23) |
 | 2 | Version 0.3.4 and its notes, in one commit | Done (2026-12-23) |
-| 3 | Checks before the tag (notes, the release plan the build makes) | Planned |
+| 3 | Checks before the tag (notes, the release plan the build makes) | Passed on 2026-12-23; to be run again |
 | 4 | Tag `v0.3.4`, the release build | Planned |
 | 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |
