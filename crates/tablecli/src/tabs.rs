@@ -370,11 +370,16 @@ impl Tab {
         &mut self.sets[last]
     }
 
-    /// Drops the newest set if it belongs to `statement` (it failed midway),
-    /// keeping earlier statements' results.
+    /// Drops the newest set if it belongs to `statement` (it failed midway)
+    /// and no row of it arrived, keeping earlier statements' results. The
+    /// rows that arrived before the error stay, as a page before the
+    /// error's (as the headless output prints them before it).
     pub(crate) fn discard_partial(&mut self, statement: usize) {
         let last = self.sets.len() - 1;
-        if self.sets[last].has_result_set() && self.sets[last].statement == statement {
+        if self.sets[last].has_result_set()
+            && self.sets[last].statement == statement
+            && self.sets[last].row_count() == 0
+        {
             if self.sets.len() > 1 {
                 self.sets.pop();
             } else {

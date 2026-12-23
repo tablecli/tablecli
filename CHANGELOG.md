@@ -59,6 +59,10 @@ new entries go at its top as `### date — title`.
 
 ### Fixed
 
+- **A statement that fails after some of its rows arrived keeps them.**
+  The rows received are a page before the error's, as the headless
+  output prints them before the error; before, the pane showed the
+  error alone.
 - **ClickHouse: an error is the server's message.** A failed statement
   printed raw lines of the result format (`[]`, `[]`, `["Code: 47. …"]`);
   it now reads `Code: 47. DB::Exception: … (UNKNOWN_IDENTIFIER)`. An error
@@ -377,6 +381,16 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Rows received before an error stay
+
+When a statement failed midway, its partial result was dropped and the
+pane showed the error alone, while the headless output had printed the
+rows before it. ClickHouse writes an error after the rows it has sent
+(39.1), so the difference showed there first. A partial result with at
+least one row now stays as a page and the error is the next one, as for
+a run whose later statement fails; one without rows is dropped as
+before, so a statement that fails before its first row looks the same.
 
 ### 2026-12-23 — ClickHouse structure: engine, keys, sizes, views and dictionaries (39.2)
 

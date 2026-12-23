@@ -5272,6 +5272,59 @@ mod tests {
         assert_eq!((a.tabs[0].page_count(), a.tabs[0].error_page()), (1, None));
     }
 
+    /// A single statement that fails after some of its rows arrived: they
+    /// stay as a page, and its error is the next, shown.
+    #[test]
+    fn rows_received_before_an_error_stay() {
+        use tablecli_core::{Column, Value};
+        let mut a = app();
+        let tab = a.tabs[0].id;
+        a.tabs[0].run_id = 3;
+        a.tabs[0].running = Some(Running {
+            history: true,
+            started: Instant::now(),
+            canceller: None,
+            total: 1,
+            current: 0,
+            session: 0,
+            schema_changed: false,
+            statements: vec![String::new()],
+            connection_label: String::new(),
+            profile_id: None,
+            adapter_id: "clickhouse",
+            keep_results_until: None,
+            apply_error: None,
+            waiting: None,
+            without_transaction: false,
+        });
+        let send = |a: &mut App, msg: QueryMsg| a.on_msg(Msg::Query { tab, run: 3, msg });
+        send(&mut a, QueryMsg::Started { index: 0 });
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Columns(vec![Column::new("n", "")])),
+        );
+        send(
+            &mut a,
+            QueryMsg::Event(ResultEvent::Rows(vec![
+                vec![Value::Int(1)].into(),
+                vec![Value::Int(2)].into(),
+            ])),
+        );
+        send(
+            &mut a,
+            QueryMsg::StatementDone {
+                index: 0,
+                result: Err(Error::Query("Code: 395. boom".into())),
+                elapsed: Duration::from_millis(1),
+                transaction: None,
+            },
+        );
+        assert_eq!(a.tabs[0].result_sets().0[0].row_count(), 2, "rows kept");
+        assert_eq!(a.tabs[0].error_page(), Some(0));
+        assert_eq!((a.tabs[0].page_count(), a.tabs[0].page()), (2, 1));
+        assert!(matches!(&a.status, Some(Outcome::Error(e)) if e.contains("boom")));
+    }
+
     #[test]
     fn enter_on_a_restored_browse_tab_waits_for_a_connection() {
         use tablecli_core::{ObjectKind, ObjectPath};
