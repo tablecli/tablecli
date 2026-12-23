@@ -284,6 +284,7 @@ impl Adapter for PluginAdapter {
                 .into_iter()
                 .map(|(k, v)| (k, SecretString::from(v)))
                 .collect(),
+            notes: wire::strings_from_json(parsed.get("notes")),
         });
         let mut kept = lock(&self.parsed);
         if kept.len() >= PARSED_KEPT {
@@ -322,6 +323,7 @@ fn copy_parsed(parsed: &ParsedTarget) -> ParsedTarget {
     ParsedTarget {
         values: parsed.values.clone(),
         secrets: parsed.secrets.clone(),
+        notes: parsed.notes.clone(),
     }
 }
 

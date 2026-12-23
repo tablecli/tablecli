@@ -113,7 +113,7 @@ impl Adapter for OdbcAdapter {
         values.insert(CONNECTION.into(), rest.to_owned());
         Some(ParsedTarget {
             values,
-            secrets: Default::default(),
+            ..ParsedTarget::default()
         })
     }
 

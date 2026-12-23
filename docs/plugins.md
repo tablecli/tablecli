@@ -143,7 +143,9 @@ Plugins with one adapter can ignore all of this.
 `params`: `{"target": "data/sales.csv"}`. This turns a command-line target
 into option values. tablecli only asks when the target's scheme or extension
 is one you declared. The result is `{"values": {...}, "secrets": {...}}`, or
-`null` if you don't accept the target. The answer should depend on the
+`null` if you don't accept the target. It may also carry `"notes": [...]`,
+strings tablecli shows once when the target is opened (for example URL
+options you ignore; never a secret). The answer should depend on the
 target only: tablecli keeps it for the run and doesn't ask again for the
 same target (an error or no answer isn't kept).
 

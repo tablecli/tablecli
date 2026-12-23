@@ -44,6 +44,46 @@ impl SslMode {
     }
 }
 
+/// `channel_binding`, as libpq: whether SCRAM authentication binds itself
+/// to the TLS session (`tls-server-end-point`), so a man in the middle
+/// holding another certificate can't relay the login. `require` fails a
+/// connection without TLS, or whose server authenticates another way
+/// (password, md5, trust) or doesn't offer `SCRAM-SHA-256-PLUS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChannelBinding {
+    Disable,
+    Prefer,
+    Require,
+}
+
+impl FromStr for ChannelBinding {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        Ok(match s {
+            "disable" => Self::Disable,
+            "prefer" => Self::Prefer,
+            "require" => Self::Require,
+            other => {
+                return Err(Error::config(format!(
+                    "unknown channel_binding `{other}` (disable, prefer or require)"
+                )));
+            }
+        })
+    }
+}
+
+impl ChannelBinding {
+    pub(crate) fn to_driver(self) -> tokio_postgres::config::ChannelBinding {
+        use tokio_postgres::config::ChannelBinding as B;
+        match self {
+            Self::Disable => B::Disable,
+            Self::Prefer => B::Prefer,
+            Self::Require => B::Require,
+        }
+    }
+}
+
 pub(crate) type TlsConnector = tokio_postgres_rustls::MakeRustlsConnect;
 
 impl SslMode {

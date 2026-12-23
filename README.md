@@ -159,6 +159,7 @@ tablecli                              # the connections picker
 tablecli --demo                       # a sample shop database to try it on
 tablecli app.db                       # a SQLite file
 tablecli postgres://me@localhost/app  # asks for the password if needed
+tablecli 'postgres://me@db.example.com/app?sslmode=require'  # quote a URL with ? or &
 tablecli sales.parquet                # CSV, Parquet, JSON files, through DuckDB
 tablecli ~/data                       # a folder of data files
 tablecli s3://bucket/sales            # an S3 bucket or prefix (AWS credentials as usual)

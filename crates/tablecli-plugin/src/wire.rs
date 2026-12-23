@@ -704,6 +704,17 @@ pub(crate) fn string_map_to_json<'a>(
     )
 }
 
+/// The strings of a JSON array (others skipped; empty when absent).
+pub(crate) fn strings_from_json(j: Option<&Json>) -> Vec<String> {
+    j.and_then(Json::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| Some(v.as_str()?.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 pub(crate) fn string_map_from_json(j: Option<&Json>) -> BTreeMap<String, String> {
     j.and_then(Json::as_object)
         .map(|o| {

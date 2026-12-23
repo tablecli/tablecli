@@ -22,6 +22,17 @@ new entries go at its top as `### date — title`.
   new tab, and a pane that lists the saved connections and opens one with
   Enter. The pane needs Rex Server 1.1, whose block API is experimental.
 
+### Fixed
+
+- **Postgres: `channel_binding` is honoured.** A hosted service's URL
+  ending `?sslmode=require&channel_binding=require` now refuses a login
+  that isn't bound to the TLS session; before, everything but `sslmode`
+  was dropped and `require` wasn't enforced. `disable`, `prefer` (the
+  default, as libpq) or `require`, in the URL or the connection form.
+  Any other URL option tablecli doesn't use is named once when the
+  connection opens ("URL options ignored: …", option names only), and
+  the connection still opens.
+
 ## [0.3.3] - 2026-12-15
 
 - **Fixed:** through PgBouncer in transaction pooling mode with prepared
@@ -326,6 +337,34 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Postgres: channel_binding is honoured, ignored URL options are named
+
+Hosted Postgres services hand out URLs ending
+`?sslmode=require&channel_binding=require`. `parse_target` read host,
+port, database, user, password and `sslmode` and silently dropped the
+rest, so a user asking for channel binding got a login that could be
+relayed by a machine in the middle with another certificate, and wasn't
+told. `channel_binding` is now an option of its own (URL and connection
+form, saved in a profile), passed to tokio-postgres, whose rustls
+connector supplies the `tls-server-end-point` binding (from the server
+certificate's signature hash: SHA-256/384/512; a certificate signed with
+Ed25519 has none, so `require` fails against it, as with libpq).
+`require` with `sslmode=disable` is a configuration error up front, as
+in libpq, and a server that doesn't use SCRAM-SHA-256-PLUS fails the
+login with the driver's message plus what `require` needs. Checked by
+hand against a TLS-enabled Postgres 17 container: `require` connects
+over SCRAM, and fails once the server asks for a plain password.
+
+Other options are not guessed at: libpq has dozens, and acting on some
+silently is how this went wrong. Each one tablecli doesn't read is named
+once, by key only (a value, `options=` or a misplaced password, can be
+secret), when the connection opens. The mechanism is general:
+`ParsedTarget::notes`, filled with `ServerUrl::ignored_params_note`,
+shown as startup messages in the interface and on standard error in a
+headless run, and carried by the plugin protocol's `parse_target` reply
+(`"notes"`, optional). Only Postgres fills it for now; other adapters can
+adopt it one at a time.
 
 ### 2026-12-23 — Plans: schema diff (milestone 33) and release 0.3.4
 

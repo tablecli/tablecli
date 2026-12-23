@@ -49,7 +49,7 @@ use tokio_postgres::{CancelToken, Client, NoTls};
 
 use crate::decode::Cell;
 use crate::notices::{Notices, PgSink};
-use crate::tls::{SslMode, TlsConnector, connector};
+use crate::tls::{ChannelBinding, SslMode, TlsConnector, connector};
 
 /// The PostgreSQL adapter.
 #[derive(Debug, Clone, Copy, Default)]
@@ -76,6 +76,11 @@ const DATABASE: &str = "database";
 const USER: &str = "user";
 const PASSWORD: &str = "password";
 const SSLMODE: &str = "sslmode";
+const CHANNEL_BINDING: &str = "channel_binding";
+
+/// URL query options read by [`PostgresAdapter::parse_target`]; any other
+/// is named in a note and otherwise ignored.
+const URL_PARAMS: &[&str] = &[HOST, USER, PASSWORD, SSLMODE, CHANNEL_BINDING];
 
 static OPTIONS: &[OptionSpec] = &[
     OptionSpec::new(HOST, "Host", OptionKind::Text)
@@ -105,6 +110,20 @@ static OPTIONS: &[OptionSpec] = &[
     )
     .default("prefer")
     .help("Same meaning as libpq's sslmode"),
+    OptionSpec::new(
+        CHANNEL_BINDING,
+        "Channel binding",
+        OptionKind::Select(&[
+            (
+                "prefer",
+                "Prefer (bind the login to TLS when the server can)",
+            ),
+            ("require", "Require (fail unless the login is bound to TLS)"),
+            ("disable", "Disable"),
+        ]),
+    )
+    .default("prefer")
+    .help("Same meaning as libpq's channel_binding (SCRAM over TLS)"),
 ];
 
 #[async_trait]
@@ -142,9 +161,14 @@ impl Adapter for PostgresAdapter {
                 .clone()
                 .or_else(|| url.param("user").map(str::to_owned)),
         );
-        put(SSLMODE, url.param("sslmode").map(str::to_owned));
+        put(SSLMODE, url.param(SSLMODE).map(str::to_owned));
+        put(
+            CHANNEL_BINDING,
+            url.param(CHANNEL_BINDING).map(str::to_owned),
+        );
         let mut parsed = ParsedTarget {
             values,
+            notes: url.ignored_params_note(URL_PARAMS).into_iter().collect(),
             ..ParsedTarget::default()
         };
         let password = url.param("password").map(str::to_owned);
@@ -184,6 +208,14 @@ impl Adapter for PostgresAdapter {
         }
         let mode: SslMode = config.require(SSLMODE)?.parse()?;
         pg.ssl_mode(mode.to_driver());
+        let binding: ChannelBinding = config.require(CHANNEL_BINDING)?.parse()?;
+        pg.channel_binding(binding.to_driver());
+        if binding == ChannelBinding::Require && mode == SslMode::Disable {
+            // As libpq: binding is to a TLS session, and there is none.
+            return Err(Error::config(
+                "channel_binding=require needs TLS, but sslmode is disable",
+            ));
+        }
 
         let tls = if mode == SslMode::Disable {
             None
@@ -191,7 +223,17 @@ impl Adapter for PostgresAdapter {
             Some(connector(mode)?)
         };
         let notices = Arc::new(Notices::default());
-        let client = open(&pg, tls.as_ref(), &notices).await?;
+        let client = match open(&pg, tls.as_ref(), &notices).await {
+            Err(Error::Connect(msg))
+                if binding == ChannelBinding::Require && msg.contains("channel binding") =>
+            {
+                return Err(Error::Connect(format!(
+                    "{msg} (channel_binding=require: the server must take TLS and \
+                     authenticate with SCRAM-SHA-256-PLUS)"
+                )));
+            }
+            opened => opened?,
+        };
         let zone = session_zone(&client).await;
         let transport = transport(mode, &client).await;
         let cancel = Arc::new(PgCancel {
@@ -1048,6 +1090,83 @@ mod tests {
         assert!(p.secrets.contains_key(PASSWORD));
         assert!(PostgresAdapter.parse_target("mysql://x").is_none());
         assert!(PostgresAdapter.parse_target("app.db").is_none());
+    }
+
+    /// A hosted service's URL: `channel_binding` is read, not dropped.
+    #[test]
+    fn reads_channel_binding_from_urls() {
+        for value in ["disable", "prefer", "require"] {
+            let url = format!("postgres://u:pw@h/db?sslmode=require&channel_binding={value}");
+            let p = PostgresAdapter.parse_target(&url).expect("parsed");
+            assert_eq!(
+                p.values.get(CHANNEL_BINDING).map(String::as_str),
+                Some(value)
+            );
+            assert!(p.notes.is_empty(), "{:?}", p.notes);
+            let config = ConnectConfig::new(OPTIONS, p.values, p.secrets).expect("valid");
+            let binding: ChannelBinding = config
+                .require(CHANNEL_BINDING)
+                .expect("defaulted")
+                .parse()
+                .expect("valid");
+            assert_eq!(
+                binding.to_driver(),
+                match value {
+                    "disable" => tokio_postgres::config::ChannelBinding::Disable,
+                    "prefer" => tokio_postgres::config::ChannelBinding::Prefer,
+                    _ => tokio_postgres::config::ChannelBinding::Require,
+                }
+            );
+        }
+        // Absent: libpq's default.
+        let p = PostgresAdapter
+            .parse_target("postgres://u@h/db")
+            .expect("parsed");
+        assert!(!p.values.contains_key(CHANNEL_BINDING));
+        let config = ConnectConfig::new(OPTIONS, p.values, p.secrets).expect("valid");
+        assert_eq!(config.get(CHANNEL_BINDING), Some("prefer"));
+    }
+
+    #[test]
+    fn an_unknown_channel_binding_is_a_config_error() {
+        let p = PostgresAdapter
+            .parse_target("postgres://u@h/db?channel_binding=always")
+            .expect("parsed");
+        let err = ConnectConfig::new(OPTIONS, p.values, p.secrets).expect_err("rejected");
+        assert!(matches!(err, Error::Config(_)), "{err:?}");
+        assert!(err.to_string().contains("Channel binding"), "{err}");
+        let err = "always".parse::<ChannelBinding>().expect_err("rejected");
+        assert!(
+            err.to_string().contains("channel_binding `always`"),
+            "{err}"
+        );
+    }
+
+    /// Options tablecli doesn't understand are named, by key only and
+    /// once each; the ones it reads (`host`, `user`, `password`,
+    /// `sslmode`, `channel_binding`) are not.
+    #[test]
+    fn names_ignored_url_options_without_their_values() {
+        let p = PostgresAdapter
+            .parse_target(
+                "postgres://h/db?user=u&password=pw-in-query&sslmode=require\
+                 &channel_binding=require&options=-c%20search_path%3Dhidden\
+                 &target_session_attrs=read-write&options=again&host=h2",
+            )
+            .expect("parsed");
+        assert_eq!(
+            p.notes,
+            ["URL options ignored: options, target_session_attrs"]
+        );
+        for note in &p.notes {
+            for value in ["pw-in-query", "hidden", "read-write", "again"] {
+                assert!(!note.contains(value), "{note}");
+            }
+        }
+        let p = PostgresAdapter
+            .parse_target("postgres://u:pw@h/db?sslmode=require")
+            .expect("parsed");
+        assert!(p.notes.is_empty());
     }
 
     #[test]

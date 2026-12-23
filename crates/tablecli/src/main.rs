@@ -428,6 +428,14 @@ fn main() -> ExitCode {
         },
     };
 
+    // What the adapter noticed in a URL or path (e.g. options it ignores):
+    // a startup message in the interface, standard error in a headless run.
+    let mut target = target;
+    let target_notes = match &mut target {
+        Some(StartTarget::Adhoc(_, parsed)) => std::mem::take(&mut parsed.notes),
+        _ => Vec::new(),
+    };
+
     let target = match (target, cli.env.take()) {
         (Some(StartTarget::Adhoc(adapter, mut parsed)), Some(env)) => {
             parsed
@@ -498,6 +506,9 @@ fn main() -> ExitCode {
             .flatten()
             .chain(profiles.iter().flat_map(|p| p.list().to_vec()))
             .collect::<Vec<_>>();
+        for note in &target_notes {
+            eprintln!("tablecli: {note}");
+        }
         return headless_main(cli, target, &all, startup.map(|(sql, _)| sql), piped);
     }
     if cli.format.is_some() {
@@ -555,6 +566,7 @@ fn main() -> ExitCode {
     ]
     .into_iter()
     .flatten()
+    .chain(target_notes)
     .chain(key_errors)
     .chain(theme_errors)
     .collect();

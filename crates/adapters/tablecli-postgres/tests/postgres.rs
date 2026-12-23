@@ -1073,3 +1073,41 @@ async fn keys_across_schemas() {
     sales_schema.drop().await;
     crm_schema.drop().await;
 }
+
+/// `channel_binding`: the test server has no TLS, so `require` can't be
+/// met and fails saying why (up front with `sslmode=disable`, at login
+/// with `prefer`, which falls back to plain text); `prefer` and `disable`
+/// connect. Options tablecli doesn't read don't stop the connection.
+#[tokio::test]
+async fn channel_binding_without_tls() {
+    let Some((db, _ready)) = connect().await else {
+        return;
+    };
+    let open = |url: String| async move {
+        let parsed = PostgresAdapter.parse_target(&url).expect("valid test URL");
+        let config = ConnectConfig::new(PostgresAdapter.options(), parsed.values, parsed.secrets)
+            .expect("config");
+        PostgresAdapter.connect(config).await
+    };
+    for value in ["disable", "prefer"] {
+        let url = format!("{}&channel_binding={value}&application_name=x", db.url);
+        let conn = open(url).await.unwrap_or_else(|e| panic!("{value}: {e}"));
+        run(&conn, "SELECT 1", None).await.expect("usable");
+    }
+    let err = match open(format!("{}&channel_binding=require", db.url)).await {
+        Ok(_) => panic!("connected without TLS"),
+        Err(e) => e,
+    };
+    assert!(matches!(err, Error::Config(_)), "{err:?}");
+    assert!(err.to_string().contains("needs TLS"), "{err}");
+    let prefer = db.url.replace("sslmode=disable", "sslmode=prefer");
+    let err = match open(format!("{prefer}&channel_binding=require")).await {
+        Ok(_) => panic!("connected without channel binding"),
+        Err(e) => e,
+    };
+    assert!(
+        err.to_string().contains("did not use channel binding"),
+        "{err}"
+    );
+    assert!(err.to_string().contains("SCRAM-SHA-256-PLUS"), "{err}");
+}

@@ -11,7 +11,8 @@ tablecli sales.csv                         # a CSV, TSV, Parquet or JSON(L) file
 tablecli 'logs/*.parquet'                  # a glob: every file as one view
 tablecli ~/data                            # a folder: its data files in the catalog (Files, through DuckDB)
 tablecli s3://bucket/sales                 # an S3 bucket or prefix, the same way (?region=…&profile=…&endpoint=…)
-tablecli postgres://me@localhost/app       # Postgres URL (sslmode=… supported); asks for the password
+tablecli postgres://me@localhost/app       # Postgres URL; asks for the password
+tablecli 'postgres://me@db.example.com/app?sslmode=require&channel_binding=require'  # options: quoted
 tablecli mysql://root@127.0.0.1:3306/shop  # MySQL / MariaDB URL
 tablecli clickhouse://me@ch.local:8123/logs  # ClickHouse over HTTP (8443 or ?secure=true for TLS)
 tablecli sqlserver://sa@db.local:1433/shop   # SQL Server (also mssql://); TLS on, see below
@@ -28,6 +29,10 @@ tablecli --connections                     # list saved connections (--format cs
 tablecli --demo                            # a small demo shop database to try things on
 tablecli app.db -e "select * from users"   # no TUI: run SQL, print results (below)
 ```
+
+Put a URL that contains `?` or `&` in single quotes: unquoted, the shell
+takes `&` as "run in the background" and `?` as a file-name pattern, and
+tablecli is handed a URL with its options cut off.
 
 ### Scripts (no TUI)
 
@@ -193,6 +198,20 @@ and names the setting that fixes it. With `prefer` it reports what the
 server actually chose. No warning for `localhost`, loopback addresses,
 socket paths, or a connection through an SSH tunnel or a command run
 before connecting. Plugins report nothing.
+
+A PostgreSQL URL's options are `sslmode` (above), `channel_binding`, and
+`host`, `user` and `password` (instead of the parts before `/`).
+`channel_binding` is libpq's: `prefer` (the default) binds the login to
+the TLS session when the server authenticates with SCRAM over TLS
+(`SCRAM-SHA-256-PLUS`), so a machine in the middle holding another
+certificate can't pass the login on; `require` refuses to connect
+otherwise (without TLS, with `sslmode=disable`, or when the server takes
+a plain or md5 password); `disable` never binds. Hosted services' URLs
+often end `?sslmode=require&channel_binding=require`. Both are also
+fields of the connection form. Any other option in the URL is not used:
+tablecli names it once, when it opens the connection ("URL options
+ignored: …", on standard error with `-e` or `-f`; the option's name only,
+never its value), and connects without it.
 
 ### Running a command before connecting
 

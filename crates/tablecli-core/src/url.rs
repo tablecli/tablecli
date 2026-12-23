@@ -79,6 +79,28 @@ impl ServerUrl {
             .find(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
     }
+
+    /// A note naming the query parameters whose keys are not in `known`,
+    /// each once, in the order they first appear: `URL options ignored:
+    /// a, b`. `None` when every key is known. Only keys are named, never
+    /// values (a value may be a secret); control characters in a key are
+    /// shown as `?`. For [`crate::ParsedTarget::notes`].
+    pub fn ignored_params_note(&self, known: &[&str]) -> Option<String> {
+        let mut ignored: Vec<String> = Vec::new();
+        for (key, _) in &self.params {
+            if known.contains(&key.as_str()) {
+                continue;
+            }
+            let key: String = key
+                .chars()
+                .map(|c| if c.is_control() { '?' } else { c })
+                .collect();
+            if !ignored.contains(&key) {
+                ignored.push(key);
+            }
+        }
+        (!ignored.is_empty()).then(|| format!("URL options ignored: {}", ignored.join(", ")))
+    }
 }
 
 fn non_empty(s: String) -> Option<String> {
@@ -133,6 +155,30 @@ fn decode(s: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_ignored_params_by_key_once() {
+        let u = ServerUrl::parse(
+            "postgres://h/db?sslmode=require&options=s3cret&target_session_attrs=any&options=x&a%0Ab=1",
+        )
+        .expect("a URL");
+        let note = u.ignored_params_note(&["sslmode"]).expect("a note");
+        assert_eq!(
+            note,
+            "URL options ignored: options, target_session_attrs, a?b"
+        );
+        assert!(!note.contains("s3cret"));
+        assert_eq!(
+            u.ignored_params_note(&["sslmode", "options", "target_session_attrs", "a\nb"]),
+            None
+        );
+        assert_eq!(
+            ServerUrl::parse("postgres://h/db")
+                .expect("a URL")
+                .ignored_params_note(&[]),
+            None
+        );
+    }
 
     #[test]
     fn parses_full_url() {

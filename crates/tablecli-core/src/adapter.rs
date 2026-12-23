@@ -107,6 +107,11 @@ pub struct ParsedTarget {
     pub values: OptionValues,
     /// Secret values found in the target (e.g. a URL password).
     pub secrets: std::collections::BTreeMap<String, secrecy::SecretString>,
+    /// What the user should know about the target, shown once when it is
+    /// opened (a startup message in the interface, standard error in a
+    /// headless run): e.g. URL options the adapter ignores
+    /// ([`crate::ServerUrl::ignored_params_note`]). Never secrets.
+    pub notes: Vec<String>,
 }
 
 /// An open connection. Methods take `&self` so the UI can share it (`Arc`)

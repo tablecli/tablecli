@@ -273,12 +273,16 @@ fn handle(state: &Arc<State>, method: &str, params: Json, id: Option<u64>) {
         "parse_target" => {
             let target = params.get("target").and_then(Json::as_str).unwrap_or("");
             let result = state.adapter().parse_target(target).map_or(Json::Null, |p| {
-                json!({
+                let mut reply = json!({
                     "values": wire::string_map_to_json(p.values.iter().map(|(k, v)| (k, v.as_str()))),
                     "secrets": wire::string_map_to_json(p.secrets.iter().map(|(k, v)| {
                         (k, tablecli_core::secrecy::ExposeSecret::expose_secret(v))
                     })),
-                })
+                });
+                if !p.notes.is_empty() {
+                    reply["notes"] = json!(p.notes);
+                }
+                reply
             });
             state.reply(id, Ok(result));
         }
