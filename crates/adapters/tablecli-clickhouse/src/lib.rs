@@ -15,7 +15,11 @@
 //! rows were sent arrives in the body, after the line `__exception__`
 //! (followed, from 25.11, by a tag that also closes it). The rows received
 //! before it are delivered, then the error is returned.
+//!
+//! Its dashboard ([`dashboard`]) reads the `system` tables, on a connection
+//! of its own.
 
+mod dashboard;
 mod value;
 
 use std::io::{BufRead, BufReader, Read};
@@ -43,7 +47,7 @@ static INFO: AdapterInfo = AdapterInfo {
         cancel: true,
         ddl: true,
         transactions: false,
-        dashboard: tablecli_core::DashboardSupport::None,
+        dashboard: tablecli_core::DashboardSupport::OwnConnection,
         diagram: true,
     },
     url_schemes: &["clickhouse", "ch"],
@@ -549,6 +553,12 @@ impl Connection for ChConnection {
             .and_then(|r| r.first())
             .and_then(|v| v.as_str())
             .map(str::to_owned))
+    }
+
+    async fn dashboard(&self) -> Result<Option<tablecli_core::dashboard::Dashboard>> {
+        let server = self.server.clone();
+        let facts = blocking(move || dashboard::facts(&server)).await?;
+        Ok(Some(dashboard::pages(&facts)))
     }
 
     fn transport(&self) -> Option<Transport> {

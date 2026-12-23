@@ -1499,7 +1499,7 @@ async fn a_tables_menu_offers_its_maintenance_with_the_name_quoted() {
 // ----- on a real Postgres ---------------------------------------------------------
 
 /// The shown row of the grid whose column `column` reads `pred`.
-#[cfg(feature = "postgres")]
+#[cfg(any(feature = "postgres", feature = "clickhouse"))]
 fn find_row(app: &App, column: &str, pred: impl Fn(&str) -> bool) -> Option<usize> {
     let r = app.tabs[app.tab].results();
     let col = r.columns().iter().position(|c| c.name == column)?;
@@ -1600,4 +1600,91 @@ async fn on_postgres_the_dashboard_answers_during_a_long_query_and_cancels_it() 
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// On ClickHouse, with a long query running in another tab, the dashboard
+/// answers (a connection of its own: one HTTP client more), lists the query
+/// on Queries without its own, and kills it after asking.
+#[cfg(feature = "clickhouse")]
+#[tokio::test]
+async fn on_clickhouse_the_dashboard_answers_during_a_long_query_and_kills_it() {
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("clickhouse").expect("clickhouse");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(
+        tx,
+        None,
+        None,
+        Arc::new(tablecli_store::MemoryStore::default()),
+    );
+    tablecli_testdb::eventually(|| async {
+        let parsed = adapter.parse_target(&db.url).expect("url");
+        let config =
+            ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
+        adapter.connect(config).await
+    })
+    .await;
+    app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+        adapter,
+        adapter.parse_target(&db.url).expect("url"),
+    )));
+    settle(&mut app, &mut rx).await;
+    app.dismiss_overlays();
+    let query_tab = app.tab;
+    let long = "SELECT sleepEachRow(0.5) FROM numbers(120) SETTINGS max_block_size = 1";
+    app.run(vec![long.into()]);
+    app.open_dashboard();
+    pump_until(&mut app, &mut rx, "the overview", |a| {
+        a.tabs[a.tab]
+            .dashboard_shown()
+            .and_then(|d| d.current())
+            .is_some_and(|p| p.read == crate::dashboard::Read::Done)
+    })
+    .await;
+    assert!(app.tabs[query_tab].running.is_some(), "still running");
+    assert!(
+        app.tabs[app.tab]
+            .dashboard_shown()
+            .is_some_and(|d| d.has_own_connection())
+    );
+    assert_eq!(
+        app.tabs[app.tab]
+            .dashboard_shown()
+            .map(|d| d.labels())
+            .unwrap_or_default()[..3],
+        ["Overview", "Queries", "Merges"]
+    );
+    app.perform(crate::actions::Action::ShowResult(1));
+    pump_until(&mut app, &mut rx, "the long query on Queries", |a| {
+        a.tabs[a.tab]
+            .dashboard_shown()
+            .is_some_and(|d| d.grid().is_some())
+            && find_row(a, "full_query", |q| q == long).is_some()
+    })
+    .await;
+    assert!(
+        find_row(&app, "full_query", |q| q.contains("system.processes")).is_none(),
+        "the dashboard's own query is left out"
+    );
+    let i = find_row(&app, "full_query", |q| q == long).expect("the row");
+    app.tabs[app.tab].results_mut().jump_row(i);
+    app.pick_row_action(0);
+    let Some(Overlay::Confirm { message, .. }) = &app.overlay else {
+        panic!("asks first");
+    };
+    assert!(
+        message.contains("KILL QUERY WHERE query_id = 'tablecli-"),
+        "{message}"
+    );
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Char('y'),
+    ));
+    pump_until(&mut app, &mut rx, "the long query to be killed", |a| {
+        a.tabs[query_tab].running.is_none()
+    })
+    .await;
+    let said = app.tabs[query_tab].view.message_text().unwrap_or_default();
+    assert!(said.to_lowercase().contains("cancel"), "{said}");
 }

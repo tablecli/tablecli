@@ -11,6 +11,20 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Added
+
+- **ClickHouse dashboard.** Overview (queries running, queries and
+  failures per second, rows and bytes selected and inserted per second,
+  memory of the server's limit, connections, merges and mutations, the
+  most parts in one partition, with lines over time on a wide terminal),
+  Queries (what runs now with progress and memory; kill a query), Merges,
+  Mutations (those not done and why they fail; kill one), Tables (by size
+  on disk, with parts and compression ratio), Parts (partitions nearing
+  the insert limits), Replication and its queue (only with replicated
+  tables), Disks and Recent (slow and failed queries of the last hour from
+  `system.query_log`). A system table the user can't read is a note with
+  the server's reason; the other pages still work.
+
 ## [0.3.4] - 2026-12-23
 
 ### Added
@@ -416,6 +430,72 @@ mode and with the modeless keys.
 - On the schema diff page `Tab` switches between the list and the
   details; with two sides `Shift+Tab` does the same switch instead of
   leaving the pane.
+### 2026-12-23 — ClickHouse dashboard (39.3)
+
+ClickHouse had no dashboard. It now has one, written by the adapter
+(`tablecli-clickhouse/src/dashboard.rs`) with the page kinds that exist;
+nothing in core or the application changed.
+
+- **A connection of its own** (`DashboardSupport::OwnConnection`). Over
+  HTTP the server would run a page next to a long query on the same
+  connection, but the application gives a shared connection one
+  statement at a time (the page would wait behind the query one opens
+  the dashboard to look at), and a ClickHouse connection's cancel kills
+  the statement it sent last (a page's timeout would kill the user's
+  query). Its own connection is one more HTTP client and a `SELECT 1`;
+  the server keeps no session for it.
+- **What the user may read is asked once**, when the pages are written:
+  `SELECT 1 FROM system.<table> LIMIT 0` for each of the thirteen
+  tables read. On 25.8 a user without grants is refused every system
+  table (`ACCESS_DENIED`). A refused or missing table makes its page a
+  note with the server's message; on the Overview its figures are
+  `NULL` and the description names the tables not read. A missing
+  `system.query_log` (not configured, or not flushed yet: it is created
+  on the first flush) gets a note saying so. Only errors the server
+  wrote (`Code: …`) count as refusals; a request that fails otherwise
+  fails the dashboard, as on other adapters.
+- **Overview** reads `system.metrics` (`Query`, `MemoryTracking`,
+  `TCPConnection`, `HTTPConnection`, `Merge`, `PartMutation`,
+  `DelayedInserts`), `system.events` as counters (`Query`, `FailedQuery`,
+  `SelectedRows`, `SelectedBytes`, `InsertedRows`, `InsertedBytes`),
+  `system.asynchronous_metrics` (`MaxPartCountForPartition`, MergeTree
+  totals, replica delay and queue) and the limits each is drawn against:
+  `max_concurrent_queries`, `max_server_memory_usage` (the machine's
+  memory when it is 0) and `max_connections` from
+  `system.server_settings`, `parts_to_throw_insert` from
+  `system.merge_tree_settings`. Each value is one scalar subquery, so a
+  metric an older server lacks is `NULL`, not an error. The running
+  count leaves out the dashboard's own query (the metric counts it).
+- **Queries** leaves out its own query by `queryID()`, shows progress as
+  `read_rows` of `total_rows_approx` where the server knows it, and the
+  query's first line beside all of it. Kill is `KILL QUERY WHERE
+  query_id = … SYNC`, so the answer says whether it stopped
+  (`finished`); it is a row action that writes, so it asks first, says
+  so on a production connection and isn't offered read-only.
+- **Kill the mutation** fits the row action model (`KILL MUTATION WHERE
+  database = … AND table = … AND mutation_id = …`), so it is here, not
+  in 39.5.
+- **Replication and Queue appear only when the server has
+  `Replicated…` tables**, as MySQL's Replication appears only on a
+  replica; that is read from `system.tables`, since `system.replicas`
+  asks Keeper. For the same reason the replicas page leaves out
+  `total_replicas`, `active_replicas`, `log_max_index` and
+  `log_pointer`, which ClickHouse documents as the costly columns.
+- **Tables and Parts** add up active parts by partition; Parts lists
+  the 50 partitions with the most, against the server's default
+  `parts_to_delay_insert` and `parts_to_throw_insert` (a table's own
+  settings are not read).
+- **Recent** is the last hour of `system.query_log`: failures and
+  queries of a second or more, initial queries only.
+- In ClickHouse an alias is visible in the whole query, so a column
+  given an expression under its own name (`… AS query`) shadows the
+  column elsewhere: the full query is read as `p.query`, and the
+  subquery's columns are named apart from the pages'.
+
+Tried on 25.8, single node, and on a throwaway server with Keeper, a
+replicated table and a failing mutation. Not tried: older servers (a
+column one lacks fails its page with the server's error), clusters,
+ClickHouse Cloud.
 
 ### 2026-12-23 — Schema diff: indexes compared and written as defined
 

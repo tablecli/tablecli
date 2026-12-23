@@ -644,7 +644,7 @@ of the connection in use, in a tab of its own named after it (asking
 again shows that tab). It is also the first row under a connection in
 the catalog (`Enter`, a double-click), in the connection's actions menu
 (`m`, a right-click), `:dashboard` and `F10`. Postgres, MySQL and
-MariaDB, SQLite, DuckDB and Files connections have one.
+MariaDB, ClickHouse, SQLite, DuckDB and Files connections have one.
 
 - **Pages** are labels in the results pane's strip: a click, `J`/`K` or
   the wheel switches. The editor holds the page's SQL: copy it, change
@@ -712,6 +712,32 @@ Maintenance. A user without the `PROCESS` privilege sees only its own
 sessions, and Sessions says so; Locks needs it too. With the performance
 schema off (MariaDB's default), Queries says how to turn it on, and so
 does Locks on MySQL, which keeps its lock waits there.
+
+**ClickHouse:** from the `system` tables. Overview (version, uptime,
+queries running of `max_concurrent_queries`; queries, failed queries,
+rows and bytes selected and inserted per second; memory in use of the
+server's limit; connections of `max_connections`; merges and mutations
+running; the most active parts in one partition, of
+`parts_to_throw_insert`; delayed inserts; the data in MergeTree tables;
+with replicated tables, the largest replica delay and the queue), Queries
+(what runs now, the longest first, without the dashboard's own: user,
+seconds, rows and bytes read, progress where the server knows the rows
+it will read, memory, the query's first line and all of it; kill the
+query, `KILL QUERY … SYNC`), Merges (merges and the parts mutations
+rewrite: progress, size, rows), Mutations (those not done, with the
+parts left and why the last attempt failed; kill the mutation), Tables
+(by size on disk: rows, parts, partitions, the most parts in one
+partition, compression ratio), Parts (the 50 partitions with the most
+active parts, marked where inserts are delayed or refused at the
+server's default thresholds), Replication and Queue (only when the
+server has replicated tables: read-only replicas, queue sizes, delay,
+Keeper and queue errors; the replication queue with its tries and
+errors), Disks (free and total) and Recent (queries of the last hour
+that failed or took a second or more, from `system.query_log`). A page
+whose table your user can't read says so with the server's reason, and
+the others still work; the Overview leaves what it can't read empty and
+says so. A server without `system.query_log` (not configured, or not
+flushed yet) gets a note on Recent saying why. No maintenance page yet.
 
 **SQLite:** about the `main` database's file: Overview (what Database
 info in the catalog shows: file, size, pages, free pages, page size,

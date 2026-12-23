@@ -765,3 +765,225 @@ async fn structure_of_tables_views_and_dictionaries() {
         .await
         .expect("cleanup");
 }
+
+/// The page named `name` of `conn`'s dashboard.
+async fn dashboard_page(conn: &Arc<dyn Connection>, name: &str) -> tablecli_core::dashboard::Page {
+    conn.dashboard()
+        .await
+        .expect("pages")
+        .expect("a dashboard")
+        .pages
+        .into_iter()
+        .find(|p| p.name == name)
+        .unwrap_or_else(|| panic!("no page {name}"))
+}
+
+/// The rows of a rows page, read as the dashboard reads them; the row
+/// whose column `column` satisfies `pred`, if one does, waiting up to
+/// `wait` for it.
+async fn row_where(
+    conn: &Arc<dyn Connection>,
+    page: &tablecli_core::dashboard::Page,
+    column: &str,
+    pred: impl Fn(&Value) -> bool,
+    wait: Duration,
+) -> Option<(Vec<Column>, Vec<Value>)> {
+    let sql = page.sql().expect("a query");
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let (_, cols, rows) = run(conn, sql, None).await.expect(sql);
+        let i = cols.iter().position(|c| c.name == column).expect(column);
+        if let Some(row) = rows.into_iter().find(|r| pred(&r[i])) {
+            return Some((cols, row));
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// The value of `column` in `row`.
+fn cell<'a>(cols: &[Column], row: &'a [Value], column: &str) -> &'a Value {
+    &row[cols.iter().position(|c| c.name == column).expect(column)]
+}
+
+/// A long query shows on Queries with its progress, the dashboard's own
+/// doesn't, and Kill stops it; a mutation that keeps failing shows on
+/// Mutations with its reason and Kill removes it; a user who may read
+/// only some system tables gets notes for the others.
+#[tokio::test]
+async fn dashboard_running_queries_mutations_and_a_limited_user() {
+    use tablecli_core::dashboard::Content;
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let conn = connect_url(&db.url, false).await;
+    // The dashboard's connection is one of its own.
+    let dash = connect_url(&db.url, false).await;
+
+    // A query of about a minute that knows how many rows it will read.
+    let marker = format!("tablecli_dash_{}", std::process::id());
+    let long = format!(
+        "SELECT sleepEachRow(0.5), '{marker}'\nFROM numbers(120)\nSETTINGS max_block_size = 1"
+    );
+    let runner = {
+        let conn = conn.clone();
+        tokio::spawn(async move { run(&conn, &long, None).await.map(|_| ()) })
+    };
+    let queries = dashboard_page(&dash, "Queries").await;
+    let (cols, row) = row_where(
+        &dash,
+        &queries,
+        "full_query",
+        |v| v.to_string().contains(&marker),
+        Duration::from_secs(20),
+    )
+    .await
+    .expect("the long query is listed");
+    assert_eq!(cell(&cols, &row, "total_rows_approx").to_string(), "120");
+    assert!(!matches!(cell(&cols, &row, "progress_pct"), Value::Null));
+    // Its first line, and all of it.
+    assert_eq!(
+        cell(&cols, &row, "query").to_string(),
+        format!("SELECT sleepEachRow(0.5), '{marker}'")
+    );
+    assert!(
+        cell(&cols, &row, "full_query")
+            .to_string()
+            .ends_with("SETTINGS max_block_size = 1")
+    );
+    // Not the dashboard's own query.
+    assert!(
+        row_where(
+            &dash,
+            &queries,
+            "full_query",
+            |v| v.to_string().contains("FROM system.processes"),
+            Duration::ZERO,
+        )
+        .await
+        .is_none()
+    );
+    let Content::Rows(rows) = &queries.content else {
+        panic!("rows");
+    };
+    let kill = rows.actions[0]
+        .statement_for(tablecli_core::Dialect::ClickHouse, &cols, &row)
+        .expect("statement");
+    let (_, _, said) = run(&dash, &kill, None).await.expect(&kill);
+    assert_eq!(said[0][0], Value::text("finished"), "{said:?}");
+    let outcome = tokio::time::timeout(Duration::from_secs(20), runner)
+        .await
+        .expect("stopped")
+        .expect("task");
+    assert!(outcome.is_err(), "the long query was killed");
+
+    // A mutation that fails on every part.
+    let name = format!("tablecli_dash_{}", std::process::id());
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {name}"),
+        format!("CREATE DATABASE {name}"),
+        format!("CREATE TABLE {name}.t (x UInt32, y UInt32) ENGINE = MergeTree ORDER BY x"),
+        format!("INSERT INTO {name}.t SELECT number, number FROM numbers(1000)"),
+        format!("ALTER TABLE {name}.t UPDATE y = y + throwIf(x >= 0) WHERE 1"),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let mutations = dashboard_page(&dash, "Mutations").await;
+    let (cols, row) = row_where(
+        &dash,
+        &mutations,
+        "latest_fail_reason",
+        |v| v.to_string().contains("throwIf"),
+        Duration::from_secs(30),
+    )
+    .await
+    .expect("the failing mutation with its reason");
+    assert_eq!(cell(&cols, &row, "database"), &Value::text(name.as_str()));
+    let Content::Rows(rows) = &mutations.content else {
+        panic!("rows");
+    };
+    let kill = rows.actions[0]
+        .statement_for(tablecli_core::Dialect::ClickHouse, &cols, &row)
+        .expect("statement");
+    run(&dash, &kill, None).await.expect(&kill);
+    assert!(
+        row_where(
+            &dash,
+            &mutations,
+            "database",
+            |v| v.to_string() == name,
+            Duration::ZERO,
+        )
+        .await
+        .is_none(),
+        "killed"
+    );
+    // The table shows among the tables and their parts.
+    let tables = dashboard_page(&dash, "Tables").await;
+    let (cols, row) = row_where(
+        &dash,
+        &tables,
+        "database",
+        |v| v.to_string() == name,
+        Duration::ZERO,
+    )
+    .await
+    .expect("the table");
+    assert_eq!(cell(&cols, &row, "rows").to_string(), "1000");
+
+    // A user who may read system.processes only: notes for the rest, with
+    // the server's reason, and an overview that reads what it may.
+    let user = format!("tablecli_limited_{}", std::process::id());
+    for sql in [
+        // The query log exists only after its first flush: then it is
+        // refused, not missing.
+        "SYSTEM FLUSH LOGS".to_owned(),
+        format!("DROP USER IF EXISTS {user}"),
+        format!("CREATE USER {user} IDENTIFIED WITH plaintext_password BY 'limited'"),
+        format!("GRANT SELECT ON system.processes TO {user}"),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    let mut u = tablecli_core::ServerUrl::parse(&db.url).expect("url");
+    let url = format!(
+        "clickhouse://{user}:limited@{}:{}/default",
+        u.host.take().unwrap_or_default(),
+        u.port.unwrap_or(8123)
+    );
+    let limited = connect_url(&url, false).await;
+    let pages = limited
+        .dashboard()
+        .await
+        .expect("pages")
+        .expect("a dashboard");
+    for p in &pages.pages {
+        match (p.name.as_str(), &p.content) {
+            ("Queries", Content::Rows(_)) | ("Overview", Content::Figures(_)) => {}
+            (_, Content::Note(note)) => {
+                assert!(note.contains("ACCESS_DENIED"), "{}: {note}", p.name);
+            }
+            (name, other) => panic!("{name}: {other:?}"),
+        }
+        if let Some(sql) = p.sql() {
+            run(&limited, sql, None)
+                .await
+                .unwrap_or_else(|e| panic!("{}: {e}", p.name));
+        }
+    }
+    let overview = pages
+        .pages
+        .iter()
+        .find(|p| p.name == "Overview")
+        .expect("overview");
+    assert!(
+        overview.about.contains("system.metrics"),
+        "{}",
+        overview.about
+    );
+
+    for sql in [format!("DROP USER {user}"), format!("DROP DATABASE {name}")] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+}
