@@ -819,7 +819,8 @@ impl PaneView for DiffView {
             KeyCode::PageUp => self.move_by(-page),
             KeyCode::Home | KeyCode::Char('g') => self.move_by(isize::MIN / 2),
             KeyCode::End | KeyCode::Char('G') => self.move_by(isize::MAX / 2),
-            KeyCode::Tab => self.switch_side(),
+            // Two sides: Shift+Tab, the way back, is the same switch.
+            KeyCode::Tab | KeyCode::BackTab => self.switch_side(),
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => self.on_detail = true,
             KeyCode::Left | KeyCode::Char('h') => self.on_detail = false,
             KeyCode::Char('u') => self.toggle_unchanged(),

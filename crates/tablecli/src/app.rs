@@ -40,6 +40,15 @@ impl Focus {
             Self::Results => Self::Editor,
         }
     }
+
+    /// The pane before this one: [`Focus::next`] backwards.
+    fn prev(self, catalog_visible: bool) -> Self {
+        match self {
+            Self::Results => Self::Editor,
+            Self::Editor if catalog_visible => Self::Catalog,
+            Self::Editor | Self::Catalog => Self::Results,
+        }
+    }
 }
 
 /// A connection the app knows about: a saved profile or an ad-hoc target,
@@ -2170,7 +2179,9 @@ impl App {
             {
                 return self.tabs[self.tab].editor.indent_lines(true);
             }
-            KeyCode::BackTab => return self.cycle_focus(),
+            // Shift+Tab goes back a pane in every mode (Tab, while typing,
+            // indents).
+            KeyCode::BackTab => return self.cycle_focus_back(),
             // The command palette, from any pane when not typing.
             KeyCode::Char(':') if !self.is_inserting() && key.modifiers.is_empty() => {
                 return self.open_palette();
@@ -2764,9 +2775,14 @@ impl App {
         }
     }
 
-    fn cycle_focus(&mut self) {
+    pub(crate) fn cycle_focus(&mut self) {
         let next = self.focus.next(self.show_catalog);
         self.set_focus(next);
+    }
+
+    pub(crate) fn cycle_focus_back(&mut self) {
+        let prev = self.focus.prev(self.show_catalog);
+        self.set_focus(prev);
     }
 
     /// `z`: the focused pane fills the window, or the layout comes back.

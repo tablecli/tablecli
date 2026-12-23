@@ -1353,6 +1353,93 @@ fn find_go_to_line_comment_and_indent() {
     );
 }
 
+#[test]
+fn tab_goes_to_the_next_pane_and_shift_tab_to_the_previous() {
+    use Focus::{Catalog, Editor, Results};
+    for catalog in [true, false] {
+        let mut h = Harness::new(110, 30);
+        h.app.dismiss_overlays();
+        let panes: &[Focus] = if catalog {
+            &[Catalog, Editor, Results]
+        } else {
+            &[Editor, Results]
+        };
+        let n = panes.len();
+        for (i, &from) in panes.iter().enumerate() {
+            for (code, mods, to) in [
+                (KeyCode::Tab, KeyModifiers::NONE, panes[(i + 1) % n]),
+                (
+                    KeyCode::BackTab,
+                    KeyModifiers::SHIFT,
+                    panes[(i + n - 1) % n],
+                ),
+            ] {
+                // NORMAL mode.
+                h.app.set_focus(from);
+                h.app.show_catalog = catalog;
+                h.app.insert = false;
+                h.key_mod(code, mods);
+                assert_eq!(h.app.focus, to, "{code:?} from {from:?}, catalog {catalog}");
+            }
+        }
+        // INSERT, nothing selected: Shift+Tab goes back a pane, Tab indents.
+        h.app.set_focus(Editor);
+        h.app.show_catalog = catalog;
+        h.app.tabs[0].editor.set_text("");
+        assert!(h.app.is_inserting());
+        h.key(KeyCode::Tab);
+        assert_eq!(h.app.focus, Editor, "Tab types");
+        assert!(!h.app.tabs[0].editor.text().is_empty(), "Tab indents");
+        h.key_mod(KeyCode::BackTab, KeyModifiers::SHIFT);
+        let back = if catalog { Catalog } else { Results };
+        assert_eq!(
+            h.app.focus, back,
+            "Shift+Tab while typing, catalog {catalog}"
+        );
+    }
+}
+
+#[test]
+fn modeless_shift_tab_goes_to_the_previous_pane_from_the_editor() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    modeless(&mut h);
+    h.app.set_focus(Focus::Editor);
+    h.key_mod(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_eq!(h.app.focus, Focus::Catalog);
+    h.key_mod(KeyCode::BackTab, KeyModifiers::SHIFT);
+    assert_eq!(h.app.focus, Focus::Results);
+    h.key(KeyCode::Tab);
+    assert_eq!(h.app.focus, Focus::Catalog);
+    h.key(KeyCode::Tab);
+    assert_eq!(h.app.focus, Focus::Editor);
+}
+
+#[test]
+fn pane_cycling_can_be_bound() {
+    let mut h = Harness::new(110, 30);
+    h.app.dismiss_overlays();
+    let mut keys = BTreeMap::new();
+    keys.insert(
+        "prev_pane".into(),
+        tablecli_store::KeyList::One("ctrl+p".into()),
+    );
+    keys.insert(
+        "next_pane".into(),
+        tablecli_store::KeyList::One("ctrl+n".into()),
+    );
+    let (map, errors) =
+        crate::keymap::Keymap::from_settings(&keys, tablecli_store::KeyPreset::Default);
+    assert!(errors.is_empty(), "{errors:?}");
+    h.app.keymap = map;
+    h.app.set_focus(Focus::Results);
+    h.key_mod(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.focus, Focus::Editor);
+    h.app.insert = false;
+    h.key_mod(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    assert_eq!(h.app.focus, Focus::Results);
+}
+
 // ----- about ---------------------------------------------------------------------
 
 #[test]

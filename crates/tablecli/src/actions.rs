@@ -75,6 +75,10 @@ pub(crate) enum Action {
     FocusCatalog,
     FocusEditor,
     FocusResults,
+    /// The next pane (catalog → editor → results), `Tab`.
+    NextPane,
+    /// The previous pane, `Shift+Tab`.
+    PrevPane,
     ToggleCatalog,
     ToggleZoom,
     NewTab,
@@ -670,6 +674,8 @@ pub(crate) static ACTIONS: &[ActionInfo] = &[
     a(A::FocusCatalog, S::Global, "1", "Focus catalog", false),
     a(A::FocusEditor, S::Global, "2", "Focus editor", false),
     a(A::FocusResults, S::Global, "3", "Focus results", false),
+    a(A::NextPane, S::Global, "Tab", "Next pane", false),
+    a(A::PrevPane, S::Global, "⇧Tab", "Previous pane", false),
     a(
         A::ToggleCatalog,
         S::Global,
@@ -900,6 +906,8 @@ impl App {
             A::FocusCatalog => self.set_focus(Focus::Catalog),
             A::FocusEditor => self.set_focus(Focus::Editor),
             A::FocusResults => self.set_focus(Focus::Results),
+            A::NextPane => self.cycle_focus(),
+            A::PrevPane => self.cycle_focus_back(),
             A::ToggleCatalog => self.toggle_catalog(),
             A::ToggleZoom => self.toggle_zoom(),
             A::ReopenTab => self.reopen_tab(),

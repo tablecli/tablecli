@@ -91,7 +91,7 @@ fn a_terminal_wider_than_1191_columns_draws_its_status_bar() {
     let last: String = (0..2_000).map(|x| buf[(x, 19)].symbol()).collect();
     assert!(last.contains("xxxx"), "{}", last.trim_end());
     assert!(
-        last.contains("Next pane"),
+        last.contains("Prev pane"),
         "the hints too: {}",
         last.trim_end()
     );

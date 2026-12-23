@@ -821,7 +821,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                     Some(crate::actions::Action::Run),
                 ),
                 ("F4", "Format", Some(crate::actions::Action::FormatSql)),
-                ("⇧Tab", "Next pane", None),
+                ("⇧Tab", "Prev pane", None),
                 ("F1", "Keys", Some(crate::actions::Action::Keys)),
             ]
         } else if inserting {
@@ -832,7 +832,7 @@ fn draw_status(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                     "Run",
                     Some(crate::actions::Action::Run),
                 ),
-                ("⇧Tab", "Next pane", None),
+                ("⇧Tab", "Prev pane", None),
             ]
         } else {
             let mut hints: Vec<_> = crate::actions::hints(app.scope())

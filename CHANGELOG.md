@@ -53,6 +53,11 @@ new entries go at its top as `### date — title`.
 
 ### Changed
 
+- **`Shift+Tab` goes to the previous pane**, in every mode (it went to
+  the next one, as `Tab` does). While typing, `Tab` still indents and
+  `Shift+Tab` still dedents a selection; to reach the results from the
+  editor, `Esc` then `Tab` (or `3`). `next_pane` and `prev_pane` can be
+  bound in `[keys]`.
 - **A ClickHouse table's rows are not edited by its primary key**, which
   doesn't make rows unique (many rows can share one): editing says so
   instead of sending an `UPDATE` that could change many rows. The facts
@@ -390,6 +395,27 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-23 — Shift+Tab goes to the previous pane
+
+`Tab` moved focus to the next pane (catalog → editor → results) and
+`Shift+Tab` did the same, so one key repeated another and there was no
+way back a pane. `Shift+Tab` now goes to the previous pane, as it does
+in browsers, forms and other terminal programs, in NORMAL and INSERT
+mode and with the modeless keys.
+
+- While typing, `Tab` stays indentation and `Shift+Tab` with a
+  selection still dedents. Without a selection it goes to the previous
+  pane: the catalog, or the results when the catalog is hidden.
+- The cost: from the editor while typing, the results were one
+  `Shift+Tab` away; now they are `Esc` then `Tab` (or `3` from NORMAL,
+  `Alt+3` and `F4` from anywhere). The INSERT hint says `⇧Tab Prev pane`.
+- Pane cycling has action names, `next_pane` (`Tab`) and `prev_pane`
+  (`Shift+Tab`), so it can be bound to other keys and shows in the `?`
+  menu.
+- On the schema diff page `Tab` switches between the list and the
+  details; with two sides `Shift+Tab` does the same switch instead of
+  leaving the pane.
 
 ### 2026-12-23 — Schema diff: indexes compared and written as defined
 

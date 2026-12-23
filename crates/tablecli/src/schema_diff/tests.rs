@@ -170,6 +170,17 @@ async fn diff_of_two_sqlite_databases_in_the_app() {
     assert!(screen.contains("Alike on both sides."), "{screen}");
     s.key(KeyCode::Esc);
     assert!(s.screen().contains("~ users"), "Esc clears the filter");
+    // Tab and Shift+Tab switch between the list and the details; the
+    // keys stay on the page.
+    for k in [
+        KeyCode::Tab,
+        KeyCode::BackTab,
+        KeyCode::BackTab,
+        KeyCode::Tab,
+    ] {
+        s.key(k);
+        assert_eq!(s.app.focus, Focus::Results, "{k:?}");
+    }
     // `?` lists the page's keys first.
     s.key(KeyCode::Char('?'));
     let keys = s.screen();
