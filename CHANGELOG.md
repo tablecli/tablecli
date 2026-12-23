@@ -338,6 +338,19 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-23 — Plan: ClickHouse, past experimental (milestone 39)
+
+The ClickHouse adapter was tried by hand on a table of three million
+rows with every kind of column, and its plan,
+[milestone-39.md](docs/plans/milestone-39.md), is what that showed. The
+data path holds: every type is shown correctly, a large table opens and
+counts in milliseconds, cancel stops the query on the server. What a
+ClickHouse user looks at every day is missing: the structure page names
+columns and nothing else (no engine, keys, parts or sizes), there is no
+dashboard, the plan is plain text, and a server error is printed as raw
+JSON. It is put ahead of MongoDB writing because tablecli is not to be
+shown to ClickHouse users as it is.
+
 ### 2026-12-23 — Release 0.3.4 waits for schema diff in the app
 
 The version is set and its checks passed, and the tag is not made yet:

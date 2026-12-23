@@ -342,6 +342,11 @@ After release 0.3.2; each gets its own plan when its turn comes.
   of [milestone-34.md](milestone-34.md); reading (34) is done. Put ahead
   of schema diff, which was numbered first: a new kind of database
   brings new readers.
+- **ClickHouse, past experimental** ([milestone 39](milestone-39.md)):
+  errors as the server wrote them, a structure page with engine, keys,
+  parts and sizes, a dashboard of queries, merges, mutations and
+  replication, the plan as a tree, maintenance. Before any post to
+  ClickHouse users, and ahead of MongoDB writing for that reason.
 - **Redis and Valkey**, after MongoDB, on the same change to how the app
   writes its statements: keys as a tree, a key opened as rows by its
   type, commands in the editor, a dashboard from `INFO`, the slow log and
