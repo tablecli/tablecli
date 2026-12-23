@@ -505,3 +505,65 @@ async fn a_schema_diff_script_makes_one_database_the_other() {
     }
     assert!(diff(&snapshot("main").await, &right).is_empty());
 }
+
+/// A schema diff's side read off SQLite: `main` and an attached database
+/// found by name, their tables read with their structure, and the two
+/// compared.
+#[tokio::test]
+async fn schema_diff_sides_of_attached_databases() {
+    use std::sync::atomic::AtomicBool;
+    use tablecli_core::Dialect;
+    use tablecli_core::schema_diff::{Status, diff, find_schema, only_schema, read_snapshot};
+    let conn = open(":memory:").await;
+    for sql in [
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL)",
+        "CREATE TABLE legacy (id INTEGER)",
+        "ATTACH ':memory:' AS next",
+        "CREATE TABLE next.users (id INTEGER PRIMARY KEY, email TEXT, name TEXT)",
+        "CREATE INDEX next.users_name ON users(name)",
+        "CREATE TABLE next.audit (at TEXT)",
+    ] {
+        run(&conn, sql, None).await.expect(sql);
+    }
+    let d = Dialect::Sqlite;
+    let main = find_schema(conn.as_ref(), d, "main").await.expect("main");
+    let next = find_schema(conn.as_ref(), d, "NEXT")
+        .await
+        .expect("case folded");
+    assert_eq!(next.find(ObjectKind::Database), Some("next"));
+    let e = find_schema(conn.as_ref(), d, "nope")
+        .await
+        .expect_err("unknown");
+    assert!(e.to_string().contains("there are: main, next"), "{e}");
+    let e = only_schema(conn.as_ref()).await.expect_err("two");
+    assert!(e.to_string().contains("main, next"), "{e}");
+    let never = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let left = read_snapshot(conn.as_ref(), d, &main, &never, |a, b| seen.push((a, b)))
+        .await
+        .expect("main read");
+    assert_eq!(seen, [(0, 2), (1, 2), (2, 2)]);
+    assert!(left.problems.is_empty());
+    let right = read_snapshot(conn.as_ref(), d, &next, &never, |_, _| {})
+        .await
+        .expect("next read");
+    assert_eq!(left.snapshot.schema, "main");
+    assert_eq!(right.snapshot.schema, "next");
+    let out = diff(&left.snapshot, &right.snapshot);
+    let marks: Vec<(&str, Status)> = out
+        .tables
+        .iter()
+        .map(|t| (t.name.as_str(), t.status()))
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("audit", Status::Added),
+            ("legacy", Status::Removed),
+            ("users", Status::Changed)
+        ]
+    );
+    let users = out.table("users").expect("users");
+    assert_eq!(users.changes.columns.len(), 2, "{:?}", users.changes);
+    assert_eq!(users.changes.indexes.len(), 1);
+}

@@ -1307,3 +1307,55 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
     left_schema.drop().await;
     right_schema.drop().await;
 }
+
+/// Two schemas read as a schema diff's sides: found by name, their tables
+/// read with progress, a foreign key to the schema's own table compared as
+/// the same key on both sides.
+#[tokio::test]
+async fn schema_diff_sides_are_read_by_name() {
+    use std::sync::atomic::AtomicBool;
+    use tablecli_core::schema_diff::{diff, find_schema, read_snapshot};
+    let Some((_db, conn)) = connect().await else {
+        return;
+    };
+    let a = Schema::new(&conn, "sda").await;
+    let b = Schema::new(&conn, "sdb").await;
+    for s in [&a.name, &b.name] {
+        for sql in [
+            format!("CREATE TABLE {s}.customers (id int PRIMARY KEY, name text)"),
+            format!(
+                "CREATE TABLE {s}.orders (id int PRIMARY KEY, customer int REFERENCES {s}.customers)"
+            ),
+        ] {
+            run(&conn, &sql, None).await.expect(&sql);
+        }
+    }
+    let sql = format!("ALTER TABLE {}.customers ADD COLUMN email text", b.name);
+    run(&conn, &sql, None).await.expect(&sql);
+    let d = tablecli_core::Dialect::Postgres;
+    let never = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let left_at = find_schema(conn.as_ref(), d, &a.name).await.expect("left");
+    let left = read_snapshot(conn.as_ref(), d, &left_at, &never, |n, m| seen.push((n, m)))
+        .await
+        .expect("left read");
+    let right_at = find_schema(conn.as_ref(), d, &b.name).await.expect("right");
+    let right = read_snapshot(conn.as_ref(), d, &right_at, &never, |_, _| {})
+        .await
+        .expect("right read");
+    assert_eq!(seen.last(), Some(&(2, 2)));
+    let out = diff(&left.snapshot, &right.snapshot);
+    assert_eq!(out.tables.len(), 1, "{:?}", diff_lines(&out));
+    assert_eq!(out.tables[0].name, "customers");
+    assert_eq!(
+        out.unchanged,
+        ["orders"],
+        "the key says the same on both sides"
+    );
+    let e = find_schema(conn.as_ref(), d, "tablecli_no_such_schema")
+        .await
+        .expect_err("unknown");
+    assert!(e.to_string().contains("public"), "{e}");
+    a.drop().await;
+    b.drop().await;
+}

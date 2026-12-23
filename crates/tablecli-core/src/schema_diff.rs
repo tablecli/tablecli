@@ -29,8 +29,10 @@
 //!
 //! [`table_info`]: crate::table_info
 
+mod read;
 mod script;
 
+pub use read::{SnapshotRead, find_schema, only_schema, read_snapshot};
 pub use script::{NoScript, Script, Step, StepCounts, StepKind, script};
 
 use std::collections::BTreeMap;

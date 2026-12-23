@@ -350,6 +350,27 @@ columns and nothing else (no engine, keys, parts or sizes), there is no
 dashboard, the plan is plain text, and a server error is printed as raw
 JSON. It is put ahead of MongoDB writing because tablecli is not to be
 shown to ClickHouse users as it is.
+### 2026-12-23 — Schema diff: reading a side (33.3)
+
+`schema_diff::find_schema`, `only_schema` and `read_snapshot` in core
+read one side of a comparison from any `Connection`: where a schema
+named by the user is in the catalog, then its tables (as the ER diagram
+lists them) and `table_info` for each. The page (33.4) runs them off the
+UI thread.
+
+- A "schema" is the catalog level that holds tables: a Postgres schema,
+  a MySQL database, a SQLite database (`main` or an attached one), a
+  DuckDB schema. A name is matched exactly, else ignoring case when only
+  one matches. Where databases hold schemas (DuckDB, SQL Server) a side
+  may be `database.schema`, or a bare schema name found one level down
+  when only one database has it; a database with one schema stands for
+  it. An unknown or ambiguous name is an error listing what there is.
+- A table whose structure can't be read is listed with its error, and
+  the rest are read: one table without privileges doesn't lose the
+  comparison. Progress is reported before each table; a flag looked at
+  between tables cancels the read.
+- Tests on a fake catalog, on SQLite (`main` against an attached
+  database) and on the Postgres test container (two schemas).
 
 ### 2026-12-23 — Release 0.3.4 waits for schema diff in the app
 
