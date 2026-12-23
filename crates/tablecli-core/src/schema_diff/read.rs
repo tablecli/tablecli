@@ -40,25 +40,40 @@ fn databases_hold_schemas(dialect: Dialect) -> bool {
     matches!(dialect, Dialect::DuckDb | Dialect::SqlServer)
 }
 
-/// The non-system schemas inside `db` (empty where a database holds its
-/// tables itself).
-async fn schemas_in(conn: &dyn Connection, db: &ObjectPath) -> Result<Vec<String>> {
+/// The schemas inside `db`, system ones included (empty where a database
+/// holds its tables itself).
+async fn schemas_in(conn: &dyn Connection, db: &ObjectPath) -> Result<Vec<CatalogEntry>> {
     Ok(conn
         .children(db)
         .await?
         .into_iter()
-        .filter(|e| e.kind == ObjectKind::Schema && !is_system(e))
-        .map(|e| e.name)
+        .filter(|e| e.kind == ObjectKind::Schema)
         .collect())
 }
 
-/// A database that holds schemas stands for its only (non-system) one;
-/// one that holds tables is itself.
+/// Whether `db` has a schema named `name` (a system one too: it was named).
+async fn has_schema(conn: &dyn Connection, db: &ObjectPath, name: &str) -> Result<bool> {
+    Ok(schemas_in(conn, db).await?.iter().any(|e| e.name == name))
+}
+
+/// A schema that holds the user's tables: not a system one, but `main`
+/// even so (DuckDB marks its default schema internal).
+fn user_schema(e: &CatalogEntry) -> bool {
+    !is_system(e) || e.name == "main"
+}
+
+/// A database that holds schemas stands for its only user schema
+/// ([`user_schema`]); one that holds tables is itself.
 async fn settle(conn: &dyn Connection, path: ObjectPath, shown: &str) -> Result<ObjectPath> {
     if path.last().map(|s| s.kind) != Some(ObjectKind::Database) {
         return Ok(path);
     }
-    let schemas = schemas_in(conn, &path).await?;
+    let schemas: Vec<String> = schemas_in(conn, &path)
+        .await?
+        .into_iter()
+        .filter(user_schema)
+        .map(|e| e.name)
+        .collect();
     match schemas.as_slice() {
         [] => Ok(path),
         [only] => Ok(path.child(ObjectKind::Schema, only)),
@@ -109,7 +124,7 @@ pub async fn find_schema(
             let (db, schema) = (&name[..i], &name[i + 1..]);
             if let Some(d) = databases.iter().find(|d| d.name == db) {
                 let path = ObjectPath::root().child(ObjectKind::Database, &d.name);
-                if schemas_in(conn, &path).await?.iter().any(|s| s == schema) {
+                if has_schema(conn, &path, schema).await? {
                     return Ok(path.child(ObjectKind::Schema, schema));
                 }
             }
@@ -117,7 +132,7 @@ pub async fn find_schema(
         let mut found = Vec::new();
         for d in &databases {
             let path = ObjectPath::root().child(ObjectKind::Database, &d.name);
-            if schemas_in(conn, &path).await?.iter().any(|s| s == name) {
+            if has_schema(conn, &path, name).await? {
                 found.push(path.child(ObjectKind::Schema, name));
             }
         }
@@ -237,10 +252,11 @@ mod tests {
 
         async fn children(&self, parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
             let names: &[&str] = match parent.segments() {
-                [] => &["memory", "other", "solo"],
+                [] => &["memory", "other", "solo", "duck"],
                 [d] if d.name == "memory" => &["main", "sales"],
                 [d] if d.name == "other" => &["main"],
-                [d] if d.name == "solo" => &["only"],
+                [d] if d.name == "solo" => &["only", "information_schema"],
+                [d] if d.name == "duck" => &["main", "information_schema"],
                 _ => &[],
             };
             let kind = if parent.is_root() {
@@ -248,9 +264,17 @@ mod tests {
             } else {
                 ObjectKind::Schema
             };
+            // As DuckDB lists them: its default `main` is internal.
             Ok(names
                 .iter()
-                .map(|n| CatalogEntry::branch(kind, *n))
+                .map(|n| {
+                    let e = CatalogEntry::branch(kind, *n);
+                    if matches!(*n, "main" | "information_schema") {
+                        e.with_detail("system")
+                    } else {
+                        e
+                    }
+                })
                 .collect())
         }
     }
@@ -273,12 +297,17 @@ mod tests {
             "memory.sales"
         );
         assert_eq!(found("solo").await.expect("its only schema"), "solo.only");
+        assert_eq!(found("duck").await.expect("main counts"), "duck.main");
+        assert_eq!(
+            found("duck.information_schema").await.expect("named"),
+            "duck.information_schema"
+        );
         let e = found("main").await.expect_err("two of them").to_string();
         assert!(e.contains("memory.main, other.main"), "{e}");
         let e = found("memory").await.expect_err("two schemas").to_string();
         assert!(e.contains("main, sales"), "{e}");
         let e = found("nope").await.expect_err("unknown").to_string();
-        assert!(e.contains("there are: memory, other, solo"), "{e}");
+        assert!(e.contains("there are: memory, other, solo, duck"), "{e}");
         // Elsewhere databases hold tables: a bare name is looked for at the top only.
         let e = find_schema(&Tree, Dialect::Postgres, "sales")
             .await
@@ -286,7 +315,7 @@ mod tests {
             .to_string();
         assert!(e.starts_with("No schema named sales"), "{e}");
         let e = only_schema(&Tree).await.expect_err("three").to_string();
-        assert!(e.contains("memory, other, solo"), "{e}");
+        assert!(e.contains("memory, other, solo, duck"), "{e}");
     }
 
     #[tokio::test]

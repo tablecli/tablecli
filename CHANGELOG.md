@@ -350,6 +350,16 @@ columns and nothing else (no engine, keys, parts or sizes), there is no
 dashboard, the plan is plain text, and a server error is printed as raw
 JSON. It is put ahead of MongoDB writing because tablecli is not to be
 shown to ClickHouse users as it is.
+### 2026-12-23 — Schema diff: DuckDB's `main`, and the left side's database in the script
+
+DuckDB marks its default schema `main` internal, so the catalog shows it
+as a system schema: a database standing for its only user schema now
+counts `main` as one, and a schema named by the user is found even when
+it is a system one. A DuckDB side in an attached database (`other.main`)
+gets a script whose names carry the database (`"other"."main"."t"`,
+`script_in`): with the schema alone they named the current database's
+tables.
+
 ### 2026-12-23 — Schema diff: reading a side (33.3)
 
 `schema_diff::find_schema`, `only_schema` and `read_snapshot` in core

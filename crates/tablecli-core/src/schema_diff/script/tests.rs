@@ -673,6 +673,38 @@ fn duckdb_everything() {
     );
 }
 
+/// A DuckDB side in an attached database: every name it writes there
+/// carries the database too, so the script runs from the current one.
+#[test]
+fn duckdb_names_the_database_of_the_left_side() {
+    let s = script_in(&everything(), Dialect::DuckDb, Some("other")).expect("a script");
+    let st = steps(&s);
+    let has = |needle: &str| {
+        assert!(st.iter().any(|s| s == needle), "no {needle}: {st:#?}");
+    };
+    has(r#"RUN DROP INDEX "other"."s"."t_gone";"#);
+    has(r#"RUN ALTER TABLE "other"."s"."t" ALTER COLUMN "opt" DROP NOT NULL;"#);
+    assert!(
+        at(&st, "TABLE \"other\".\"s\".\"new_parent\"")
+            < at(&st, "TABLE \"other\".\"s\".\"new_child\"")
+    );
+    assert!(
+        st.iter()
+            .any(|s| s.contains(r#"REFERENCES "other"."s"."new_parent" ("id")"#)),
+        "{st:#?}"
+    );
+    assert!(
+        !st.iter().any(|s| s.contains(" \"s\".\"t\"")),
+        "no name without its database: {st:#?}"
+    );
+    splits_into_its_statements(&s);
+    // Without one, as before.
+    assert_eq!(
+        script_in(&everything(), Dialect::DuckDb, None),
+        script(&everything(), Dialect::DuckDb)
+    );
+}
+
 #[test]
 fn primary_keys_changed() {
     let t = |pk_cols: &[&str], name: &str| TableInfo {

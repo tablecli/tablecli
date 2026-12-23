@@ -197,6 +197,17 @@ fn notes(d: Dialect) -> &'static [&'static str] {
 /// in the left side's schema. Fails for a dialect with no scripts
 /// ([`NoScript`]): everything but Postgres, MySQL, SQLite and DuckDB.
 pub fn script(diff: &SchemaDiff, dialect: Dialect) -> Result<Script, NoScript> {
+    script_in(diff, dialect, None)
+}
+
+/// [`script`], the left side's schema being in `database` (DuckDB: an
+/// attached database that may not be the current one), which then
+/// qualifies every name the script writes in it: `"other"."main"."t"`.
+pub fn script_in(
+    diff: &SchemaDiff,
+    dialect: Dialect,
+    database: Option<&str>,
+) -> Result<Script, NoScript> {
     if !matches!(
         dialect,
         Dialect::Postgres | Dialect::MySql | Dialect::Sqlite | Dialect::DuckDb
@@ -205,6 +216,7 @@ pub fn script(diff: &SchemaDiff, dialect: Dialect) -> Result<Script, NoScript> {
     }
     let mut w = Writer {
         d: dialect,
+        database,
         schema: &diff.left_schema,
         right_schema: &diff.right_schema,
         steps: Vec::new(),
@@ -483,6 +495,8 @@ const MYSQL_RESTATES: &str = "MODIFY COLUMN restates the whole column: AUTO_INCR
 /// Builds the steps.
 struct Writer<'a> {
     d: Dialect,
+    /// The database the left side's schema is in, when it is named.
+    database: Option<&'a str>,
     /// The left side's schema, which tables are named in.
     schema: &'a str,
     /// The right side's schema, which its definitions may name.
@@ -523,12 +537,17 @@ impl Writer<'_> {
         self.d.quote_ident(s)
     }
 
-    /// `name` in the left side's schema.
+    /// `name` in the left side's schema (and its database, when named).
     fn qualified(&self, name: &str) -> String {
-        if self.schema.is_empty() {
-            self.ident(name)
-        } else {
-            format!("{}.{}", self.ident(self.schema), self.ident(name))
+        match (self.database, self.schema.is_empty()) {
+            (_, true) => self.ident(name),
+            (Some(db), false) => format!(
+                "{}.{}.{}",
+                self.ident(db),
+                self.ident(self.schema),
+                self.ident(name)
+            ),
+            (None, false) => format!("{}.{}", self.ident(self.schema), self.ident(name)),
         }
     }
 
