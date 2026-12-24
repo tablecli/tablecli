@@ -50,6 +50,9 @@ pub(crate) const SECOND_READING: Duration = Duration::from_secs(1);
 /// Rows a rows page loads at most.
 pub(crate) const MAX_ROWS: u64 = 1000;
 
+/// `m` on a page with row actions but no row (nothing running, say).
+const NO_ROW: &str = "No row to act on";
+
 /// How far back a figures page keeps its readings, for its lines.
 pub(crate) const HISTORY: Duration = Duration::from_secs(600);
 
@@ -1278,20 +1281,31 @@ impl App {
         }
     }
 
-    /// The row actions offered on the page shown: none on a read-only
-    /// connection for those that write.
+    /// The row actions offered on the page shown: none without a row to
+    /// act on (an empty page), none on a read-only connection for those
+    /// that write.
     pub(crate) fn dashboard_row_actions(&self) -> Vec<RowAction> {
+        if self.tabs[self.tab]
+            .dashboard
+            .as_deref()
+            .and_then(Dashboard::grid)
+            .is_none_or(|g| g.selected_row().is_none())
+        {
+            return Vec::new();
+        }
+        self.dashboard_page_actions()
+    }
+
+    /// The row actions of the page shown, whether or not it has rows:
+    /// none on a read-only connection for those that write.
+    fn dashboard_page_actions(&self) -> Vec<RowAction> {
         let Some(d) = self.tabs[self.tab].dashboard.as_deref() else {
             return Vec::new();
         };
         if d.grid().is_none() {
             return Vec::new();
         }
-        let read_only = self.read_only
-            || self
-                .sessions
-                .get(d.session)
-                .is_some_and(|s| s.read_only_option());
+        let read_only = self.dashboard_read_only(d);
         match d.current().map(|p| &p.spec.content) {
             Some(Content::Rows(r)) => r
                 .actions
@@ -1301,6 +1315,29 @@ impl App {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The dashboard's connection takes no writes (`--read-only` or its
+    /// option).
+    fn dashboard_read_only(&self, d: &Dashboard) -> bool {
+        self.read_only
+            || self
+                .sessions
+                .get(d.session)
+                .is_some_and(|s| s.read_only_option())
+    }
+
+    /// The page shown has row actions (any, whatever the mode) but no row
+    /// to act on.
+    fn dashboard_no_row(&self) -> bool {
+        let Some(d) = self.tabs[self.tab].dashboard.as_deref() else {
+            return false;
+        };
+        let has_actions = matches!(
+            d.current().map(|p| &p.spec.content),
+            Some(Content::Rows(r)) if !r.actions.is_empty()
+        );
+        has_actions && d.grid().is_some_and(|g| g.selected_row().is_none())
     }
 
     /// `m`, a right-click on a row: the row's actions (on an actions
@@ -1318,12 +1355,12 @@ impl App {
             ));
             return;
         }
+        if self.dashboard_no_row() {
+            self.status = Some(Outcome::Info(NO_ROW.into()));
+            return;
+        }
         if self.dashboard_row_actions().is_empty() {
-            let read_only = self.read_only
-                || self
-                    .sessions
-                    .get(d.session)
-                    .is_some_and(|s| s.read_only_option());
+            let read_only = self.dashboard_read_only(d);
             self.status = Some(Outcome::Info(if read_only {
                 "No action on this row in read-only mode".into()
             } else {
@@ -1339,6 +1376,12 @@ impl App {
         let Some(Overlay::RowActions { selected }) = &mut self.overlay else {
             return;
         };
+        if n == 0 {
+            // The row went with a reading while the menu was open.
+            self.close_overlay();
+            self.status = Some(Outcome::Info(NO_ROW.into()));
+            return;
+        }
         match key.code {
             KeyCode::Esc | KeyCode::Char('q' | 'm') => self.close_overlay(),
             KeyCode::Down | KeyCode::Char('j') => {
@@ -1384,7 +1427,7 @@ impl App {
         let dialect = s.adapter.info().dialect;
         let r = self.tabs[ti].results();
         let Some(row) = r.selected_row() else {
-            self.status = Some(Outcome::Error("No row selected".into()));
+            self.status = Some(Outcome::Info(NO_ROW.into()));
             return;
         };
         let sql = match action.statement_for(dialect, r.columns(), row) {

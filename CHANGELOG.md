@@ -87,6 +87,10 @@ new entries go at its top as `### date — title`.
 
 ### Fixed
 
+- **Dashboard: no row action on a page without rows.** The hint bar no
+  longer offers an action (such as "Kill the query") when the page has
+  no row, and `m` says "No row to act on" instead of opening a menu
+  whose actions could only fail.
 - **A statement that fails after some of its rows arrived keeps them.**
   The rows received are a page before the error's, as the headless
   output prints them before the error; before, the pane showed the
@@ -409,6 +413,21 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-24 — Row actions: none on a page without rows
+
+A dashboard page with row actions and no row (ClickHouse Queries with
+nothing else running, a Postgres or MySQL page whose rows are all
+filtered away) still showed its actions in the hint bar ("Kill the
+query (m 1)"), `m` opened the menu, and choosing an action only said
+"No row selected". The actions now depend on a row being selected, in
+the application and so for every adapter's dashboard: without one the
+hint bar shows none, and `m` says "No row to act on" without a menu,
+read-only or not (the read-only sentence, "No action on this row in
+read-only mode", is for a page that has a row). If the row goes with a
+reading while the menu is open, the next key closes the menu with the
+same sentence. The actions come back with the next reading that has a
+row.
 
 ### 2026-12-23 — Shift+Tab goes to the previous pane
 

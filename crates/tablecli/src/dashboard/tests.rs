@@ -30,6 +30,8 @@ pub(crate) struct Log {
     reads: AtomicUsize,
     /// The figures read `used` as NULL (not a number).
     pub(crate) null_used: std::sync::atomic::AtomicBool,
+    /// Sessions has no row (nothing else connected).
+    pub(crate) no_sessions: std::sync::atomic::AtomicBool,
 }
 
 impl Log {
@@ -231,7 +233,12 @@ impl Connection for FakeConn {
                     Column::new("pid", "int4"),
                     Column::new("query", "text"),
                 ]);
-                for (pid, q) in [(101, "select 1"), (202, "select pg_sleep(60)")] {
+                let rows: &[(i64, &str)] = if self.log.no_sessions.load(Ordering::SeqCst) {
+                    &[]
+                } else {
+                    &[(101, "select 1"), (202, "select pg_sleep(60)")]
+                };
+                for &(pid, q) in rows {
                     let _ = sink
                         .push(vec![Value::Int(pid), Value::Text(q.into())])
                         .await;
@@ -517,6 +524,72 @@ async fn read_only_offers_no_action_that_writes() {
     let hints = crate::ui::dashboard::row_hints(&app);
     assert_eq!(hints.len(), 1);
     assert_eq!(hints[0].1, "Look");
+}
+
+#[tokio::test]
+async fn an_empty_page_offers_no_row_action() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    adapter.log.no_sessions.store(true, Ordering::SeqCst);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    assert_eq!(app.tabs[app.tab].results().row_count(), 0);
+    assert!(app.dashboard_row_actions().is_empty());
+    // Not in the hint bar either.
+    assert!(crate::ui::dashboard::row_hints(&app).is_empty());
+    // `m` says why, without a menu.
+    app.open_row_actions();
+    assert!(app.overlay.is_none(), "{:?}", app.overlay);
+    assert!(
+        matches!(&app.status, Some(Outcome::Info(m)) if m == "No row to act on"),
+        "{:?}",
+        app.status
+    );
+    // A row comes with the next reading: the actions are back.
+    adapter.log.no_sessions.store(false, Ordering::SeqCst);
+    app.dashboard_refresh();
+    settle(&mut app, &mut rx).await;
+    assert_eq!(app.dashboard_row_actions().len(), 2);
+    assert_eq!(crate::ui::dashboard::row_hints(&app).len(), 2);
+    app.open_row_actions();
+    assert!(matches!(app.overlay, Some(Overlay::RowActions { .. })));
+    // It goes while the menu is open: a key closes the menu and says so.
+    app.close_overlay();
+    adapter.log.no_sessions.store(true, Ordering::SeqCst);
+    app.open_row_actions();
+    app.dashboard_refresh();
+    settle(&mut app, &mut rx).await;
+    app.on_overlay_key(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Enter,
+    ));
+    assert!(app.overlay.is_none(), "{:?}", app.overlay);
+    assert!(
+        matches!(&app.status, Some(Outcome::Info(m)) if m == "No row to act on"),
+        "{:?}",
+        app.status
+    );
+}
+
+#[tokio::test]
+async fn an_empty_page_in_read_only_mode_says_there_is_no_row() {
+    let adapter = fake(DashboardSupport::OwnConnection);
+    adapter.log.no_sessions.store(true, Ordering::SeqCst);
+    let (mut app, mut rx) = app_on(adapter).await;
+    app.read_only = true;
+    app.open_dashboard();
+    settle(&mut app, &mut rx).await;
+    app.perform(crate::actions::Action::ShowResult(1));
+    settle(&mut app, &mut rx).await;
+    assert!(crate::ui::dashboard::row_hints(&app).is_empty());
+    app.open_row_actions();
+    assert!(app.overlay.is_none());
+    assert!(
+        matches!(&app.status, Some(Outcome::Info(m)) if m == "No row to act on"),
+        "{:?}",
+        app.status
+    );
 }
 
 #[tokio::test]
