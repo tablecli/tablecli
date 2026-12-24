@@ -214,7 +214,7 @@ fn counter_rate(prev: Option<&Sample>, cur: Option<&Sample>, column: &str) -> Op
     let a = number(prev.get(column)?)?;
     let b = number(cur.get(column)?)?;
     let dt = cur.at.saturating_duration_since(prev.at).as_secs_f64();
-    (b >= a && dt > 0.0).then(|| (b - a) / dt)
+    (b >= a && dt > 0.0).then_some((b - a) / dt)
 }
 
 /// `▕████░░░░▏` for `fill` (0 to 1).

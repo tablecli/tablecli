@@ -222,7 +222,7 @@ impl PageState {
                     let prev = prev.filter(|_| !gap)?;
                     let (a, b) = (number(prev, &fig.column)?, number(cur, &fig.column)?);
                     let dt = cur.at.saturating_duration_since(prev.at).as_secs_f64();
-                    (b >= a && dt > 0.0).then(|| (b - a) / dt)
+                    (b >= a && dt > 0.0).then_some((b - a) / dt)
                 } else if fig.max.is_some() {
                     number(cur, &fig.column)
                 } else {

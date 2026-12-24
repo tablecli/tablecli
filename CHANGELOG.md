@@ -414,6 +414,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-24 — Two rate calculations written for the newer clippy
+
+CI installs the current stable toolchain, and the stable released this
+week has clippy flag `bool::then` with a closure that only computes a
+value (`unnecessary_lazy_evaluations` now covers it). Two lines of the
+dashboard's rate calculation did that, so CI went red on a commit that
+did not touch them. They use `then_some` now: the value is a float
+division already guarded by `dt > 0.0`, and a float division cannot
+panic, so computing it eagerly changes nothing.
+
 ### 2026-12-24 — Release 0.3.4 carries the ClickHouse dashboard
 
 0.3.4 was cut on 2026-12-23 but not tagged, and the ClickHouse
