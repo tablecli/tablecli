@@ -416,6 +416,34 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-24 — ClickHouse dashboard: Replication and Queue tested on a node that replicates
+
+Replication and Queue appear only on a server with `Replicated…`
+tables, and the test servers had none: their queries ran on empty
+system tables, and only a unit test checked that the pages appear. A
+container test now has a server that replicates:
+`tablecli_testdb::clickhouse_with_keeper()` starts the same 25.8 image
+with one more file in `config.d` (copied in before the start): the
+embedded ClickHouse Keeper with this server as its only member, the
+server's Keeper client pointed at it, a `{replica}` macro and
+`default_replica_path`/`default_replica_name`, so `ENGINE =
+ReplicatedMergeTree` takes no arguments. No second container, no
+ZooKeeper; it starts as fast as the plain one (the test takes two to
+three seconds), and creating the table is retried while Keeper comes
+up. `TABLECLI_TEST_CLICKHOUSE_KEEPER_URL` uses a server of one's own.
+The test (`dashboard_replication_on_a_node_with_keeper`) checks that
+both pages are offered, that Replication lists the table with its
+replica name, Keeper path, not read-only and no Keeper error, that
+Queue's query runs with its columns, and that the Overview's replica
+delay and queue figures are read (not `NULL`).
+
+The decision entry "ClickHouse dashboard (39.3)" says it was tried "on
+a throwaway server with Keeper, a replicated table", while the
+milestone plan said the two pages ran "on empty tables … never on a
+server that replicates". The plan now says what is true: one node with
+Keeper and one replicated table, yes (in this test); several replicas,
+a cluster, ClickHouse Cloud, no. The older entry is left as written.
+
 ### 2026-12-24 — ClickHouse Recent: `type` and `user` read as text
 
 The Recent page's `type` column is an `Enum8` in `system.query_log`, and

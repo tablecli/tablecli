@@ -987,3 +987,126 @@ async fn dashboard_running_queries_mutations_and_a_limited_user() {
         run(&conn, &sql, None).await.expect(&sql);
     }
 }
+
+/// On a node that replicates (the embedded ClickHouse Keeper, one
+/// `ReplicatedMergeTree` table): the dashboard has Replication and Queue,
+/// their queries run, Replication lists the table, and the Overview reads
+/// the replica figures.
+#[tokio::test]
+async fn dashboard_replication_on_a_node_with_keeper() {
+    use tablecli_core::dashboard::Content;
+    let Some(db) = tablecli_testdb::clickhouse_with_keeper().await else {
+        return;
+    };
+    let conn = connect_url(&db.url, false).await;
+    let name = format!("tablecli_repl_{}", std::process::id());
+    for sql in [
+        format!("DROP DATABASE IF EXISTS {name} SYNC"),
+        format!("CREATE DATABASE {name}"),
+    ] {
+        run(&conn, &sql, None).await.expect(&sql);
+    }
+    // Keeper answers a moment after the server does.
+    let create = format!(
+        "CREATE TABLE IF NOT EXISTS {name}.events (id UInt64, at DateTime) \
+         ENGINE = ReplicatedMergeTree ORDER BY id"
+    );
+    tablecli_testdb::eventually(|| run(&conn, &create, None)).await;
+    let insert = format!("INSERT INTO {name}.events SELECT number, now() FROM numbers(100)");
+    run(&conn, &insert, None).await.expect(&insert);
+
+    let dash = connect_url(&db.url, false).await;
+    let pages = dash.dashboard().await.expect("pages").expect("a dashboard");
+    let names: Vec<&str> = pages.pages.iter().map(|p| p.name.as_str()).collect();
+    assert!(
+        names.contains(&"Replication") && names.contains(&"Queue"),
+        "{names:?}"
+    );
+
+    // Replication: the table, its replica and where it is in Keeper.
+    let replication = dashboard_page(&dash, "Replication").await;
+    let (cols, row) = row_where(
+        &dash,
+        &replication,
+        "database",
+        |v| v.to_string() == name,
+        Duration::from_secs(10),
+    )
+    .await
+    .expect("the replicated table is listed");
+    for c in [
+        "database",
+        "table",
+        "is_readonly",
+        "is_session_expired",
+        "delay_seconds",
+        "queue_size",
+        "mutations_in_queue",
+        "keeper_exception",
+        "replica_name",
+        "keeper_path",
+    ] {
+        assert!(cols.iter().any(|x| x.name == c), "Replication: no {c}");
+    }
+    assert_eq!(cell(&cols, &row, "table"), &Value::text("events"));
+    assert_eq!(cell(&cols, &row, "is_readonly").to_string(), "0");
+    assert_eq!(cell(&cols, &row, "replica_name"), &Value::text("replica_1"));
+    assert_eq!(
+        cell(&cols, &row, "keeper_path"),
+        &Value::text(format!("/clickhouse/tables/{name}/events").as_str())
+    );
+    assert!(matches!(cell(&cols, &row, "keeper_exception"), Value::Null));
+
+    // Queue: its query runs; it may be empty (the replica is up to date).
+    let queue = dashboard_page(&dash, "Queue").await;
+    let sql = queue.sql().expect("a query");
+    let (_, cols, _) = run(&dash, sql, None).await.expect(sql);
+    for c in [
+        "database",
+        "table",
+        "type",
+        "create_time",
+        "last_exception",
+        "part",
+    ] {
+        assert!(cols.iter().any(|x| x.name == c), "Queue: no {c}");
+    }
+    assert!(
+        cols.iter()
+            .find(|x| x.name == "type")
+            .is_some_and(|x| x.type_name == "String"),
+        "{cols:?}"
+    );
+
+    // The Overview, with the replica figures, read (the server computes
+    // them every second or so).
+    let overview = dashboard_page(&dash, "Overview").await;
+    let Content::Figures(figures) = &overview.content else {
+        panic!("figures");
+    };
+    for c in ["replica_delay", "replica_queue"] {
+        assert!(
+            figures.figures.iter().any(|f| f.column == c),
+            "Overview: no {c}"
+        );
+    }
+    let sql = overview.sql().expect("a query");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let (_, cols, rows) = run(&dash, sql, None).await.expect(sql);
+        let read = ["replica_delay", "replica_queue"]
+            .iter()
+            .all(|c| !matches!(cell(&cols, &rows[0], c), Value::Null));
+        if read {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "replica figures not read: {cols:?} {rows:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    let drop = format!("DROP DATABASE {name} SYNC");
+    run(&conn, &drop, None).await.expect(&drop);
+}

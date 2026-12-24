@@ -310,13 +310,72 @@ pub async fn clickhouse() -> Option<TestDb> {
     if let Some(db) = from_env(VAR) {
         return Some(db);
     }
+    clickhouse_container(VAR, None).await
+}
+
+/// The configuration that makes a single ClickHouse server replicate: the
+/// embedded ClickHouse Keeper (one member, itself), the server's Keeper
+/// client pointed at it, and macros and default paths so that
+/// `ENGINE = ReplicatedMergeTree` needs no arguments.
+const CLICKHOUSE_KEEPER_XML: &str = "<clickhouse>
+    <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+        <raft_configuration>
+            <server>
+                <id>1</id>
+                <hostname>127.0.0.1</hostname>
+                <port>9234</port>
+            </server>
+        </raft_configuration>
+    </keeper_server>
+    <zookeeper>
+        <node>
+            <host>127.0.0.1</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <macros>
+        <shard>01</shard>
+        <replica>replica_1</replica>
+    </macros>
+    <default_replica_path>/clickhouse/tables/{database}/{table}</default_replica_path>
+    <default_replica_name>{replica}</default_replica_name>
+</clickhouse>
+";
+
+/// [`clickhouse`] as one node that replicates: the embedded ClickHouse
+/// Keeper runs in the server, so `ReplicatedMergeTree` tables work, each
+/// with one replica. Keeper may take a moment after start to accept a
+/// replicated table (see [`eventually`]).
+/// `TABLECLI_TEST_CLICKHOUSE_KEEPER_URL` to use your own server, which
+/// must have Keeper (or ZooKeeper) and the `{replica}` macro.
+pub async fn clickhouse_with_keeper() -> Option<TestDb> {
+    const VAR: &str = "TABLECLI_TEST_CLICKHOUSE_KEEPER_URL";
+    if let Some(db) = from_env(VAR) {
+        return Some(db);
+    }
+    clickhouse_container(VAR, Some(CLICKHOUSE_KEEPER_XML)).await
+}
+
+/// A ClickHouse container, with `config` as a file in its `config.d`.
+async fn clickhouse_container(var: &str, config: Option<&str>) -> Option<TestDb> {
     // Readiness is checked by connecting (see `eventually`).
     let image = GenericImage::new("clickhouse/clickhouse-server", "25.8-alpine")
         .with_exposed_port(8123.tcp())
         .with_env_var("CLICKHOUSE_USER", "tablecli")
         .with_env_var("CLICKHOUSE_PASSWORD", "tablecli")
         .with_env_var("CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT", "1");
-    let (c, host, port) = start("ClickHouse", VAR, image, 8123).await?;
+    let image = match config {
+        Some(xml) => image.with_copy_to(
+            "/etc/clickhouse-server/config.d/tablecli-test.xml",
+            xml.as_bytes().to_vec(),
+        ),
+        None => image,
+    };
+    let (c, host, port) = start("ClickHouse", var, image, 8123).await?;
     Some(TestDb {
         url: format!("clickhouse://tablecli:tablecli@{host}:{port}/default"),
         _container: Some(c),

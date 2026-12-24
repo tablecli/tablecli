@@ -68,13 +68,17 @@ Wrong or missing:
 - A column's own TTL (`note String TTL ts + INTERVAL 30 DAY`) is not on
   the structure page: it is only in `create_table_query`, not in
   `system.columns`.
-- The dashboard (39.3) was tried on 25.8 only, single node: the
-  Replication and Queue pages were run on empty tables (their columns
-  exist), never on a server that replicates, nor with restricted users
-  other than one granted `system.processes` alone. Not tried on older
-  servers: a missing table is a note (and empty figures on Overview),
-  but a column an older server lacks fails its page with the server's
-  error, the other pages still working.
+- The dashboard (39.3) was tried on 25.8 only. Replication and Queue
+  run in a test on a single node that replicates: the embedded
+  ClickHouse Keeper and one `ReplicatedMergeTree` table, with one
+  replica (`dashboard_replication_on_a_node_with_keeper`). They were
+  never run with several replicas, on a cluster or on ClickHouse
+  Cloud, so a replica that lags, a queue with entries and the replica
+  figures of the Overview above 0 have not been seen. Restricted users
+  were tried only as one granted `system.processes` alone. Not tried on
+  older servers: a missing table is a note (and empty figures on
+  Overview), but a column an older server lacks fails its page with
+  the server's error, the other pages still working.
 - Not checked: ClickHouse before 25.8 (`system.projections` and some
   columns of `system.data_skipping_indices` are recent; what is missing
   is listed under Not read), a user refused `system.parts` (a default
