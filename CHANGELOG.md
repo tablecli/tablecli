@@ -87,6 +87,8 @@ new entries go at its top as `### date — title`.
 
 ### Fixed
 
+- **ClickHouse dashboard, Recent: the `type` column is as wide as its
+  values.** Its type line no longer spells out the whole `Enum8(…)`.
 - **Dashboard: no row action on a page without rows.** The hint bar no
   longer offers an action (such as "Kill the query") when the page has
   no row, and `m` says "No row to act on" instead of opening a menu
@@ -413,6 +415,21 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-24 — ClickHouse Recent: `type` and `user` read as text
+
+The Recent page's `type` column is an `Enum8` in `system.query_log`, and
+the type line under a column's name printed all of it (`Enum8('QueryStart'
+= 1, 'QueryFinish' = 2, …)`), so the column was much wider than its
+values (24 characters at most). It is now read as `toString(type)`, and
+`user`, a `LowCardinality(String)`, as `CAST(user AS String)` (`toString`
+keeps it LowCardinality). The page's `WHERE` names the table's columns
+(`ql.type`), since in ClickHouse an alias is seen in the whole query. The
+other pages were looked at on 25.8: the type columns of `system.merges`,
+`system.replication_queue` and `system.disks` are already `String`, and
+no other column they show is an Enum or LowCardinality. The test that
+runs every page on a server now also asks `DESCRIBE` for each rows
+page's columns and fails on an Enum or LowCardinality type.
 
 ### 2026-12-24 — Row actions: none on a page without rows
 

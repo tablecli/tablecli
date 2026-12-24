@@ -594,10 +594,12 @@ fn recent(facts: &Facts) -> Page {
         "Queries of the last hour that failed or took a second or more (system.query_log), \
          the newest first. The server writes the log every few seconds, so the last \
          queries may not be there yet.",
+        // `type` and `user` as text: their types (an Enum8 spelling out its
+        // four values, LowCardinality(String)) would set the columns' widths.
         &format!(
             "SELECT event_time,
-       type,
-       user,
+       toString(ql.type) AS type,
+       CAST(ql.user AS String) AS user,
        round(query_duration_ms / 1000, 2) AS seconds,
        formatReadableSize(memory_usage) AS memory,
        read_rows,
@@ -606,12 +608,12 @@ fn recent(facts: &Facts) -> Page {
        {} AS query,
        query_id,
        exception_code
-  FROM system.query_log
+  FROM system.query_log AS ql
  WHERE event_date >= toDate(now() - INTERVAL 1 HOUR)
    AND event_time >= now() - INTERVAL 1 HOUR
-   AND type != 'QueryStart'
+   AND ql.type != 'QueryStart'
    AND is_initial_query
-   AND (type != 'QueryFinish' OR query_duration_ms >= 1000)
+   AND (ql.type != 'QueryFinish' OR query_duration_ms >= 1000)
  ORDER BY event_time DESC
  LIMIT 1000",
             first_line("exception"),
@@ -914,6 +916,21 @@ mod tests {
                         "{}: columns to expect",
                         p.name
                     );
+                    // No column is an Enum or LowCardinality: the type
+                    // line under its name would set its width.
+                    let described =
+                        tablecli_core::collect_rows(conn.as_ref(), &format!("DESCRIBE ({sql})"))
+                            .await
+                            .unwrap_or_else(|e| panic!("{}: describe: {e}", p.name));
+                    for row in &described {
+                        let ty = row.get(1).map(ToString::to_string).unwrap_or_default();
+                        assert!(
+                            !ty.contains("Enum") && !ty.starts_with("LowCardinality"),
+                            "{}: {:?} is {ty}",
+                            p.name,
+                            row.first()
+                        );
+                    }
                     // What the actions put in comes from the row.
                     for a in &rows.actions {
                         for c in ["query_id", "database", "table", "mutation_id"] {
