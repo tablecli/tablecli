@@ -91,7 +91,8 @@ and exports. Writing comes next. See [MongoDB](docs/usage.md#mongodb).
   whom, queries per second with a line over time, table and index sizes,
   slow queries; cancel a query or end a session from the row. Maintenance
   actions that say what they do and what they lock. Postgres, MySQL and
-  MariaDB, SQLite and DuckDB.
+  MariaDB, SQLite and DuckDB; on ClickHouse, queries running (kill one),
+  merges, mutations, parts, replication and recent slow queries.
 - 📁 **Files and S3:** a folder or an S3 bucket in the catalog; CSV, Parquet
   and JSON files open like tables, partitions as one table, SQL across them.
 - 📤 **Export:** copy or save as CSV, JSON, Markdown, `INSERT`s or Parquet.

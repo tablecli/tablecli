@@ -16,6 +16,18 @@ What has been merged since 0.3.3 (2026-12-15), released as a patch.
   server's message, the catalog opens the URL's database and hides
   inner tables, and the structure page shows engine, keys, sizes,
   parts, skip indexes, a view's query and a dictionary's source.
+- The ClickHouse dashboard (milestone 39, task 39.3): Overview,
+  Queries (kill a query), Merges, Mutations (kill one), Tables, Parts,
+  Replication and its queue (only with replicated tables), Disks and
+  Recent (slow and failed queries). Taken in on 2026-12-24, with two
+  fixes found trying it: no row action on a dashboard page without rows
+  (every database's dashboard), and the Recent page's `type` column as
+  wide as its values; Replication and Queue are tested on a node that
+  replicates.
+- `Shift+Tab` goes to the previous pane (it went to the next one).
+- Indexes on the structure page and in the schema diff are read and
+  written as defined (a Postgres index's order, method, `INCLUDE` and
+  predicate; a MySQL index's prefix lengths, `DESC` parts and type).
 - Rows received before a statement's error are kept, on every database.
 - Postgres URLs: `channel_binding` is honoured, and an option tablecli
   does not understand is named in a message, where it was dropped
@@ -46,12 +58,19 @@ Decided on 2026-12-23, after step 3: the tag waits for milestone 33's
 day, with the ClickHouse work; steps 3 to 5 are run on the commit that
 is tagged.
 
+## The ClickHouse dashboard taken in
+
+Decided on 2026-12-24: the dashboard (39.3), merged after the version
+was set and not yet tagged, ships in 0.3.4. The notes' heading is
+dated 2026-12-24, the day the tag is now expected; step 3 is to be run
+again on the commit that is tagged.
+
 ## Steps
 
 | # | Step | Status |
 |---|---|---|
 | 1 | The Postgres URL fix on `main`, CI green | Done (2026-12-23) |
-| 2 | Version 0.3.4 and its notes, in one commit | Done (2026-12-23) |
+| 2 | Version 0.3.4 and its notes, in one commit | Done (2026-12-23); the ClickHouse dashboard added to them on 2026-12-24 |
 | 3 | Checks before the tag (notes, the release plan the build makes) | Passed on 2026-12-23; to be run again |
 | 4 | Tag `v0.3.4`, the release build | Planned |
 | 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |

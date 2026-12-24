@@ -11,6 +11,8 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-24
+
 ### Added
 
 - **ClickHouse dashboard.** Overview (queries running, queries and
@@ -24,10 +26,6 @@ new entries go at its top as `### date — title`.
   tables), Disks and Recent (slow and failed queries of the last hour from
   `system.query_log`). A system table the user can't read is a note with
   the server's reason; the other pages still work.
-
-## [0.3.4] - 2026-12-23
-
-### Added
 
 - **Schema diff: `:diff public staging:public`.** Two schemas, of one
   connection or of two (Postgres and DuckDB schemas, MySQL databases,
@@ -416,6 +414,18 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-24 — Release 0.3.4 carries the ClickHouse dashboard
+
+0.3.4 was cut on 2026-12-23 but not tagged, and the ClickHouse
+dashboard (39.3) was merged after it, under Unreleased. It is taken
+into 0.3.4, with the fixes found trying it (row actions on a page
+without rows, the Recent page's `type` column) and the test of the
+replication pages, and the release is dated the day it is now expected
+to be tagged. The dashboard is an adapter's own pages: nothing the
+other databases share changed for it but the row actions' fix, which
+has its own test. ClickHouse stays experimental (task 39.7 decides
+that); the README's dashboard line now names it.
+
 ### 2026-12-24 — ClickHouse dashboard: Replication and Queue tested on a node that replicates
 
 Replication and Queue appear only on a server with `Replicated…`
@@ -494,6 +504,7 @@ mode and with the modeless keys.
 - On the schema diff page `Tab` switches between the list and the
   details; with two sides `Shift+Tab` does the same switch instead of
   leaving the pane.
+
 ### 2026-12-23 — ClickHouse dashboard (39.3)
 
 ClickHouse had no dashboard. It now has one, written by the adapter
