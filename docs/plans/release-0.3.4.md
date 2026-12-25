@@ -71,6 +71,6 @@ again on the commit that is tagged.
 |---|---|---|
 | 1 | The Postgres URL fix on `main`, CI green | Done (2026-12-23) |
 | 2 | Version 0.3.4 and its notes, in one commit | Done (2026-12-23); the ClickHouse dashboard added to them on 2026-12-24 |
-| 3 | Checks before the tag (notes, the release plan the build makes) | Passed on 2026-12-23; to be run again |
+| 3 | Checks before the tag (notes, the release plan the build makes) | Passed on 2026-12-23, and again on 2026-12-25 before the tag |
 | 4 | Tag `v0.3.4`, the release build | Planned |
 | 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |

@@ -11,7 +11,7 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
-## [0.3.4] - 2026-12-24
+## [0.3.4] - 2026-12-25
 
 ### Added
 
@@ -413,6 +413,16 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — Release 0.3.4 dated the day it is tagged
+
+The notes' heading said 2026-12-24, the day the ClickHouse dashboard
+joined them. The dashboard was then tried by hand and the tag is made on
+2026-12-25, so the heading carries that date: a release is dated the day
+it is published. The checks before the tag were run again on this state
+(the build reports 0.3.4, the notes hold nothing a runner would mask,
+the release plan has five archives and 16 artifacts and is not a
+prerelease).
 
 ### 2026-12-24 — Two rate calculations written for the newer clippy
 
