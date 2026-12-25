@@ -682,3 +682,36 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
         [vec![Value::Int(5), Value::text("o"), Value::text("anon")]]
     );
 }
+
+/// `main` holds the user's tables, so it is not a system schema, and a
+/// diagram of the whole connection takes its tables.
+#[tokio::test]
+async fn main_is_not_a_system_schema() {
+    let conn = memory().await;
+    run(&conn, "CREATE TABLE parent (id INTEGER PRIMARY KEY)", None)
+        .await
+        .expect("create parent");
+    run(
+        &conn,
+        "CREATE TABLE child (id INTEGER, parent_id INTEGER REFERENCES parent (id))",
+        None,
+    )
+    .await
+    .expect("create child");
+
+    let dbs = conn.children(&ObjectPath::root()).await.expect("databases");
+    let db = ObjectPath::root().child(ObjectKind::Database, &dbs[0].name);
+    let schemas = conn.children(&db).await.expect("schemas");
+    let main = schemas.iter().find(|e| e.name == "main").expect("main");
+    assert_eq!(main.detail, None);
+
+    let tables = tablecli_core::erd::tables_under(conn.as_ref(), &ObjectPath::root())
+        .await
+        .expect("tables");
+    let names: Vec<String> = tables.iter().map(|p| p.to_string()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(
+        names[0].ends_with("child") && names[1].ends_with("parent"),
+        "{names:?}"
+    );
+}

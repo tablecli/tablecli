@@ -11,6 +11,12 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **DuckDB: `main` is no longer treated as a system schema.** A diagram
+  or a schema diff of a whole DuckDB connection left out the tables of
+  `main`, and the catalog did not load it ahead of time.
+
 ## [0.3.4] - 2026-12-25
 
 ### Added
@@ -413,6 +419,16 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — DuckDB: `main` is not a system schema
+
+DuckDB marks `main` internal in `duckdb_schemas()` because it cannot be
+dropped, and the adapter passed that on as the "system" mark. That mark
+is what keeps `pg_catalog` or MySQL's `sys` out of an ER diagram, a
+schema diff of a connection, and the catalog's loading ahead, so on a
+DuckDB file all three skipped the schema the user's tables are in. The
+adapter no longer marks `main`; any other internal schema still is. A
+test reads a whole in-memory connection and finds the tables of `main`.
 
 ### 2026-12-25 — Release 0.3.4 dated the day it is tagged
 

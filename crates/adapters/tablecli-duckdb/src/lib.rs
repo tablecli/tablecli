@@ -200,7 +200,10 @@ impl DuckConnection {
             .into_iter()
             .map(|r| {
                 let e = CatalogEntry::branch(ObjectKind::Schema, r[0].clone());
-                if r[1] == "true" {
+                // DuckDB marks `main` internal (it cannot be dropped), but
+                // it is where a user's tables are by default, so it is
+                // not a system schema.
+                if r[1] == "true" && r[0] != "main" {
                     e.with_detail("system")
                 } else {
                     e
