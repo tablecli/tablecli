@@ -437,6 +437,14 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-25 — The Maintenance menu entry names no single database's actions
+
+The catalog menu read "Maintenance…: analyze, vacuum, reindex", which is
+Postgres's list and wrong on ClickHouse now that it has maintenance
+actions of its own (and loosely right on MySQL). The hint is now
+"optimize, analyze, rebuild": words for what the actions do on every
+database that has them, the exact list being in the menu it opens.
+
 ### 2026-12-25 — ClickHouse maintenance from the catalog menu (39.5)
 
 The ClickHouse dashboard gets a Maintenance page, and through it a

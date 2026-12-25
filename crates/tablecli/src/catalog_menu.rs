@@ -45,7 +45,7 @@ impl MenuAction {
             Self::Diagram => "Diagram: tables and relationships (ERD)",
             Self::DiagramAround => "Diagram around this table",
             Self::Dashboard => "Dashboard: sessions, locks, activity",
-            Self::Maintenance => "Maintenance…: analyze, vacuum, reindex",
+            Self::Maintenance => "Maintenance…: optimize, analyze, rebuild",
         }
     }
 
