@@ -14,6 +14,7 @@
 //! opened read-only for the reading and closed after, unless it was open
 //! already: then its open connection is read.
 
+mod headless;
 mod page;
 #[cfg(test)]
 mod tests;
@@ -30,6 +31,7 @@ use tablecli_core::{Connection, Dialect, ObjectKind, ObjectPath};
 use crate::app::{App, Focus, Msg, Outcome};
 use crate::ui::catalog::SessionId;
 
+pub(crate) use headless::{DIFFER, Ended, run as run_headless};
 pub(crate) use page::DiffView;
 
 /// One side of `:diff` as typed: a schema, and the connection it is on
@@ -70,6 +72,28 @@ fn quote(part: &str) -> String {
 pub(crate) fn parse_sides(text: &str) -> Result<(Option<Side>, Side), String> {
     const USAGE: &str = "Compare two schemas: :diff public staging:public (or :diff other, \
                          with the schema in view)";
+    let mut sides = tokenize(text, true)?.into_iter();
+    match (sides.next(), sides.next(), sides.next()) {
+        (Some(right), None, None) => Ok((None, side(right)?)),
+        (Some(left), Some(right), None) => Ok((Some(side(left)?), side(right)?)),
+        _ => Err(USAGE.into()),
+    }
+}
+
+/// One side given as one command-line argument (`--diff`): spelled as in
+/// `:diff`, except that a space is part of the name (the shell has split
+/// the arguments already).
+pub(crate) fn parse_side_arg(text: &str) -> Result<Side, String> {
+    let mut sides = tokenize(text, false)?.into_iter();
+    match (sides.next(), sides.next()) {
+        (Some(parts), None) => side(parts),
+        _ => Err("Name the schema: --diff public".into()),
+    }
+}
+
+/// `text` cut into sides (at white space, when `spaces` says so), each
+/// side into its parts (at a colon outside quotes), quotes taken off.
+fn tokenize(text: &str, spaces: bool) -> Result<Vec<Vec<String>>, String> {
     let mut sides: Vec<Vec<String>> = Vec::new();
     let mut parts: Vec<String> = Vec::new();
     let mut part = String::new();
@@ -96,7 +120,7 @@ pub(crate) fn parse_sides(text: &str) -> Result<(Option<Side>, Side), String> {
                 parts.push(std::mem::take(&mut part));
                 started = true;
             }
-            c if c.is_whitespace() => {
+            c if spaces && c.is_whitespace() => {
                 if started || !part.is_empty() {
                     parts.push(std::mem::take(&mut part));
                     sides.push(std::mem::take(&mut parts));
@@ -113,37 +137,32 @@ pub(crate) fn parse_sides(text: &str) -> Result<(Option<Side>, Side), String> {
         parts.push(part);
         sides.push(parts);
     }
-    let side = |parts: Vec<String>| -> Result<Side, String> {
-        match <[String; 1]>::try_from(parts) {
-            Ok([schema]) if !schema.is_empty() => Ok(Side {
-                connection: None,
+    Ok(sides)
+}
+
+/// A side from its parts: a schema, or a connection and a schema.
+fn side(parts: Vec<String>) -> Result<Side, String> {
+    match <[String; 1]>::try_from(parts) {
+        Ok([schema]) if !schema.is_empty() => Ok(Side {
+            connection: None,
+            schema,
+        }),
+        Ok(_) => Err("Name the schema: :diff public".into()),
+        Err(parts) => match <[String; 2]>::try_from(parts) {
+            Ok([connection, schema]) if !connection.is_empty() && !schema.is_empty() => Ok(Side {
+                connection: Some(connection),
                 schema,
             }),
-            Ok(_) => Err("Name the schema: :diff public".into()),
-            Err(parts) => match <[String; 2]>::try_from(parts) {
-                Ok([connection, schema]) if !connection.is_empty() && !schema.is_empty() => {
-                    Ok(Side {
-                        connection: Some(connection),
-                        schema,
-                    })
-                }
-                Ok([_, schema]) if schema.is_empty() => {
-                    Err("Name the schema after the colon: staging:public".into())
-                }
-                Ok(_) => Err("Name the connection before the colon: staging:public".into()),
-                Err(_) => Err(
-                    "One colon between a connection and its schema; quote a name with a \
-                     colon in it: \"a:b\":public"
-                        .into(),
-                ),
-            },
-        }
-    };
-    let mut sides = sides.into_iter();
-    match (sides.next(), sides.next(), sides.next()) {
-        (Some(right), None, None) => Ok((None, side(right)?)),
-        (Some(left), Some(right), None) => Ok((Some(side(left)?), side(right)?)),
-        _ => Err(USAGE.into()),
+            Ok([_, schema]) if schema.is_empty() => {
+                Err("Name the schema after the colon: staging:public".into())
+            }
+            Ok(_) => Err("Name the connection before the colon: staging:public".into()),
+            Err(_) => Err(
+                "One colon between a connection and its schema; quote a name with a \
+                 colon in it: \"a:b\":public"
+                    .into(),
+            ),
+        },
     }
 }
 

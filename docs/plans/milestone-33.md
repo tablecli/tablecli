@@ -16,7 +16,7 @@ nothing in a terminal does it across the databases tablecli opens.
 | 33.3 | Reading a snapshot: a schema of this connection, or of a saved one | Done 2026-12-23 |
 | 33.4 | `:diff` and its page | Done 2026-12-23 |
 | 33.5 | Documentation, a recording, the feature checklist | Planned |
-| 33.6 | A folder of SQL files as a side, and a headless form | Planned |
+| 33.6 | A folder of SQL files as a side, and a headless form | Headless `--diff` done 2026-12-25; SQL files as a side planned |
 | 33.7 | Postgres in depth: views, functions, enums, sequences, policies, grants | Planned |
 
 ## 33.1 The diff

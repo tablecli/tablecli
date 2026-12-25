@@ -84,6 +84,7 @@ and exports. Writing comes next. See [MongoDB](docs/usage.md#mongodb).
 - 🔀 **Schema diff:** `:diff public staging:public` compares two schemas,
   of one connection or two, table by table, and writes the script that
   turns one into the other; steps that lose data come commented out.
+  `--diff` does it without the TUI, for CI.
 - 📈 **Charts:** any result with a number is one click from a chart, lines
   over time or bars by name, guessed from its columns; choose what goes
   across and up, read exact values with a marker.

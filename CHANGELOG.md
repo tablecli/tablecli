@@ -27,6 +27,10 @@ new entries go at its top as `### date — title`.
   its rows and size), and stopping or starting its merges; a
   dictionary's offers Reload. Each shows its statement and asks first;
   none is offered in read-only mode.
+- **A schema diff in a script.** `tablecli TARGET --diff [left] right`
+  compares two schemas as `:diff` does, without the TUI: the script on
+  standard output, what differs on standard error, and exit code 0 when
+  the sides are alike, 3 when they differ, 1 on an error.
 
 ### Fixed
 
@@ -436,6 +440,33 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — `--diff`: the schema diff without the TUI (33.6)
+
+`tablecli TARGET --diff [LEFT] RIGHT` reads both sides as `:diff` does
+(the same reading and comparing code, a side spelled the same way) and
+prints the script the page's `s` writes on standard output and a
+summary on standard error: the counts and a line per table that differs.
+
+- **Exit codes.** 0 alike, 3 they differ, 1 an error. Every error of
+  tablecli exits 1 already and clap exits 2 for a mistyped command line,
+  so neither could also mean "they differ" without a CI script mistaking
+  a failure for a difference (`diff` and migra use 1 and 2, which are
+  taken here).
+- **An incomplete comparison is an error.** A table whose structure a
+  side can't read is left out of the comparison, as on the page; here
+  that exits 1 after printing what was compared, since "alike" would be
+  a claim about tables that were not read.
+- **One argument per side.** clap takes one or two values; each is
+  parsed as one side of `:diff`, with a space being part of a name (the
+  shell has split the arguments already).
+- **Other connections** are saved ones (and a trusted project's),
+  opened read-only. A connection whose password would be typed can't
+  ask here: the error says it could not connect. `--password-stdin`
+  applies to the target, as with `-e`.
+- **Where none is written** (two kinds of database, a dialect with no
+  scripts) stdout stays empty and stderr says why; the exit code still
+  says whether they differ.
 
 ### 2026-12-25 — The Maintenance menu entry names no single database's actions
 

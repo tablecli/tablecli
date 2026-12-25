@@ -281,7 +281,7 @@ impl DiffView {
 
 /// `text` as a cell may hold it ([`crate::ui::printable`]): names and
 /// definitions come from the database.
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     text.chars().map(crate::ui::printable).collect()
 }
 

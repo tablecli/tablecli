@@ -3,7 +3,7 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::{Side, parse_sides};
+use super::{Side, parse_side_arg, parse_sides};
 use crate::app::{Focus, Outcome};
 use crate::erd::tests::Screen;
 use crate::view::View;
@@ -53,6 +53,11 @@ fn sides_as_typed() {
     for side in [here("public"), there("my db", "main"), there("a:b", "x\"y")] {
         assert_eq!(parse_sides(&side.label()), Ok((None, side.clone())));
     }
+    // One command-line argument is one side: a space is part of a name.
+    assert_eq!(parse_side_arg("my db:main"), Ok(there("my db", "main")));
+    assert_eq!(parse_side_arg(r#""a:b":x"#), Ok(there("a:b", "x")));
+    assert_eq!(parse_side_arg(" public "), Ok(here("public")));
+    assert!(parse_side_arg("").is_err());
     // The command.
     assert!(matches!(
         crate::files::parse_command(":diff public other"),

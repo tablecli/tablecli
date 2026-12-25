@@ -79,6 +79,32 @@ tablecli app.db < migrate.sql                             # or redirected
 - `--password-stdin` reads the password from the first line of stdin (for
   CI: `echo "$DB_PASSWORD" | tablecli postgres://app@db/app --password-stdin -f q.sql`).
 
+### A schema diff in a script
+
+`--diff` compares two schemas as [`:diff`](#comparing-two-schemas) does,
+without the TUI: the script that turns the left side into the right one
+goes to stdout, a summary of what differs to stderr, and the exit code
+says whether they differ. Each side is one argument, spelled as in
+`:diff` (a space is part of a name here, the shell having split the
+arguments; quote it for the shell):
+
+```sh
+tablecli app.db --diff main staging:main          # main here against main on the saved connection staging
+tablecli "local pg" --diff staging:public > migrate.sql   # one side: the left is the target's only schema
+```
+
+- **Exit codes:** 0 when the sides are alike, 3 when they differ, 1 on an
+  error (as everywhere else; also when a table could not be read on a
+  side, the comparison being incomplete), 2 for a mistyped command line.
+- **Read-only:** every connection is opened read-only, whatever it says,
+  and `--read-only` is accepted; nothing runs the script.
+- A side on another connection names a saved connection (or a trusted
+  project's). `--password-stdin` gives the target's password; another
+  connection's comes from the keychain or its `password_command`.
+- With nothing to do, stdout is the script's comment lines saying so.
+  Between two kinds of database, or for one with no scripts, stdout is
+  empty and stderr says why; the exit code still says they differ.
+
 ### Listing saved connections
 
 `tablecli --connections` prints the saved connections, in the order of
@@ -856,6 +882,8 @@ and the script it offers is put in the editor, never run.
   can't do in place (most of SQLite's `ALTER TABLE`) is a comment saying
   so. Between two kinds of database, or for another kind, there is no
   script: the page lists the differences.
+- **Without the TUI**, `tablecli TARGET --diff left right` prints the
+  script, for CI: see [A schema diff in a script](#a-schema-diff-in-a-script).
 
 ## Column widths
 

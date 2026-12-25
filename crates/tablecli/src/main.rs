@@ -77,7 +77,7 @@ use crate::connections::StartTarget;
 /// Fast, portable terminal UI for browsing databases.
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
-#[command(group = clap::ArgGroup::new("sql_input").args(["execute", "file"]))]
+#[command(group = clap::ArgGroup::new("headless_input").args(["execute", "file", "diff"]))]
 struct Cli {
     /// What to open: a saved connection name, a file path (e.g. `app.db`) or
     /// a URL (e.g. `postgres://user@host/db`).
@@ -100,15 +100,24 @@ struct Cli {
     #[arg(short = 'f', long, value_name = "PATH")]
     file: Option<std::path::PathBuf>,
 
-    /// With -e/-f: read the password from the first line of stdin (for
-    /// scripts and CI; nothing is stored).
-    #[arg(long, requires = "sql_input")]
+    /// With -e/-f or --diff: read the target's password from the first
+    /// line of stdin (for scripts and CI; nothing is stored).
+    #[arg(long, requires = "headless_input")]
     password_stdin: bool,
 
     /// Output of -e/-f and of statements piped in: table (default on a
     /// terminal), csv (default when piped), tsv, json or jsonl.
     #[arg(long, value_name = "FORMAT")]
     format: Option<headless::OutputFormat>,
+
+    /// Compare two schemas without the TUI, as `:diff` does: print the
+    /// script that turns LEFT into RIGHT on stdout, a summary on stderr.
+    /// A side is a schema of the target (`main`) or of a saved connection
+    /// (`staging:public`); with one side, the left is the target's only
+    /// schema. Reads only. Exits 0 when the sides are alike, 3 when they
+    /// differ, 1 on an error.
+    #[arg(long, value_name = "SIDE", num_args = 1..=2)]
+    diff: Option<Vec<String>>,
 
     /// Maximum memory a result set may use, in MiB (0 = unlimited). Past it
     /// the query stops and the result is marked truncated.
@@ -492,13 +501,16 @@ fn main() -> ExitCode {
     // on an empty screen.
     let piped = {
         use std::io::IsTerminal;
-        cli.execute.is_none() && cli.file.is_none() && !std::io::stdin().is_terminal()
+        cli.execute.is_none()
+            && cli.file.is_none()
+            && cli.diff.is_none()
+            && !std::io::stdin().is_terminal()
     };
     if piped {
         cli.execute = Some("-".to_owned());
     }
 
-    if cli.execute.is_some() || cli.file.is_some() {
+    if cli.execute.is_some() || cli.file.is_some() || cli.diff.is_some() {
         let all = project
             .as_ref()
             .filter(|p| p.trusted)
@@ -509,6 +521,9 @@ fn main() -> ExitCode {
             .collect::<Vec<_>>();
         for note in &target_notes {
             eprintln!("tablecli: {note}");
+        }
+        if cli.diff.is_some() {
+            return diff_main(cli, target, &all, startup.is_some());
         }
         return headless_main(cli, target, &all, startup.map(|(sql, _)| sql), piped);
     }
@@ -663,36 +678,13 @@ fn headless_main(
         return ExitCode::FAILURE;
     };
     let file_is_stdin = cli.file.as_deref().is_some_and(|p| p.as_os_str() == "-");
-    let target = match target {
-        StartTarget::Adhoc(adapter, parsed) => headless::Target {
-            adapter,
-            values: parsed.values,
-            secrets: parsed.secrets,
-            profile_id: None,
-            password_command: None,
-        },
-        StartTarget::Profile(id) => {
-            let Some(profile) = profiles.iter().find(|p| p.id == id) else {
-                eprintln!("tablecli: saved connection not found");
-                return ExitCode::FAILURE;
-            };
-            let Some(adapter) = registry::by_id(&profile.adapter) else {
-                eprintln!(
-                    "tablecli: \"{}\" needs the `{}` adapter, which isn't available",
-                    profile.name, profile.adapter
-                );
-                return ExitCode::FAILURE;
-            };
-            headless::Target {
-                adapter,
-                values: profile.options.clone(),
-                secrets: Default::default(),
-                profile_id: Some(profile.id.clone()),
-                password_command: profile.password_command.clone(),
-            }
+    let mut target = match headless_target(target, profiles) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("tablecli: {e}");
+            return ExitCode::FAILURE;
         }
     };
-    let mut target = target;
     if cli.password_stdin {
         if cli.execute.as_deref() == Some("-") || file_is_stdin {
             eprintln!(
@@ -701,26 +693,10 @@ fn headless_main(
             );
             return ExitCode::FAILURE;
         }
-        let Some(key) = connections::secret_keys(target.adapter).first().copied() else {
-            eprintln!(
-                "tablecli: {} connections have no password",
-                target.adapter.info().name
-            );
-            return ExitCode::FAILURE;
-        };
-        let mut line = String::new();
-        if let Err(e) = std::io::stdin().read_line(&mut line) {
-            eprintln!("tablecli: reading the password from stdin: {e}");
+        if let Err(e) = password_from_stdin(&mut target) {
+            eprintln!("tablecli: {e}");
             return ExitCode::FAILURE;
         }
-        let password = line.trim_end_matches(['\r', '\n']).to_owned();
-        target.secrets.insert(
-            key.to_owned(),
-            tablecli_core::secrecy::SecretString::from(password),
-        );
-        // Used instead of the keychain or a password command.
-        target.profile_id = None;
-        target.password_command = None;
     }
     let from_stdin = || {
         let mut s = String::new();
@@ -842,6 +818,155 @@ fn headless_main(
     };
     reports.finish(result.as_ref().map(|_| ()));
     code
+}
+
+/// Where a headless run connects: the target as given on the command
+/// line, a saved connection looked up in `profiles`.
+fn headless_target(
+    target: StartTarget,
+    profiles: &[tablecli_store::Profile],
+) -> Result<headless::Target, String> {
+    match target {
+        StartTarget::Adhoc(adapter, parsed) => Ok(headless::Target {
+            adapter,
+            values: parsed.values,
+            secrets: parsed.secrets,
+            profile_id: None,
+            password_command: None,
+        }),
+        StartTarget::Profile(id) => {
+            let profile = profiles
+                .iter()
+                .find(|p| p.id == id)
+                .ok_or("saved connection not found")?;
+            let adapter = registry::by_id(&profile.adapter).ok_or_else(|| {
+                format!(
+                    "\"{}\" needs the `{}` adapter, which isn't available",
+                    profile.name, profile.adapter
+                )
+            })?;
+            Ok(headless::Target {
+                adapter,
+                values: profile.options.clone(),
+                secrets: Default::default(),
+                profile_id: Some(profile.id.clone()),
+                password_command: profile.password_command.clone(),
+            })
+        }
+    }
+}
+
+/// `--password-stdin`: the first line of stdin as the target's password,
+/// used instead of the keychain or a password command.
+fn password_from_stdin(target: &mut headless::Target) -> Result<(), String> {
+    let Some(key) = connections::secret_keys(target.adapter).first().copied() else {
+        return Err(format!(
+            "{} connections have no password",
+            target.adapter.info().name
+        ));
+    };
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|e| format!("reading the password from stdin: {e}"))?;
+    let password = line.trim_end_matches(['\r', '\n']).to_owned();
+    target.secrets.insert(
+        key.to_owned(),
+        tablecli_core::secrecy::SecretString::from(password),
+    );
+    target.profile_id = None;
+    target.password_command = None;
+    Ok(())
+}
+
+/// `--diff`: a schema diff without the TUI (see `schema_diff/headless.rs`).
+fn diff_main(
+    cli: Cli,
+    target: Option<StartTarget>,
+    profiles: &[tablecli_store::Profile],
+    data_file: bool,
+) -> ExitCode {
+    let fail = |e: &str| {
+        eprintln!("tablecli: {e}");
+        ExitCode::FAILURE
+    };
+    let Some(target) = target else {
+        return fail("--diff needs a target: a saved connection, a file or a URL");
+    };
+    if data_file {
+        return fail("--diff compares database schemas, not a data file");
+    }
+    if cli.format.is_some() {
+        return fail("--format is for statements run with -e, -f or piped in");
+    }
+    let sides = cli.diff.as_deref().unwrap_or_default();
+    let mut parsed = Vec::with_capacity(sides.len());
+    for s in sides {
+        match schema_diff::parse_side_arg(s) {
+            Ok(side) => parsed.push(side),
+            Err(e) => return fail(&format!("--diff {s}: {e}")),
+        }
+    }
+    let mut parsed = parsed.into_iter();
+    let (left, right) = match (parsed.next(), parsed.next()) {
+        (Some(right), None) => (None, right),
+        (Some(left), Some(right)) => (Some(left), right),
+        _ => return fail("--diff takes one or two sides"),
+    };
+    let mut target = match headless_target(target, profiles) {
+        Ok(t) => t,
+        Err(e) => return fail(&e),
+    };
+    if cli.password_stdin
+        && let Err(e) = password_from_stdin(&mut target)
+    {
+        return fail(&e);
+    }
+    terminal::install_headless_panic_hook();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => return fail(&format!("could not start runtime: {e}")),
+    };
+    let result = runtime.block_on(async {
+        let listening = |e| headless::Stopped::Error(format!("could not listen for signals: {e}"));
+        let mut signals = signals::Signals::new().map_err(listening)?;
+        signals::last_resort(headless::CANCEL_TIMEOUT + Duration::from_secs(1))
+            .map_err(listening)?;
+        let stdout = std::io::stdout();
+        let mut out = std::io::BufWriter::new(stdout.lock());
+        let stderr = std::io::stderr();
+        let mut err = stderr.lock();
+        schema_diff::run_headless(
+            target,
+            left,
+            right,
+            profiles,
+            &mut out,
+            &mut err,
+            &mut signals,
+        )
+        .await
+    });
+    runtime.shutdown_background();
+    tunnel::close_all();
+    match result {
+        Ok(schema_diff::Ended::Same) => ExitCode::SUCCESS,
+        Ok(schema_diff::Ended::Differ) => ExitCode::from(schema_diff::DIFFER),
+        Ok(schema_diff::Ended::Incomplete) => ExitCode::FAILURE,
+        Err(headless::Stopped::Error(e)) => fail(&e),
+        Err(headless::Stopped::Signal(signal)) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "tablecli: stopped by {}",
+                signals::name(signal)
+            );
+            signals::exit_code(signal)
+        }
+    }
 }
 
 /// Command-line limits and modes for the session.
