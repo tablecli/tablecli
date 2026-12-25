@@ -449,6 +449,12 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-25 — Schema diff: an unknown connection's message without a gap
+
+The message for `:diff` naming a connection that isn't saved had a run
+of spaces in its middle ("as the catalog      shows it"): a string
+literal broken over two lines without the continuation. One space now.
+
 ### 2026-12-25 — `similar` for the changed lines of a definition (33.6)
 
 The page showed a changed trigger, check or index as its left text above

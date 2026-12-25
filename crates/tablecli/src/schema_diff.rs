@@ -657,7 +657,7 @@ impl App {
             })
             .ok_or_else(|| {
                 format!(
-                    "No connection named {name}: a saved connection's name, as the catalog                      shows it (quote one with spaces or a colon: \"my db\":public)"
+                    "No connection named {name}: a saved connection's name, as the catalog shows it (quote one with spaces or a colon: \"my db\":public)"
                 )
             })?;
         let s = &self.sessions[id];
