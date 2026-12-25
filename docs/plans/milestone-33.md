@@ -94,6 +94,8 @@ made for it and thrown away after, and compares with that.
   Done 2026-12-25: 0 alike, 3 they differ, 1 an error.
 - `similar` (Apache-2.0) for the changed lines of two definitions shown
   side by side, here and on the page of 33.4.
+  Done 2026-12-25 for definitions of several lines (a trigger's body);
+  words changed inside a one-line definition are not marked.
 
 ## 33.7 Postgres in depth
 

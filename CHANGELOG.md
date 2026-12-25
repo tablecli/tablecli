@@ -36,6 +36,9 @@ new entries go at its top as `### date — title`.
   new in-memory database and compares the schema they make with `main`:
   the script is what turns the database into what the files say. SQLite
   and DuckDB so far.
+- **Changed lines of a long definition.** On the schema diff's page, a
+  changed definition of several lines (a trigger's body) is shown once,
+  with only the lines that differ marked left and right.
 
 ### Fixed
 
@@ -445,6 +448,20 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — `similar` for the changed lines of a definition (33.6)
+
+The page showed a changed trigger, check or index as its left text above
+its right one, each whole: for a trigger body of thirty lines that
+differ in one, the reader compares sixty lines by eye. A definition of
+several lines on either side is now shown once through a line diff
+(`similar`, Apache-2.0, 2.7.0, no dependencies of its own, only its
+`text` feature): the shared lines dimmed, the others marked `left` and
+`right`. Definitions of one line (most checks and indexes, Postgres
+triggers) are shown as before: a line diff of one line says nothing
+more, and marking words inside it would need styled pieces of a line,
+which the page's lines (one tone each) do not have. A diff algorithm is
+more than "a few lines", so the dependency is worth it.
 
 ### 2026-12-25 — SQL files as a side of the schema diff, in memory (33.6)
 

@@ -884,7 +884,9 @@ and the script it offers is put in the editor, never run.
   indexes, foreign keys, checks, triggers, comments; an added or removed
   table is shown whole. A changed thing has its left definition above
   its right one (a changed column also says what changed: type,
-  nullability, default, primary key). When nothing differs, the page
+  nullability, default, primary key); one of several lines, such as a
+  trigger's body, is shown once, the lines both sides share dimmed and
+  those that differ marked `left` and `right`. When nothing differs, the page
   says so. Things are matched by name: a renamed column is one removed
   and one added. Views, functions, sequences and other objects aren't
   compared yet.

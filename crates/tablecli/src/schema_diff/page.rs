@@ -368,6 +368,22 @@ fn push_text(out: &mut Vec<(Tone, String)>, tone: Tone, indent: &str, text: &str
     }
 }
 
+/// Two definitions of several lines (a trigger's body) as one: the lines
+/// both have once, dim, and those that differ marked `left` and `right`
+/// where they differ, rather than both texts whole one above the other.
+fn push_changed_lines(out: &mut Vec<(Tone, String)>, left: &str, right: &str) {
+    use similar::{ChangeTag, TextDiff};
+    let diff = TextDiff::from_lines(left, right);
+    for change in diff.iter_all_changes() {
+        let line = change.value().trim_end_matches(['\n', '\r']);
+        out.push(match change.tag() {
+            ChangeTag::Equal => (Tone::Dim, format!("             {line}")),
+            ChangeTag::Delete => (Tone::Left, format!("      left   {line}")),
+            ChangeTag::Insert => (Tone::Right, format!("      right  {line}")),
+        });
+    }
+}
+
 /// One group of a changed table: each added, removed and changed thing;
 /// a changed one with its left and right definitions under it.
 fn group<T>(
@@ -395,8 +411,13 @@ fn group<T>(
                     format!("{}: {what}", name(&c.right))
                 };
                 out.push((Tone::Changed, format!("  ~ {head}")));
-                push_text(out, Tone::Left, "      left   ", &text(&c.left));
-                push_text(out, Tone::Right, "      right  ", &text(&c.right));
+                let (left, right) = (text(&c.left), text(&c.right));
+                if left.lines().nth(1).is_some() || right.lines().nth(1).is_some() {
+                    push_changed_lines(out, &left, &right);
+                } else {
+                    push_text(out, Tone::Left, "      left   ", &left);
+                    push_text(out, Tone::Right, "      right  ", &right);
+                }
             }
         }
     }
@@ -851,5 +872,51 @@ impl PaneView for DiffView {
             self.on_detail = true;
         }
         Handled::Yes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tablecli_core::TableInfo;
+    use tablecli_core::schema_diff::{Snapshot, diff};
+
+    use super::{Tone, table_detail};
+
+    fn with_trigger(body: &str) -> Snapshot {
+        let info = TableInfo {
+            triggers: vec![("audit".into(), body.into())],
+            ..TableInfo::default()
+        };
+        Snapshot::new("main", vec![("t".into(), info)])
+    }
+
+    /// A trigger of several lines changed in one: its lines shown once,
+    /// the one that differs as left and right.
+    #[test]
+    fn a_changed_definition_of_several_lines_marks_its_changed_lines() {
+        let d = diff(
+            &with_trigger("CREATE TRIGGER audit\nBEGIN\n  SET x = 1;\nEND"),
+            &with_trigger("CREATE TRIGGER audit\nBEGIN\n  SET x = 2;\nEND"),
+        );
+        let lines = table_detail(&d.tables[0], "main", "next");
+        let from = lines
+            .iter()
+            .position(|(_, l)| l == "  ~ audit")
+            .expect("the trigger");
+        assert_eq!(
+            &lines[from + 1..],
+            &[
+                (Tone::Dim, "             audit: CREATE TRIGGER audit".to_owned()),
+                (Tone::Dim, "             BEGIN".to_owned()),
+                (Tone::Left, "      left     SET x = 1;".to_owned()),
+                (Tone::Right, "      right    SET x = 2;".to_owned()),
+                (Tone::Dim, "             END".to_owned()),
+            ]
+        );
+        // One line each: both shown whole, as before.
+        let d = diff(&with_trigger("a"), &with_trigger("b"));
+        let lines = table_detail(&d.tables[0], "main", "next");
+        assert!(lines.contains(&(Tone::Left, "      left   audit: a".to_owned())));
+        assert!(lines.contains(&(Tone::Right, "      right  audit: b".to_owned())));
     }
 }
