@@ -1,0 +1,185 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Expression",
+      "Node Id": "Expression_7",
+      "Description": "(Project names + Projection)",
+      "Expression": {
+        "Inputs": [
+          {
+            "Name": "avg(__table1.v)",
+            "Type": "Float64"
+          },
+          {
+            "Name": "__table1.k",
+            "Type": "String"
+          }
+        ],
+        "Actions": [
+          {
+            "Node Type": "INPUT",
+            "Result Type": "Float64",
+            "Result Name": "avg(__table1.v)",
+            "Arguments": [0],
+            "Removed Arguments": [],
+            "Result": 0
+          },
+          {
+            "Node Type": "INPUT",
+            "Result Type": "String",
+            "Result Name": "__table1.k",
+            "Arguments": [1],
+            "Removed Arguments": [],
+            "Result": 1
+          },
+          {
+            "Node Type": "ALIAS",
+            "Result Type": "Float64",
+            "Result Name": "avg(v)",
+            "Arguments": [0],
+            "Removed Arguments": [0],
+            "Result": 2
+          },
+          {
+            "Node Type": "ALIAS",
+            "Result Type": "String",
+            "Result Name": "k",
+            "Arguments": [1],
+            "Removed Arguments": [1],
+            "Result": 0
+          }
+        ],
+        "Outputs": [
+          {
+            "Name": "k",
+            "Type": "String"
+          },
+          {
+            "Name": "avg(v)",
+            "Type": "Float64"
+          }
+        ],
+        "Positions": [0, 2]
+      },
+      "Plans": [
+        {
+          "Node Type": "Aggregating",
+          "Node Id": "Aggregating_3",
+          "Keys": ["__table1.k"],
+          "Aggregates": [
+            {
+              "Name": "avg(__table1.v)",
+              "Function": {
+                "Name": "avg",
+                "Argument Types": ["Float64"],
+                "Result Type": "Float64"
+              },
+              "Arguments": ["__table1.v"]
+            }
+          ],
+          "Skip merging": false,
+          "Plans": [
+            {
+              "Node Type": "Expression",
+              "Node Id": "Expression_6",
+              "Description": "(Before GROUP BY + Change column names to column identifiers)",
+              "Expression": {
+                "Inputs": [
+                  {
+                    "Name": "k",
+                    "Type": "String"
+                  },
+                  {
+                    "Name": "v",
+                    "Type": "Float64"
+                  }
+                ],
+                "Actions": [
+                  {
+                    "Node Type": "INPUT",
+                    "Result Type": "String",
+                    "Result Name": "k",
+                    "Arguments": [0],
+                    "Removed Arguments": [],
+                    "Result": 0
+                  },
+                  {
+                    "Node Type": "INPUT",
+                    "Result Type": "Float64",
+                    "Result Name": "v",
+                    "Arguments": [1],
+                    "Removed Arguments": [],
+                    "Result": 1
+                  },
+                  {
+                    "Node Type": "ALIAS",
+                    "Result Type": "String",
+                    "Result Name": "__table1.k",
+                    "Arguments": [0],
+                    "Removed Arguments": [0],
+                    "Result": 2
+                  },
+                  {
+                    "Node Type": "ALIAS",
+                    "Result Type": "Float64",
+                    "Result Name": "__table1.v",
+                    "Arguments": [1],
+                    "Removed Arguments": [1],
+                    "Result": 0
+                  }
+                ],
+                "Outputs": [
+                  {
+                    "Name": "__table1.k",
+                    "Type": "String"
+                  },
+                  {
+                    "Name": "__table1.v",
+                    "Type": "Float64"
+                  }
+                ],
+                "Positions": [2, 0]
+              },
+              "Plans": [
+                {
+                  "Node Type": "ReadFromMergeTree",
+                  "Node Id": "ReadFromMergeTree_0",
+                  "Description": "default.ev",
+                  "Read Type": "Default",
+                  "Parts": 3,
+                  "Granules": 78,
+                  "Indexes": [
+                    {
+                      "Type": "MinMax",
+                      "Condition": "true",
+                      "Initial Parts": 3,
+                      "Selected Parts": 3,
+                      "Initial Granules": 78,
+                      "Selected Granules": 78
+                    },
+                    {
+                      "Type": "Partition",
+                      "Condition": "true",
+                      "Initial Parts": 3,
+                      "Selected Parts": 3,
+                      "Initial Granules": 78,
+                      "Selected Granules": 78
+                    },
+                    {
+                      "Type": "PrimaryKey",
+                      "Condition": "true",
+                      "Initial Parts": 3,
+                      "Selected Parts": 3,
+                      "Initial Granules": 78,
+                      "Selected Granules": 78
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

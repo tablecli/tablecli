@@ -289,3 +289,59 @@ async fn a_plan_opens_the_overlay_and_copies_as_text() {
         assert!(s.app.overlay.is_none());
     }
 }
+
+/// ClickHouse: `X` asks for the JSON plan and draws it as a tree; a
+/// plan of a shape not known here is asked again as text and shown as
+/// it came, saying so; an `EXPLAIN` typed is sent as it is.
+#[cfg(feature = "clickhouse")]
+#[tokio::test]
+async fn clickhouse_plans_are_trees_or_their_text() {
+    const JSON: &str = include_str!("clickhouse_plans/25.8-primarykey.json");
+    let (mut s, log) = screen("clickhouse", Ok(JSON), "SELECT * FROM ev WHERE id < 300").await;
+    key(&mut s, KeyCode::Char('X'));
+    s.settle().await;
+    assert_eq!(
+        sent(&log),
+        ["EXPLAIN json = 1, indexes = 1, actions = 1 SELECT * FROM ev WHERE id < 300"]
+    );
+    let Some(Overlay::Cell { text, kind, .. }) = &s.app.overlay else {
+        panic!("no overlay: {}", status(&s));
+    };
+    assert_eq!(*kind, crate::app::CellKind::Plan);
+    assert!(text.contains("└─ ReadFromMergeTree (default.ev)"), "{text}");
+    assert!(text.contains("PrimaryKey index (id)"), "{text}");
+
+    let (mut s, log) = screen(
+        "clickhouse",
+        Ok("Expression\n  ReadFromMergeTree"),
+        "SELECT 1",
+    )
+    .await;
+    key(&mut s, KeyCode::Char('X'));
+    s.settle().await;
+    assert_eq!(
+        sent(&log),
+        [
+            "EXPLAIN json = 1, indexes = 1, actions = 1 SELECT 1",
+            "EXPLAIN SELECT 1"
+        ]
+    );
+    let Some(Overlay::Cell { text, .. }) = &s.app.overlay else {
+        panic!("no overlay: {}", status(&s));
+    };
+    assert_eq!(
+        text,
+        "The plan as ClickHouse prints it (its JSON plan isn't of a shape known here):\n\n\
+         Expression\n  ReadFromMergeTree"
+    );
+
+    let typed = "EXPLAIN PIPELINE SELECT 1";
+    let (mut s, log) = screen("clickhouse", Ok("(Expression)\nExpressionTransform"), typed).await;
+    key(&mut s, KeyCode::Char('X'));
+    s.settle().await;
+    assert_eq!(sent(&log), [typed]);
+    let Some(Overlay::Cell { text, .. }) = &s.app.overlay else {
+        panic!("no overlay: {}", status(&s));
+    };
+    assert_eq!(text, "(Expression)\nExpressionTransform");
+}

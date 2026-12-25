@@ -11,6 +11,17 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Added
+
+- **ClickHouse plans as a tree.** `X` (`:explain`) on ClickHouse draws
+  the plan as the tree other databases get: each step with what it does
+  (join kind and clauses, grouping keys and functions, sort columns,
+  filters), and each read of a MergeTree table with the granules and
+  parts it reads of the table's, with a step under it for each index
+  used (MinMax, Partition, PrimaryKey, skip indexes), its condition and
+  what it kept. An `EXPLAIN PIPELINE` (or any `EXPLAIN`) typed in the
+  editor is shown as ClickHouse prints it.
+
 ### Fixed
 
 - **DuckDB: `main` is no longer treated as a system schema.** A diagram
@@ -419,6 +430,39 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — ClickHouse plans as a tree (39.4)
+
+The plan is asked as `EXPLAIN json = 1, indexes = 1, actions = 1` and
+read into the same steps as the other databases' plans
+(`explain/clickhouse.rs`). `indexes = 1` gives, for each read of a
+MergeTree table, every index ClickHouse applied with the parts and
+granules before and after it: that is the figure a ClickHouse user
+reads a plan for, so the read step says how many granules and parts it
+reads of the table's, and each index is a step under it, in the order
+they were applied. `actions = 1` adds what the steps do (join kind,
+algorithm and clauses, grouping keys and aggregates, sort columns,
+limits, filters and `PREWHERE`); the expression bodies it also adds are
+left out. The plan has no costs or row estimates, and none is made up:
+the read with the most granules is the one marked, and a note under the
+tree says what a granule is and that what a query really read is in
+`system.query_log`. The `__table1.` prefixes of the new analyzer are
+taken off names.
+
+A JSON plan of a shape not known here (an older server, a step without
+`Node Type`, JSON cut short), or a server that refuses the settings, is
+not an error: the text `EXPLAIN` is run and shown as it was before,
+under a line saying why. When that fails too its error is the
+statement's own and is what is said. An `EXPLAIN` the user wrote
+(`EXPLAIN PIPELINE`, `EXPLAIN SYNTAX`) is sent as it is and shown as
+text, instead of being wrapped in another `EXPLAIN`. `:explain analyze`
+still says ClickHouse has none, before anything is sent, as on SQLite.
+
+Tested on plans captured from 25.8 (a read by the primary key in a
+partitioned table, a join under an aggregation and a sort, an
+aggregation, a skip index) and plans of other shapes, and against a
+25.8 container: a filtered read keeps 4 of 32 granules, a join, a typed
+`EXPLAIN PIPELINE`, an unknown table's error.
 
 ### 2026-12-25 — Release 0.3.4 published and checked
 

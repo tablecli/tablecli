@@ -5,6 +5,11 @@
 //! Postgres plans come as JSON and SQLite's as rows with parent ids: both
 //! become a tree with cost and rows, the step doing the most work marked.
 //! MySQL (`FORMAT=TREE`) and DuckDB already print trees, shown as they are.
+//! ClickHouse's JSON plan (`EXPLAIN json = 1, indexes = 1, actions = 1`)
+//! becomes the same tree, its reads with the granules and parts their
+//! indexes leave ([`clickhouse`]); a plan of another shape is shown as
+//! ClickHouse's text `EXPLAIN` prints it, and an `EXPLAIN` the user wrote
+//! (`EXPLAIN PIPELINE`, …) is run as it is and shown as text.
 //! MariaDB has neither `FORMAT=TREE` nor `EXPLAIN ANALYZE`: its JSON plan
 //! (`EXPLAIN FORMAT=JSON`, `ANALYZE FORMAT=JSON`) becomes the same tree
 //! ([`mariadb`]), or is shown indented when it isn't the shape expected.
@@ -18,6 +23,7 @@
 mod app_tests;
 #[cfg(test)]
 mod captured;
+mod clickhouse;
 #[cfg(test)]
 mod hostile;
 mod mariadb;
@@ -388,6 +394,24 @@ fn tree_text(nodes: &[Node]) -> String {
     out.trim_end().to_owned()
 }
 
+/// ClickHouse's plan as JSON, with what each index kept and what each
+/// step does ([`clickhouse`]).
+const CLICKHOUSE_EXPLAIN: &str = "EXPLAIN json = 1, indexes = 1, actions = 1";
+
+/// Whether `sql` is an `EXPLAIN` already (its first word).
+fn is_explain(sql: &str, dialect: Dialect) -> bool {
+    tablecli_core::tokenize(sql, dialect)
+        .into_iter()
+        .find(|t| {
+            matches!(
+                t.kind,
+                tablecli_core::TokenKind::Keyword | tablecli_core::TokenKind::Identifier
+            )
+        })
+        .and_then(|t| sql.get(t.range))
+        .is_some_and(|w| w.eq_ignore_ascii_case("explain"))
+}
+
 /// The `EXPLAIN` statement for `sql` in `dialect`, or `None` when the
 /// connection makes the plan itself ([`tablecli_core::Connection::plan`]).
 fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<String>, String> {
@@ -403,7 +427,11 @@ fn explain_sql(dialect: Dialect, sql: &str, analyze: bool) -> Result<Option<Stri
         (Dialect::MySql | Dialect::DuckDb | Dialect::Ansi, true) => {
             format!("EXPLAIN ANALYZE {sql}")
         }
-        (Dialect::DuckDb | Dialect::Ansi | Dialect::ClickHouse, false) => format!("EXPLAIN {sql}"),
+        // An EXPLAIN of the user's own (`EXPLAIN PIPELINE`, `EXPLAIN
+        // SYNTAX`) as it is, shown as text.
+        (Dialect::ClickHouse, false) if is_explain(sql, dialect) => sql.to_owned(),
+        (Dialect::ClickHouse, false) => format!("{CLICKHOUSE_EXPLAIN} {sql}"),
+        (Dialect::DuckDb | Dialect::Ansi, false) => format!("EXPLAIN {sql}"),
         // `SET SHOWPLAN_XML ON` (or `STATISTICS XML`) must be a batch of
         // its own around the statement: the adapter does that.
         (Dialect::SqlServer, _) => return Ok(None),
@@ -481,6 +509,45 @@ fn mongodb_text(json: &str, analyze: bool) -> String {
     text
 }
 
+/// ClickHouse's plan of `sql` as a tree, from the JSON `query` returns; as
+/// the text `EXPLAIN` prints it, with a line saying why, when the JSON
+/// isn't of the shape known or isn't answered (an older server). An error
+/// of the text `EXPLAIN` too is the statement's own, and is what is said.
+async fn clickhouse_plan(
+    conn: &dyn tablecli_core::Connection,
+    sql: &str,
+    query: &str,
+) -> Result<String, String> {
+    let why = match tablecli_core::collect_rows(conn, query).await {
+        Ok(rows) => {
+            // One row and one column, its lines in one string; joined in
+            // case a server splits them.
+            let json = rows
+                .iter()
+                .filter_map(|r| r.last().map(ToString::to_string))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let Some(plan) = clickhouse::plan(&json) {
+                let mut text = tree_text(&plan.nodes);
+                if !plan.notes.is_empty() {
+                    let _ = write!(text, "\n\n{}", plan.notes.join("\n"));
+                }
+                return Ok(text);
+            }
+            "its JSON plan isn't of a shape known here".to_owned()
+        }
+        Err(e) => e.to_string().lines().next().unwrap_or_default().to_owned(),
+    };
+    let rows = tablecli_core::collect_rows(conn, &format!("EXPLAIN {sql}"))
+        .await
+        .map_err(|e| e.to_string())?;
+    let text = plan_text(Dialect::ClickHouse, &rows, false)?;
+    Ok(format!(
+        "The plan as ClickHouse prints it ({}):\n\n{text}",
+        clean(&why)
+    ))
+}
+
 /// Runs the `EXPLAIN` for `sql` and returns the plan as text.
 async fn fetch_plan(
     conn: &dyn tablecli_core::Connection,
@@ -496,6 +563,9 @@ async fn fetch_plan(
             .ok_or("this connection has no query plans")?;
         return Ok(tree_text(&showplan::nodes(&docs, analyze)?));
     };
+    if dialect == Dialect::ClickHouse && query.starts_with(CLICKHOUSE_EXPLAIN) {
+        return clickhouse_plan(conn, sql, &query).await;
+    }
     if dialect == Dialect::MongoDb {
         // The reply, one row with a column per field, as the document it
         // was.
@@ -601,7 +671,7 @@ impl App {
         analyze: bool,
         result: Result<String, String>,
     ) {
-        // Trees (ours, MySQL's, ClickHouse's indented lines) wrap under
+        // Trees (ours, MySQL's, ClickHouse's text) wrap under
         // each step's text; DuckDB draws boxes side by side, and a
         // plugin's plan is of a form not known here: as text.
         let dialect = self.sessions.get(session).map(|s| s.adapter.info().dialect);
@@ -711,8 +781,20 @@ mod tests {
         );
         assert_eq!(
             explain_sql(Dialect::ClickHouse, "select 1", false),
-            Ok(Some("EXPLAIN select 1".into()))
+            Ok(Some(
+                "EXPLAIN json = 1, indexes = 1, actions = 1 select 1".into()
+            ))
         );
+        // An EXPLAIN the user wrote runs as it is.
+        for typed in [
+            "EXPLAIN PIPELINE select 1",
+            "/* x */ explain syntax select 1",
+        ] {
+            assert_eq!(
+                explain_sql(Dialect::ClickHouse, typed, false),
+                Ok(Some(typed.into()))
+            );
+        }
         assert_eq!(
             explain_sql(Dialect::MySql, "select 1", false),
             Ok(Some("EXPLAIN FORMAT=TREE select 1".into()))
@@ -1019,8 +1101,10 @@ mod tests {
         }
         run("drop table plan_child, plan_parent").await;
     }
-    /// A test ClickHouse (`crate::testdb`): `EXPLAIN` as it comes; the
-    /// server has no `EXPLAIN ANALYZE`, which is why it isn't sent.
+    /// A test ClickHouse (`crate::testdb`): the JSON plan as a tree, each
+    /// read with the granules and parts its indexes leave; an `EXPLAIN
+    /// PIPELINE` typed as it comes; the server has no `EXPLAIN ANALYZE`,
+    /// which is why it isn't sent.
     #[cfg(feature = "clickhouse")]
     #[tokio::test]
     async fn explains_on_clickhouse() {
@@ -1035,33 +1119,75 @@ mod tests {
             "DROP TABLE IF EXISTS plan_orders",
             "DROP TABLE IF EXISTS plan_customers",
             "CREATE TABLE plan_customers (id UInt32, city String) ENGINE = MergeTree ORDER BY id",
-            "CREATE TABLE plan_orders (id UInt32, customer_id UInt32, total Float64) \
-             ENGINE = MergeTree ORDER BY id",
+            "CREATE TABLE plan_orders (id UInt32, customer_id UInt32, total Float64, \
+             INDEX total_idx total TYPE minmax GRANULARITY 1) \
+             ENGINE = MergeTree PARTITION BY id % 4 ORDER BY id \
+             SETTINGS index_granularity = 64",
             "INSERT INTO plan_customers SELECT number, toString(number % 5) FROM numbers(200)",
             "INSERT INTO plan_orders SELECT number, number % 200, number % 97 FROM numbers(2000)",
         ] {
             run(sql).await.expect(sql);
         }
-        let sql = "SELECT c.city, sum(o.total) AS spent FROM plan_customers c \
-                   JOIN plan_orders o ON o.customer_id = c.id GROUP BY c.city ORDER BY spent DESC";
-        let text = fetch_plan(conn.as_ref(), Dialect::ClickHouse, sql, false)
+        // A filter on the sorting key: the read keeps few granules.
+        let filtered = "SELECT * FROM plan_orders WHERE id < 100 AND total > 95";
+        let text = fetch_plan(conn.as_ref(), Dialect::ClickHouse, filtered, false)
             .await
             .expect("plan");
-        let lines: Vec<&str> = text.lines().collect();
-        // One step a line, each under its parent by two spaces.
-        assert!(lines.len() > 4, "{text}");
-        assert!(!lines[0].starts_with(' '), "{text}");
-        for pair in lines.windows(2) {
-            let indent = |l: &str| l.len() - l.trim_start().len();
-            assert!(indent(pair[1]) <= indent(pair[0]) + 2, "{text}");
-        }
-        assert!(text.contains("Sorting") && text.contains("Join"), "{text}");
+        let steps = assert_tree(&text, true, |_| true);
+        let read = steps
+            .iter()
+            .find(|s| s.starts_with("ReadFromMergeTree (default.plan_orders)"))
+            .unwrap_or_else(|| panic!("a read in\n{text}"));
+        // 2000 rows in 4 partitions of 500, 8 granules of 64 rows each.
         assert!(
-            text.contains("ReadFromMergeTree (default.plan_orders)"),
+            read.contains("of 32 granules") && read.contains("of 4 parts"),
             "{text}"
         );
+        assert!(!read.contains("32 of 32 granules"), "{text}");
+        assert!(
+            steps
+                .iter()
+                .any(|s| s.starts_with("PrimaryKey index (id)  (id in ")),
+            "{text}"
+        );
+        assert!(
+            steps.iter().any(|s| s.starts_with("Skip index total_idx")),
+            "{text}"
+        );
+        assert!(text.ends_with(clickhouse::GRANULES), "{text}");
+        // A join, an aggregation and a sort.
+        let joined = "SELECT c.city, sum(o.total) AS spent FROM plan_customers c \
+                   JOIN plan_orders o ON o.customer_id = c.id GROUP BY c.city ORDER BY spent DESC";
+        let text = fetch_plan(conn.as_ref(), Dialect::ClickHouse, joined, false)
+            .await
+            .expect("plan");
+        let steps = assert_tree(&text, true, |_| true);
+        let has = |what: &str| steps.iter().any(|s| s.starts_with(what));
+        assert!(has("Join  (INNER ALL"), "{text}");
+        assert!(has("Aggregating  (by city · sum(total))"), "{text}");
+        assert!(
+            has("Sorting (Sorting for ORDER BY)  (order by sum(total) DESC"),
+            "{text}"
+        );
+        assert!(has("ReadFromMergeTree (default.plan_customers)"), "{text}");
+        // An EXPLAIN of the user's own, as ClickHouse prints it.
+        let pipeline = "EXPLAIN PIPELINE SELECT sum(total) FROM plan_orders";
+        let text = fetch_plan(conn.as_ref(), Dialect::ClickHouse, pipeline, false)
+            .await
+            .expect("pipeline");
+        assert!(!text.contains("├─") && text.contains("MergeTree"), "{text}");
+        // The statement's own error, once.
+        let err = fetch_plan(
+            conn.as_ref(),
+            Dialect::ClickHouse,
+            "SELECT * FROM plan_no_such_table",
+            false,
+        )
+        .await
+        .expect_err("no such table");
+        assert!(err.contains("plan_no_such_table"), "{err}");
         assert_eq!(
-            fetch_plan(conn.as_ref(), Dialect::ClickHouse, sql, true).await,
+            fetch_plan(conn.as_ref(), Dialect::ClickHouse, joined, true).await,
             Err("ClickHouse has no EXPLAIN ANALYZE".into())
         );
         // Should a server learn it, this says so.
