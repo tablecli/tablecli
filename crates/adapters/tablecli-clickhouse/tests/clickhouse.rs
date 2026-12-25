@@ -960,7 +960,9 @@ async fn dashboard_running_queries_mutations_and_a_limited_user() {
         .expect("a dashboard");
     for p in &pages.pages {
         match (p.name.as_str(), &p.content) {
-            ("Queries", Content::Rows(_)) | ("Overview", Content::Figures(_)) => {}
+            ("Queries", Content::Rows(_))
+            | ("Overview", Content::Figures(_))
+            | ("Maintenance", Content::Actions(_)) => {}
             (_, Content::Note(note)) => {
                 assert!(note.contains("ACCESS_DENIED"), "{}: {note}", p.name);
             }

@@ -180,10 +180,15 @@ parameters or quote them with `Dialect::quote_ident` — never interpolate raw.
   literal), maintenance actions (`Page::actions` with `Maintenance::new(name,
   about, locks, statement)`: say what it does and what it locks in plain
   words, use the verbose form so the server says what it did, mark one
-  that can't run in a transaction `.outside_transaction()`; `.for_table()`
-  or `.for_materialized_view()` puts it in that object's catalog menu with
-  `{object}` replaced by its quoted name, `.only_if(sql)` offers it only
-  when a query says so; the database's own are listed on the page, which
+  that can't run in a transaction `.outside_transaction()`; `.for_table()`,
+  `.for_materialized_view()` or `.for_dictionary()` puts it in that
+  object's catalog menu with `{object}` replaced by its quoted name
+  (`{object_text}`, `{name_text}`, `{database_text}`: string literals of
+  that name, its own name and its database's), `.only_if(sql)` offers it
+  only when a query says so, `.choices(sql)` once for each row of a query
+  (`{choice}` in the statement takes the row's first value as a literal,
+  its last is shown after the name: a partition to drop); the database's
+  own are listed on the page, which
   should name the database), or a note. Every query must pass
   `read_only_violation` as it is (test it). Set `capabilities.dashboard`
   to `DashboardSupport::OwnConnection` for a server (the app opens a

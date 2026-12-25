@@ -373,6 +373,9 @@ pub(crate) fn dashboard_to_json(d: &Dashboard) -> Json {
                             if let Some(sql) = &a.only_if {
                                 j["only_if"] = json!(sql);
                             }
+                            if let Some(sql) = &a.choices {
+                                j["choices"] = json!(sql);
+                            }
                             j
                         })
                         .collect();
@@ -458,6 +461,7 @@ pub(crate) fn dashboard_from_json(j: &Json) -> Result<Dashboard, String> {
                         .and_then(Json::as_bool)
                         .unwrap_or(false),
                     only_if: text(a, "only_if"),
+                    choices: text(a, "choices"),
                 });
             }
             Content::Actions(actions)
@@ -985,6 +989,11 @@ mod tests {
                         Maintenance::new("Refresh", "Again", "Reads", "REFRESH {object}")
                             .for_materialized_view()
                             .only_if("SELECT true"),
+                        Maintenance::new("Drop", "Gone", "Nothing", "DROP {object} {choice}")
+                            .for_table()
+                            .choices("SELECT 1, 'one'"),
+                        Maintenance::new("Reload", "Again", "Nothing", "RELOAD {object}")
+                            .for_dictionary(),
                     ],
                 ),
                 Page::note("Queries", "Queries", "Statements", "CREATE EXTENSION x"),

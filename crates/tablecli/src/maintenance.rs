@@ -1,9 +1,10 @@
 //! Maintenance actions (milestone 28.5): the database's, listed on the
-//! dashboard's Maintenance page, and a table's or a materialized view's,
-//! from its catalog menu (**Maintenance…**). They are the adapter's data
+//! dashboard's Maintenance page, and a table's, a materialized view's or
+//! a dictionary's, from its catalog menu (**Maintenance…**). They are the adapter's data
 //! (`tablecli_core::dashboard::Maintenance`): a name, what it does, what
 //! it locks, the statement (the object's qualified, quoted name put in),
-//! whether it can run inside a transaction.
+//! whether it can run inside a transaction. An action with choices (a
+//! ClickHouse partition to drop) is listed once for each.
 //!
 //! An action asks first, showing all of that, and then runs as a
 //! statement of the user's **in a tab on the connection's own session**,
@@ -16,8 +17,8 @@
 //! None is offered in read-only mode: the list says so.
 
 use crossterm::event::{KeyCode, KeyEvent};
+use tablecli_core::ObjectPath;
 use tablecli_core::dashboard::{ActionScope, Content, Maintenance};
-use tablecli_core::{ObjectPath, Value};
 
 use crate::app::{App, ConfirmAction, Focus, Msg, Outcome, Overlay, Work};
 use crate::ui::catalog::SessionId;
@@ -36,16 +37,6 @@ pub(crate) struct Entry {
 /// Why maintenance isn't offered on a read-only connection.
 pub(crate) const READ_ONLY: &str =
     "Maintenance isn't offered in read-only mode: every action changes the database.";
-
-/// Whether a value says yes (an `only_if` query's answer).
-fn yes(v: Option<&Value>) -> bool {
-    match v {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Int(i)) => *i != 0,
-        Some(v) => matches!(v.to_string().as_str(), "t" | "true" | "1"),
-        None => false,
-    }
-}
 
 impl App {
     /// Why session `id` offers no maintenance: read-only.
@@ -97,9 +88,11 @@ impl App {
         self.open_maintenance_for(sel.session, sel.path);
     }
 
-    /// The actions for the table or materialized view at `path`: listed
-    /// once read (from the dashboard's pages when it has them, else asked
-    /// of the connection), each offered only where its condition holds.
+    /// The actions for the table, materialized view or dictionary at
+    /// `path`: listed once read (from the dashboard's pages when it has
+    /// them, else asked of the connection), each offered only where its
+    /// condition holds, once for each of its choices
+    /// ([`tablecli_core::dashboard::offered`]).
     pub(crate) fn open_maintenance_for(&mut self, session: SessionId, path: ObjectPath) {
         let Some(s) = self.sessions.get(session) else {
             return;
@@ -154,25 +147,21 @@ impl App {
                         })
                         .unwrap_or_default(),
                 };
-                let mut out = Vec::new();
-                for action in actions.into_iter().filter(|a| a.scope == scope) {
-                    if let Some(cond) = &action.only_if {
-                        let sql = action.for_object(cond, dialect, &path)?;
-                        let ok = tablecli_core::collect_rows(conn.as_ref(), &sql)
-                            .await
-                            .is_ok_and(|rows| yes(rows.first().and_then(|r| r.first())));
-                        if !ok {
-                            continue;
-                        }
-                    }
-                    let sql = action.for_object(&action.statement, dialect, &path)?;
-                    out.push(Entry {
-                        action,
-                        sql,
+                let offered = tablecli_core::dashboard::offered(
+                    actions.into_iter().filter(|a| a.scope == scope),
+                    conn.as_ref(),
+                    dialect,
+                    &path,
+                )
+                .await?;
+                Ok(offered
+                    .into_iter()
+                    .map(|o| Entry {
+                        action: o.action,
+                        sql: o.sql,
                         object: object.clone(),
-                    });
-                }
-                Ok(out)
+                    })
+                    .collect())
             }
             .await;
             let _ = tx.send(Msg::Maintenance {

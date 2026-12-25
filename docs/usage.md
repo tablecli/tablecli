@@ -737,7 +737,8 @@ that failed or took a second or more, from `system.query_log`). A page
 whose table your user can't read says so with the server's reason, and
 the others still work; the Overview leaves what it can't read empty and
 says so. A server without `system.query_log` (not configured, or not
-flushed yet) gets a note on Recent saying why. No maintenance page yet.
+flushed yet) gets a note on Recent saying why. Maintenance says what a
+table's and a dictionary's menu offer (below).
 
 **SQLite:** about the `main` database's file: Overview (what Database
 info in the catalog shows: file, size, pages, free pages, page size,
@@ -757,7 +758,7 @@ engine's.
 The dashboard's last page, **Maintenance**, lists the actions on the
 whole database it names; a table's menu in the catalog (`m`, a
 right-click) has **Maintenance…**, which lists the same for that table,
-and a materialized view's lists its own. Each action says what it does
+and a materialized view's or a dictionary's lists its own. Each action says what it does
 and what it locks, and a click on it (or its number, or `Enter` on the
 selected one) shows the exact statement, with the object's quoted name in
 it, and asks before it runs; a connection marked production says so too.
@@ -785,6 +786,20 @@ transaction), and Analyze for a table.
 
 On DuckDB: Checkpoint, which writes the write-ahead log into the file
 (not inside a transaction that has changed something).
+
+On ClickHouse, for a table of the MergeTree family (`MergeTree`,
+`ReplacingMergeTree`, `Replicated…`, …; other engines get none):
+Optimize (`OPTIMIZE TABLE`, which may merge nothing) and Optimize final
+(`OPTIMIZE TABLE … FINAL`, which rewrites every partition into one part);
+Drop partition and Detach partition, listed once for each partition of
+the table with active parts in `system.parts`, with its rows and size
+(`ALTER TABLE … DROP PARTITION ID '…'`; a detached partition comes back
+with `ATTACH PARTITION ID`), only when the table has a partition key;
+Stop merges and Start merges (`SYSTEM STOP MERGES`, `SYSTEM START
+MERGES`, on this server; left stopped, inserts pile up parts until the
+server refuses them). For a dictionary: Reload dictionary (`SYSTEM
+RELOAD DICTIONARY`). Dropping a partition counts as a destructive
+statement for a connection marked production.
 
 ## Comparing two schemas
 

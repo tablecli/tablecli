@@ -21,6 +21,12 @@ new entries go at its top as `### date — title`.
   used (MinMax, Partition, PrimaryKey, skip indexes), its condition and
   what it kept. An `EXPLAIN PIPELINE` (or any `EXPLAIN`) typed in the
   editor is shown as ClickHouse prints it.
+- **ClickHouse maintenance.** A MergeTree table's menu in the catalog
+  (**Maintenance…**) offers Optimize and Optimize final, dropping or
+  detaching a partition (chosen from the table's partitions, each with
+  its rows and size), and stopping or starting its merges; a
+  dictionary's offers Reload. Each shows its statement and asks first;
+  none is offered in read-only mode.
 
 ### Fixed
 
@@ -430,6 +436,62 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — ClickHouse maintenance from the catalog menu (39.5)
+
+The ClickHouse dashboard gets a Maintenance page, and through it a
+table's and a dictionary's catalog menu the actions: `OPTIMIZE TABLE`
+and `OPTIMIZE TABLE … FINAL`, `ALTER TABLE … DROP PARTITION ID` and
+`DETACH PARTITION ID`, `SYSTEM STOP MERGES` and `SYSTEM START MERGES`
+for the table, and `SYSTEM RELOAD DICTIONARY`. They go through the
+existing mechanism (milestone 28.5): the confirmation shows the
+statement, it runs as the user's statement in a Maintenance tab,
+read-only offers none, and a production connection adds its warning
+(a dropped partition is `ALTER … DROP`, destructive).
+
+Three things the mechanism lacked, each added in core where the other
+adapters can use them, none of them ClickHouse-specific:
+
+- **A dictionary scope** (`ActionScope::Dictionary`, `for_dictionary()`,
+  `dictionary` in the plugin protocol): the scopes were the database, a
+  table and a materialized view; a dictionary's catalog menu now has
+  Maintenance… too.
+- **Choices** (`Maintenance::choices`): a query whose rows each make one
+  entry of the list, the first column going into the statement at
+  `{choice}` as a string literal and the last shown after the name. A
+  partition has to be one the table has; a prompt to type it would let
+  one type a partition that isn't there, or an expression where the
+  statement takes an ID. The list is the smallest design that fits the
+  existing list and confirmation: the partitions come from
+  `system.parts` (active parts, by `partition_id`, which the statement
+  takes whatever the partition key's type, at most 100), each with its
+  rows and size. With no row the action isn't offered. Plugins carry it
+  as `choices`.
+- **`{name_text}` and `{database_text}`**: the object's own name and its
+  database's as string literals, beside `{object_text}` (the qualified,
+  quoted name, which only Postgres can turn back into an object, with
+  `::regclass`). ClickHouse's `only_if` queries look the table up in
+  `system.tables` with them.
+
+What decides which are offered: Optimize and the merges only when the
+engine ends in `MergeTree` (the family that has parts and merges,
+replicated and Cloud's `SharedMergeTree` included); the partitions only
+when the table has a partition key too (an unpartitioned table's one
+partition, `all`, is the whole table: dropping it would empty the
+table, which is not what a partition action is for). The listing of what is offered moved
+from the application to core (`dashboard::offered`), so the adapters'
+tests check what the menu lists.
+
+Not offered: a materialized view's own actions (its inner table is
+hidden from the catalog; `OPTIMIZE` on the view reaches it, but was not
+tried), `ON CLUSTER` forms, and `ATTACH PARTITION` (a detached part is
+not in the catalog). Tested against a 25.8 container: each action on a
+partitioned MergeTree table, an unpartitioned ReplacingMergeTree, a
+`Log` table (none offered) and a dictionary, with its effect, and every
+statement refused on a read-only connection; in the application, a
+partition dropped after the confirmation, and none offered or run
+read-only. Sources: ClickHouse's documentation of `OPTIMIZE`,
+`ALTER TABLE … PARTITION`, `SYSTEM` statements and `system.parts`.
 
 ### 2026-12-25 — ClickHouse plans as a tree (39.4)
 

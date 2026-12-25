@@ -364,14 +364,19 @@ of:
   where your database has one). Optional, added in this order to version
   1, so a plugin that leaves them out works as before: `scope` is
   `database` (absent: the connection's database, listed on the page,
-  whose `about` should name it), `table` or `materialized_view` (listed
-  from that object's menu in the catalog, `{object}` in the statement
-  replaced by its qualified, quoted name and `{object_text}` by that name
-  as a string literal; an unknown scope is left out); `outside_transaction`
-  (true: it can't run inside a transaction, so tablecli never opens one
-  for it and refuses while one is open); `only_if` (a query, with the same
-  places, whose first value says whether the action is offered for that
-  object). None is offered on a read-only connection.
+  whose `about` should name it), `table`, `materialized_view` or
+  `dictionary` (listed from that object's menu in the catalog, `{object}`
+  in the statement replaced by its qualified, quoted name, `{object_text}`
+  by that name as a string literal, `{name_text}` and `{database_text}` by
+  its own name and its database's as string literals; an unknown scope is
+  left out); `outside_transaction` (true: it can't run inside a
+  transaction, so tablecli never opens one for it and refuses while one
+  is open); `only_if` (a query, with the same places, whose first value
+  says whether the action is offered for that object); `choices` (a
+  query, with the same places: the action is offered once for each of its
+  rows, `{choice}` in the statement replaced by the row's first value as a
+  string literal and its last value shown after the action's name; with
+  no row it isn't offered). None is offered on a read-only connection.
 - `note`: what the page needs and how to get it, shown instead of a page
   the role or the server can't give.
 

@@ -59,7 +59,7 @@ Wrong or missing:
 | 39.2 | Structure: engine and keys, TTL, sizes and parts, skip indexes, projections; a materialized view's query and target; a dictionary's source and layout | Done 2026-12-23 |
 | 39.3 | Dashboard: running queries with progress and memory (kill one), merges and mutations under way, replication queues and delay, parts per table, disks, recent slow and failed queries from `system.query_log` | Done 2026-12-23 |
 | 39.4 | The plan as a tree (`EXPLAIN PLAN` with `json = 1`, `indexes = 1`: parts and granules read against the total), and `EXPLAIN PIPELINE` kept as text | Done 2026-12-25 |
-| 39.5 | Maintenance from the catalog menu: `OPTIMIZE`, drop or detach a partition, stop and start merges, reload a dictionary, behind the same guards as other writes | Planned |
+| 39.5 | Maintenance from the catalog menu: `OPTIMIZE`, drop or detach a partition, stop and start merges, reload a dictionary, behind the same guards as other writes | Done 2026-12-25 |
 | 39.6 | Editing: decide between refusing with a reason and editing as a mutation shown before it runs; inserting rows | Planned |
 | 39.7 | Documentation, a recording, the README mark removed | Planned |
 

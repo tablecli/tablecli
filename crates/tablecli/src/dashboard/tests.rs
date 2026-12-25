@@ -1761,3 +1761,134 @@ async fn on_clickhouse_the_dashboard_answers_during_a_long_query_and_kills_it() 
     let said = app.tabs[query_tab].view.message_text().unwrap_or_default();
     assert!(said.to_lowercase().contains("cancel"), "{said}");
 }
+
+/// On ClickHouse, **Maintenance…** of a partitioned MergeTree table lists
+/// its partitions from `system.parts`; dropping one shows the statement,
+/// asks, runs it in a Maintenance tab and the partition is gone. Read-only,
+/// none is offered and none runs.
+#[cfg(feature = "clickhouse")]
+#[tokio::test]
+async fn on_clickhouse_a_partition_is_dropped_after_asking_and_not_read_only() {
+    let Some(db) = tablecli_testdb::clickhouse().await else {
+        return;
+    };
+    let adapter = crate::registry::by_id("clickhouse").expect("clickhouse");
+    let admin = tablecli_testdb::eventually(|| async {
+        let parsed = adapter.parse_target(&db.url).expect("url");
+        let config =
+            ConnectConfig::new(adapter.options(), parsed.values, parsed.secrets).expect("config");
+        adapter.connect(config).await
+    })
+    .await;
+    let table = format!("maint_app_{}", std::process::id());
+    let parts = format!(
+        "SELECT count() FROM system.parts WHERE database = 'default' AND table = '{table}' \
+         AND active AND partition_id = '1'"
+    );
+    for sql in [
+        format!("DROP TABLE IF EXISTS default.{table}"),
+        format!(
+            "CREATE TABLE default.{table} (k UInt8, v UInt32) ENGINE = MergeTree PARTITION BY k ORDER BY v"
+        ),
+        format!("INSERT INTO default.{table} SELECT number % 3, number FROM numbers(30)"),
+    ] {
+        tablecli_core::collect_rows(admin.as_ref(), &sql)
+            .await
+            .expect(&sql);
+    }
+    let path = ObjectPath::root()
+        .child(tablecli_core::ObjectKind::Database, "default")
+        .child(tablecli_core::ObjectKind::Table, &table);
+    for read_only in [true, false] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            tx,
+            None,
+            None,
+            Arc::new(tablecli_store::MemoryStore::default()),
+        );
+        app.read_only = read_only;
+        app.init_connections(Some(crate::connections::StartTarget::Adhoc(
+            adapter,
+            adapter.parse_target(&db.url).expect("url"),
+        )));
+        settle(&mut app, &mut rx).await;
+        app.dismiss_overlays();
+        app.open_maintenance_for(0, path.clone());
+        pump_until(&mut app, &mut rx, "the list", |a| {
+            matches!(a.overlay, Some(Overlay::Maintenance { .. }))
+        })
+        .await;
+        let Some(Overlay::Maintenance { entries, why, .. }) = app.overlay.clone() else {
+            panic!("{:?}", app.overlay);
+        };
+        if read_only {
+            assert!(entries.is_empty(), "{entries:?}");
+            assert!(why.is_some_and(|w| w.contains("read-only")));
+            // Picked anyway (a list read before): refused, nothing runs.
+            app.overlay = Some(Overlay::Maintenance {
+                session: 0,
+                on: table.clone(),
+                entries: vec![crate::maintenance::Entry {
+                    action: Maintenance::new("Drop", "a", "b", "x"),
+                    sql: format!("ALTER TABLE default.{table} DROP PARTITION ID '1'"),
+                    object: Some(table.clone()),
+                }],
+                selected: 0,
+                why: None,
+            });
+            app.pick_maintenance(0);
+            assert!(
+                matches!(&app.status, Some(Outcome::Error(e)) if e.contains("read-only")),
+                "{:?}",
+                app.status
+            );
+            settle(&mut app, &mut rx).await;
+            let still = tablecli_core::collect_rows(admin.as_ref(), &parts)
+                .await
+                .expect("parts");
+            assert_eq!(still[0][0].to_string(), "1", "nothing ran read-only");
+            app.dismiss_overlays();
+            continue;
+        }
+        let names: Vec<&str> = entries.iter().map(|e| e.action.name.as_str()).collect();
+        let drop = names
+            .iter()
+            .position(|n| n.starts_with("Drop partition 1  (10 rows, "))
+            .unwrap_or_else(|| panic!("{names:?}"));
+        assert_eq!(
+            names
+                .iter()
+                .filter(|n| n.starts_with("Drop partition"))
+                .count(),
+            3,
+            "{names:?}"
+        );
+        app.pick_maintenance(drop);
+        let Some(Overlay::Confirm { message, .. }) = app.overlay.clone() else {
+            panic!("asks first: {:?}", app.overlay);
+        };
+        let statement = format!("ALTER TABLE `default`.`{table}` DROP PARTITION ID '1'");
+        assert!(message.contains(&statement), "{message}");
+        assert!(
+            message.contains("Drop partition 1  (10 rows, "),
+            "{message}"
+        );
+        let tabs = app.tabs.len();
+        app.on_overlay_key(crossterm::event::KeyEvent::from(
+            crossterm::event::KeyCode::Char('y'),
+        ));
+        pump_until(&mut app, &mut rx, "the drop to run", |a| {
+            a.tabs.len() > tabs && a.tabs[a.tab].running.is_none() && a.tabs[a.tab].maintenance
+        })
+        .await;
+        assert_eq!(app.tabs[app.tab].name, "Maintenance");
+    }
+    let left = tablecli_core::collect_rows(admin.as_ref(), &parts)
+        .await
+        .expect("parts");
+    assert_eq!(left[0][0].to_string(), "0", "partition 1 dropped");
+    tablecli_core::collect_rows(admin.as_ref(), &format!("DROP TABLE default.{table}"))
+        .await
+        .expect("drop");
+}

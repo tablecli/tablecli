@@ -175,22 +175,32 @@ pub struct Maintenance {
     pub about: String,
     /// What it locks while it runs.
     pub locks: String,
-    /// The statement it runs; for a table or a materialized view,
-    /// `{object}` is where its qualified, quoted name goes (and
-    /// `{object_text}` that name as a string literal). Use the verbose
-    /// form where the database has one: what it says is shown.
+    /// The statement it runs; for a table, a materialized view or a
+    /// dictionary, `{object}` is where its qualified, quoted name goes
+    /// (`{object_text}` that name as a string literal, `{name_text}` its
+    /// own name and `{database_text}` its database's, as string literals),
+    /// and with [`Maintenance::choices`], `{choice}` the one chosen. Use
+    /// the verbose form where the database has one: what it says is shown.
     pub statement: String,
     /// What it works on: the database the connection is on (the
     /// dashboard's page lists these, and should name that database), or
-    /// a table or materialized view (listed from its catalog menu).
+    /// a table, materialized view or dictionary (listed from its catalog
+    /// menu).
     pub scope: ActionScope,
     /// It can't run inside a transaction (`VACUUM`): it is refused while
     /// one is open, and none is opened for it.
     pub outside_transaction: bool,
-    /// For a table or materialized view: offered only when this query's
-    /// first value is true for it (`{object}`, `{object_text}` as in
-    /// `statement`); a refresh `CONCURRENTLY` needs a unique index.
+    /// For a table, materialized view or dictionary: offered only when
+    /// this query's first value is true for it (the object's placeholders
+    /// as in `statement`); a refresh `CONCURRENTLY` needs a unique index.
     pub only_if: Option<String>,
+    /// For a table, materialized view or dictionary: offered once for
+    /// each row of this query (the object's placeholders as in
+    /// `statement`), its first column going into the statement at
+    /// `{choice}` as a string literal, its last shown after the action's
+    /// name; not offered when it has no row. A partition to drop, from
+    /// those the table has. Keep it to a list one can read (`LIMIT`).
+    pub choices: Option<String>,
 }
 
 /// What a [`Maintenance`] action works on.
@@ -203,14 +213,17 @@ pub enum ActionScope {
     Table,
     /// A materialized view.
     MaterializedView,
+    /// A dictionary (ClickHouse).
+    Dictionary,
 }
 
 impl ActionScope {
     /// Every scope, with its name in text (the plugin protocol).
-    const NAMES: [(ActionScope, &'static str); 3] = [
+    const NAMES: [(ActionScope, &'static str); 4] = [
         (Self::Database, "database"),
         (Self::Table, "table"),
         (Self::MaterializedView, "materialized_view"),
+        (Self::Dictionary, "dictionary"),
     ];
 
     /// The scope's name in text, stable across versions.
@@ -234,6 +247,7 @@ impl ActionScope {
         match kind {
             crate::catalog::ObjectKind::Table => Some(Self::Table),
             crate::catalog::ObjectKind::MaterializedView => Some(Self::MaterializedView),
+            crate::catalog::ObjectKind::Dictionary => Some(Self::Dictionary),
             _ => None,
         }
     }
@@ -265,6 +279,13 @@ impl Maintenance {
         self
     }
 
+    /// For a dictionary (`{object}` in the statement).
+    #[must_use]
+    pub fn for_dictionary(mut self) -> Self {
+        self.scope = ActionScope::Dictionary;
+        self
+    }
+
     /// Can't run inside a transaction.
     #[must_use]
     pub fn outside_transaction(mut self) -> Self {
@@ -279,28 +300,127 @@ impl Maintenance {
         self
     }
 
-    /// `text` (its statement or its `only_if`) for the object at `path`:
-    /// `{object}` replaced by its qualified, quoted name, `{object_text}`
-    /// by that name as a string literal. Fails when the dialect can't
-    /// name it.
+    /// Offered once for each row of `sql` (see [`Maintenance::choices`]).
+    #[must_use]
+    pub fn choices(mut self, sql: &str) -> Self {
+        self.choices = Some(sql.to_owned());
+        self
+    }
+
+    /// `text` (its statement, its `only_if` or its `choices`) for the
+    /// object at `path`: `{object}` replaced by its qualified, quoted
+    /// name, `{object_text}` by that name as a string literal,
+    /// `{name_text}` and `{database_text}` by its own name and its
+    /// database's as string literals. Fails when the dialect can't name
+    /// it.
     pub fn for_object(
         &self,
         text: &str,
         dialect: Dialect,
         path: &crate::catalog::ObjectPath,
     ) -> Result<String, String> {
-        if !text.contains("{object") {
+        let literal =
+            |s: &str| crate::structure::quote_literal(dialect, s).map_err(|e| e.to_string());
+        let mut text = text.to_owned();
+        if text.contains("{object") {
+            let name = dialect.qualified_name(path).ok_or_else(|| {
+                let what = path.last().map_or("it", |s| s.name.as_str());
+                format!("{what} can't be named in SQL here")
+            })?;
+            text = text
+                .replace("{object_text}", &literal(&name)?)
+                .replace("{object}", &name);
+        }
+        if text.contains("{name_text}") {
+            let name = path.relation().ok_or("it has no name")?;
+            text = text.replace("{name_text}", &literal(&name.name)?);
+        }
+        if text.contains("{database_text}") {
+            let db = path
+                .find(crate::catalog::ObjectKind::Database)
+                .ok_or("it is in no database")?;
+            text = text.replace("{database_text}", &literal(db)?);
+        }
+        Ok(text)
+    }
+
+    /// `text` with `{choice}` replaced by `choice` as a string literal.
+    pub fn with_choice(text: &str, dialect: Dialect, choice: &str) -> Result<String, String> {
+        if !text.contains("{choice}") {
             return Ok(text.to_owned());
         }
-        let name = dialect.qualified_name(path).ok_or_else(|| {
-            let what = path.last().map_or("it", |s| s.name.as_str());
-            format!("{what} can't be named in SQL here")
-        })?;
-        let literal = crate::structure::quote_literal(dialect, &name).map_err(|e| e.to_string())?;
-        Ok(text
-            .replace("{object_text}", &literal)
-            .replace("{object}", &name))
+        let literal =
+            crate::structure::quote_literal(dialect, choice).map_err(|e| e.to_string())?;
+        Ok(text.replace("{choice}", &literal))
     }
+}
+
+/// An action as offered for an object: the action (its name followed by
+/// the choice, for one of [`Maintenance::choices`]) and its statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    /// The action, named for its choice.
+    pub action: Maintenance,
+    /// Its statement for the object (and the choice).
+    pub sql: String,
+}
+
+/// Whether a value says yes (an `only_if` query's answer).
+fn yes(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Int(i)) => *i != 0,
+        Some(v) => matches!(v.to_string().as_str(), "t" | "true" | "1"),
+        None => false,
+    }
+}
+
+/// The actions of `actions` offered for the object at `path` (those of
+/// its scope), asked of `conn`: each whose `only_if` holds, once for each
+/// of its `choices`. An `only_if` that fails (a permission, an older
+/// server) leaves its action out; `choices` that fail are the error.
+pub async fn offered(
+    actions: impl IntoIterator<Item = Maintenance>,
+    conn: &dyn crate::Connection,
+    dialect: Dialect,
+    path: &crate::catalog::ObjectPath,
+) -> Result<Vec<Offered>, String> {
+    let Some(scope) = path.last().and_then(|p| ActionScope::of(p.kind)) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for action in actions.into_iter().filter(|a| a.scope == scope) {
+        if let Some(cond) = &action.only_if {
+            let sql = action.for_object(cond, dialect, path)?;
+            let ok = crate::collect_rows(conn, &sql)
+                .await
+                .is_ok_and(|rows| yes(rows.first().and_then(|r| r.first())));
+            if !ok {
+                continue;
+            }
+        }
+        let sql = action.for_object(&action.statement, dialect, path)?;
+        let Some(choices) = &action.choices else {
+            out.push(Offered { action, sql });
+            continue;
+        };
+        let query = action.for_object(choices, dialect, path)?;
+        let rows = crate::collect_rows(conn, &query)
+            .await
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (Some(value), Some(label)) = (row.first(), row.last()) else {
+                continue;
+            };
+            let mut chosen = action.clone();
+            chosen.name = format!("{} {label}", action.name);
+            out.push(Offered {
+                sql: Maintenance::with_choice(&sql, dialect, &value.to_string())?,
+                action: chosen,
+            });
+        }
+    }
+    Ok(out)
 }
 
 impl Page {
@@ -517,9 +637,45 @@ mod tests {
             ActionScope::Database,
             ActionScope::Table,
             ActionScope::MaterializedView,
+            ActionScope::Dictionary,
         ] {
             assert_eq!(ActionScope::from_name(s.name()), Some(s));
         }
+        assert_eq!(
+            ActionScope::of(ObjectKind::Dictionary),
+            Some(ActionScope::Dictionary)
+        );
+        // The database and the name apart, and a choice.
+        let path = ObjectPath::root()
+            .child(ObjectKind::Database, "it's")
+            .child(ObjectKind::Table, "a`b");
+        let drop = Maintenance::new(
+            "Drop",
+            "a",
+            "b",
+            "ALTER TABLE {object} DROP PARTITION ID {choice}",
+        )
+        .for_table()
+        .choices("SELECT 1 FROM t WHERE database = {database_text} AND table = {name_text}");
+        assert_eq!(
+            drop.for_object(
+                drop.choices.as_deref().unwrap_or(""),
+                Dialect::ClickHouse,
+                &path
+            ),
+            Ok(r"SELECT 1 FROM t WHERE database = 'it\'s' AND table = 'a`b'".into())
+        );
+        let sql = drop
+            .for_object(&drop.statement, Dialect::ClickHouse, &path)
+            .expect("named");
+        assert_eq!(
+            Maintenance::with_choice(&sql, Dialect::ClickHouse, "2024'01"),
+            Ok(r"ALTER TABLE `it's`.`a\`b` DROP PARTITION ID '2024\'01'".into())
+        );
+        assert!(
+            drop.for_object("{database_text}", Dialect::ClickHouse, &ObjectPath::root())
+                .is_err()
+        );
     }
 
     #[test]

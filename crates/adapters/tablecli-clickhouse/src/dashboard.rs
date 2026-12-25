@@ -21,11 +21,14 @@
 //! the server.
 //!
 //! Every query passes the read-only guard as it is; the row actions
-//! (`KILL QUERY`, `KILL MUTATION`) say they write.
+//! (`KILL QUERY`, `KILL MUTATION`) say they write. The last page lists
+//! the maintenance a table's or a dictionary's catalog menu offers
+//! (milestone 39.5): `OPTIMIZE`, dropping or detaching a partition,
+//! stopping and starting merges, reloading a dictionary.
 
 use std::collections::BTreeMap;
 
-use tablecli_core::dashboard::{Dashboard, Figure, Page, Unit};
+use tablecli_core::dashboard::{Dashboard, Figure, Maintenance, Page, Unit};
 use tablecli_core::{Error, Result};
 
 use crate::Server;
@@ -118,7 +121,119 @@ pub(crate) fn pages(facts: &Facts) -> Dashboard {
     }
     pages.push(disks(facts));
     pages.push(recent(facts));
+    pages.push(maintenance());
     Dashboard { pages }
+}
+
+/// The object an action's queries are about, in `system.tables`.
+const THE_TABLE: &str =
+    "FROM system.tables WHERE database = {database_text} AND name = {name_text}";
+
+/// The MergeTree family: `MergeTree`, `ReplacingMergeTree`,
+/// `ReplicatedAggregatingMergeTree`, ClickHouse Cloud's
+/// `SharedMergeTree`… The only engines with parts, merges and partitions.
+fn merge_tree() -> String {
+    format!("SELECT engine LIKE '%MergeTree' {THE_TABLE}")
+}
+
+/// A table of the MergeTree family with a partition key: without one its
+/// only partition (`all`) is the whole table.
+fn partitioned() -> String {
+    format!("SELECT engine LIKE '%MergeTree' AND partition_key != '' {THE_TABLE}")
+}
+
+/// The table's partitions with active parts, as `system.parts` has them:
+/// the ID (what the statement takes, whatever the partition key's type)
+/// and the partition with its rows and size (what is shown).
+const PARTITIONS_OF_THE_TABLE: &str = "SELECT partition_id,
+       concat(any(partition), '  (', toString(sum(rows)), ' rows, ',
+              formatReadableSize(sum(bytes_on_disk)), ')')
+  FROM system.parts
+ WHERE database = {database_text} AND table = {name_text} AND active
+ GROUP BY partition_id
+ ORDER BY partition_id
+ LIMIT 100";
+
+/// What ClickHouse's maintenance statements do, as its documentation
+/// says (the sources are in the changelog).
+fn maintenance() -> Page {
+    let actions = vec![
+        Maintenance::new(
+            "Optimize",
+            "Asks for an unscheduled merge of the table's parts, as the background merges \
+             would do: it may merge nothing when there is nothing worth merging.",
+            "Nothing: reads and inserts go on. The merge takes CPU, memory and disk I/O.",
+            "OPTIMIZE TABLE {object}",
+        )
+        .for_table()
+        .only_if(&merge_tree()),
+        Maintenance::new(
+            "Optimize final",
+            "Merges every partition into one part, even one that is already a single part: \
+             the rows a ReplacingMergeTree or a CollapsingMergeTree would fold together are \
+             folded now. It rewrites the whole table.",
+            "Nothing: reads and inserts go on. On a large table it runs long, takes CPU and \
+             disk I/O, and needs free disk space for the parts it writes.",
+            "OPTIMIZE TABLE {object} FINAL",
+        )
+        .for_table()
+        .only_if(&merge_tree()),
+        Maintenance::new(
+            "Drop partition",
+            "Deletes the partition's data at once (its parts are removed, not rewritten). It \
+             can't be undone.",
+            "Waits for queries reading the partition to end; other partitions go on.",
+            "ALTER TABLE {object} DROP PARTITION ID {choice}",
+        )
+        .for_table()
+        .only_if(&partitioned())
+        .choices(PARTITIONS_OF_THE_TABLE),
+        Maintenance::new(
+            "Detach partition",
+            "Moves the partition's parts to the table's detached folder: its rows are no \
+             longer read, and ALTER TABLE … ATTACH PARTITION ID brings them back.",
+            "Waits for queries reading the partition to end; other partitions go on.",
+            "ALTER TABLE {object} DETACH PARTITION ID {choice}",
+        )
+        .for_table()
+        .only_if(&partitioned())
+        .choices(PARTITIONS_OF_THE_TABLE),
+        Maintenance::new(
+            "Stop merges",
+            "Stops the background merges of this table on this server, until Start merges \
+             or a restart. Inserts go on adding parts: left stopped, the table reaches the \
+             parts limit and inserts are refused.",
+            "Nothing: reads and inserts go on.",
+            "SYSTEM STOP MERGES {object}",
+        )
+        .for_table()
+        .only_if(&merge_tree()),
+        Maintenance::new(
+            "Start merges",
+            "Starts the background merges of this table again on this server.",
+            "Nothing: reads and inserts go on.",
+            "SYSTEM START MERGES {object}",
+        )
+        .for_table()
+        .only_if(&merge_tree()),
+        Maintenance::new(
+            "Reload dictionary",
+            "Loads the dictionary again from its source now, whatever its lifetime says.",
+            "Nothing: queries go on reading the loaded copy until the new one is ready (a \
+             dictionary not loaded yet waits for it).",
+            "SYSTEM RELOAD DICTIONARY {object}",
+        )
+        .for_dictionary(),
+    ];
+    Page::actions(
+        "Maintenance",
+        "Table maintenance",
+        "ClickHouse's maintenance works on one table or dictionary: Optimize, Optimize final, \
+         Drop or Detach a partition, Stop and Start merges are in a MergeTree table's menu in \
+         the catalog (Maintenance…), the partitions read from system.parts; Reload is in a \
+         dictionary's. Each says what it does and asks first.",
+        actions,
+    )
 }
 
 /// A page that can't be read: the server's reason, in one line.
@@ -681,6 +796,55 @@ mod tests {
         }
     }
 
+    /// The maintenance actions: on tables, each but the dictionary's only
+    /// on the MergeTree family, the partitions chosen; every query they
+    /// ask before listing passes the read-only guard.
+    #[test]
+    fn maintenance_is_for_merge_tree_tables_and_dictionaries() {
+        use tablecli_core::dashboard::ActionScope;
+        let Content::Actions(actions) = page(&Facts::default(), "Maintenance").content else {
+            panic!("actions");
+        };
+        let names: Vec<&str> = actions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Optimize",
+                "Optimize final",
+                "Drop partition",
+                "Detach partition",
+                "Stop merges",
+                "Start merges",
+                "Reload dictionary"
+            ]
+        );
+        for a in &actions {
+            let dictionary = a.scope == ActionScope::Dictionary;
+            assert_eq!(dictionary, a.name == "Reload dictionary", "{}", a.name);
+            assert!(dictionary || a.scope == ActionScope::Table, "{}", a.name);
+            assert_eq!(!dictionary, a.only_if.is_some(), "{}", a.name);
+            assert_eq!(
+                a.statement.contains("{choice}"),
+                a.choices.is_some(),
+                "{}",
+                a.name
+            );
+            for sql in a.only_if.iter().chain(&a.choices) {
+                assert_eq!(
+                    tablecli_core::read_only_violation(sql, Dialect::ClickHouse),
+                    None,
+                    "{sql}"
+                );
+            }
+            // What it runs is a write: refused read-only.
+            assert!(
+                tablecli_core::read_only_violation(&a.statement, Dialect::ClickHouse).is_some(),
+                "{}",
+                a.statement
+            );
+        }
+    }
+
     #[test]
     fn replication_only_with_replicated_tables() {
         let plain = Facts::default();
@@ -694,7 +858,8 @@ mod tests {
                 "Tables",
                 "Parts",
                 "Disks",
-                "Recent"
+                "Recent",
+                "Maintenance"
             ]
         );
         let replicated = Facts {
