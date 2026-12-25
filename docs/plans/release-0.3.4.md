@@ -62,8 +62,8 @@ is tagged.
 
 Decided on 2026-12-24: the dashboard (39.3), merged after the version
 was set and not yet tagged, ships in 0.3.4. The notes' heading is
-dated 2026-12-24, the day the tag is now expected; step 3 is to be run
-again on the commit that is tagged.
+dated 2026-12-25, the day of the tag; step 3 was run again on the
+commit that is tagged.
 
 ## Steps
 
@@ -72,5 +72,21 @@ again on the commit that is tagged.
 | 1 | The Postgres URL fix on `main`, CI green | Done (2026-12-23) |
 | 2 | Version 0.3.4 and its notes, in one commit | Done (2026-12-23); the ClickHouse dashboard added to them on 2026-12-24 |
 | 3 | Checks before the tag (notes, the release plan the build makes) | Passed on 2026-12-23, and again on 2026-12-25 before the tag |
-| 4 | Tag `v0.3.4`, the release build | Planned |
-| 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |
+| 4 | Tag `v0.3.4`, the release build | Done (2026-12-25): every job of the release build passed |
+| 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Done (2026-12-25), below |
+
+## What was checked after publishing
+
+- The release is published, not a draft and not a prerelease, and is the
+  latest one.
+- The installer script, run in fresh `rockylinux:8` and `ubuntu:22.04`
+  containers on amd64 and arm64: each installs a binary that reports
+  `tablecli 0.3.4`.
+- The macOS arm64 archive: its SHA-256 is the one in the Homebrew
+  formula, and its binary reports `tablecli 0.3.4` and has
+  `--connections`.
+- The Homebrew formula is at 0.3.4 with the four archives of this
+  release.
+
+Not checked: the Windows archive beyond its build, and the macOS x86_64
+binary beyond its checksum in the formula.

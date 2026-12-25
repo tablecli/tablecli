@@ -420,6 +420,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-25 — Release 0.3.4 published and checked
+
+`v0.3.4` was tagged on the commit whose CI was green and the release
+build passed in every job. Checked afterwards: the installer in fresh
+Rocky Linux 8 and Ubuntu 22.04 containers on amd64 and arm64, the macOS
+arm64 archive against the checksum in the Homebrew formula, and the
+formula's version. The list is in
+[release-0.3.4.md](docs/plans/release-0.3.4.md), with what was not
+checked (the Windows archive beyond its build).
+
 ### 2026-12-25 — DuckDB: `main` is not a system schema
 
 DuckDB marks `main` internal in `duckdb_schemas()` because it cannot be

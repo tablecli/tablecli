@@ -268,7 +268,7 @@ Schema diff in the app (`:diff`), ClickHouse errors, catalog,
 structure page and dashboard, `--connections`, the Rex files in
 `contrib/rex`, and Postgres URLs whose `channel_binding` is now
 honoured: see
-[release-0.3.4.md](release-0.3.4.md).
+[release-0.3.4.md](release-0.3.4.md). Published on 2026-12-25.
 
 ## Release 0.3.3
 
