@@ -9,14 +9,14 @@ use crate::erd::tests::Screen;
 use crate::view::View;
 
 fn here(schema: &str) -> Side {
-    Side {
+    Side::Schema {
         connection: None,
         schema: schema.into(),
     }
 }
 
 fn there(connection: &str, schema: &str) -> Side {
-    Side {
+    Side::Schema {
         connection: Some(connection.into()),
         schema: schema.into(),
     }
@@ -58,6 +58,25 @@ fn sides_as_typed() {
     assert_eq!(parse_side_arg(r#""a:b":x"#), Ok(there("a:b", "x")));
     assert_eq!(parse_side_arg(" public "), Ok(here("public")));
     assert!(parse_side_arg("").is_err());
+    // SQL files: a path, quoted when it has a space.
+    let files = |p: &str| Side::Files(p.into());
+    assert_eq!(
+        parse_sides(r#"main ./schema/"#),
+        Ok((Some(here("main")), files("./schema/")))
+    );
+    assert_eq!(
+        parse_sides(r#""./my schema/" init.sql"#),
+        Ok((Some(files("./my schema/")), files("init.sql")))
+    );
+    assert_eq!(
+        parse_sides("staging:a/b"),
+        Ok((None, there("staging", "a/b")))
+    );
+    assert_eq!(parse_side_arg("./a b/c.sql"), Ok(files("./a b/c.sql")));
+    assert_eq!(
+        parse_sides(&files("./my schema/").label()),
+        Ok((None, files("./my schema/")))
+    );
     // The command.
     assert!(matches!(
         crate::files::parse_command(":diff public other"),
@@ -342,5 +361,56 @@ async fn a_saved_connection_is_opened_for_the_reading_and_closed() {
     s.app.run_command(r#":diff "STAGING: DB":main"#);
     s.settle().await;
     assert!(status(&s).contains("1 changed"), "{}", status(&s));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A folder of SQL files as a side, in the app: applied in name order to
+/// an in-memory database and compared with `main`; one side alone is
+/// compared with the schema in view.
+#[tokio::test]
+async fn a_folder_of_sql_files_as_a_side() {
+    let dir = std::env::temp_dir().join(format!("tablecli-diff-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("1.sql"),
+        "create table users(id integer primary key, email text not null);",
+    )
+    .expect("write");
+    std::fs::write(dir.join("2.sql"), "alter table users add column name text;").expect("write");
+    let mut s = Screen::new(
+        120,
+        40,
+        &["create table users(id integer primary key, email text not null)"],
+    )
+    .await;
+    let folder = dir.display().to_string().replace('"', "\"\"");
+    s.app.run_command(&format!(r#":diff main "{folder}""#));
+    s.settle().await;
+    let st = status(&s);
+    assert!(st.contains("0 added, 0 removed, 1 changed"), "{st}");
+    assert!(
+        matches!(s.app.tabs[s.app.tab].view, View::SchemaDiff(_)),
+        "{st}"
+    );
+    // The script adds the column the second file adds.
+    s.app.set_focus(Focus::Results);
+    s.key(KeyCode::Char('s'));
+    let text = s.app.tabs[s.app.tab].editor.text();
+    assert!(
+        text.contains("ALTER TABLE \"main\".\"users\" ADD COLUMN \"name\" TEXT;"),
+        "{text}"
+    );
+    // One side: the schema in view against the first file alone.
+    s.app.run_command(&format!(r#":diff "{folder}/1.sql""#));
+    s.settle().await;
+    let st = status(&s);
+    assert!(st.contains("are alike"), "{st}");
+    // A failing file is a message naming it.
+    std::fs::write(dir.join("3.sql"), "create table users(id integer);").expect("write");
+    s.app.run_command(&format!(r#":diff main "{folder}""#));
+    s.settle().await;
+    let st = status(&s);
+    assert!(st.contains("3.sql: statement 1 (line 1): "), "{st}");
     let _ = std::fs::remove_dir_all(&dir);
 }

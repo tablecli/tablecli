@@ -112,8 +112,9 @@ struct Cli {
 
     /// Compare two schemas without the TUI, as `:diff` does: print the
     /// script that turns LEFT into RIGHT on stdout, a summary on stderr.
-    /// A side is a schema of the target (`main`) or of a saved connection
-    /// (`staging:public`); with one side, the left is the target's only
+    /// A side is a schema of the target (`main`), of a saved connection
+    /// (`staging:public`), or SQL files (`./schema/`, applied in memory;
+    /// SQLite and DuckDB); with one side, the left is the target's only
     /// schema. Reads only. Exits 0 when the sides are alike, 3 when they
     /// differ, 1 on an error.
     #[arg(long, value_name = "SIDE", num_args = 1..=2)]

@@ -163,3 +163,91 @@ fn two_sqlite_files_compared_headless() {
     assert_eq!(out.status.code(), Some(2), "clap refuses both");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A folder of SQL files as a side: applied in name order to a database in
+/// memory, compared, thrown away; the user's file is left byte for byte as
+/// it was, and the folder too.
+#[test]
+fn a_folder_of_sql_files_against_a_sqlite_file() {
+    let dir = temp_dir("folder");
+    save_connections(&dir, &["app"]);
+    make(
+        &dir,
+        "app",
+        "create table users(id integer primary key, email text not null)",
+    );
+    let schema = dir.join("schema");
+    std::fs::create_dir_all(&schema).expect("dir");
+    std::fs::write(
+        schema.join("01_users.sql"),
+        "create table users(id integer primary key, email text not null);",
+    )
+    .expect("write");
+    std::fs::write(
+        schema.join("02_name.sql"),
+        "alter table users add column name text;\ncreate table audit(at text);",
+    )
+    .expect("write");
+    let app = dir.join("app.db");
+    let before = std::fs::read(&app).expect("read");
+    let app_path = app.display().to_string();
+
+    let out = tablecli(&dir, &[&app_path, "--read-only", "--diff", "./schema/"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let script = stdout(&out);
+    for want in [
+        "ALTER TABLE \"main\".\"users\" ADD COLUMN \"name\" TEXT;",
+        "CREATE TABLE \"main\".\"audit\"",
+    ] {
+        assert!(script.contains(want), "{want:?} not in:\n{script}");
+    }
+    assert!(
+        stderr(&out).contains("main → ./schema/: 1 added, 0 removed, 1 changed"),
+        "{}",
+        stderr(&out)
+    );
+    // One file alone: alike.
+    let out = tablecli(&dir, &[&app_path, "--diff", "main", "schema/01_users.sql"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // A statement that fails names its file.
+    std::fs::write(schema.join("03_bad.sql"), "select 1;\ncreate tabel x(a);").expect("write");
+    let out = tablecli(&dir, &[&app_path, "--diff", "./schema"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("03_bad.sql: statement 2 (line 2): "),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        std::fs::read(&app).expect("read"),
+        before,
+        "the file is unchanged"
+    );
+    let names: Vec<_> = std::fs::read_dir(&schema)
+        .expect("dir")
+        .map(|e| e.expect("entry").file_name())
+        .collect();
+    assert_eq!(names.len(), 3, "nothing written in the folder: {names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SQL files against a server are refused before connecting, with a line
+/// saying which databases they work with.
+#[cfg(feature = "postgres")]
+#[test]
+fn sql_files_against_a_server_are_refused() {
+    let dir = temp_dir("server");
+    std::fs::create_dir_all(dir.join("schema")).expect("dir");
+    std::fs::write(dir.join("schema").join("a.sql"), "create table t(a int);").expect("write");
+    // Nothing listens there: the refusal comes before any connection.
+    let out = tablecli(
+        &dir,
+        &["postgres://nobody@127.0.0.1:1/none", "--diff", "./schema/"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out).trim(),
+        "tablecli: SQL files as a side are supported for SQLite and DuckDB so far, not Postgres"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

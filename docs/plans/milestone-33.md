@@ -16,7 +16,7 @@ nothing in a terminal does it across the databases tablecli opens.
 | 33.3 | Reading a snapshot: a schema of this connection, or of a saved one | Done 2026-12-23 |
 | 33.4 | `:diff` and its page | Done 2026-12-23 |
 | 33.5 | Documentation, a recording, the feature checklist | Planned |
-| 33.6 | A folder of SQL files as a side, and a headless form | Headless `--diff` done 2026-12-25; SQL files as a side planned |
+| 33.6 | A folder of SQL files as a side, and a headless form | Headless `--diff` and SQL files on SQLite and DuckDB done 2026-12-25; Postgres and MySQL through a throwaway server planned |
 | 33.7 | Postgres in depth: views, functions, enums, sequences, policies, grants | Planned |
 
 ## 33.1 The diff
@@ -82,11 +82,16 @@ migration is what turns the live database into what the files say.
 made for it and thrown away after, and compares with that.
 
 - SQLite and DuckDB: an in-memory database, no other program needed.
+  Done 2026-12-25, with `--diff`: a side is a path when it starts like
+  one (`./`, `/`, `~/`) or, without a colon, holds a `/` or ends in
+  `.sql`; nothing the files say may write a file.
 - Postgres and MySQL: a server in a throwaway container, started and
   removed by tablecli (it already lists local database containers); a
-  clear message when Docker is not there.
+  clear message when Docker is not there. Not done: such a side is
+  refused with a line saying SQL files work on SQLite and DuckDB so far.
 - A headless form (`tablecli <connection> --diff <side>`), the script on
   standard output and an exit code that says "they differ", for CI.
+  Done 2026-12-25: 0 alike, 3 they differ, 1 an error.
 - `similar` (Apache-2.0) for the changed lines of two definitions shown
   side by side, here and on the page of 33.4.
 

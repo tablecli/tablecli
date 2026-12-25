@@ -3,10 +3,11 @@
 //! standard output, a summary of what differs to standard error, and the
 //! exit status says whether the sides differ ([`DIFFER`]).
 //!
-//! A side is spelled as in `:diff`: a schema of the target (`main`), or of
-//! a saved connection named before a colon (`staging:public`). With one
-//! side, the left one is the target's only schema. Every connection is
-//! opened read-only: a diff only reads.
+//! A side is spelled as in `:diff`: a schema of the target (`main`), of
+//! a saved connection named before a colon (`staging:public`), or SQL
+//! files (`./schema/`, `files.rs`). With one side, the left one is the
+//! target's only schema. Every connection is opened read-only: a diff
+//! only reads.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -54,40 +55,65 @@ async fn open_target(target: Target) -> Result<Arc<dyn Connection>, String> {
     .map_err(|e| e.to_string())
 }
 
+/// The saved connection `name`: exactly, else ignoring case when only one
+/// matches.
+fn find_profile<'a>(
+    name: &str,
+    profiles: &'a [tablecli_store::Profile],
+) -> Result<&'a tablecli_store::Profile, String> {
+    profiles
+        .iter()
+        .find(|p| p.name == name)
+        .or_else(|| {
+            let mut folded = profiles
+                .iter()
+                .filter(|p| p.name.eq_ignore_ascii_case(name));
+            match (folded.next(), folded.next()) {
+                (Some(p), None) => Some(p),
+                _ => None,
+            }
+        })
+        .ok_or_else(|| {
+            format!(
+                "no saved connection named {name} (quote a name with spaces or a colon: \
+                 '\"my db\":public'; `tablecli --connections` lists them)"
+            )
+        })
+}
+
+/// The adapter of a saved connection.
+fn adapter_of(
+    profile: &tablecli_store::Profile,
+) -> Result<&'static dyn tablecli_core::Adapter, String> {
+    crate::registry::by_id(&profile.adapter).ok_or_else(|| {
+        format!(
+            "\"{}\" needs the `{}` adapter, which isn't available",
+            profile.name, profile.adapter
+        )
+    })
+}
+
 /// A side as typed: a schema of the target (`conn`), or of a saved
-/// connection named exactly, else ignoring case when only one matches.
+/// connection. SQL files are planned with the other side ([`plan_files`]).
 fn plan(
     side: &Side,
     conn: &Arc<dyn Connection>,
     dialect: Dialect,
     profiles: &[tablecli_store::Profile],
-) -> Result<(Planned, Source), String> {
-    let at = At::Named(side.schema.clone());
+) -> Result<Option<(Planned, Source)>, String> {
+    let Side::Schema { connection, schema } = side else {
+        return Ok(None);
+    };
+    let at = At::Named(schema.clone());
     let label = side.label();
-    let Some(name) = &side.connection else {
-        return Ok((Planned { label, dialect, at }, Source::Open(conn.clone())));
+    let Some(name) = connection else {
+        return Ok(Some((
+            Planned { label, dialect, at },
+            Source::Open(conn.clone()),
+        )));
     };
-    let profile = profiles.iter().find(|p| p.name == *name).or_else(|| {
-        let mut folded = profiles
-            .iter()
-            .filter(|p| p.name.eq_ignore_ascii_case(name));
-        match (folded.next(), folded.next()) {
-            (Some(p), None) => Some(p),
-            _ => None,
-        }
-    });
-    let Some(profile) = profile else {
-        return Err(format!(
-            "no saved connection named {name} (quote a name with spaces or a colon: \
-             '\"my db\":public'; `tablecli --connections` lists them)"
-        ));
-    };
-    let Some(adapter) = crate::registry::by_id(&profile.adapter) else {
-        return Err(format!(
-            "\"{}\" needs the `{}` adapter, which isn't available",
-            profile.name, profile.adapter
-        ));
-    };
+    let profile = find_profile(name, profiles)?;
+    let adapter = adapter_of(profile)?;
     let mut values = profile.options.clone();
     // Read-only, whatever the connection says: the diff only reads.
     values.insert(tablecli_core::READ_ONLY_OPTION.into(), "true".into());
@@ -102,14 +128,45 @@ fn plan(
         // Nobody types here: a refused password is an error as it comes.
         typed_password: false,
     };
-    Ok((
+    Ok(Some((
         Planned {
             label,
             dialect: adapter.info().dialect,
             at,
         },
         Source::Connect(Box::new(connect)),
-    ))
+    )))
+}
+
+/// Before connecting: whether SQL files can be a side here (they are
+/// applied in the other side's dialect), so that a side they can't be
+/// fails at once.
+fn check_files(
+    sides: [Option<&Side>; 2],
+    target: Dialect,
+    profiles: &[tablecli_store::Profile],
+) -> Result<(), String> {
+    if !sides.iter().flatten().any(|s| matches!(s, Side::Files(_))) {
+        return Ok(());
+    }
+    let mut dialect = target;
+    for side in sides {
+        match side {
+            None
+            | Some(Side::Schema {
+                connection: None, ..
+            }) => break,
+            Some(Side::Schema {
+                connection: Some(name),
+                ..
+            }) => {
+                dialect = adapter_of(find_profile(name, profiles)?)?.info().dialect;
+                break;
+            }
+            Some(Side::Files(_)) => {}
+        }
+    }
+    super::files::scratch_adapter(dialect).map(|_| ())
 }
 
 /// Reads both sides, writes the script to `out` and the summary to `err`.
@@ -125,23 +182,28 @@ pub(crate) async fn run(
 ) -> Result<Ended, Stopped> {
     let dialect = target.adapter.info().dialect;
     let shown = target.adapter.describe(&target.values);
+    check_files([left.as_ref(), Some(&right)], dialect, profiles)?;
     let conn = tokio::select! {
         conn = open_target(target) => conn?,
         signal = signals.recv() => return Err(Stopped::Signal(signal)),
     };
     let planned = (|| {
-        let left = match &left {
+        let left_plan = match &left {
             Some(side) => plan(side, &conn, dialect, profiles)?,
-            None => (
+            None => Some((
                 Planned {
                     label: shown,
                     dialect,
                     at: At::Only,
                 },
                 Source::Open(conn.clone()),
-            ),
+            )),
         };
-        Ok::<_, String>([left, plan(&right, &conn, dialect, profiles)?])
+        let right_plan = plan(&right, &conn, dialect, profiles)?;
+        super::plan_files(
+            [(left_plan, left.as_ref()), (right_plan, Some(&right))],
+            dialect,
+        )
     })();
     let result = match planned {
         Err(e) => Err(Stopped::Error(e)),

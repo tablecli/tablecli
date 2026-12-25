@@ -7,13 +7,16 @@
 //! spaces, a colon or a quote is written in double quotes, a quote inside
 //! doubled: `"my db":public`, `"a ""b""":main`. With one side, the left
 //! one is the schema in view: the one the catalog's selection is in, or
-//! the connection's only schema.
+//! the connection's only schema. A side may also be a folder of SQL files
+//! or one (`./schema/`), applied to an in-memory database of the other
+//! side's kind (`schema_diff/files.rs`; SQLite and DuckDB so far).
 //!
 //! Both sides are read off the UI thread (`tablecli_core::schema_diff`),
 //! with a count in the status bar; Esc cancels. Another connection is
 //! opened read-only for the reading and closed after, unless it was open
 //! already: then its open connection is read.
 
+mod files;
 mod headless;
 mod page;
 #[cfg(test)]
@@ -35,20 +38,31 @@ pub(crate) use headless::{DIFFER, Ended, run as run_headless};
 pub(crate) use page::DiffView;
 
 /// One side of `:diff` as typed: a schema, and the connection it is on
-/// (`None`: this one).
+/// (`None`: this one); or SQL files (`files.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Side {
-    pub(crate) connection: Option<String>,
-    pub(crate) schema: String,
+pub(crate) enum Side {
+    Schema {
+        connection: Option<String>,
+        schema: String,
+    },
+    /// A folder of `.sql` files, or one, as typed.
+    Files(String),
 }
 
 impl Side {
     /// As it would be typed: `schema` or `connection:schema`, quoted where
-    /// needed.
+    /// needed; a path as typed.
     pub(crate) fn label(&self) -> String {
-        match &self.connection {
-            Some(c) => format!("{}:{}", quote(c), quote(&self.schema)),
-            None => quote(&self.schema),
+        match self {
+            Side::Schema {
+                connection: Some(c),
+                schema,
+            } => format!("{}:{}", quote(c), quote(schema)),
+            Side::Schema {
+                connection: None,
+                schema,
+            } => quote(schema),
+            Side::Files(path) => quote(path),
         }
     }
 }
@@ -91,12 +105,17 @@ pub(crate) fn parse_side_arg(text: &str) -> Result<Side, String> {
     }
 }
 
+/// A side as cut by [`tokenize`]: its parts, and its whole text (quotes
+/// taken off, colons kept) for a path.
+type Cut = (Vec<String>, String);
+
 /// `text` cut into sides (at white space, when `spaces` says so), each
 /// side into its parts (at a colon outside quotes), quotes taken off.
-fn tokenize(text: &str, spaces: bool) -> Result<Vec<Vec<String>>, String> {
-    let mut sides: Vec<Vec<String>> = Vec::new();
+fn tokenize(text: &str, spaces: bool) -> Result<Vec<Cut>, String> {
+    let mut sides: Vec<Cut> = Vec::new();
     let mut parts: Vec<String> = Vec::new();
     let mut part = String::new();
+    let mut raw = String::new();
     // Whether the current part was started (a quoted part may be empty).
     let mut started = false;
     let mut chars = text.trim().chars().peekable();
@@ -109,50 +128,62 @@ fn tokenize(text: &str, spaces: bool) -> Result<Vec<Vec<String>>, String> {
                         Some('"') if chars.peek() == Some(&'"') => {
                             chars.next();
                             part.push('"');
+                            raw.push('"');
                         }
                         Some('"') => break,
-                        Some(c) => part.push(c),
+                        Some(c) => {
+                            part.push(c);
+                            raw.push(c);
+                        }
                         None => return Err("A quote is not closed".into()),
                     }
                 }
             }
             ':' => {
                 parts.push(std::mem::take(&mut part));
+                raw.push(':');
                 started = true;
             }
             c if spaces && c.is_whitespace() => {
                 if started || !part.is_empty() {
                     parts.push(std::mem::take(&mut part));
-                    sides.push(std::mem::take(&mut parts));
+                    sides.push((std::mem::take(&mut parts), std::mem::take(&mut raw)));
                     started = false;
                 }
             }
             c => {
                 started = true;
                 part.push(c);
+                raw.push(c);
             }
         }
     }
     if started || !part.is_empty() {
         parts.push(part);
-        sides.push(parts);
+        sides.push((parts, raw));
     }
     Ok(sides)
 }
 
-/// A side from its parts: a schema, or a connection and a schema.
-fn side(parts: Vec<String>) -> Result<Side, String> {
+/// A side from its parts: SQL files (see [`files::is_path`]), a schema,
+/// or a connection and a schema.
+fn side((parts, raw): Cut) -> Result<Side, String> {
+    if files::is_path(&raw, parts.len() > 1) {
+        return Ok(Side::Files(raw));
+    }
     match <[String; 1]>::try_from(parts) {
-        Ok([schema]) if !schema.is_empty() => Ok(Side {
+        Ok([schema]) if !schema.is_empty() => Ok(Side::Schema {
             connection: None,
             schema,
         }),
         Ok(_) => Err("Name the schema: :diff public".into()),
         Err(parts) => match <[String; 2]>::try_from(parts) {
-            Ok([connection, schema]) if !connection.is_empty() && !schema.is_empty() => Ok(Side {
-                connection: Some(connection),
-                schema,
-            }),
+            Ok([connection, schema]) if !connection.is_empty() && !schema.is_empty() => {
+                Ok(Side::Schema {
+                    connection: Some(connection),
+                    schema,
+                })
+            }
             Ok([_, schema]) if schema.is_empty() => {
                 Err("Name the schema after the colon: staging:public".into())
             }
@@ -175,6 +206,9 @@ enum At {
     Named(String),
     /// The connection's only schema.
     Only,
+    /// The only schema of the in-memory database SQL files were applied
+    /// to: read as [`At::Only`], named by the files' path.
+    Scratch,
 }
 
 /// How a side's connection is had.
@@ -183,6 +217,12 @@ enum Source {
     Open(Arc<dyn Connection>),
     /// Opened read-only for the reading, and closed after.
     Connect(Box<Connect>),
+    /// SQL files applied to a new in-memory database of `adapter`'s
+    /// (`files.rs`), thrown away after.
+    Files {
+        adapter: &'static dyn tablecli_core::Adapter,
+        path: std::path::PathBuf,
+    },
 }
 
 struct Connect {
@@ -249,6 +289,9 @@ const CANCELLED: &str = "cancelled";
 async fn connection(source: Source) -> Result<(Arc<dyn Connection>, bool), String> {
     let c = match source {
         Source::Open(conn) => return Ok((conn, false)),
+        Source::Files { adapter, path } => {
+            return files::apply(adapter, &path).await.map(|conn| (conn, true));
+        }
         Source::Connect(c) => *c,
     };
     let opened = crate::connections::open_connection(
@@ -289,7 +332,7 @@ async fn read_side(
         At::Named(name) => find_schema(conn, side.dialect, name)
             .await
             .map_err(|e| e.to_string())?,
-        At::Only => only_schema(conn).await.map_err(|e| e.to_string())?,
+        At::Only | At::Scratch => only_schema(conn).await.map_err(|e| e.to_string())?,
     };
     let database = at
         .find(ObjectKind::Schema)
@@ -322,8 +365,10 @@ async fn run(
     let mut conns = Vec::with_capacity(2);
     let mut failed = None;
     for (plan, source) in sides {
-        if let Source::Connect(c) = &source {
-            report(format!("Connecting to {} (read-only)…", c.name));
+        match &source {
+            Source::Connect(c) => report(format!("Connecting to {} (read-only)…", c.name)),
+            Source::Files { .. } => report(format!("Applying {} in memory…", plan.label)),
+            Source::Open(_) => {}
         }
         match or_cancel(&cancel, connection(source)).await {
             None => {
@@ -415,6 +460,42 @@ fn compare(left: SideRead, right: SideRead, lp: Planned, rp: Planned) -> Loaded 
     }
 }
 
+/// A side planned: what to read, and how its connection is had.
+type Plan = (Planned, Source);
+
+/// The sides planned, SQL files (a side left `None`) applied in the
+/// dialect of the other side, or in `fallback` (that of the connection
+/// in view) when both are files.
+fn plan_files(
+    sides: [(Option<Plan>, Option<&Side>); 2],
+    fallback: Dialect,
+) -> Result<[(Planned, Source); 2], String> {
+    let dialect = sides
+        .iter()
+        .find_map(|(p, _)| p.as_ref().map(|(p, _)| p.dialect))
+        .unwrap_or(fallback);
+    let [left, right] = sides.map(|(plan, side)| match (plan, side) {
+        (Some(plan), _) => Ok(plan),
+        (None, Some(Side::Files(typed))) => {
+            let adapter = files::scratch_adapter(dialect)?;
+            Ok((
+                Planned {
+                    label: quote(typed),
+                    dialect: adapter.info().dialect,
+                    at: At::Scratch,
+                },
+                Source::Files {
+                    adapter,
+                    path: files::resolve(typed),
+                },
+            ))
+        }
+        // A side is planned or is files.
+        (None, _) => Err("a side was not planned".to_owned()),
+    });
+    Ok([left?, right?])
+}
+
 impl App {
     /// `:diff [left] right`.
     pub(crate) fn open_schema_diff(&mut self, left: Option<Side>, right: Side) {
@@ -435,12 +516,20 @@ impl App {
             return;
         };
         let planned = (|| {
-            let left = match left {
-                Some(side) => self.plan_side(here, &side)?,
-                None => self.plan_in_view(here, selection.as_ref())?,
+            let left_plan = match &left {
+                Some(Side::Files(_)) => None,
+                Some(side) => Some(self.plan_side(here, side)?),
+                None => Some(self.plan_in_view(here, selection.as_ref())?),
             };
-            let right = self.plan_side(here, &right)?;
-            Ok::<_, String>([left, right])
+            let right_plan = match &right {
+                Side::Files(_) => None,
+                side => Some(self.plan_side(here, side)?),
+            };
+            let (_, here_dialect, _) = self.open_side(here)?;
+            plan_files(
+                [(left_plan, left.as_ref()), (right_plan, Some(&right))],
+                here_dialect,
+            )
         })();
         let sides = match planned {
             Ok(s) => s,
@@ -538,8 +627,11 @@ impl App {
     /// A side as typed: a schema of `here`, or of a connection named by
     /// its label (exactly, else ignoring case when only one matches).
     fn plan_side(&self, here: SessionId, side: &Side) -> Result<(Planned, Source), String> {
-        let at = At::Named(side.schema.clone());
-        let Some(name) = &side.connection else {
+        let Side::Schema { connection, schema } = side else {
+            return Err("SQL files are read with the other side".into());
+        };
+        let at = At::Named(schema.clone());
+        let Some(name) = connection else {
             let (conn, dialect, _) = self.open_side(here)?;
             return Ok((
                 Planned {

@@ -91,6 +91,7 @@ arguments; quote it for the shell):
 ```sh
 tablecli app.db --diff main staging:main          # main here against main on the saved connection staging
 tablecli "local pg" --diff staging:public > migrate.sql   # one side: the left is the target's only schema
+tablecli app.db --diff ./schema/ > migrate.sql            # what turns app.db into what the SQL files say
 ```
 
 - **Exit codes:** 0 when the sides are alike, 3 when they differ, 1 on an
@@ -838,6 +839,7 @@ and the script it offers is put in the editor, never run.
 :diff public staging:public       public here, against public on the saved connection staging
 :diff staging:public              the schema in view, against staging's public
 :diff "my db":main main           quotes for a name with spaces, a colon or a quote ("" inside)
+:diff main ./schema/              main against what the SQL files in ./schema/ create (SQLite, DuckDB)
 ```
 
 - **A side** is a schema of this connection (the one the catalog's
@@ -849,6 +851,19 @@ and the script it offers is put in the editor, never run.
   Where a database holds schemas (DuckDB, SQL Server), `database.schema`
   names one in another database; a bare schema name is found in the one
   database that has it.
+- **SQL files as a side** (SQLite and DuckDB so far): a folder's `.sql`
+  files (not its subfolders'), or one `.sql` file, are run in name order
+  on a new in-memory database of the other side's kind, whose schema is
+  then compared and the database thrown away. The files are split into
+  statements as the editor splits them; a statement that fails stops it,
+  named by its file, its place in the file and its line. Nothing is
+  written: SQLite's `ATTACH` and `VACUUM` are refused, and DuckDB is set
+  to reach no file (`enable_external_access = false`). A side is a path
+  when it starts with `/`, `./`, `../` or `~/` (on Windows also `\`,
+  `.\`, `..\` or a drive, `C:\`), or, with no colon in it, holds a `/` or
+  ends in `.sql`; quote one with spaces (`"./my schema/"`). Against
+  Postgres, MySQL or another server, a line says they aren't supported
+  yet (a throwaway server for them is planned).
 - **With one side**, it is the right one, and the left one is the schema
   in view: the schema (or database) the catalog's selection is in, or
   the connection's only one.

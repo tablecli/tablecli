@@ -31,6 +31,11 @@ new entries go at its top as `### date — title`.
   compares two schemas as `:diff` does, without the TUI: the script on
   standard output, what differs on standard error, and exit code 0 when
   the sides are alike, 3 when they differ, 1 on an error.
+- **SQL files as a side of a schema diff.** `:diff main ./schema/` (and
+  `--diff ./schema/`) runs the folder's `.sql` files in name order on a
+  new in-memory database and compares the schema they make with `main`:
+  the script is what turns the database into what the files say. SQLite
+  and DuckDB so far.
 
 ### Fixed
 
@@ -440,6 +445,43 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-25 — SQL files as a side of the schema diff, in memory (33.6)
+
+A side of `:diff` or `--diff` may be a folder of `.sql` files or one
+file: they are run in name order on a new in-memory database of the
+other side's kind (`schema_diff/files.rs`), its only schema is read as
+any side is, and the database is closed. SQLite and DuckDB only, which
+need no other program; Postgres and MySQL need a server, and the
+throwaway container the plan describes is the next step, so for them
+(and every other database) the side is refused with one line.
+
+- **A path is told from a schema by its look**: it starts with `/`,
+  `./`, `../` or `~/` (and the Windows forms, a drive among them), is
+  `.`, `..` or `~`, or, with no colon in it, holds a `/` or `\` or ends
+  in `.sql`. Checked on the side's text with its quotes taken off, so a
+  quoted path may hold spaces. A colon makes a `connection:schema`
+  unless the side starts like a path: a connection named `team/dev`
+  stays one. A schema whose name looks like a path can't be named; that
+  seemed rarer than a path without `./`.
+- **The other side's kind** chooses the database, found in the registry
+  by the dialect (`sqlite`, `duckdb`: the DuckDB plugin included), with
+  `path = :memory:`; core is untouched. Two sides of files use the
+  connection in view.
+- **A folder's own `.sql` files**, not its subfolders', sorted by file
+  name (byte order: `01_`, `02_` prefixes order them). An empty folder
+  is an error rather than an empty schema: the diff would read as
+  "drop everything", more likely a wrong path than a wish.
+- **Every file is read and split first** (the core statement splitter,
+  in the side's dialect), so a file that isn't UTF-8 fails before
+  anything runs; a failing statement stops it, named by its file, its
+  number in the file and its line.
+- **Nothing written anywhere.** The files are the user's, but a diff
+  promises to only read: on SQLite `ATTACH` (which creates a missing
+  file) and `VACUUM` (`VACUUM INTO` writes one) are refused before
+  anything runs; DuckDB is given `enable_external_access = false` and
+  `lock_configuration = true` first, which stops `COPY … TO`, `ATTACH`,
+  `EXPORT` and extensions, at the cost of files that need an extension.
 
 ### 2026-12-25 — `--diff`: the schema diff without the TUI (33.6)
 
