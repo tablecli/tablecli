@@ -906,7 +906,10 @@ mod tests {
         assert_eq!(
             &lines[from + 1..],
             &[
-                (Tone::Dim, "             audit: CREATE TRIGGER audit".to_owned()),
+                (
+                    Tone::Dim,
+                    "             audit: CREATE TRIGGER audit".to_owned()
+                ),
                 (Tone::Dim, "             BEGIN".to_owned()),
                 (Tone::Left, "      left     SET x = 1;".to_owned()),
                 (Tone::Right, "      right    SET x = 2;".to_owned()),
