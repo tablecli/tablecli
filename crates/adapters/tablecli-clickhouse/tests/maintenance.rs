@@ -1,10 +1,10 @@
 //! The ClickHouse maintenance actions against a real server (skipped
 //! without one, as `clickhouse.rs`): which are offered on which engine,
 //! the partitions read from `system.parts`, and each run with its effect
-//! (a partition dropped is gone, one detached is in `detached_parts`,
-//! merges stopped refuse an `OPTIMIZE` until they are started, a
-//! dictionary reloaded sees its source's new rows). A read-only
-//! connection refuses every statement.
+//! (a partition dropped is gone, one detached is in `detached_parts` and
+//! offered to attach, which brings its rows back; merges stopped refuse
+//! an `OPTIMIZE` until they are started, a dictionary reloaded sees its
+//! source's new rows). A read-only connection refuses every statement.
 
 use std::sync::Arc;
 
@@ -132,7 +132,8 @@ async fn each_action_is_offered_on_its_engines_and_does_what_it_says() {
     let dbp = ObjectPath::root().child(ObjectKind::Database, &name);
     let table = |t: &str| dbp.child(ObjectKind::Table, t);
 
-    // A partitioned MergeTree table: everything, once for each partition.
+    // A partitioned MergeTree table: everything, once for each partition;
+    // nothing to attach, nothing being detached.
     let events = offered_for(&conn, &all, &table("events")).await;
     let want = [
         "Optimize",
@@ -221,8 +222,9 @@ async fn each_action_is_offered_on_its_engines_and_does_what_it_says() {
         "SELECT count() FROM system.detached_parts WHERE database = '{name}' \
          AND table = 'events' AND partition_id = '202403'"
     );
-    assert_ne!(one(&conn, &detached).await, "0");
-    // What is left is offered: the dropped and detached partitions not.
+    assert_eq!(one(&conn, &detached).await, "1");
+    // What is left is offered: the dropped and detached partitions not;
+    // the detached one is offered to attach, alone.
     let now = offered_for(&conn, &all, &table("events")).await;
     assert_eq!(
         now.iter()
@@ -231,6 +233,41 @@ async fn each_action_is_offered_on_its_engines_and_does_what_it_says() {
         1,
         "{:?}",
         names(&now)
+    );
+    let attach: Vec<&str> = names(&now)
+        .into_iter()
+        .filter(|n| n.starts_with("Attach"))
+        .collect();
+    assert_eq!(attach, ["Attach partition 202403  (1 detached part)"]);
+    let attach = statement(&now, "Attach partition 202403");
+    assert_eq!(
+        attach,
+        format!("ALTER TABLE {q}.`events` ATTACH PARTITION ID '202403'")
+    );
+    // Read-only refuses it; run, the rows are back and the offer gone.
+    assert!(
+        collect_rows(read_only.as_ref(), &attach).await.is_err(),
+        "{attach} ran read-only"
+    );
+    assert_eq!(one(&conn, &detached).await, "1");
+    ok(&conn, &attach).await;
+    assert_eq!(one(&conn, &rows).await, "63");
+    assert_eq!(one(&conn, &parts("202403")).await, "1");
+    assert_eq!(one(&conn, &detached).await, "0");
+    let after = offered_for(&conn, &all, &table("events")).await;
+    assert!(
+        !names(&after).iter().any(|n| n.starts_with("Attach")),
+        "{:?}",
+        names(&after)
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|o| o.action.name.starts_with("Detach partition"))
+            .count(),
+        2,
+        "{:?}",
+        names(&after)
     );
     // Reload: the dictionary sees the source's new row.
     let count = format!("SELECT count() FROM {q}.names");

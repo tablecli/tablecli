@@ -36,6 +36,11 @@ new entries go at its top as `### date — title`.
   new in-memory database and compares the schema they make with `main`:
   the script is what turns the database into what the files say. SQLite
   and DuckDB so far.
+- **ClickHouse: Attach partition.** A MergeTree table's
+  **Maintenance…** offers to attach each partition a `DETACH` put
+  aside, with its number of detached parts, so a detached partition no
+  longer has to be brought back by hand. Partitions with parts the
+  server detached itself (broken, unexpected) are not offered.
 - **Changed lines of a long definition.** On the schema diff's page, a
   changed definition of several lines (a trigger's body) is shown once,
   with only the lines that differ marked left and right.
@@ -452,6 +457,32 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-28 — ClickHouse: Attach partition, for what a DETACH put aside
+
+Detach partition was offered, but a detached partition could only be
+brought back by typing `ALTER TABLE … ATTACH PARTITION ID '…'`. The
+table's maintenance now offers Attach partition once for each detached
+partition, read from `system.detached_parts` grouped by `partition_id`
+(rows with a NULL or empty ID, folders that aren't parts, left out).
+
+- **Only partitions whose detached parts all have an empty `reason`.**
+  A `DETACH` leaves the reason empty; the server fills it when it puts
+  a part aside itself (`broken`, `unexpected`, `ignored`, `clone`, …).
+  `ATTACH PARTITION` would skip such parts and attach the others, so a
+  partition holding any is not offered: what was wrong with it is for
+  the user to look at, not to paper over with a click. Offering the
+  clean parts of a mixed partition was the alternative; it would attach
+  part of a partition without saying so.
+- **Shown with its number of detached parts**, not its size:
+  `bytes_on_disk` is not in every server version's
+  `system.detached_parts`, and a choices query that fails fails the
+  whole menu. The `only_if` reads `system.detached_parts`, so a user who
+  can't read it gets no Attach rather than an error; a table with
+  nothing detached gets none either.
+- Guarded like the others: the statement is shown before it runs, and
+  none is offered in read-only mode. Detach's description now points to
+  Attach partition instead of the statement to type.
 
 ### 2026-12-28 — Schema diff scripts: DuckDB's current database unnamed
 

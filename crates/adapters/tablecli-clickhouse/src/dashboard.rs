@@ -23,7 +23,7 @@
 //! Every query passes the read-only guard as it is; the row actions
 //! (`KILL QUERY`, `KILL MUTATION`) say they write. The last page lists
 //! the maintenance a table's or a dictionary's catalog menu offers
-//! (milestone 39.5): `OPTIMIZE`, dropping or detaching a partition,
+//! (milestone 39.5): `OPTIMIZE`, dropping, detaching or attaching a partition,
 //! stopping and starting merges, reloading a dictionary.
 
 use std::collections::BTreeMap;
@@ -154,6 +154,34 @@ const PARTITIONS_OF_THE_TABLE: &str = "SELECT partition_id,
  ORDER BY partition_id
  LIMIT 100";
 
+/// A table of the MergeTree family with parts in its detached folder,
+/// asked of `system.detached_parts` (a user who can't read it gets no
+/// Attach: this query fails, which leaves the action out).
+fn has_detached() -> String {
+    format!(
+        "SELECT engine LIKE '%MergeTree' AND (SELECT count() FROM system.detached_parts \
+         WHERE database = {{database_text}} AND table = {{name_text}}) > 0 {THE_TABLE}"
+    )
+}
+
+/// The table's detached partitions to attach, as `system.detached_parts`
+/// has them: the ID, and the ID with its number of detached parts (the
+/// table's size column is not in every server version). Only partitions
+/// whose detached parts all have an empty `reason`, the parts a `DETACH`
+/// put there: one the server detached (`broken`, `unexpected`,
+/// `ignored`, …) is left for the user to look at, as `ATTACH` would skip
+/// those parts and attach the rest. A part without a partition ID (a
+/// folder whose name isn't a part's) is left out too.
+const DETACHED_PARTITIONS_OF_THE_TABLE: &str = "SELECT partition_id,
+       concat(partition_id, '  (', toString(count()),
+              if(count() = 1, ' detached part', ' detached parts'), ')')
+  FROM system.detached_parts
+ WHERE database = {database_text} AND table = {name_text} AND partition_id != ''
+ GROUP BY partition_id
+HAVING countIf(ifNull(reason, '') != '') = 0
+ ORDER BY partition_id
+ LIMIT 100";
+
 /// What ClickHouse's maintenance statements do, as its documentation
 /// says (the sources are in the changelog).
 fn maintenance() -> Page {
@@ -191,13 +219,25 @@ fn maintenance() -> Page {
         Maintenance::new(
             "Detach partition",
             "Moves the partition's parts to the table's detached folder: its rows are no \
-             longer read, and ALTER TABLE … ATTACH PARTITION ID brings them back.",
+             longer read, and Attach partition brings them back.",
             "Waits for queries reading the partition to end; other partitions go on.",
             "ALTER TABLE {object} DETACH PARTITION ID {choice}",
         )
         .for_table()
         .only_if(&partitioned())
         .choices(PARTITIONS_OF_THE_TABLE),
+        Maintenance::new(
+            "Attach partition",
+            "Brings the partition's detached parts back into the table: its rows are read \
+             again. Offered for a partition whose parts were all detached by a DETACH; one \
+             with parts the server detached (broken, unexpected) is not, as \
+             system.detached_parts shows why.",
+            "Nothing: reads and inserts go on; the parts are checked and added at once.",
+            "ALTER TABLE {object} ATTACH PARTITION ID {choice}",
+        )
+        .for_table()
+        .only_if(&has_detached())
+        .choices(DETACHED_PARTITIONS_OF_THE_TABLE),
         Maintenance::new(
             "Stop merges",
             "Stops the background merges of this table on this server, until Start merges \
@@ -229,8 +269,9 @@ fn maintenance() -> Page {
         "Maintenance",
         "Table maintenance",
         "ClickHouse's maintenance works on one table or dictionary: Optimize, Optimize final, \
-         Drop or Detach a partition, Stop and Start merges are in a MergeTree table's menu in \
-         the catalog (Maintenance…), the partitions read from system.parts; Reload is in a \
+         Drop, Detach or Attach a partition, Stop and Start merges are in a MergeTree table's \
+         menu in the catalog (Maintenance…), the partitions read from system.parts and \
+         system.detached_parts; Reload is in a \
          dictionary's. Each says what it does and asks first.",
         actions,
     )
@@ -813,6 +854,7 @@ mod tests {
                 "Optimize final",
                 "Drop partition",
                 "Detach partition",
+                "Attach partition",
                 "Stop merges",
                 "Start merges",
                 "Reload dictionary"

@@ -823,8 +823,14 @@ Optimize (`OPTIMIZE TABLE`, which may merge nothing) and Optimize final
 (`OPTIMIZE TABLE … FINAL`, which rewrites every partition into one part);
 Drop partition and Detach partition, listed once for each partition of
 the table with active parts in `system.parts`, with its rows and size
-(`ALTER TABLE … DROP PARTITION ID '…'`; a detached partition comes back
-with `ATTACH PARTITION ID`), only when the table has a partition key;
+(`ALTER TABLE … DROP PARTITION ID '…'`), only when the table has a
+partition key; Attach partition (`ALTER TABLE … ATTACH PARTITION ID
+'…'`), listed once for each partition with parts in
+`system.detached_parts`, with their number, which brings a detached
+partition back: only a partition whose detached parts all have an empty
+`reason` (put there by a `DETACH`), not one with parts the server
+detached as broken or unexpected, which `system.detached_parts` says
+why for and are left to you;
 Stop merges and Start merges (`SYSTEM STOP MERGES`, `SYSTEM START
 MERGES`, on this server; left stopped, inserts pile up parts until the
 server refuses them). For a dictionary: Reload dictionary (`SYSTEM
