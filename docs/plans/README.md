@@ -262,6 +262,13 @@ password, which made GitHub drop the plan the builds read), so the
 release was made again as 0.3.1: see
 [release-0.3.0.md](release-0.3.0.md). Published on 2026-12-09.
 
+## Release 0.3.5
+
+ClickHouse plans as a tree and maintenance actions, ClickHouse listed
+as stable, the schema diff without the TUI (`--diff`) with SQL files as
+a side on SQLite and DuckDB, two DuckDB fixes and zbus 5.19.1: see
+[release-0.3.5.md](release-0.3.5.md).
+
 ## Release 0.3.4
 
 Schema diff in the app (`:diff`), ClickHouse errors, catalog,

@@ -11,8 +11,15 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-29
+
 ### Added
 
+- **ClickHouse is no longer marked experimental.** With its catalog,
+  structure page, dashboard, plans as a tree and maintenance actions it
+  is listed with the stable databases. It is tested against ClickHouse
+  25.8 on a single node; its rows are browsed and queried, not edited
+  in place.
 - **ClickHouse plans as a tree.** `X` (`:explain`) on ClickHouse draws
   the plan as the tree other databases get: each step with what it does
   (join kind and clauses, grouping keys and functions, sort columns,
@@ -461,6 +468,25 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-29 — Version 0.3.5; ClickHouse listed as stable
+
+- **What:** version 0.3.5, a patch release: ClickHouse plans as a tree,
+  maintenance actions (with Attach partition), the schema diff without
+  the TUI (`--diff`) and SQL files as one of its sides on SQLite and
+  DuckDB, two DuckDB fixes, and zbus 5.19.1. Its plan and checks are in
+  [release-0.3.5.md](docs/plans/release-0.3.5.md).
+- **Why now:** 0.3.4 was built with zbus 5.19.0, which RUSTSEC-2026-0724
+  covers (Linux builds only), so the fix should not wait for more
+  features.
+- **ClickHouse's mark:** the README's table moves ClickHouse from
+  Experimental to Stable. Milestone 39 set that as its goal, and the
+  catalog, structure page, dashboard, plan tree and maintenance are in
+  and tried by hand on a server with tens of millions of rows. What the
+  word does not cover is said next to it and in the milestone: tested
+  on 25.8, on a single node (one replicated table with Keeper), not on
+  clusters or ClickHouse Cloud; cell editing stays refused (39.6 is
+  still to decide) and a recording is still to make (39.7).
 
 ### 2026-12-28 — zbus 5.19.1 for RUSTSEC-2026-0724, two yanked crates replaced
 

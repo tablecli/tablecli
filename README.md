@@ -16,7 +16,7 @@
 
 ![tablecli: catalog, editor with autocomplete, results, the JSON tree and the command palette](docs/demo/demo.gif)
 
-> **Status:** 0.3.4, for macOS and Linux (Windows is a preview).
+> **Status:** 0.3.5, for macOS and Linux (Windows is a preview).
 > Everything is tested against real servers. Since 0.1.0 the settings
 > files and the plugin protocol stay compatible.
 
@@ -40,11 +40,11 @@ a database, a folder of Parquet files or an S3 bucket, and go.
 | Stable | Experimental | Planned |
 |---|---|---|
 | ✅ SQLite | 🧪 SQL Server | ⏳ Redis |
-| ✅ PostgreSQL | 🧪 ClickHouse | ⏳ libSQL / Turso |
-| ✅ MySQL / MariaDB | 🧪 DynamoDB | ⏳ Cloudflare D1 |
-| ✅ DuckDB (and CSV, Parquet, JSON files) | 🧪 MongoDB (reads only, for now) | ⏳ BigQuery |
-| ✅ Folders of data files | 🧪 Any ODBC source | ⏳ Snowflake |
-| | 🧪 S3 buckets of data files | ⏳ Trino |
+| ✅ PostgreSQL | 🧪 DynamoDB | ⏳ libSQL / Turso |
+| ✅ MySQL / MariaDB | 🧪 MongoDB (reads only, for now) | ⏳ Cloudflare D1 |
+| ✅ DuckDB (and CSV, Parquet, JSON files) | 🧪 Any ODBC source | ⏳ BigQuery |
+| ✅ ClickHouse | 🧪 S3 buckets of data files | ⏳ Snowflake |
+| ✅ Folders of data files | | ⏳ Trino |
 
 Experimental adapters work and are tested against real servers, but they
 are newer and less used: expect rough edges, and please report them.

@@ -61,7 +61,7 @@ Wrong or missing:
 | 39.4 | The plan as a tree (`EXPLAIN PLAN` with `json = 1`, `indexes = 1`: parts and granules read against the total), and `EXPLAIN PIPELINE` kept as text | Done 2026-12-25 |
 | 39.5 | Maintenance from the catalog menu: `OPTIMIZE`, drop or detach a partition, stop and start merges, reload a dictionary, behind the same guards as other writes | Done 2026-12-25 |
 | 39.6 | Editing: decide between refusing with a reason and editing as a mutation shown before it runs; inserting rows | Planned |
-| 39.7 | Documentation, a recording, the README mark removed | Planned |
+| 39.7 | Documentation, a recording, the README mark removed | Documentation with each task; the README mark removed on 2026-12-29 (0.3.5); the recording planned |
 
 ## Open points
 
