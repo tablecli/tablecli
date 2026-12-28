@@ -102,6 +102,9 @@ tablecli app.db --diff ./schema/ > migrate.sql            # what turns app.db in
 - A side on another connection names a saved connection (or a trusted
   project's). `--password-stdin` gives the target's password; another
   connection's comes from the keychain or its `password_command`.
+- A DuckDB file's script names no database (`"main"."users"`, not
+  `"app"."main"."users"`): it runs on another copy of the file, whatever
+  its name.
 - With nothing to do, stdout is the script's comment lines saying so.
   Between two kinds of database, or for one with no scripts, stdout is
   empty and stderr says why; the exit code still says they differ.
@@ -898,7 +901,11 @@ and the script it offers is put in the editor, never run.
   NULL`) are commented out with a line saying why; what the database
   can't do in place (most of SQLite's `ALTER TABLE`) is a comment saying
   so. Between two kinds of database, or for another kind, there is no
-  script: the page lists the differences.
+  script: the page lists the differences. Names are written in the left
+  side's schema (`"main"."users"`); on DuckDB the database is named only
+  for a database attached to the connection, not the current one (the
+  file opened, whose name DuckDB takes from the file's), so a script
+  written from `app.duckdb` runs on a copy of it under any name.
 - **Without the TUI**, `tablecli TARGET --diff left right` prints the
   script, for CI: see [A schema diff in a script](#a-schema-diff-in-a-script).
 

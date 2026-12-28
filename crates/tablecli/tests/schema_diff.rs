@@ -1,5 +1,5 @@
 //! `--diff` as a user runs it: the real binary, with its configuration and
-//! state in a temporary folder, on SQLite files it makes there.
+//! state in a temporary folder, on SQLite (and DuckDB) files it makes there.
 
 #![cfg(feature = "sqlite")]
 
@@ -228,6 +228,54 @@ fn a_folder_of_sql_files_against_a_sqlite_file() {
         .map(|e| e.expect("entry").file_name())
         .collect();
     assert_eq!(names.len(), 3, "nothing written in the folder: {names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A DuckDB file's script names no database (DuckDB names the file's after
+/// the file), so it runs on a copy of the file under another name: the
+/// headless use, `tablecli app.duckdb --diff ./schema/` in CI and the
+/// script run on another copy.
+#[cfg(any(feature = "duckdb", feature = "duckdb-plugin"))]
+#[test]
+fn a_duckdb_files_script_runs_on_a_copy_of_another_name() {
+    let dir = temp_dir("duckdb");
+    let schema = dir.join("schema");
+    std::fs::create_dir_all(&schema).expect("dir");
+    std::fs::write(
+        schema.join("01.sql"),
+        "create table users(id integer primary key, email varchar, name varchar);\n\
+         create table audit(id integer primary key, user_id integer references users(id));",
+    )
+    .expect("write");
+    let app = dir.join("app.duckdb").display().to_string();
+    // A checkpoint, so the file holds it all and a copy of it is whole.
+    let out = tablecli(
+        &dir,
+        &[
+            &app,
+            "-e",
+            "create table users(id integer primary key, email varchar); checkpoint",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = tablecli(&dir, &[&app, "--read-only", "--diff", "./schema/"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let script = stdout(&out);
+    for want in [
+        "CREATE TABLE \"main\".\"audit\"",
+        "REFERENCES \"main\".\"users\" (\"id\")",
+        "ALTER TABLE \"main\".\"users\" ADD COLUMN \"name\" VARCHAR;",
+    ] {
+        assert!(script.contains(want), "{want:?} not in:\n{script}");
+    }
+    assert!(!script.contains("\"app\""), "the file's name: {script}");
+    let copy = dir.join("copy.duckdb");
+    std::fs::copy(dir.join("app.duckdb"), &copy).expect("copy");
+    let copy = copy.display().to_string();
+    let out = tablecli(&dir, &[&copy, &format!("--execute={script}")]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = tablecli(&dir, &[&copy, "--read-only", "--diff", "./schema/"]);
+    assert_eq!(out.status.code(), Some(0), "alike now: {}", stderr(&out));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

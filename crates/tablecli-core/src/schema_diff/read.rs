@@ -192,6 +192,35 @@ pub async fn only_schema(conn: &dyn Connection) -> Result<ObjectPath> {
     }
 }
 
+/// The database a script for the schema at `at` names its objects in
+/// ([`super::script_in`]), where databases hold schemas: `at`'s database,
+/// unless it is the connection's current one (DuckDB: the file opened,
+/// unless `USE` moved away), which a script leaves unnamed so it runs on
+/// any copy of the file, whatever its name. An attached database is named:
+/// without it the statements would go to the current one. When the
+/// current database can't be read, `at`'s is named (the script is then
+/// right on this connection).
+pub async fn script_database(
+    conn: &dyn Connection,
+    dialect: Dialect,
+    at: &ObjectPath,
+) -> Option<String> {
+    let db = at
+        .find(ObjectKind::Schema)
+        .and(at.find(ObjectKind::Database))?;
+    let current = match dialect {
+        Dialect::DuckDb => crate::structure::collect_rows(conn, "SELECT current_database()")
+            .await
+            .ok()
+            .and_then(|rows| match rows.first().and_then(|r| r.first()) {
+                Some(crate::value::Value::Text(t)) => Some(t.to_string()),
+                _ => None,
+            }),
+        _ => None,
+    };
+    (current.as_deref() != Some(db)).then(|| db.to_owned())
+}
+
 /// The tables under `at` (a schema, or a database that holds tables) with
 /// their structure. `progress(done, total)` is called before each table
 /// and once at the end; `cancelled` is looked at between tables (then the
@@ -316,6 +345,63 @@ mod tests {
         assert!(e.starts_with("No schema named sales"), "{e}");
         let e = only_schema(&Tree).await.expect_err("three").to_string();
         assert!(e.contains("memory, other, solo, duck"), "{e}");
+    }
+
+    /// A DuckDB connection whose current database is `0`, or none (`None`:
+    /// the query fails).
+    struct Current(Option<&'static str>);
+
+    #[async_trait::async_trait]
+    impl Connection for Current {
+        async fn execute(&self, sql: &str, mut sink: RowSink) -> Result<ExecSummary> {
+            assert_eq!(sql, "SELECT current_database()");
+            let Some(db) = self.0 else {
+                return Err(Error::Query("no".into()));
+            };
+            sink.add_columns(vec![crate::value::Column::new(
+                "current_database()",
+                "VARCHAR",
+            )])
+            .await;
+            let _ = sink.push(vec![crate::value::Value::text(db)]).await;
+            Ok(sink.finish(None).await)
+        }
+
+        async fn children(&self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// A script names the database of its schema only when it isn't the
+    /// current one: the file opened is left unnamed (its name comes from
+    /// the file's), an attached database is named.
+    #[tokio::test]
+    async fn scripts_name_a_database_only_when_it_is_not_the_current_one() {
+        let d = Dialect::DuckDb;
+        let in_db = |db: &str| {
+            ObjectPath::root()
+                .child(ObjectKind::Database, db)
+                .child(ObjectKind::Schema, "main")
+        };
+        let named =
+            async |conn: &dyn Connection, at: &ObjectPath| script_database(conn, d, at).await;
+        assert_eq!(named(&Current(Some("app")), &in_db("app")).await, None);
+        assert_eq!(
+            named(&Current(Some("app")), &in_db("other"))
+                .await
+                .as_deref(),
+            Some("other")
+        );
+        // Unknown current database: named, which is right on this connection.
+        assert_eq!(
+            named(&Current(None), &in_db("app")).await.as_deref(),
+            Some("app")
+        );
+        // A schema at the top, or a database holding tables: nothing to name.
+        let top = ObjectPath::root().child(ObjectKind::Schema, "main");
+        assert_eq!(named(&Current(Some("app")), &top).await, None);
+        let db = ObjectPath::root().child(ObjectKind::Database, "app");
+        assert_eq!(named(&Current(Some("x")), &db).await, None);
     }
 
     #[tokio::test]

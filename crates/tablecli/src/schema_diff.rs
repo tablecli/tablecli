@@ -256,7 +256,8 @@ pub(crate) struct Loaded {
     /// Tables left out because a side couldn't read them: `(table, why)`.
     pub(crate) problems: Vec<(String, String)>,
     /// The database the left schema is in, where databases hold schemas
-    /// (DuckDB): the script names it.
+    /// (DuckDB) and it isn't the connection's current one: the script
+    /// names it ([`tablecli_core::schema_diff::script_database`]).
     pub(crate) left_database: Option<String>,
     /// Tables on each side, as read.
     pub(crate) left_tables: usize,
@@ -315,7 +316,8 @@ async fn connection(source: Source) -> Result<(Arc<dyn Connection>, bool), Strin
 }
 
 /// A side as read: its tables, and the database its schema is in where a
-/// database holds schemas (DuckDB), for the script to name.
+/// database holds schemas (DuckDB) and it isn't the current one, for the
+/// script to name.
 type SideRead = (tablecli_core::schema_diff::SnapshotRead, Option<String>);
 
 /// Reads a side: finds its schema, then its tables, reporting progress.
@@ -325,7 +327,7 @@ async fn read_side(
     cancel: &AtomicBool,
     report: &(dyn Fn(String) + Send + Sync),
 ) -> Result<SideRead, String> {
-    use tablecli_core::schema_diff::{find_schema, only_schema, read_snapshot};
+    use tablecli_core::schema_diff::{find_schema, only_schema, read_snapshot, script_database};
     report(format!("Reading {}…", side.label));
     let at = match &side.at {
         At::Path(p) => p.clone(),
@@ -334,10 +336,7 @@ async fn read_side(
             .map_err(|e| e.to_string())?,
         At::Only | At::Scratch => only_schema(conn).await.map_err(|e| e.to_string())?,
     };
-    let database = at
-        .find(ObjectKind::Schema)
-        .and(at.find(ObjectKind::Database))
-        .map(str::to_owned);
+    let database = script_database(conn, side.dialect, &at).await;
     let label = &side.label;
     read_snapshot(conn, side.dialect, &at, cancel, |done, total| {
         report(format!(

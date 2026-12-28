@@ -42,6 +42,10 @@ new entries go at its top as `### date — title`.
 
 ### Fixed
 
+- **A DuckDB schema diff script runs on any copy of the file.** It no
+  longer names the file's own database (`"app"."main"."users"`, after
+  the file's name), only `"main"."users"`; a database attached under
+  another name is still named.
 - **DuckDB: `main` is no longer treated as a system schema.** A diagram
   or a schema diff of a whole DuckDB connection left out the tables of
   `main`, and the catalog did not load it ahead of time.
@@ -448,6 +452,27 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-28 — Schema diff scripts: DuckDB's current database unnamed
+
+A script written for a DuckDB file named every object with the database
+too, and DuckDB names a file's database after the file: from `d.duckdb`
+the script said `CREATE TABLE "d"."main"."audit"`, which runs only on a
+file called `d.duckdb`. That defeats `--diff` in CI, where the script
+is written from one copy and run on another. The rule now
+(`schema_diff::script_database`): the script names the side's database
+only when it is not the connection's current one (`SELECT
+current_database()`, the file opened unless `USE` moved away). An
+attached database is still named: without it, the statements would go
+to the current database. When the current database can't be read, the
+database is named, which is right on the connection it was read from.
+Every statement takes its names from one place, so tables, indexes,
+keys and `REFERENCES` all follow; a key to a table of another schema in
+an attached database now names that database too (DuckDB has no keys
+across databases). Postgres keeps one database per connection and its
+catalog has no database above the schemas, so its scripts never named
+one; SQL Server, the other dialect whose databases hold schemas, has no
+scripts.
 
 ### 2026-12-25 — Schema diff: an unknown connection's message without a gap
 

@@ -705,6 +705,55 @@ fn duckdb_names_the_database_of_the_left_side() {
     );
 }
 
+/// A DuckDB side in the current database (the file opened, whose name
+/// comes from the file's): no statement names a database, so the script
+/// runs on a copy of the file under any name. A key to another schema is
+/// in the same database, and named in it when that one is named.
+#[test]
+fn duckdb_names_no_database_in_the_current_one() {
+    let mut elsewhere = fk(None, &["parent"], "x", &["id"]);
+    elsewhere.ref_schema = Some("s3".into());
+    let mut diff = everything();
+    for t in &mut diff.tables {
+        if t.name == "new_child"
+            && let Some(r) = t.right.as_mut()
+        {
+            r.foreign_keys.push(elsewhere.clone());
+        }
+    }
+    let s = script_in(&diff, Dialect::DuckDb, None).expect("a script");
+    let text = s.render();
+    for statement in steps(&s) {
+        // Every name is `"schema"."object"` at most.
+        let three_part = statement
+            .split([' ', '(', ')', ',', '\n'])
+            .any(|word| word.matches(r#"".""#).count() > 1);
+        assert!(!three_part, "a three-part name: {statement}");
+    }
+    for needle in [
+        r#"RUN DROP INDEX "s"."t_gone";"#,
+        r#"RUN ALTER TABLE "s"."t" ADD COLUMN "added" text;"#,
+        r#"-- Drops the table and its rows. | DROP TABLE "s"."old_child";"#,
+    ] {
+        assert!(steps(&s).iter().any(|s| s == needle), "no {needle}: {text}");
+    }
+    assert!(
+        text.contains(r#"REFERENCES "s"."new_parent" ("id")"#),
+        "{text}"
+    );
+    assert!(text.contains(r#"REFERENCES "s3"."x" ("id")"#), "{text}");
+    let s = script_in(&diff, Dialect::DuckDb, Some("other")).expect("a script");
+    let text = s.render();
+    assert!(
+        text.contains(r#"REFERENCES "other"."s3"."x" ("id")"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"DROP TABLE "other"."s"."old_child";"#),
+        "{text}"
+    );
+}
+
 #[test]
 fn primary_keys_changed() {
     let t = |pk_cols: &[&str], name: &str| TableInfo {

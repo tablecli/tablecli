@@ -594,19 +594,31 @@ async fn keys_are_read_from_their_own_database() {
 /// A schema diff's script, run: two schemas read as core reads them
 /// (`table_info`), compared, and the script run on the left one makes it
 /// the right one, but for what it leaves commented out (data it would
-/// lose); running those too leaves nothing to tell them apart.
+/// lose); running those too leaves nothing to tell them apart. Written for
+/// the current database, the script names none, so it runs as well on a
+/// copy under another name (`copy`, made current); written for an attached
+/// database that isn't the current one, it names that one, and changes it.
 #[tokio::test]
 async fn a_schema_diff_script_makes_one_schema_the_other() {
-    use tablecli_core::schema_diff::{Snapshot, StepKind, diff, script};
+    use tablecli_core::schema_diff::{Snapshot, StepKind, diff, script_database, script_in};
     use tablecli_core::{Dialect, split_statements, table_info};
     let conn = memory().await;
-    for sql in [
-        "CREATE SCHEMA r",
-        // The left side.
+    let left = [
         "CREATE TABLE main.users (id INTEGER PRIMARY KEY, email VARCHAR, \
          n INTEGER DEFAULT 1, legacy VARCHAR, opt VARCHAR NOT NULL)",
         "CREATE TABLE main.old_table (x INTEGER)",
         "INSERT INTO main.users VALUES (1, 'a@x.dev', 5, 'l', 'o')",
+    ];
+    run(&conn, "ATTACH ':memory:' AS copy", None)
+        .await
+        .expect("attach");
+    for sql in left {
+        run(&conn, sql, None).await.expect(sql);
+        let in_copy = sql.replace("main.", "copy.main.");
+        run(&conn, &in_copy, None).await.expect(&in_copy);
+    }
+    for sql in [
+        "CREATE SCHEMA r",
         // The right side.
         "CREATE TABLE r.users (id INTEGER PRIMARY KEY, email VARCHAR, \
          n BIGINT DEFAULT 2, opt VARCHAR, name VARCHAR DEFAULT 'anon')",
@@ -619,13 +631,18 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
     ] {
         run(&conn, sql, None).await.expect(sql);
     }
-    let snapshot = async |schema: &str| -> Snapshot {
+    let at = |db: &str, schema: &str| {
+        ObjectPath::root()
+            .child(ObjectKind::Database, db)
+            .child(ObjectKind::Schema, schema)
+    };
+    let snapshot = async |db: &str, schema: &str| -> Snapshot {
         let (_, _, rows) = run(
             &conn,
             &format!(
                 "SELECT table_name FROM information_schema.tables \
-                 WHERE table_schema = '{schema}' AND table_type = 'BASE TABLE' \
-                 ORDER BY table_name"
+                 WHERE table_catalog = '{db}' AND table_schema = '{schema}' \
+                 AND table_type = 'BASE TABLE' ORDER BY table_name"
             ),
             None,
         )
@@ -634,10 +651,7 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
         let mut tables = Vec::new();
         for r in rows {
             let name = r[0].to_string();
-            let path = ObjectPath::root()
-                .child(ObjectKind::Database, "memory")
-                .child(ObjectKind::Schema, schema)
-                .child(ObjectKind::Table, &name);
+            let path = at(db, schema).child(ObjectKind::Table, &name);
             let info = table_info(conn.as_ref(), Dialect::DuckDb, &path)
                 .await
                 .expect("structure")
@@ -646,41 +660,57 @@ async fn a_schema_diff_script_makes_one_schema_the_other() {
         }
         Snapshot::new(schema, tables)
     };
-    let right = snapshot("r").await;
-    let d = diff(&snapshot("main").await, &right);
-    let s = script(&d, Dialect::DuckDb).expect("a script");
+    let right = snapshot("memory", "r").await;
+    // Written from `memory`, the current database: no database named.
+    let database = script_database(conn.as_ref(), Dialect::DuckDb, &at("memory", "main")).await;
+    assert_eq!(database, None);
+    let d = diff(&snapshot("memory", "main").await, &right);
+    let s = script_in(&d, Dialect::DuckDb, None).expect("a script");
     assert_eq!(s.counts().cannot, 0, "{:#?}", s.steps);
     let text = s.render();
-    for st in split_statements(&text, Dialect::DuckDb) {
-        run(&conn, st.text(&text), None)
-            .await
-            .unwrap_or_else(|e| panic!("{}: {e}", st.text(&text)));
-    }
-    let after = diff(&snapshot("main").await, &right);
-    let left_over: Vec<(String, usize)> = after
-        .tables
-        .iter()
-        .map(|t| (t.name.clone(), t.counts().total()))
-        .collect();
+    assert!(!text.contains("\"memory\""), "{text}");
+    // Run on `copy`, a database of another name.
+    run(&conn, "USE copy", None).await.expect("use");
+    let run_all = async |text: &str| {
+        for st in split_statements(text, Dialect::DuckDb) {
+            run(&conn, st.text(text), None)
+                .await
+                .unwrap_or_else(|e| panic!("{}: {e}", st.text(text)));
+        }
+    };
+    run_all(&text).await;
+    let left_over = async |db: &str| -> Vec<(String, usize)> {
+        diff(&snapshot(db, "main").await, &right)
+            .tables
+            .iter()
+            .map(|t| (t.name.clone(), t.counts().total()))
+            .collect()
+    };
     // The type of `n` and the column `legacy` wait, commented out.
-    assert_eq!(
-        left_over,
-        [("old_table".to_owned(), 0), ("users".to_owned(), 2)],
-        "{after:#?}"
-    );
+    let waiting = [("old_table".to_owned(), 0), ("users".to_owned(), 2)];
+    assert_eq!(left_over("copy").await, waiting);
     for st in &s.steps {
         if let StepKind::Commented { sql, .. } = &st.kind {
             run(&conn, sql, None).await.expect(sql);
         }
     }
-    assert!(diff(&snapshot("main").await, &right).is_empty());
-    let (_, _, rows) = run(&conn, "SELECT n, opt, name FROM main.users", None)
+    assert!(diff(&snapshot("copy", "main").await, &right).is_empty());
+    let (_, _, rows) = run(&conn, "SELECT n, opt, name FROM copy.main.users", None)
         .await
         .expect("rows");
     assert_eq!(
         rows,
         [vec![Value::Int(5), Value::text("o"), Value::text("anon")]]
     );
+    // `memory`, now not the current database, untouched; a script for it
+    // names it, and runs there from `copy`.
+    assert_eq!(left_over("memory").await.len(), 5);
+    let database = script_database(conn.as_ref(), Dialect::DuckDb, &at("memory", "main")).await;
+    assert_eq!(database.as_deref(), Some("memory"));
+    let d = diff(&snapshot("memory", "main").await, &right);
+    let s = script_in(&d, Dialect::DuckDb, database.as_deref()).expect("a script");
+    run_all(&s.render()).await;
+    assert_eq!(left_over("memory").await, waiting);
 }
 
 /// `main` holds the user's tables, so it is not a system schema, and a

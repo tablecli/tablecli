@@ -35,7 +35,7 @@
 mod read;
 mod script;
 
-pub use read::{SnapshotRead, find_schema, only_schema, read_snapshot};
+pub use read::{SnapshotRead, find_schema, only_schema, read_snapshot, script_database};
 pub use script::{NoScript, Script, Step, StepCounts, StepKind, script, script_in};
 
 use std::collections::BTreeMap;

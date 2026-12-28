@@ -205,8 +205,10 @@ pub fn script(diff: &SchemaDiff, dialect: Dialect) -> Result<Script, NoScript> {
 }
 
 /// [`script`], the left side's schema being in `database` (DuckDB: an
-/// attached database that may not be the current one), which then
-/// qualifies every name the script writes in it: `"other"."main"."t"`.
+/// attached database that isn't the current one), which then qualifies
+/// every name the script writes in it: `"other"."main"."t"`. `None` for
+/// the current database ([`super::script_database`]): the script names
+/// `"main"."t"`, and runs on any copy of the file.
 pub fn script_in(
     diff: &SchemaDiff,
     dialect: Dialect,
@@ -625,11 +627,21 @@ impl Writer<'_> {
         s
     }
 
-    /// `REFERENCES t (cols)`; SQLite names no schema there.
+    /// `REFERENCES t (cols)`; SQLite names no schema there. A table of
+    /// another schema is in the left side's database (DuckDB has no keys
+    /// across databases), named when the left side's is.
     fn references(&self, k: &ForeignKey) -> String {
         let target = match (&k.ref_schema, self.d) {
             (_, Dialect::Sqlite) => self.ident(&k.ref_table),
-            (Some(s), _) => format!("{}.{}", self.ident(s), self.ident(&k.ref_table)),
+            (Some(s), _) => match self.database {
+                Some(db) => format!(
+                    "{}.{}.{}",
+                    self.ident(db),
+                    self.ident(s),
+                    self.ident(&k.ref_table)
+                ),
+                None => format!("{}.{}", self.ident(s), self.ident(&k.ref_table)),
+            },
             (None, _) => self.qualified(&k.ref_table),
         };
         if k.ref_columns.is_empty() {
