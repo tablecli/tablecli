@@ -47,6 +47,10 @@ new entries go at its top as `### date — title`.
 
 ### Fixed
 
+- **Linux keyring: zbus 5.19.1.** The D-Bus client behind the secret
+  service is past RUSTSEC-2026-0724, where one message with an unknown
+  header field could cut tablecli off from the keyring.
+
 - **A DuckDB schema diff script runs on any copy of the file.** It no
   longer names the file's own database (`"app"."main"."users"`, after
   the file's name), only `"main"."users"`; a database attached under
@@ -457,6 +461,16 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-28 — zbus 5.19.1 for RUSTSEC-2026-0724, two yanked crates replaced
+
+`cargo deny check` began failing in CI on an advisory published after the
+last green run: zbus 5.19.0 (the Linux secret service's D-Bus client, by
+way of `secret-service`) stops reading its connection at a message whose
+header has a field it doesn't know. The lock file moves to 5.19.1, the
+patch release that fixes it. In the same pass pin-project-lite 0.2.17 and
+serde 1.0.229, both yanked since, move to 0.2.19 and 1.0.230. Lock file
+only: no manifest changes.
 
 ### 2026-12-28 — ClickHouse: Attach partition, for what a DETACH put aside
 
