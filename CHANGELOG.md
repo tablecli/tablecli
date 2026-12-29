@@ -503,6 +503,15 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-29 — The mutation panel writes a long WHERE one condition per line
+
+Tried on a table whose sorting key has three columns, the panel wrapped
+the statement's WHERE in the middle of a timestamp. A single row's
+conditions now stay on one line only while that line is short (52
+characters, what the panel's 78 columns leave); longer, each `AND` gets
+a line of its own, in the panel and in the statement that goes to the
+editor and the clipboard. Several rows keep one parenthesised line each.
+
 ### 2026-12-29 — Rows are added to ClickHouse tables, and to any table without a key
 
 - **What:** adding rows (`a`, `D`, then `w`) needs a table, not a row

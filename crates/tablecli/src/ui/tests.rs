@@ -2749,7 +2749,9 @@ fn the_mutation_panel_s_keys_open_a_tab_copy_and_close() {
     assert!(text.contains(&"x".repeat(300)), "the whole value: {text}");
     // No sorting key: every column shown but the float names the row.
     assert!(
-        text.contains("\nWHERE `id` = 1 AND `ts` = '2026-01-02 03:04:05.678' AND `name` = 'ada "),
+        text.contains(
+            "\nWHERE `id` = 1\n  AND `ts` = '2026-01-02 03:04:05.678'\n  AND `name` = 'ada "
+        ),
         "{text}"
     );
     assert!(text.ends_with("x';") && !text.contains("score"), "{text}");

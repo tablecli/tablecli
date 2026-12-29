@@ -18,6 +18,10 @@ use tablecli_core::{Column, Dialect, Value, sql_literal, typed_literal};
 use crate::app::{App, Outcome, Overlay};
 use crate::ui::catalog::SessionId;
 
+/// A single row's conditions stay on one line up to this many characters
+/// (what fits the panel beside `DELETE WHERE `); longer, each gets a line.
+const ONE_LINE_WHERE: usize = 52;
+
 /// The panel's content (`Overlay::Mutation`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mutation {
@@ -117,19 +121,29 @@ pub(crate) fn write(
         if full.is_empty() {
             unnamed = true;
         }
-        full_rows.push(full.join(" AND "));
-        short_rows.push(short.join(" AND "));
+        full_rows.push(full);
+        short_rows.push(short);
     }
-    let condition_of = |parts: &[String]| -> String {
+    let condition_of = |rows: &[Vec<String>]| -> String {
         if unnamed {
             // Matches nothing as it is: the user names the row.
             return "0".to_owned();
         }
-        match parts {
-            [one] => one.clone(),
+        match rows {
+            // One row: its conditions on one line when that line is short,
+            // otherwise one per line, so none is broken in the middle of a
+            // value where the panel wraps.
+            [one] => {
+                let line = one.join(" AND ");
+                if line.chars().count() <= ONE_LINE_WHERE {
+                    line
+                } else {
+                    one.join("\n  AND ")
+                }
+            }
             many => many
                 .iter()
-                .map(|p| format!("({p})"))
+                .map(|p| format!("({})", p.join(" AND ")))
                 .collect::<Vec<_>>()
                 .join("\n   OR "),
         }
@@ -487,5 +501,14 @@ mod tests {
         );
         assert!(w.unnamed);
         assert!(w.statement.ends_with("DELETE WHERE 0"), "{}", w.statement);
+    }
+
+    #[test]
+    fn a_long_where_has_one_condition_per_line() {
+        let short = ["`id` = 1".to_owned(), "`n` IS NULL".to_owned()];
+        assert!(short.join(" AND ").chars().count() <= ONE_LINE_WHERE);
+        // The rule itself is in `write`; here, that the bound is what the
+        // panel's 78 columns leave beside `DELETE WHERE ` and its margins.
+        assert!(ONE_LINE_WHERE + "  DELETE WHERE ".len() + 4 <= 78);
     }
 }
