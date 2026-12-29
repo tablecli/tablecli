@@ -1179,3 +1179,210 @@ async fn a_clickhouse_row_is_changed_by_the_mutation_the_panel_writes() {
     assert!(error(&app).contains("Read-only"), "{}", error(&app));
     exec(other.as_ref(), &format!("DROP DATABASE {name}")).await;
 }
+
+/// 39.6: rows are added to a ClickHouse table: the review names the
+/// `INSERT` and says it can't be rolled back; cells left empty are left
+/// out (the table's defaults apply), a `MATERIALIZED` column is never in
+/// it, values are ClickHouse literals for the common types, a duplicated
+/// row's array and map are written as ClickHouse literals, and a row left
+/// empty is all defaults. Rows added are edited and dropped without a
+/// key; the table's own rows still open the panel.
+#[cfg(feature = "clickhouse")]
+#[tokio::test]
+async fn rows_are_inserted_into_a_clickhouse_table_with_its_defaults() {
+    let Some((db, other)) = crate::testdb::clickhouse().await else {
+        return;
+    };
+    let name = format!("tablecli_insert_ch_{}", std::process::id());
+    exec(other.as_ref(), &format!("DROP DATABASE IF EXISTS {name}")).await;
+    exec(other.as_ref(), &format!("CREATE DATABASE {name}")).await;
+    exec(
+        other.as_ref(),
+        &format!(
+            "CREATE TABLE {name}.t (id UInt64, ts DateTime64(3), name String, \
+             n Nullable(Int32), tags Array(String), m Map(String, UInt8), ok Bool, \
+             kind Enum8('a' = 1, 'b' = 2), ip IPv4, u UUID, d Decimal(9, 2), \
+             day Date MATERIALIZED toDate(ts), cnt UInt32 DEFAULT 42, \
+             label LowCardinality(String) DEFAULT 'none') \
+             ENGINE = MergeTree ORDER BY (id, ts)"
+        ),
+    )
+    .await;
+    exec(
+        other.as_ref(),
+        &format!(
+            "INSERT INTO {name}.t (id, ts, name, tags, m, ok, kind, ip, u, d) VALUES \
+             (1, '2026-01-02 03:04:05.678', 'ada', ['a', 'it''s'], {{'k': 5}}, true, 'a', \
+             '1.2.3.4', '61f0c404-5cb3-11e7-907b-a6006ad3dba0', 12.50)"
+        ),
+    )
+    .await;
+    let (mut app, mut rx) = app_on_target("clickhouse", &db.url).await;
+    let path = ObjectPath::root()
+        .child(ObjectKind::Database, &name)
+        .child(ObjectKind::Table, "t");
+    open_table(&mut app, &mut rx, path).await;
+    assert_eq!(shown(&app).len(), 1);
+    let columns: Vec<String> = app.tabs[app.tab]
+        .results()
+        .columns()
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    assert!(!columns.contains(&"day".to_owned()), "{columns:?}");
+    let col = |c: &str| columns.iter().position(|n| n == c).expect(c);
+    // Edits a cell of row `row`: Backspace clears what was there.
+    let set = |app: &mut App, row: usize, c: &str, text: &str| {
+        app.tabs[app.tab].results_mut().jump_to(row, col(c));
+        typing(app, "e");
+        assert!(
+            matches!(app.overlay, Some(Overlay::EditCell { .. })),
+            "{c}: {:?} {:?}",
+            app.overlay,
+            app.status
+        );
+        typing(app, &format!("{}\n", text));
+    };
+
+    // The table's row: the panel, as before.
+    app.tabs[app.tab].results_mut().jump_to(0, col("name"));
+    typing(&mut app, "e");
+    assert!(matches!(app.overlay, Some(Overlay::Mutation(_))));
+    key(&mut app, KeyCode::Esc);
+
+    // A new row, some cells typed, the rest left to the defaults.
+    typing(&mut app, "a");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 1);
+    for (c, text) in [
+        ("id", "5"),
+        ("ts", "2026-02-03 04:05:06.789"),
+        ("name", "it's \\ x"),
+        ("tags", "['p','q']"),
+        ("ok", "true"),
+        ("kind", "b"),
+        ("ip", "10.0.0.1"),
+        ("u", "00000000-0000-0000-0000-000000000005"),
+        ("d", "1.25"),
+    ] {
+        set(&mut app, 1, c, text);
+    }
+    typing(&mut app, "w");
+    let review = confirm_text(&app).expect("the review");
+    let q = format!("`{name}`.`t`");
+    let insert = format!(
+        "INSERT INTO {q} (`id`, `ts`, `name`, `tags`, `ok`, `kind`, `ip`, `u`, `d`) VALUES \
+         (5, '2026-02-03 04:05:06.789', 'it\\'s \\\\ x', '[\\'p\\',\\'q\\']', 'true', 'b', \
+         '10.0.0.1', '00000000-0000-0000-0000-000000000005', 1.25)"
+    );
+    assert!(review.contains(&insert), "{insert}\nin\n{review}");
+    assert!(review.contains("can't be rolled back"), "{review}");
+    assert!(
+        !review.contains("`day`") && !review.contains("`cnt`"),
+        "{review}"
+    );
+    typing(&mut app, "y");
+    idle(&mut app, &mut rx).await;
+    let select = |cols: &str, filter: &str| {
+        format!("SELECT {cols} FROM {name}.t WHERE {filter} ORDER BY id, ts")
+    };
+    assert_eq!(
+        rows(
+            other.as_ref(),
+            &select(
+                "id, name, n, tags, m, ok, kind, ip, d, day, cnt, label",
+                "id = 5"
+            )
+        )
+        .await,
+        ["5|it's \\ x|NULL|[\"p\",\"q\"]|{}|true|b|10.0.0.1|1.25|2026-02-03|42|none"],
+        "{:?}",
+        app.status
+    );
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    assert_eq!(shown(&app).len(), 2, "read again");
+
+    // A duplicate of the first row: its array and map as literals.
+    app.tabs[app.tab].results_mut().jump_to(0, 0);
+    typing(&mut app, "D");
+    typing(&mut app, "w");
+    let review = confirm_text(&app).expect("the review");
+    assert!(
+        review.contains("['a', 'it\\'s'], {'k': 5}, TRUE, 'a', '1.2.3.4'"),
+        "{review}"
+    );
+    typing(&mut app, "y");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        rows(other.as_ref(), &select("id, tags, m, d, cnt", "id = 1")).await,
+        [
+            "1|[\"a\",\"it's\"]|{\"k\":5}|12.50|42",
+            "1|[\"a\",\"it's\"]|{\"k\":5}|12.50|42"
+        ],
+        "{:?}",
+        app.status
+    );
+
+    // A row left empty: every column's default. One added and dropped
+    // again (`d`) is not inserted.
+    typing(&mut app, "a");
+    typing(&mut app, "a");
+    typing(&mut app, "d");
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 1);
+    typing(&mut app, "w");
+    let review = confirm_text(&app).expect("the review");
+    assert!(
+        review.contains(&format!("INSERT INTO {q} (`id`) VALUES (DEFAULT)")),
+        "{review}"
+    );
+    typing(&mut app, "y");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        rows(other.as_ref(), &select("id, name, cnt, label", "id = 0")).await,
+        ["0||42|none"],
+        "{:?}",
+        app.status
+    );
+    exec(other.as_ref(), &format!("DROP DATABASE {name}")).await;
+}
+
+/// 39.6: a table without a primary key takes new rows (they need no key
+/// to be written), edited before they are; its own rows are still not
+/// edited or deleted, and say why in the status line (no panel there).
+#[tokio::test]
+async fn a_table_without_a_key_takes_new_rows_and_keeps_its_own() {
+    let dir = TempDir::new("insert-no-key");
+    let path = dir.join("k.db");
+    let other = open(&path).await;
+    exec(
+        other.as_ref(),
+        "create table t(name text, n integer default 7)",
+    )
+    .await;
+    exec(other.as_ref(), "insert into t values ('ada', 1)").await;
+    let (mut app, mut rx) = app_on(&path).await;
+    open_t(&mut app, &mut rx).await;
+    typing(&mut app, "e");
+    assert!(app.overlay.is_none());
+    assert!(error(&app).contains("no primary key"), "{}", error(&app));
+    typing(&mut app, "d");
+    assert!(error(&app).contains("no primary key"), "{}", error(&app));
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    typing(&mut app, "a");
+    app.tabs[app.tab].results_mut().jump_to(1, 0);
+    typing(&mut app, "ebob\n");
+    typing(&mut app, "w");
+    let review = confirm_text(&app).expect("the review");
+    assert!(
+        review.contains("INSERT INTO \"main\".\"t\" (\"name\") VALUES ('bob')"),
+        "{review}"
+    );
+    assert!(review.contains("one transaction"), "{review}");
+    typing(&mut app, "y");
+    idle(&mut app, &mut rx).await;
+    assert_eq!(
+        rows(other.as_ref(), "select name, n from t order by name").await,
+        ["ada|1", "bob|7"],
+        "{:?}",
+        app.status
+    );
+}

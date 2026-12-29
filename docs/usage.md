@@ -956,14 +956,15 @@ ignoring case; NULL goes last and NaN just before it, in both directions.
 
 ## Editing rows
 
-On a table's rows (a preview, an opened table, or a followed key), with the
-table's whole primary key among the columns, the grid can change data:
+On a table's rows (a preview, an opened table, or a followed key), the
+grid can change data: it adds rows to any table, and changes or deletes
+the table's own rows when its whole primary key is among the columns:
 
 | Key | Does |
 |---|---|
 | `e` | edit the cell (`Ctrl+N` sets NULL, `Ctrl+E` edits a long value in `$EDITOR`); a number typed in a numeric column is written exactly as typed, and Enter on unchanged text changes nothing; binary values aren't edited as text (an `UPDATE` in the editor changes them) |
-| `a` | add a row (cells left empty get the column's default) |
-| `D` | duplicate the row as a new one, without its primary key |
+| `a` | add a row (cells left empty get the column's default); its cells are edited with `e` and it is dropped with `d` before it is written, without a key |
+| `D` | duplicate the row as a new one, without its primary key (a key that doesn't make rows unique, ClickHouse's, is copied with the rest) |
 | `d` | mark the selected rows for deletion (again: unmark) |
 | `u` | undo the last change |
 | `w` | review the generated `UPDATE` / `INSERT` / `DELETE` statements, then apply them |
@@ -991,11 +992,12 @@ fails, nothing was changed and the grid keeps your changes. In a transaction you
 opened yourself, the failure is left to you (`:rollback`). Running another
 query in the tab, closing it or quitting asks first when changes are not
 yet applied. Copying and exporting take the grid as shown: edited values,
-added rows, and no rows marked for deletion. Read-only connections, views
-and tables without a primary key can't be edited, nor tables whose
-primary key doesn't make rows unique.
+added rows, and no rows marked for deletion. Read-only connections and
+views can't be edited. Tables without a primary key, or whose primary key
+doesn't make rows unique, take new rows, but their own rows can't be
+changed or deleted.
 
-### ClickHouse: rows are changed by mutation
+### ClickHouse: rows are added, and changed by mutation
 
 On ClickHouse, rows already in a table are not edited or deleted in the
 grid. An `UPDATE` or a `DELETE` there is a mutation: in the background,
@@ -1023,6 +1025,20 @@ editor, not run; `c` copies it; `Esc` or a click outside closes the
 panel. Nothing is ever run from the panel; a mutation you run is
 followed on the dashboard's Mutations page. In read-only mode the
 read-only message comes first, as on other databases.
+
+Rows are added to a ClickHouse table as anywhere else (`a`, `D`, then
+`w`): the review shows each `INSERT INTO db.table (…) VALUES (…)` and
+says that, without transactions, each row is inserted at once and can't
+be rolled back. Cells left empty are left out of the column list, so the
+table's `DEFAULT` and `MATERIALIZED` expressions apply; `MATERIALIZED`
+and `ALIAS` columns are never in it (and a cell of one isn't edited); a
+row left empty is `INSERT INTO … (first column) VALUES (DEFAULT)`, every
+column its default. A value is typed as `clickhouse-client` reads it
+(`2026-01-02 03:04:05.678`, `true`, an `Enum`'s name, `10.0.0.1`, a
+UUID) and written quoted, numbers bare; an array, map or tuple is typed
+as a ClickHouse literal (`['a','b']`, `{'k':5}`, `(1,'x')`) and the
+server checks it. A duplicated row's arrays, maps and tuples are written
+as ClickHouse literals of their type.
 
 ## Importing a file
 

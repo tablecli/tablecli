@@ -11,6 +11,17 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Added
+
+- **Rows can be added to a ClickHouse table.** `a` and `D` work there
+  as elsewhere: the review shows each `INSERT INTO db.table (…) VALUES
+  (…)` and says that, without transactions, each row is inserted at once
+  and can't be rolled back. Cells left empty are left out, so the
+  table's defaults apply; `MATERIALIZED` and `ALIAS` columns are never
+  written; arrays, maps and tuples of a duplicated row are written as
+  ClickHouse literals. Tables without a primary key, on any database,
+  take new rows too (their own rows still can't be changed).
+
 ### Changed
 
 - **A ClickHouse row says how to change it.** `e` on a cell or `d` on
@@ -491,6 +502,44 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-29 — Rows are added to ClickHouse tables, and to any table without a key
+
+- **What:** adding rows (`a`, `D`, then `w`) needs a table, not a row
+  key. The key check is now separate: `Target::key` says which columns
+  single out a row or why none do, and only changes and deletions of
+  rows the table has need it (`edit_statements` asks for it there).
+  Rows added in the grid are local until written, so they are edited
+  (`e`) and dropped (`d`) without a key, on every database; the
+  table's own rows keep the key check, or on ClickHouse the panel. On
+  ClickHouse the `INSERT` leaves out the cells left empty (the table's
+  `DEFAULT` and `MATERIALIZED` expressions apply) and never names a
+  `MATERIALIZED` or `ALIAS` column (`ColumnInfo::computed`; a cell of
+  one isn't edited); an `EPHEMERAL` column may be written. A row left
+  empty is `INSERT INTO t (first column) VALUES (DEFAULT)`: ClickHouse
+  has no `DEFAULT VALUES` and no `() VALUES ()`. Values typed are
+  written quoted, which ClickHouse's `VALUES` parses by the column's
+  type (dates, `DateTime64`, `Bool`, `Enum`, `IPv4`/`IPv6`, `UUID`,
+  `FixedString`, and arrays, maps and tuples typed in its own syntax,
+  which the server checks), numbers bare. A duplicated row's arrays,
+  maps, tuples and nested values, read as the server's JSON, are
+  written as ClickHouse literals of their type (`typed_literal`):
+  quoted back as JSON, a string inside them can't be parsed. A
+  duplicate keeps a key that doesn't make rows unique (it only drops a
+  row key the database would assign). The review of a connection
+  without transactions says, for inserts, that each row is inserted at
+  once and can't be rolled back, on lines short enough for 80 columns.
+- **Why:** the owner's decision for ClickHouse (no edits or deletes
+  from the grid) keeps inserts, which are what ClickHouse is made for.
+  The add-row flow was blocked by the same check that refused edits (a
+  key that isn't unique, or none); an `INSERT` needs no key, so the
+  conditions are separated rather than ClickHouse special-cased in the
+  check, and keyless tables elsewhere gain the same.
+- **Alternatives:** `INSERT … FORMAT JSONEachRow` with the row as JSON
+  (exact for every type, but not the `VALUES` a user reads and expects
+  to see in the review); every cell in the column list with `DEFAULT`
+  for the empty ones (longer, and `DEFAULT` is not in every dialect's
+  `VALUES`).
 
 ### 2026-12-29 — ClickHouse rows are not edited or deleted from the grid; a panel shows the mutation
 

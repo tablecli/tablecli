@@ -38,6 +38,18 @@ pub struct ColumnInfo {
 const DEFAULT_KINDS: [&str; 3] = ["MATERIALIZED", "ALIAS", "EPHEMERAL"];
 
 impl ColumnInfo {
+    /// Whether the database computes the column and never takes a value
+    /// for it (ClickHouse's `MATERIALIZED` and `ALIAS`; an `EPHEMERAL`
+    /// one takes a value, it is only not stored).
+    pub fn computed(&self) -> bool {
+        self.default.as_deref().is_some_and(|d| {
+            ["MATERIALIZED", "ALIAS"].iter().any(|k| {
+                d.strip_prefix(k)
+                    .is_some_and(|r| r.is_empty() || r.starts_with(' '))
+            })
+        })
+    }
+
     /// The column's default as the structure page says it: `default 0`,
     /// or for the other kinds the kind in lower case and the expression
     /// (`materialized toDate(ts)`, `alias concat(a, b)`, `ephemeral`).

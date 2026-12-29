@@ -4,12 +4,14 @@
 //!
 //! Only rows that can be identified are editable: the results must be a
 //! table's rows (see `structure.rs`) with its whole primary key among the
-//! columns. On a database whose rows change by mutation (ClickHouse),
-//! `e` and `d` open a panel with the statement to run instead
-//! (`mutation.rs`).
+//! columns. Adding rows needs only a table: rows added here are the
+//! grid's own until they are written, so they are edited (and dropped)
+//! without a key. On a database whose rows change by mutation
+//! (ClickHouse), `e` and `d` on the table's rows open a panel with the
+//! statement to run instead (`mutation.rs`).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use tablecli_core::{Dialect, Value, sql_literal};
+use tablecli_core::{Dialect, Value, sql_literal, typed_literal};
 
 use crate::app::{App, ConfirmAction, Outcome, Overlay};
 use crate::ui::catalog::SessionId;
@@ -24,6 +26,10 @@ pub(crate) struct Target {
     /// The row key's columns as (result column index, name), or why the
     /// table's rows can't be singled out by one.
     pub(crate) key: Result<Vec<(usize, String)>, String>,
+    /// Columns the database computes and never takes a value for
+    /// (ClickHouse's `MATERIALIZED` and `ALIAS`), with how it computes
+    /// them: left out of an `INSERT`.
+    pub(crate) computed: Vec<(String, String)>,
 }
 
 /// Most statements listed in the review; the rest are counted.
@@ -63,17 +69,25 @@ impl App {
             return Err("Only tables can be edited, not views".into());
         }
         let key = row_key(info, self.tabs[self.tab].results().columns());
+        let computed = info
+            .columns
+            .iter()
+            .filter(|c| c.computed())
+            .map(|c| (c.name.clone(), c.default_note().unwrap_or_default()))
+            .collect();
         Ok(Target {
             session: src.session,
             dialect,
             table,
             key,
+            computed,
         })
     }
 
-    /// [`App::edit_target`] with a row key; else says why not.
-    fn check_editable(&mut self) -> bool {
-        match self.edit_target().and_then(|t| t.key) {
+    /// [`App::edit_target`], for adding rows (no key needed); else says
+    /// why not.
+    fn check_insertable(&mut self) -> bool {
+        match self.edit_target() {
             Ok(_) => true,
             Err(e) => {
                 self.status = Some(Outcome::Error(e));
@@ -96,10 +110,15 @@ impl App {
         };
         if target.dialect.changes_rows_by_mutation() {
             let r = self.tabs[self.tab].results();
-            let raws = match change {
+            let raws: Vec<usize> = match change {
                 crate::mutation::Change::Update(_) => r.cursor_raw().into_iter().collect(),
                 crate::mutation::Change::Delete => r.selected_raws(),
             };
+            // Rows added in the grid aren't the table's yet.
+            let raws: Vec<usize> = raws
+                .into_iter()
+                .filter(|raw| !r.pending().inserted.contains(raw))
+                .collect();
             self.show_mutation(&target, change, &raws);
             return None;
         }
@@ -110,13 +129,37 @@ impl App {
         Some(target)
     }
 
-    /// `e`: edit the cursor cell.
+    /// `e`: edit the cursor cell: of a row added here, wherever rows can
+    /// be added; of the table's rows, where a key identifies them.
     pub(crate) fn edit_cell(&mut self) {
-        let col = self.tabs[self.tab].results().cursor_col();
-        if self
-            .change_target(crate::mutation::Change::Update(col))
-            .is_none()
-        {
+        let r = self.tabs[self.tab].results();
+        let col = r.cursor_col();
+        let added = r
+            .cursor_raw()
+            .is_some_and(|raw| r.pending().inserted.contains(&raw));
+        let target = if added {
+            match self.edit_target() {
+                Ok(t) => t,
+                Err(e) => {
+                    self.status = Some(Outcome::Error(e));
+                    return;
+                }
+            }
+        } else {
+            match self.change_target(crate::mutation::Change::Update(col)) {
+                Some(t) => t,
+                None => return,
+            }
+        };
+        let name = self.tabs[self.tab]
+            .results()
+            .selected_column()
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        if let Some((_, how)) = target.computed.iter().find(|(c, _)| *c == name) {
+            self.status = Some(Outcome::Error(format!(
+                "{name} is computed by the database ({how}): it takes no value"
+            )));
             return;
         }
         let Some(value) = self.tabs[self.tab].results().selected_value() else {
@@ -178,9 +221,10 @@ impl App {
     }
 
     /// `D`: a copy of the cursor's row as a new row (pending), without its
-    /// primary key, so the database assigns one.
+    /// primary key, so the database assigns one. A key that doesn't make
+    /// rows unique (ClickHouse's) is copied with the rest.
     pub(crate) fn duplicate_row(&mut self) {
-        if !self.check_editable() {
+        if !self.check_insertable() {
             return;
         }
         let Some(src) = self.result_source().cloned() else {
@@ -188,7 +232,7 @@ impl App {
         };
         let pk: Vec<String> = self
             .structure(src.session, &src.path)
-            .map(|i| i.primary_key().into_iter().map(str::to_owned).collect())
+            .map(|i| i.row_key().into_iter().map(str::to_owned).collect())
             .unwrap_or_default();
         let r = self.tabs[self.tab].results();
         let Some(row) = r.selected_rows().into_iter().next() else {
@@ -207,9 +251,11 @@ impl App {
             })
             .collect();
         self.tabs[self.tab].results_mut().add_row_with(values);
-        self.status = Some(Outcome::Info(
-            "Duplicated (without the primary key): w reviews and applies".into(),
-        ));
+        self.status = Some(Outcome::Info(if pk.is_empty() {
+            "Duplicated: w reviews and applies".into()
+        } else {
+            "Duplicated (without the primary key): w reviews and applies".into()
+        }));
     }
 
     /// The selected rows (or the cursor's) as `INSERT` statements, copied:
@@ -269,7 +315,7 @@ impl App {
 
     /// `a`: add a row.
     pub(crate) fn add_row(&mut self) {
-        if self.check_editable() {
+        if self.check_insertable() {
             self.tabs[self.tab].results_mut().add_row();
             self.status = Some(Outcome::Info(
                 "New row: e edits its cells; empty cells get the column's default".into(),
@@ -277,11 +323,16 @@ impl App {
         }
     }
 
-    /// `d`: mark (or unmark) rows for deletion.
+    /// `d`: mark (or unmark) rows for deletion. Rows added here only
+    /// (then they aren't inserted) need no key.
     pub(crate) fn delete_rows(&mut self) {
-        if self
-            .change_target(crate::mutation::Change::Delete)
-            .is_some()
+        let r = self.tabs[self.tab].results();
+        let raws = r.selected_raws();
+        let added = !raws.is_empty() && raws.iter().all(|raw| r.pending().inserted.contains(raw));
+        if added
+            || self
+                .change_target(crate::mutation::Change::Delete)
+                .is_some()
         {
             self.tabs[self.tab].results_mut().toggle_delete();
         }
@@ -296,12 +347,10 @@ impl App {
 
     /// `w`: review the generated statements, then apply them.
     pub(crate) fn review_edits(&mut self) {
+        // Changes of the table's rows need its key (`edit_statements`
+        // says so); added rows don't.
         let target = match self.edit_target() {
-            Ok(t) if t.key.is_ok() => t,
-            Ok(t) => {
-                self.status = t.key.err().map(Outcome::Error);
-                return;
-            }
+            Ok(t) => t,
             Err(e) => {
                 self.status = Some(Outcome::Error(e));
                 return;
@@ -332,8 +381,14 @@ impl App {
         if statements.len() > REVIEW_LINES {
             message.push_str(&format!("… and {} more\n", statements.len() - REVIEW_LINES));
         }
+        let inserts = statements.iter().all(|s| s.starts_with("INSERT "));
         message.push_str(if self.supports_transactions(target.session) {
             "\nThey run in one transaction; the rows are read again after."
+        } else if inserts {
+            // Lines short enough for 80 columns: the review doesn't wrap.
+            "\nThis connection has no transactions: each row is inserted\n\
+             at once, as its statement runs, and can't be rolled back;\n\
+             if one fails, those before it stay. The rows are read again after."
         } else {
             "\nThis connection has no transactions: they run one by one, and if one fails, \
              those before it stay. The rows are read again after."
@@ -554,6 +609,11 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
     let columns = r.columns();
     let ident = |i: usize| t.dialect.quote_ident(&columns[i].name);
     let lit = |v: &Value| sql_literal(t.dialect, v).map_err(|e| e.to_string());
+    // A value of a column, by its type (a ClickHouse array as one).
+    let typed = |c: usize, v: &Value| {
+        typed_literal(t.dialect, &columns[c].type_name, v).map_err(|e| e.to_string())
+    };
+    let computed = |c: usize| t.computed.iter().any(|(n, _)| *n == columns[c].name);
     let key_of = |raw: usize| -> Result<String, String> {
         let row = r.original(raw).ok_or("row not found")?;
         t.key
@@ -593,7 +653,7 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
         cols.sort_unstable();
         let set = cols
             .iter()
-            .map(|&c| Ok(format!("{} = {}", ident(c), lit(r.cell(raw, c))?)))
+            .map(|&c| Ok(format!("{} = {}", ident(c), typed(c, r.cell(raw, c))?)))
             .collect::<Result<Vec<_>, String>>()?
             .join(", ");
         out.push(format!(
@@ -603,16 +663,29 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
         ));
     }
     for &raw in p.inserted.difference(&p.deleted) {
+        // Cells left empty are left out, so the table's defaults apply.
         let mut cols: Vec<usize> = p
             .changed
             .keys()
-            .filter(|(row, _)| *row == raw)
+            .filter(|(row, c)| *row == raw && !computed(*c))
             .map(|(_, c)| *c)
             .collect();
         cols.sort_unstable();
         if cols.is_empty() {
             out.push(match t.dialect {
                 Dialect::MySql => format!("INSERT INTO {} () VALUES ()", t.table),
+                // No `DEFAULT VALUES` nor `() VALUES ()`: one column's
+                // `DEFAULT` gives every column its default.
+                Dialect::ClickHouse => {
+                    let first = (0..columns.len())
+                        .find(|&c| !computed(c))
+                        .ok_or("No column of the table takes a value")?;
+                    format!(
+                        "INSERT INTO {} ({}) VALUES (DEFAULT)",
+                        t.table,
+                        ident(first)
+                    )
+                }
                 _ => format!("INSERT INTO {} DEFAULT VALUES", t.table),
             });
             continue;
@@ -624,7 +697,7 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
             .join(", ");
         let values = cols
             .iter()
-            .map(|&c| lit(r.cell(raw, c)))
+            .map(|&c| typed(c, r.cell(raw, c)))
             .collect::<Result<Vec<_>, String>>()?
             .join(", ");
         out.push(format!(

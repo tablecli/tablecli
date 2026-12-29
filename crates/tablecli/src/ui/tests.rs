@@ -2780,3 +2780,42 @@ fn the_mutation_panel_s_keys_open_a_tab_copy_and_close() {
     assert!(h.app.overlay.is_none());
     assert_eq!(h.app.tabs.len(), tabs + 1);
 }
+
+#[test]
+fn a_mutation_too_long_for_the_screen_is_cut_in_the_panel_only() {
+    use tablecli_core::{Column, Dialect, Value};
+    let columns = vec![Column::new("id", "UInt64")];
+    let rows: Vec<[Value; 1]> = (0..40).map(|i| [Value::Int(i)]).collect();
+    let rows: Vec<&[Value]> = rows.iter().map(|r| &r[..]).collect();
+    let written = crate::mutation::write(
+        Dialect::ClickHouse,
+        "`shop`.`events`",
+        &columns,
+        &[0],
+        &rows,
+        &["id".into()],
+        crate::mutation::Change::Delete,
+    );
+    let mut h = Harness::new(80, 24);
+    h.app
+        .push_overlay(Overlay::Mutation(Box::new(crate::mutation::Mutation {
+            session: 0,
+            database: "ClickHouse".into(),
+            column: None,
+            rows: 40,
+            written,
+        })));
+    h.draw();
+    let screen = h.screen();
+    assert!(h.contains("To delete these 40 rows yourself"), "{screen}");
+    assert!(
+        h.contains("the whole statement goes to the tab"),
+        "{screen}"
+    );
+    assert!(h.contains("It may match more than these rows"), "{screen}");
+    assert!(h.contains("open in a new tab"), "{screen}");
+    assert!(!h.contains("`id` = 39"), "{screen}");
+    h.key(KeyCode::Enter);
+    let text = h.app.tabs[h.app.tab].editor.text();
+    assert!(text.ends_with("OR (`id` = 39);"), "{text}");
+}
