@@ -60,6 +60,33 @@ fn close_connection(conn: Option<Arc<dyn Connection>>) -> bool {
     true
 }
 
+/// How long quitting waits, at most, for every connection to close (they
+/// close at once, side by side). A file database's thread bounds its own
+/// close at [`tablecli_core::CLOSE_TIMEOUT`]; a plugin is given about as
+/// long. A server connection has nothing to do.
+pub(crate) const QUIT_CLOSE_TIMEOUT: std::time::Duration =
+    tablecli_core::CLOSE_TIMEOUT.saturating_add(std::time::Duration::from_secs(1));
+
+/// Closes `conns` side by side and waits for them, up to
+/// [`QUIT_CLOSE_TIMEOUT`]: at exit, so that a file database writes back
+/// what it holds (DuckDB's write-ahead log, SQLite's `-wal` file) before
+/// the process ends. A connection that doesn't close in time is left.
+pub(crate) async fn close_all(conns: Vec<Arc<dyn Connection>>) {
+    if conns.is_empty() {
+        return;
+    }
+    let mut closing = tokio::task::JoinSet::new();
+    for conn in conns {
+        closing.spawn(async move {
+            let _ = conn.close().await;
+        });
+    }
+    let all = async { while closing.join_next().await.is_some() {} };
+    if tokio::time::timeout(QUIT_CLOSE_TIMEOUT, all).await.is_err() {
+        tracing::warn!("connections still closing at exit were left");
+    }
+}
+
 fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -202,6 +229,18 @@ pub(crate) async fn open_connection(
 }
 
 impl App {
+    /// Every connection the app holds, sessions' and dashboards' own,
+    /// taken to be closed at exit ([`close_all`]).
+    pub(crate) fn take_connections(&mut self) -> Vec<Arc<dyn Connection>> {
+        let sessions = self.sessions.iter_mut().filter_map(|s| s.conn.take());
+        let dashboards = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.dashboard.as_deref_mut())
+            .filter_map(crate::dashboard::Dashboard::take_own_connection);
+        sessions.chain(dashboards).collect()
+    }
+
     /// Adds a catalog root for every saved profile, then opens `target`.
     pub(crate) fn init_connections(&mut self, target: Option<StartTarget>) {
         // The project's connections first, filed under "this project".

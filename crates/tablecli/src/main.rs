@@ -628,7 +628,11 @@ fn main() -> ExitCode {
             crash_at,
             status_reports,
         };
-        let res = run(&mut tui, options, target, profiles, theme, notices).await;
+        let mut open = Vec::new();
+        let res = run(
+            &mut tui, options, target, profiles, theme, notices, &mut open,
+        )
+        .await;
         // Nothing of tablecli's stays in the pane: however the loop ended
         // (quitting, a signal, the terminal gone). A panic writes it in
         // its hook.
@@ -639,6 +643,10 @@ fn main() -> ExitCode {
         // closed window), report it with `eprintln!`, which panics on a
         // dead terminal. Nothing else is left to do with it.
         std::mem::forget(tui);
+        // However the loop ended, with the terminal already given back: a
+        // file database writes back what it holds (bounded, see
+        // `connections::QUIT_CLOSE_TIMEOUT`; milliseconds when idle).
+        connections::close_all(open).await;
         res
     });
     // Don't wait for blocked driver threads (e.g. a hung network read) on exit.
@@ -994,6 +1002,8 @@ async fn run(
     profiles: Option<tablecli_store::Profiles>,
     theme: ui::theme::Theme,
     notices: Vec<String>,
+    // The connections still open when the loop ends, for the caller to close.
+    open: &mut Vec<Arc<dyn tablecli_core::Connection>>,
 ) -> std::io::Result<Option<i32>> {
     // Where start-up time goes, for the debug log (microseconds since here).
     let boot = std::time::Instant::now();
@@ -1049,6 +1059,7 @@ async fn run(
     )
     .await;
     app.persist_tabs();
+    *open = app.take_connections();
     ended
 }
 

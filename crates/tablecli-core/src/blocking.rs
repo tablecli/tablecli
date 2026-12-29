@@ -5,10 +5,18 @@
 //! [`spawn_blocking_connection`] runs it on a dedicated OS thread that owns the
 //! connection, exposing it as an async [`Connection`]. Commands are processed
 //! one at a time, in order.
+//!
+//! [`Connection::close`] drops the driver connection on its thread and waits
+//! for that, up to [`CLOSE_TIMEOUT`]: a file database writes what it holds
+//! back into the file when closed (DuckDB checkpoints its write-ahead log,
+//! SQLite in WAL mode its `-wal` file), which a process that exits while the
+//! thread still holds the connection never lets it do.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::oneshot;
@@ -71,9 +79,18 @@ enum Command {
     },
 }
 
+/// How long [`Connection::close`] of a blocking connection waits for its
+/// thread to drop the driver connection (a statement still running is
+/// cancelled first). Closing an idle file database takes milliseconds;
+/// the bound is for a statement that ignores the cancel, or a very large
+/// write-ahead log, which is then left for the next open to replay (no
+/// data is lost). The same as a plugin host gives a plugin to close.
+pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Opens a blocking connection on a new thread with `open`, and returns it as
 /// an async [`Connection`]. The thread exits when the returned connection is
-/// dropped.
+/// closed or dropped: [`Connection::close`] waits for it to drop the driver
+/// connection, a drop doesn't.
 pub async fn spawn_blocking_connection<C, F>(name: &str, open: F) -> Result<Arc<dyn Connection>>
 where
     C: BlockingConnection,
@@ -83,6 +100,11 @@ where
     let (ready_tx, ready_rx) = oneshot::channel::<Result<Option<Canceller>>>();
     let transaction = Arc::new(TransactionFlag::default());
     let told = transaction.clone();
+    let busy = Arc::new(AtomicBool::new(false));
+    let working = busy.clone();
+    let closing = Arc::new(AtomicBool::new(false));
+    let shut = closing.clone();
+    let (closed_tx, closed_rx) = oneshot::channel::<()>();
 
     thread::Builder::new()
         .name(format!("tablecli-{name}"))
@@ -97,8 +119,15 @@ where
                     return;
                 }
             };
-            // Ends when every sender (i.e. the BlockingBridge) is dropped.
+            // Ends when every sender (i.e. the BlockingBridge's) is gone:
+            // closed or dropped.
             while let Ok(cmd) = cmd_rx.recv() {
+                if shut.load(Ordering::SeqCst) {
+                    // Queued before `close`: dropped, its caller told
+                    // `Error::Closed`.
+                    continue;
+                }
+                working.store(true, Ordering::SeqCst);
                 match cmd {
                     Command::Execute { sql, sink, reply } => {
                         let result = conn.execute(&sql, sink);
@@ -117,29 +146,53 @@ where
                         let _ = reply.send(conn.dashboard());
                     }
                 }
+                working.store(false, Ordering::SeqCst);
             }
+            // Here the driver writes back what it holds; `close` waits.
+            drop(conn);
+            let _ = closed_tx.send(());
         })
         .map_err(|e| Error::Connect(format!("could not start worker thread: {e}")))?;
 
     let canceller = ready_rx.await.map_err(|_| Error::Closed)??;
     Ok(Arc::new(BlockingBridge {
-        tx: cmd_tx,
+        tx: Mutex::new(Some(cmd_tx)),
+        closed: Mutex::new(Some(closed_rx)),
+        busy,
+        closing,
         canceller,
         transaction,
     }))
 }
 
 struct BlockingBridge {
-    tx: std_mpsc::Sender<Command>,
+    /// `None` once closed: the thread then ends after what it is doing.
+    tx: Mutex<Option<std_mpsc::Sender<Command>>>,
+    /// Told when the thread has dropped the driver connection; taken by
+    /// the first `close`.
+    closed: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The thread is running a command.
+    busy: Arc<AtomicBool>,
+    /// Set by `close`: commands still queued are not run.
+    closing: Arc<AtomicBool>,
     canceller: Option<Canceller>,
     /// What the connection said after the last statement.
     transaction: Arc<TransactionFlag>,
 }
 
+/// Locks a mutex; a poisoned lock (a panicking task) still holds valid data.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl BlockingBridge {
     async fn call<T>(&self, make: impl FnOnce(oneshot::Sender<Result<T>>) -> Command) -> Result<T> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx.send(make(reply_tx)).map_err(|_| Error::Closed)?;
+        lock(&self.tx)
+            .as_ref()
+            .ok_or(Error::Closed)?
+            .send(make(reply_tx))
+            .map_err(|_| Error::Closed)?;
         reply_rx.await.map_err(|_| Error::Closed)?
     }
 }
@@ -173,6 +226,32 @@ impl Connection for BlockingBridge {
 
     fn canceller(&self) -> Option<Canceller> {
         self.canceller.clone()
+    }
+
+    /// Ends the thread and waits, up to [`CLOSE_TIMEOUT`], until it has
+    /// dropped the driver connection. A statement still running is
+    /// cancelled first; commands queued behind it are answered with
+    /// [`Error::Closed`]. Closing again, or using the connection after,
+    /// gives [`Error::Closed`] or nothing to do.
+    async fn close(&self) -> Result<()> {
+        let Some(closed) = lock(&self.closed).take() else {
+            return Ok(());
+        };
+        self.closing.store(true, Ordering::SeqCst);
+        drop(lock(&self.tx).take());
+        if self.busy.load(Ordering::SeqCst)
+            && let Some(c) = &self.canceller
+        {
+            let _ = c.cancel().await;
+        }
+        match tokio::time::timeout(CLOSE_TIMEOUT, closed).await {
+            // Received, or the thread ended without saying (it panicked).
+            Ok(_) => Ok(()),
+            Err(_) => Err(Error::Query(format!(
+                "the connection did not close within {}s",
+                CLOSE_TIMEOUT.as_secs()
+            ))),
+        }
     }
 }
 
@@ -334,6 +413,118 @@ mod tests {
             .await
             .expect("select");
         assert_eq!(fake.transaction_open(), None, "doesn't say");
+    }
+
+    /// Says when it was dropped, a little after being asked to (as a
+    /// database writing its log back would).
+    struct Closes {
+        dropped: Arc<AtomicBool>,
+        /// Set by its canceller; a statement `wait` runs until it is.
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Drop for Closes {
+        fn drop(&mut self) {
+            thread::sleep(Duration::from_millis(100));
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl BlockingConnection for Closes {
+        fn execute(&mut self, sql: &str, sink: BlockingRowSink) -> Result<ExecSummary> {
+            if sql == "wait" {
+                while !self.stop.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                return Err(Error::Cancelled);
+            }
+            Ok(sink.finish(None))
+        }
+
+        fn children(&mut self, _parent: &ObjectPath) -> Result<Vec<CatalogEntry>> {
+            Ok(Vec::new())
+        }
+
+        fn canceller(&self) -> Option<Canceller> {
+            let stop = self.stop.clone();
+            Some(Canceller::from_fn(move || {
+                stop.store(true, Ordering::SeqCst)
+            }))
+        }
+    }
+
+    async fn closes() -> (Arc<dyn Connection>, Arc<AtomicBool>) {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = dropped.clone();
+        let conn = spawn_blocking_connection("test", move || {
+            Ok(Closes {
+                dropped: flag,
+                stop: Arc::new(AtomicBool::new(false)),
+            })
+        })
+        .await
+        .expect("open");
+        (conn, dropped)
+    }
+
+    /// `close` returns once the thread has dropped the driver connection;
+    /// after it, the connection answers `Closed` instead of panicking or
+    /// hanging, and closing again is nothing to do.
+    #[tokio::test]
+    async fn close_drops_the_connection_and_waits() {
+        let (conn, dropped) = closes().await;
+        conn.execute("select", RowSink::channel(None).0)
+            .await
+            .expect("runs");
+        conn.close().await.expect("closes");
+        assert!(
+            dropped.load(Ordering::SeqCst),
+            "dropped before close returned"
+        );
+
+        let err = conn
+            .execute("select", RowSink::channel(None).0)
+            .await
+            .expect_err("closed");
+        assert!(matches!(err, Error::Closed), "{err:?}");
+        let err = conn
+            .children(&ObjectPath::root())
+            .await
+            .expect_err("closed");
+        assert!(matches!(err, Error::Closed), "{err:?}");
+        conn.close().await.expect("closing again");
+    }
+
+    /// A statement still running when the connection is closed is
+    /// cancelled, so closing doesn't wait for it to end by itself.
+    #[tokio::test]
+    async fn close_cancels_a_running_statement() {
+        let (conn, dropped) = closes().await;
+        let running = {
+            let conn = conn.clone();
+            tokio::spawn(async move { conn.execute("wait", RowSink::channel(None).0).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let started = std::time::Instant::now();
+        conn.close().await.expect("closes");
+        assert!(started.elapsed() < CLOSE_TIMEOUT, "{:?}", started.elapsed());
+        assert!(dropped.load(Ordering::SeqCst));
+        let err = running.await.expect("joined").expect_err("cancelled");
+        assert!(matches!(err, Error::Cancelled), "{err:?}");
+    }
+
+    /// Dropped without `close`, the thread still ends and drops it.
+    #[tokio::test]
+    async fn a_drop_without_close_ends_the_thread() {
+        let (conn, dropped) = closes().await;
+        drop(conn);
+        for _ in 0..200 {
+            if dropped.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the connection was not dropped");
     }
 
     #[tokio::test]

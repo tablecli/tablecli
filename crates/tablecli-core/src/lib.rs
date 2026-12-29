@@ -47,7 +47,7 @@ pub use adapter::{
     Adapter, AdapterInfo, Cancel, Canceller, Capabilities, Connection, Encryption, ParsedTarget,
     TransactionFlag, Transport,
 };
-pub use blocking::{BlockingConnection, spawn_blocking_connection};
+pub use blocking::{BlockingConnection, CLOSE_TIMEOUT, spawn_blocking_connection};
 pub use browse::{Browser, Condition, Field, Kind, Op, QuickCount, View};
 pub use catalog::{
     CatalogEntry, DASHBOARD, DIAGRAM, OTHER_DATABASES, ObjectKind, ObjectPath, PathSegment,

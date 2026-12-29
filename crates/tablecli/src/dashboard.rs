@@ -505,6 +505,17 @@ impl Dashboard {
         }
     }
 
+    /// Its own connection, taken to be closed at exit.
+    pub(crate) fn take_own_connection(&mut self) -> Option<Arc<dyn Connection>> {
+        match std::mem::take(&mut self.link) {
+            Link::Own(conn) => Some(conn),
+            other => {
+                self.link = other;
+                None
+            }
+        }
+    }
+
     /// Back to asking nothing (its session's connection closed).
     fn reset(&mut self) {
         self.close();

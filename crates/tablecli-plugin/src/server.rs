@@ -156,6 +156,7 @@ where
     });
 
     let mut lines = BufReader::new(input).lines();
+    let mut closed = false;
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
             continue;
@@ -181,6 +182,7 @@ where
             if let Some(id) = id {
                 state.reply(id, Ok(json!({})));
             }
+            closed = true;
             break;
         }
         if method == "connect" {
@@ -192,6 +194,12 @@ where
             continue;
         }
         handle(&state, &method, params, id);
+    }
+    // The host went away without `close` (it exited, or was killed): the
+    // connection is closed all the same, so that a file database writes
+    // back what it holds before this process ends.
+    if !closed && let Ok(conn) = state.connection() {
+        let _ = conn.close().await;
     }
     // Give queued replies (e.g. to `close`) a moment to be written; tasks
     // still running are abandoned: the host is gone or asked us to stop.

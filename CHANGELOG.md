@@ -11,6 +11,17 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A DuckDB file is left on its own after tablecli ends.** A write with
+  `-e`, `-f` or piped statements left DuckDB's write-ahead log
+  (`n.duckdb.wal`) beside the file, and so did quitting the interface:
+  nothing was lost (DuckDB replays it on the next open), but the file
+  copied alone missed the last writes. Connections are now closed
+  before tablecli exits, after a failed statement and at a signal too,
+  so DuckDB writes the log back into the file; so does SQLite in WAL
+  journal mode with its `-wal` file.
+
 ## [0.3.5] - 2026-12-29
 
 ### Added
@@ -468,6 +479,43 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-29 — Connections are closed at exit; a file database writes back its log
+
+- **What:** `Connection::close` of a connection held on a blocking
+  driver's thread (SQLite, DuckDB, Files, ODBC: `spawn_blocking_connection`)
+  now ends that thread and waits until it has dropped the driver
+  connection, cancelling a statement still running first; commands
+  still queued are not run, and the connection answers
+  `Error::Closed` afterwards. Headless runs (`-e`, `-f`, piped) close
+  their connection however they end: done, a failed statement, or a
+  signal (its statement has been cancelled by then). Quitting the
+  interface, by `q` or a signal, closes every session's connection and
+  every dashboard's own, side by side, once the terminal has been
+  given back. A plugin whose host goes away without `close` closes its
+  connection at end of input. The demo database's connection is
+  closed before the interface opens the file again.
+- **Why:** a headless write to a DuckDB file left `n.duckdb.wal`
+  beside it, and SQLite in WAL mode a `-wal` file with content. The
+  connection was only dropped, which let its thread drop the driver
+  connection after the process had already exited (`close` was the
+  default no-op for these), so DuckDB never checkpointed. Nothing was
+  lost, but copying the file alone missed the last writes. With the
+  DuckDB plugin (the default build) the plugin process ended the same
+  way, at end of input, without closing.
+- **Bounds:** a blocking connection's close waits at most 2 seconds
+  (`CLOSE_TIMEOUT` in `tablecli-core`, what a plugin host already gives
+  a plugin to close); quitting and a headless run wait at most 3 for
+  all of them. An idle file database closes in milliseconds; past the
+  bound the log is left for the next open to replay, as before. A
+  headless signal is still ended by the last-resort timer if closing
+  hung.
+- **Server adapters:** their `close` stays as it was (a no-op for most,
+  closing the socket for SQL Server, the plugin's `close` request): no
+  round trips were added. Read-only opens write and checkpoint nothing
+  (DuckDB's file is unchanged by a read-only run; SQLite in WAL mode
+  still creates and updates its `-shm` index, and an empty `-wal`, as
+  every SQLite reader of such a file does).
 
 ### 2026-12-29 — Release 0.3.5 published and checked
 

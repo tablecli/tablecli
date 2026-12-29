@@ -96,12 +96,19 @@ pub(crate) async fn create(path: &std::path::Path) -> Result<String, String> {
     let config = tablecli_core::ConnectConfig::new(adapter.options(), values, Default::default())
         .map_err(|e| e.to_string())?;
     let conn = adapter.connect(config).await.map_err(|e| e.to_string())?;
+    let mut built = Ok(());
     for sql in SCRIPT {
-        tablecli_core::collect_rows(conn.as_ref(), sql)
+        built = tablecli_core::collect_rows(conn.as_ref(), sql)
             .await
-            .map_err(|e| format!("demo database: {e}"))?;
+            .map(|_| ())
+            .map_err(|e| format!("demo database: {e}"));
+        if built.is_err() {
+            break;
+        }
     }
-    Ok(target)
+    // Closed before the interface opens the file again.
+    let _ = conn.close().await;
+    built.map(|()| target)
 }
 
 #[cfg(all(test, feature = "sqlite"))]

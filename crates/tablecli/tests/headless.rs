@@ -357,3 +357,121 @@ fn without_a_terminal_tablecli_says_so_and_ends() {
     assert!(stderr(&out).contains("both read stdin"), "{}", stderr(&out));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// After `-e` on a DuckDB file, the connection was closed: DuckDB wrote its
+/// write-ahead log back into the file, so no `.wal` is left beside it and
+/// the file alone, copied elsewhere, holds the last writes.
+#[cfg(any(feature = "duckdb", feature = "duckdb-plugin"))]
+#[test]
+fn a_duckdb_write_leaves_no_wal() {
+    let root = temp_dir("duckdb-wal");
+    let home = root.join("home");
+    let out = tablecli(
+        &home,
+        &root,
+        &[
+            "n.duckdb",
+            "-e",
+            "create table users(id integer primary key, email varchar)",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(root.join("n.duckdb").exists());
+    assert!(
+        !root.join("n.duckdb.wal").exists(),
+        "a write-ahead log is left"
+    );
+    assert_eq!(copied_duckdb_rows(&root, &home, "users"), "0\n");
+
+    // A statement that fails after one that wrote: the write is kept, and
+    // the file still closed.
+    let out = tablecli(
+        &home,
+        &root,
+        &[
+            "n.duckdb",
+            "-e",
+            "insert into users values (1, 'a'); insert into users values (1, 'b')",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(stderr(&out).contains("Duplicate key"), "{}", stderr(&out));
+    assert!(
+        !root.join("n.duckdb.wal").exists(),
+        "a write-ahead log is left"
+    );
+    assert_eq!(copied_duckdb_rows(&root, &home, "users"), "1\n");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The rows of `table` in a copy of `root/n.duckdb` alone (no log beside
+/// it), opened in a folder of its own.
+#[cfg(any(feature = "duckdb", feature = "duckdb-plugin"))]
+fn copied_duckdb_rows(root: &Path, home: &Path, table: &str) -> String {
+    let elsewhere = root.join("copy");
+    let _ = std::fs::remove_dir_all(&elsewhere);
+    std::fs::create_dir_all(&elsewhere).expect("copy dir");
+    std::fs::copy(root.join("n.duckdb"), elsewhere.join("n.duckdb")).expect("copy");
+    let out = tablecli(
+        home,
+        &elsewhere,
+        &[
+            "--read-only",
+            "n.duckdb",
+            "--format",
+            "csv",
+            "-e",
+            &format!("select count(*) as n from {table}"),
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    // Read-only: nothing written beside the copy.
+    assert!(!elsewhere.join("n.duckdb.wal").exists());
+    stdout(&out)
+        .strip_prefix("n\n")
+        .unwrap_or_else(|| panic!("a count: {}", stdout(&out)))
+        .to_owned()
+}
+
+/// A SQLite file in WAL journal mode: after a headless write the
+/// connection was closed, which checkpoints the `-wal` file into the
+/// database, so the file alone holds the write.
+#[test]
+fn a_sqlite_write_in_wal_mode_leaves_no_wal_content() {
+    let root = temp_dir("sqlite-wal");
+    let home = root.join("home");
+    let db = root.join("w.db");
+    sqlite_file(&db, 1);
+    let db_arg = db.to_str().expect("a UTF-8 path");
+    let out = tablecli(
+        &home,
+        &root,
+        &[db_arg, "--format", "csv", "-e", "pragma journal_mode=wal"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "journal_mode\nwal\n");
+    let out = tablecli(&home, &root, &[db_arg, "-e", "insert into t values (2)"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let wal = root.join("w.db-wal");
+    let left = std::fs::metadata(&wal).map_or(0, |m| m.len());
+    assert_eq!(left, 0, "the -wal file holds {left} bytes");
+
+    let elsewhere = root.join("copy");
+    std::fs::create_dir_all(&elsewhere).expect("copy dir");
+    std::fs::copy(&db, elsewhere.join("w.db")).expect("copy");
+    let copy = elsewhere.join("w.db");
+    let out = tablecli(
+        &home,
+        &elsewhere,
+        &[
+            copy.to_str().expect("a UTF-8 path"),
+            "--format",
+            "csv",
+            "-e",
+            "select count(*) as n from t",
+        ],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "n\n2\n");
+    let _ = std::fs::remove_dir_all(&root);
+}

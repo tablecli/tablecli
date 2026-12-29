@@ -155,6 +155,24 @@ pub(crate) async fn run(
         conn = connect => conn?.0,
         signal = signals.recv() => return Err(Stopped::Signal(signal)),
     };
+    let result = run_statements(conn.as_ref(), &job, &statements, out, signals).await;
+    // However the run ended (done, a failed statement, a signal: its
+    // statement has been stopped), a file database writes back what it
+    // holds (DuckDB's write-ahead log) before the process exits. Bounded
+    // as when quitting the interface; a server connection has little or
+    // nothing to do.
+    let _ = tokio::time::timeout(crate::connections::QUIT_CLOSE_TIMEOUT, conn.close()).await;
+    result
+}
+
+/// Runs the setup and then each statement on `conn`, in order.
+async fn run_statements(
+    conn: &dyn Connection,
+    job: &Job,
+    statements: &[String],
+    out: &mut dyn Write,
+    signals: &mut crate::signals::Signals,
+) -> Result<(), Stopped> {
     if let Some(setup) = &job.setup {
         let (sink, mut rx) = RowSink::channel(None);
         let drain = async { while rx.recv().await.is_some() {} };
@@ -168,8 +186,8 @@ pub(crate) async fn run(
         };
     }
     let mut first = true;
-    for sql in &statements {
-        let printed = run_one(conn.as_ref(), sql, &job, out, first, signals).await?;
+    for sql in statements {
+        let printed = run_one(conn, sql, job, out, first, signals).await?;
         first &= !printed;
     }
     out.flush().map_err(|e| e.to_string().into())
