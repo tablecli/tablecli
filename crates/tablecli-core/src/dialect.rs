@@ -63,6 +63,16 @@ impl Dialect {
         !matches!(self, Self::ClickHouse | Self::MongoDb)
     }
 
+    /// Whether rows already in a table change only by mutation: an
+    /// `UPDATE` or a `DELETE` is an `ALTER TABLE … UPDATE` (`DELETE`) that
+    /// rewrites, in the background, every data part holding a matching
+    /// row, and a table's key doesn't make its rows unique (ClickHouse).
+    /// The grid adds rows to such a table but doesn't change or delete
+    /// the ones it has: it shows the statement to run instead.
+    pub fn changes_rows_by_mutation(self) -> bool {
+        self == Self::ClickHouse
+    }
+
     /// Whether [`crate::format_sql`] formats this dialect's statements
     /// (MongoDB's are left as written).
     pub fn formats(self) -> bool {

@@ -16,6 +16,7 @@ pub(crate) mod json_tree;
 pub(crate) mod labels;
 pub(crate) mod menu_list;
 pub(crate) mod modal;
+pub(crate) mod mutation;
 pub(crate) mod plan;
 pub(crate) mod results;
 pub(crate) mod rowview;
@@ -978,6 +979,7 @@ fn draw_overlay(frame: &mut Frame<'_>, app: &mut App, overlay: &mut Overlay) {
             why,
             ..
         } => dashboard::draw_maintenance(frame, app, on, entries, why.as_deref(), *selected),
+        Overlay::Mutation(m) => mutation::draw(frame, app, m),
         Overlay::Find { text } => draw_prompt(
             frame,
             app,

@@ -2660,3 +2660,123 @@ fn what_went_wrong_while_starting_is_all_shown_until_acknowledged() {
     assert!(h.contains("Settings ignored: line 3"), "{}", h.screen());
     assert!(!h.contains("• Settings ignored"), "{}", h.screen());
 }
+
+// ----- the mutation panel ------------------------------------------------------
+
+/// The panel `e` opens on a ClickHouse row (`crate::mutation`), for a
+/// `name` cell of a row named by its sorting key, a value too long to show
+/// and a float left out of the `WHERE`.
+fn mutation_panel() -> Overlay {
+    use tablecli_core::{Column, Dialect, Value};
+    let columns = vec![
+        Column::new("id", "UInt64"),
+        Column::new("ts", "DateTime64(3)"),
+        Column::new("name", "String"),
+        Column::new("score", "Float32"),
+    ];
+    let row = [
+        Value::Int(1),
+        Value::Timestamp("2026-01-02 03:04:05.678".into()),
+        Value::text(format!("ada {}", "x".repeat(300))),
+        Value::Float(1.5),
+    ];
+    let written = crate::mutation::write(
+        Dialect::ClickHouse,
+        "`shop`.`events`",
+        &columns,
+        &[0, 1, 2, 3],
+        &[&row],
+        &[],
+        crate::mutation::Change::Update(2),
+    );
+    Overlay::Mutation(Box::new(crate::mutation::Mutation {
+        session: 0,
+        database: "ClickHouse".into(),
+        column: Some("name".into()),
+        rows: 1,
+        written,
+    }))
+}
+
+#[test]
+fn the_mutation_panel_fits_80_by_24_and_stays_narrow_when_wide() {
+    for (w, h) in [(80, 24), (160, 45), (300, 80)] {
+        let mut h = Harness::new(w, h);
+        h.app.push_overlay(mutation_panel());
+        h.draw();
+        let screen = h.screen();
+        for text in [
+            "ClickHouse rows aren't edited in place",
+            "is a mutation",
+            "To change name yourself, run:",
+            "ALTER TABLE `shop`.`events`",
+            "UPDATE `name` = 'ada xxx",
+            "It may match more than this row",
+            "Left out of the WHERE: score",
+            "open in a new tab",
+            "copy",
+            "close",
+        ] {
+            assert!(
+                h.contains(text),
+                "{text:?} at {w}×{h:?}:\n{screen}",
+                h = h.buf().area.height
+            );
+        }
+        // The long value is cut on screen, with the quote that closes it.
+        assert!(h.contains("xxx…'"), "{screen}");
+        let area = h.app.areas.overlay.expect("the panel's area");
+        assert!(area.width <= 78, "{area:?}");
+        assert!(area.right() <= w && area.bottom() <= h.buf().area.height);
+    }
+}
+
+#[test]
+fn the_mutation_panel_s_keys_open_a_tab_copy_and_close() {
+    let mut h = Harness::new(80, 24);
+    let tabs = h.app.tabs.len();
+    // Enter: the whole statement in a new tab's editor, not run.
+    h.app.push_overlay(mutation_panel());
+    h.draw();
+    h.key(KeyCode::Enter);
+    assert!(h.app.overlay.is_none());
+    assert_eq!(h.app.tabs.len(), tabs + 1);
+    let text = h.app.tabs[h.app.tab].editor.text();
+    assert!(
+        text.starts_with("ALTER TABLE `shop`.`events`\nUPDATE `name` = 'ada "),
+        "{text}"
+    );
+    assert!(text.contains(&"x".repeat(300)), "the whole value: {text}");
+    // No sorting key: every column shown but the float names the row.
+    assert!(
+        text.contains("\nWHERE `id` = 1 AND `ts` = '2026-01-02 03:04:05.678' AND `name` = 'ada "),
+        "{text}"
+    );
+    assert!(text.ends_with("x';") && !text.contains("score"), "{text}");
+    assert!(h.app.tabs[h.app.tab].running.is_none(), "nothing runs");
+    // c: copied, the panel closed.
+    h.app.push_overlay(mutation_panel());
+    h.draw();
+    h.keys("c");
+    assert!(h.app.overlay.is_none());
+    assert!(
+        format!("{:?}", h.app.status).contains("Copied the statement"),
+        "{:?}",
+        h.app.status
+    );
+    // Esc closes; so does a click outside, and a click on a hint runs it.
+    h.app.push_overlay(mutation_panel());
+    h.draw();
+    h.key(KeyCode::Esc);
+    assert!(h.app.overlay.is_none());
+    h.app.push_overlay(mutation_panel());
+    h.draw();
+    h.click_at(0, 23, MouseButton::Left);
+    assert!(h.app.overlay.is_none(), "{}", h.screen());
+    h.app.push_overlay(mutation_panel());
+    h.draw();
+    let tabs = h.app.tabs.len();
+    h.click("open in a new tab");
+    assert!(h.app.overlay.is_none());
+    assert_eq!(h.app.tabs.len(), tabs + 1);
+}

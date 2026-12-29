@@ -4,6 +4,7 @@
 //! plugins included, gets it without code of its own.
 
 mod clickhouse;
+mod clickhouse_literal;
 
 use std::future::{Future, poll_fn};
 use std::pin::pin;
@@ -189,6 +190,10 @@ pub struct TableInfo {
     /// Facts about where the rows live, as (label, value): for a data file
     /// its format, rows, row groups and compression.
     pub properties: Vec<(String, String)>,
+    /// The columns its rows are kept sorted by (ClickHouse's sorting key,
+    /// `ORDER BY`), in order, those of the key that are plain columns: an
+    /// expression in it (`toDate(ts)`) is left out. Empty elsewhere.
+    pub sorting_key: Vec<String>,
     /// A collection's fields from a sample of its documents (MongoDB),
     /// where it has no columns.
     pub sample: Option<Box<crate::sample::Sample>>,
@@ -315,6 +320,26 @@ pub fn sql_literal(dialect: Dialect, value: &Value) -> Result<String, UnsafeLite
         }
         other => quote_literal(dialect, &other.to_string())?,
     })
+}
+
+/// A value of a column of type `type_name` as an SQL literal for
+/// `dialect`: [`sql_literal`], except for a ClickHouse array, map, tuple
+/// or nested value, which is read as the server's JSON and written as a
+/// ClickHouse literal of the type (`['a', 'b']`, `{'k': 5}`, `(3, 'x')`).
+/// JSON that isn't of the type is written as text, for the server to
+/// parse or refuse.
+pub fn typed_literal(
+    dialect: Dialect,
+    type_name: &str,
+    value: &Value,
+) -> Result<String, UnsafeLiteral> {
+    if dialect == Dialect::ClickHouse
+        && let Value::Json(json) = value
+        && let Some(literal) = clickhouse_literal::literal(type_name, json)
+    {
+        return Ok(literal);
+    }
+    sql_literal(dialect, value)
 }
 
 /// Runs `sql` and collects every row (for small catalog-style results).

@@ -162,6 +162,10 @@ pub(super) async fn info(conn: &dyn Connection, path: &ObjectPath) -> Result<Opt
             let sorting = field(4);
             let primary = field(5);
             put("Sorting key", sorting.clone());
+            info.sorting_key = split_list(&sorting)
+                .iter()
+                .filter_map(|e| column_name(e))
+                .collect();
             if primary != sorting {
                 put("Primary key", primary.clone());
             }
@@ -428,6 +432,32 @@ fn split_list(text: &str) -> Vec<String> {
     out
 }
 
+/// The column an entry of a key names (`id`, `` `my col` ``, `n.x`), or
+/// `None` for an expression (`toDate(ts)`, `id % 8`).
+fn column_name(entry: &str) -> Option<String> {
+    let e = entry.trim();
+    if let Some(inner) = e.strip_prefix('`').and_then(|r| r.strip_suffix('`')) {
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' => out.push(chars.next()?),
+                // An unescaped backquote: not one name.
+                '`' => return None,
+                c => out.push(c),
+            }
+        }
+        return Some(out);
+    }
+    let plain = e
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && e.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+    plain.then(|| e.to_owned())
+}
+
 /// Calls `at(i, byte)` for each byte of `text` outside brackets and
 /// quotes (and for each opening one, and a closing one that closes
 /// nothing), until it returns `true`; returns that index.
@@ -566,6 +596,18 @@ fn mv_target(create: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_names_columns_and_expressions_are_left_out() {
+        let names: Vec<String> = split_list("id, toDate(ts), `my col`, n.x, `a\\`b`, id % 8")
+            .iter()
+            .filter_map(|e| column_name(e))
+            .collect();
+        assert_eq!(names, ["id", "my col", "n.x", "a`b"]);
+        assert_eq!(column_name("tuple()"), None);
+        assert_eq!(column_name(""), None);
+        assert_eq!(column_name("1"), None);
+    }
 
     #[test]
     fn defaults_by_kind() {

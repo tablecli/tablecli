@@ -660,6 +660,20 @@ impl Results {
             .unwrap_or(&Value::Null)
     }
 
+    /// Position in the loaded rows of the cursor's row.
+    pub(crate) fn cursor_raw(&self) -> Option<usize> {
+        self.raw(self.row)
+    }
+
+    /// Positions in the loaded rows of the selected rows (or the
+    /// cursor's), as [`Results::toggle_delete`] takes them.
+    pub(crate) fn selected_raws(&self) -> Vec<usize> {
+        let (r0, r1) = self
+            .selection()
+            .map_or((self.row, self.row), |(a, b, _, _)| (a, b));
+        (r0..=r1).filter_map(|i| self.raw(i)).collect()
+    }
+
     /// A loaded row as it was read.
     pub(crate) fn original(&self, raw: usize) -> Option<&Row> {
         self.rows.get(raw)

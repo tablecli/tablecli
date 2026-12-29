@@ -1059,12 +1059,15 @@ async fn an_apply_without_a_transaction_says_what_was_applied() {
     );
 }
 
-/// 39.2: a ClickHouse table's primary key is sparse, not unique: its
-/// columns are marked, but a row can't be edited by it (an `UPDATE …
-/// WHERE key = …` could change many rows), and the reason is said.
+/// 39.6: a ClickHouse row isn't edited or deleted in the grid (a key
+/// doesn't make rows unique, and a change is a mutation): `e` and `d`
+/// open a panel with the `ALTER TABLE … UPDATE` (`DELETE`) for the row the
+/// cursor is on, named by the sorting key; Enter puts it in a new tab,
+/// and nothing is sent. Run by the test, the statement changes exactly
+/// the value it was written for. Read-only mode says so first.
 #[cfg(feature = "clickhouse")]
 #[tokio::test]
-async fn a_clickhouse_row_is_not_edited_by_a_key_that_is_not_unique() {
+async fn a_clickhouse_row_is_changed_by_the_mutation_the_panel_writes() {
     let Some((db, other)) = crate::testdb::clickhouse().await else {
         return;
     };
@@ -1073,34 +1076,106 @@ async fn a_clickhouse_row_is_not_edited_by_a_key_that_is_not_unique() {
     exec(other.as_ref(), &format!("CREATE DATABASE {name}")).await;
     exec(
         other.as_ref(),
-        &format!("CREATE TABLE {name}.t (k UInt32, v String) ENGINE = MergeTree ORDER BY k"),
+        &format!(
+            "CREATE TABLE {name}.t (k UInt32, ts DateTime, v String, f Float64) \
+             ENGINE = MergeTree ORDER BY (k, ts)"
+        ),
     )
     .await;
     exec(
         other.as_ref(),
-        &format!("INSERT INTO {name}.t VALUES (1, 'a'), (1, 'b')"),
+        &format!(
+            "INSERT INTO {name}.t VALUES (1, '2026-01-01 00:00:00', 'a', 0.5), \
+             (1, '2026-01-02 00:00:00', 'it''s \\\\ b', 1.5), (2, '2026-01-03 00:00:00', 'c', 2.5)"
+        ),
     )
     .await;
+    let table = |sql: &str| sql.replace("{T}", &format!("{name}.t"));
     let (mut app, mut rx) = app_on_target("clickhouse", &db.url).await;
     let path = ObjectPath::root()
         .child(ObjectKind::Database, &name)
         .child(ObjectKind::Table, "t");
     open_table(&mut app, &mut rx, path).await;
-    assert_eq!(shown(&app).len(), 2);
-    assert!(
-        app.column_marks()[0]
-            .as_deref()
-            .is_some_and(|m| m.starts_with("PK ")),
-        "the key's column is marked"
+    let before = rows(other.as_ref(), &table("SELECT * FROM {T} ORDER BY k, ts")).await;
+    assert_eq!(before.len(), 3);
+    assert_eq!(shown(&app), before, "the grid in the table's order");
+
+    // `e` on the second row's `v`.
+    app.tabs[app.tab].results_mut().jump_to(1, 2);
+    typing(&mut app, "e");
+    let Some(Overlay::Mutation(m)) = app.overlay.clone() else {
+        panic!("the panel: {:?} {:?}", app.overlay, app.status);
+    };
+    let q = format!("`{name}`.`t`");
+    assert_eq!(
+        m.written.statement,
+        format!(
+            "ALTER TABLE {q}\nUPDATE `v` = 'it\\'s \\\\ b'\n\
+             WHERE `k` = 1 AND `ts` = '2026-01-02 00:00:00'"
+        )
     );
-    let err = app.edit_target().err().expect("refused");
-    assert!(err.contains("doesn't make its rows unique"), "{err}");
-    typing(&mut app, "le");
+    assert_eq!(m.written.by_key, ["k", "ts"]);
     assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
-    assert!(
-        error(&app).contains("doesn't make its rows unique"),
-        "{}",
-        error(&app)
+    // Enter: in a new tab, not run.
+    let tabs = app.tabs.len();
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.tabs.len(), tabs + 1);
+    assert_eq!(
+        app.tabs[app.tab].editor.text(),
+        format!("{};", m.written.statement)
     );
+    assert!(app.tabs[app.tab].running.is_none());
+    // `d` on the third row.
+    app.select_tab(app.tab - 1);
+    app.set_focus(Focus::Results);
+    app.tabs[app.tab].results_mut().jump_to(2, 0);
+    typing(&mut app, "d");
+    let Some(Overlay::Mutation(d)) = app.overlay.clone() else {
+        panic!("the panel: {:?} {:?}", app.overlay, app.status);
+    };
+    assert_eq!(
+        d.written.statement,
+        format!("ALTER TABLE {q}\nDELETE WHERE `k` = 2 AND `ts` = '2026-01-03 00:00:00'")
+    );
+    key(&mut app, KeyCode::Esc);
+    assert!(app.overlay.is_none());
+    assert_eq!(app.tabs[app.tab].results().pending().count(), 0);
+    // Nothing was sent.
+    assert_eq!(
+        rows(other.as_ref(), &table("SELECT * FROM {T} ORDER BY k, ts")).await,
+        before
+    );
+    assert_eq!(
+        rows(
+            other.as_ref(),
+            &format!("SELECT count() FROM system.mutations WHERE database = '{name}'")
+        )
+        .await,
+        ["0"]
+    );
+    // Run by hand (waiting for the mutation here only), they change
+    // exactly what they were written for.
+    let sync = " SETTINGS mutations_sync = 1";
+    exec(
+        other.as_ref(),
+        &format!(
+            "{}{sync}",
+            m.written
+                .statement
+                .replace("UPDATE `v` = 'it\\'s \\\\ b'", "UPDATE `v` = 'B'")
+        ),
+    )
+    .await;
+    exec(other.as_ref(), &format!("{}{sync}", d.written.statement)).await;
+    assert_eq!(
+        rows(other.as_ref(), &table("SELECT v FROM {T} ORDER BY k, ts")).await,
+        ["a", "B"]
+    );
+
+    // Read-only: its message comes first, as on every database.
+    app.read_only = true;
+    typing(&mut app, "e");
+    assert!(app.overlay.is_none());
+    assert!(error(&app).contains("Read-only"), "{}", error(&app));
     exec(other.as_ref(), &format!("DROP DATABASE {name}")).await;
 }

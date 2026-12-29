@@ -352,6 +352,10 @@ pub(crate) enum Overlay {
         selected: usize,
         why: Option<String>,
     },
+    /// Why a row isn't changed or deleted in the grid on a database whose
+    /// rows change by mutation, with the statement to run instead
+    /// (`mutation.rs`).
+    Mutation(Box<crate::mutation::Mutation>),
 }
 
 impl Overlay {
@@ -402,7 +406,11 @@ impl Overlay {
             } => Literal,
             // Questions and letter choices with nothing to move: a letter
             // is an answer (`n` must still say no).
-            Self::Confirm { .. } | Self::Alert { .. } | Self::About | Self::CopyAs => Literal,
+            Self::Confirm { .. }
+            | Self::Alert { .. }
+            | Self::About
+            | Self::CopyAs
+            | Self::Mutation(_) => Literal,
             // Lists and views that move with `h j k l`.
             Self::Cell { .. }
             | Self::CatalogMenu { .. }
@@ -3374,6 +3382,10 @@ impl App {
         }
         if matches!(self.overlay, Some(Overlay::Maintenance { .. })) {
             self.on_maintenance_key(key);
+            return;
+        }
+        if matches!(self.overlay, Some(Overlay::Mutation(_))) {
+            self.on_mutation_key(key);
             return;
         }
         if matches!(self.overlay, Some(Overlay::History { .. })) {

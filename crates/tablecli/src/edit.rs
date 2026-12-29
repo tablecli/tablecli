@@ -4,7 +4,9 @@
 //!
 //! Only rows that can be identified are editable: the results must be a
 //! table's rows (see `structure.rs`) with its whole primary key among the
-//! columns.
+//! columns. On a database whose rows change by mutation (ClickHouse),
+//! `e` and `d` open a panel with the statement to run instead
+//! (`mutation.rs`).
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tablecli_core::{Dialect, Value, sql_literal};
@@ -19,8 +21,9 @@ pub(crate) struct Target {
     pub(crate) dialect: Dialect,
     /// The table's quoted, qualified name.
     pub(crate) table: String,
-    /// Primary key columns as (result column index, name).
-    pub(crate) key: Vec<(usize, String)>,
+    /// The row key's columns as (result column index, name), or why the
+    /// table's rows can't be singled out by one.
+    pub(crate) key: Result<Vec<(usize, String)>, String>,
 }
 
 /// Most statements listed in the review; the rest are counted.
@@ -59,26 +62,7 @@ impl App {
         {
             return Err("Only tables can be edited, not views".into());
         }
-        if info.primary_key_not_unique() {
-            return Err(
-                "This table's primary key doesn't make its rows unique (many rows can share \
-                 a key), so a row can't be identified to edit it"
-                    .into(),
-            );
-        }
-        let pk = info.row_key();
-        if pk.is_empty() {
-            return Err("This table has no primary key, so rows can't be identified".into());
-        }
-        let columns = self.tabs[self.tab].results().columns();
-        let mut key = Vec::new();
-        for name in pk {
-            let i = columns
-                .iter()
-                .position(|c| c.name == name)
-                .ok_or_else(|| format!("The key column {name} isn't in the result"))?;
-            key.push((i, name.to_owned()));
-        }
+        let key = row_key(info, self.tabs[self.tab].results().columns());
         Ok(Target {
             session: src.session,
             dialect,
@@ -87,8 +71,9 @@ impl App {
         })
     }
 
+    /// [`App::edit_target`] with a row key; else says why not.
     fn check_editable(&mut self) -> bool {
-        match self.edit_target() {
+        match self.edit_target().and_then(|t| t.key) {
             Ok(_) => true,
             Err(e) => {
                 self.status = Some(Outcome::Error(e));
@@ -97,9 +82,41 @@ impl App {
         }
     }
 
+    /// The edit target for changing or deleting rows the table has, with
+    /// a row key; on a database whose rows change by mutation, the panel
+    /// with the statement for `change` instead (`mutation.rs`). Else says
+    /// why not.
+    fn change_target(&mut self, change: crate::mutation::Change) -> Option<Target> {
+        let target = match self.edit_target() {
+            Ok(t) => t,
+            Err(e) => {
+                self.status = Some(Outcome::Error(e));
+                return None;
+            }
+        };
+        if target.dialect.changes_rows_by_mutation() {
+            let r = self.tabs[self.tab].results();
+            let raws = match change {
+                crate::mutation::Change::Update(_) => r.cursor_raw().into_iter().collect(),
+                crate::mutation::Change::Delete => r.selected_raws(),
+            };
+            self.show_mutation(&target, change, &raws);
+            return None;
+        }
+        if let Err(e) = &target.key {
+            self.status = Some(Outcome::Error(e.clone()));
+            return None;
+        }
+        Some(target)
+    }
+
     /// `e`: edit the cursor cell.
     pub(crate) fn edit_cell(&mut self) {
-        if !self.check_editable() {
+        let col = self.tabs[self.tab].results().cursor_col();
+        if self
+            .change_target(crate::mutation::Change::Update(col))
+            .is_none()
+        {
             return;
         }
         let Some(value) = self.tabs[self.tab].results().selected_value() else {
@@ -262,7 +279,10 @@ impl App {
 
     /// `d`: mark (or unmark) rows for deletion.
     pub(crate) fn delete_rows(&mut self) {
-        if self.check_editable() {
+        if self
+            .change_target(crate::mutation::Change::Delete)
+            .is_some()
+        {
             self.tabs[self.tab].results_mut().toggle_delete();
         }
     }
@@ -277,7 +297,11 @@ impl App {
     /// `w`: review the generated statements, then apply them.
     pub(crate) fn review_edits(&mut self) {
         let target = match self.edit_target() {
-            Ok(t) => t,
+            Ok(t) if t.key.is_ok() => t,
+            Ok(t) => {
+                self.status = t.key.err().map(Outcome::Error);
+                return;
+            }
             Err(e) => {
                 self.status = Some(Outcome::Error(e));
                 return;
@@ -432,6 +456,34 @@ impl App {
     }
 }
 
+/// The columns that single out a row of the table `info` describes, as
+/// (index in `columns`, name), or why there are none.
+fn row_key(
+    info: &tablecli_core::TableInfo,
+    columns: &[tablecli_core::Column],
+) -> Result<Vec<(usize, String)>, String> {
+    if info.primary_key_not_unique() {
+        return Err(
+            "This table's primary key doesn't make its rows unique (many rows can share \
+             a key), so a row can't be identified to edit it"
+                .into(),
+        );
+    }
+    let pk = info.row_key();
+    if pk.is_empty() {
+        return Err("This table has no primary key, so rows can't be identified".into());
+    }
+    pk.into_iter()
+        .map(|name| {
+            columns
+                .iter()
+                .position(|c| c.name == name)
+                .map(|i| (i, name.to_owned()))
+                .ok_or_else(|| format!("The key column {name} isn't in the result"))
+        })
+        .collect()
+}
+
 /// What Enter in the cell editor puts in the selected cell: `None` when
 /// nothing changed (NULL left NULL, or the text is the value's own display,
 /// which for a decimal or a float isn't always the value typed back).
@@ -505,6 +557,8 @@ pub(crate) fn edit_statements(r: &Results, t: &Target) -> Result<Vec<String>, St
     let key_of = |raw: usize| -> Result<String, String> {
         let row = r.original(raw).ok_or("row not found")?;
         t.key
+            .as_ref()
+            .map_err(Clone::clone)?
             .iter()
             .map(|(i, name)| {
                 let v = row.get(*i).unwrap_or(&Value::Null);

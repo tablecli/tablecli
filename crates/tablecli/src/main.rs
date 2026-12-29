@@ -34,6 +34,7 @@ mod maintenance;
 mod messages;
 #[cfg(test)]
 mod mongodb_tests;
+mod mutation;
 mod program_status;
 mod project;
 mod protect;

@@ -134,9 +134,10 @@ fn overlay_kind(o: &Overlay) -> usize {
         Overlay::RowActions { .. } => 25,
         Overlay::Maintenance { .. } => 26,
         Overlay::DiagramChoose { .. } => 27,
+        Overlay::Mutation(_) => 28,
     }
 }
-const OVERLAY_KINDS: usize = 28;
+const OVERLAY_KINDS: usize = 29;
 
 /// Every results view, numbered (as [`overlay_kind`]).
 fn view_kind(v: &View) -> usize {
@@ -515,6 +516,27 @@ impl Screen {
                 selected: 0,
             },
             Overlay::RowActions { selected: 0 },
+            Overlay::Mutation(Box::new(crate::mutation::Mutation {
+                session: 0,
+                database: NASTY.into(),
+                column: Some(NASTY.into()),
+                rows: 1,
+                written: crate::mutation::write(
+                    tablecli_core::Dialect::ClickHouse,
+                    &tablecli_core::Dialect::ClickHouse.quote_ident(NASTY),
+                    &[
+                        tablecli_core::Column::new(NASTY, NASTY),
+                        tablecli_core::Column::new("f", "Float64"),
+                    ],
+                    &[0, 1],
+                    &[&[
+                        tablecli_core::Value::text(NASTY),
+                        tablecli_core::Value::Float(1.5),
+                    ]],
+                    &[NASTY.into()],
+                    crate::mutation::Change::Update(0),
+                ),
+            })),
             Overlay::Maintenance {
                 session: 0,
                 on: NASTY.into(),

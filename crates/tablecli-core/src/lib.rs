@@ -69,7 +69,7 @@ pub use sink::{
 pub use structure::{
     ColumnInfo, ForeignKey, IncomingKey, IndexInfo, IndexUses, TableInfo, UnsafeLiteral,
     collect_columns_and_rows, collect_rows, quote_literal, referencing, row_document, sql_literal,
-    table_info,
+    table_info, typed_literal,
 };
 pub use tokens::{Token, TokenKind, is_bare_identifier, keywords, tokenize, type_names};
 pub use url::ServerUrl;

@@ -11,6 +11,18 @@ new entries go at its top as `### date — title`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A ClickHouse row says how to change it.** `e` on a cell or `d` on
+  rows of a ClickHouse table used to answer with one line in the status
+  bar (the key doesn't make rows unique). They now open a panel that
+  says why rows aren't edited in place there (an `UPDATE` or `DELETE` is
+  a mutation that rewrites data parts in the background, and a key
+  doesn't single out a row), with the `ALTER TABLE … UPDATE` or
+  `DELETE` written for that cell or those rows, named by the sorting
+  key. `Enter` opens it in a new tab, not run; `c` copies it. Nothing
+  runs from the panel.
+
 ### Fixed
 
 - **A DuckDB file is left on its own after tablecli ends.** A write with
@@ -479,6 +491,53 @@ First pre-release, for testing.
   Windows; a Nix flake.
 
 ## Decision log
+
+### 2026-12-29 — ClickHouse rows are not edited or deleted from the grid; a panel shows the mutation
+
+- **What:** on a database whose rows change by mutation
+  (`Dialect::changes_rows_by_mutation`, true for ClickHouse), `e` and
+  `d` on rows the table has open a panel (`mutation.rs`,
+  `ui/mutation.rs`) instead of a status-bar error. It says why (an
+  `UPDATE` or `DELETE` is a mutation that rewrites, in the background,
+  every data part holding a matching row; a table's key doesn't make
+  its rows unique) and shows `ALTER TABLE db.t UPDATE col = <current
+  value> WHERE …` or `ALTER TABLE db.t DELETE WHERE …`, coloured as the
+  editor colours it, long values cut on screen only. The `WHERE` names
+  a row by the sorting-key columns (`TableInfo::sorting_key`, the plain
+  columns of `system.tables.sorting_key`) when the result has them all
+  and their values can be written, otherwise by every column shown;
+  floats (equality on them is unreliable: a `Float32` 1.1 is not
+  `1.1`), arrays, maps, tuples and binary values are left out, and the
+  panel lists them. It always says the statement may match more than
+  the row, since no column set is known to be unique, says when the
+  column is in the sorting key (ClickHouse refuses to `UPDATE` it), and
+  writes `WHERE 0` when nothing names a row. `Enter` puts the statement
+  in a new tab's editor, `c` copies it, `Esc` or a click outside
+  closes. Read-only mode, a running query and a table still loading
+  keep their own messages first, as on other databases. A value set
+  from an array, map or tuple is written as a ClickHouse literal of its
+  type (`typed_literal`: the adapter reads such values as the server's
+  JSON, which ClickHouse can't read back as text). The panel's
+  statement leaves out `SETTINGS mutations_sync`: the mutation runs in
+  the background as ClickHouse means it to, and the dashboard's
+  Mutations page follows it.
+- **Why:** decided by the project owner: ClickHouse is for analytics,
+  not for updates, so tablecli does not offer cell edits or row
+  deletes there and never runs a mutation on the user's behalf from
+  the grid (inserting rows is offered, a separate change). A mutation
+  can rewrite gigabytes of parts to change one value, and with a key
+  that isn't unique the row edited may not be the only one changed.
+  Saying so, with the statement ready to check and run by hand, is
+  more use than a one-line refusal. The property is the dialect's, not
+  a test on the adapter's name, so a plugin speaking ClickHouse gets
+  the same.
+- **Alternatives:** editing as a mutation shown in the review before it
+  runs (rejected by the owner, for the reasons above); a lightweight
+  `DELETE FROM` (ClickHouse's lightweight delete), still a mutation
+  of its own kind and still unsure to match one row; naming the row by
+  every column always (more precise, but long and fragile with
+  `DateTime64` and floats: the sorting key is what ClickHouse itself
+  finds rows by).
 
 ### 2026-12-29 — Connections are closed at exit; a file database writes back its log
 

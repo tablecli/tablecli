@@ -993,8 +993,36 @@ query in the tab, closing it or quitting asks first when changes are not
 yet applied. Copying and exporting take the grid as shown: edited values,
 added rows, and no rows marked for deletion. Read-only connections, views
 and tables without a primary key can't be edited, nor tables whose
-primary key doesn't make rows unique (ClickHouse's: many rows can share
-a key).
+primary key doesn't make rows unique.
+
+### ClickHouse: rows are changed by mutation
+
+On ClickHouse, rows already in a table are not edited or deleted in the
+grid. An `UPDATE` or a `DELETE` there is a mutation: in the background,
+it rewrites every data part that holds a matching row. And a table's key
+doesn't make its rows unique, so one row can't always be singled out.
+`e` on a cell and `d` on rows open a panel instead, which says so and
+shows the statement you could run yourself, written for that cell or
+the selected rows:
+
+```sql
+ALTER TABLE `shop`.`events`
+UPDATE `name` = 'ada'
+WHERE `id` = 1 AND `ts` = '2026-01-02 03:04:05.678'
+```
+
+(`DELETE WHERE …` for rows). The `UPDATE` sets the cell's current value,
+for you to change. The `WHERE` names a row by the values of the table's
+sorting-key columns (`ORDER BY`) when the result has them all, otherwise
+by every column shown; floats, arrays, maps, tuples and binary values
+are left out of it, and the panel lists them. Neither is known to be
+unique, so the panel says the statement may match more than the row,
+and it says when the column is in the sorting key, which ClickHouse
+refuses to `UPDATE`. `Enter` puts the whole statement in a new tab's
+editor, not run; `c` copies it; `Esc` or a click outside closes the
+panel. Nothing is ever run from the panel; a mutation you run is
+followed on the dashboard's Mutations page. In read-only mode the
+read-only message comes first, as on other databases.
 
 ## Importing a file
 
