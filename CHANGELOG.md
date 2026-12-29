@@ -469,6 +469,16 @@ First pre-release, for testing.
 
 ## Decision log
 
+### 2026-12-29 — Release 0.3.5 published and checked
+
+`v0.3.5` was tagged on the commit whose CI was green and the release
+build passed in every job. Checked afterwards: the installer in fresh
+Rocky Linux 8 and Ubuntu 22.04 containers on amd64 and arm64, the macOS
+arm64 archive against the checksum in the Homebrew formula, and the
+formula's version. The list is in
+[release-0.3.5.md](docs/plans/release-0.3.5.md), with what was not
+checked (the Windows archive beyond its build).
+
 ### 2026-12-29 — Version 0.3.5; ClickHouse listed as stable
 
 - **What:** version 0.3.5, a patch release: ClickHouse plans as a tree,

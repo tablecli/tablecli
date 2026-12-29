@@ -267,7 +267,7 @@ release was made again as 0.3.1: see
 ClickHouse plans as a tree and maintenance actions, ClickHouse listed
 as stable, the schema diff without the TUI (`--diff`) with SQL files as
 a side on SQLite and DuckDB, two DuckDB fixes and zbus 5.19.1: see
-[release-0.3.5.md](release-0.3.5.md).
+[release-0.3.5.md](release-0.3.5.md). Published on 2026-12-29.
 
 ## Release 0.3.4
 

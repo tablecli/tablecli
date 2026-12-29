@@ -31,5 +31,19 @@ is not held for more features because 0.3.4's Linux builds carry zbus
 | 1 | Everything above on `main`, CI green | Done (2026-12-29) |
 | 2 | Version 0.3.5 and its notes, in one commit | Done (2026-12-29) |
 | 3 | Checks before the tag (notes, the release plan the build makes) | Passed (2026-12-29): the build reports 0.3.5, the notes hold nothing a runner would mask, five archives and 16 artifacts, not a prerelease |
-| 4 | Tag `v0.3.5`, the release build | Planned |
-| 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Planned |
+| 4 | Tag `v0.3.5`, the release build | Done (2026-12-29): every job of the release build passed |
+| 5 | Check what was published (installer on two Linux images and two architectures, macOS checksum, Homebrew) | Done (2026-12-29), below |
+
+## What was checked after publishing
+
+- The release is published, not a draft and not a prerelease, and is the
+  latest one.
+- The installer script, run in fresh `rockylinux:8` and `ubuntu:22.04`
+  containers on amd64 and arm64: each installs a binary that reports
+  `tablecli 0.3.5`.
+- The macOS arm64 archive: its SHA-256 is the one in the Homebrew
+  formula, and its binary reports `tablecli 0.3.5` and has `--diff`.
+- The Homebrew formula is at 0.3.5.
+
+Not checked: the Windows archive beyond its build, and the macOS x86_64
+binary beyond its checksum in the formula.
